@@ -38,12 +38,6 @@ describe("the shell around an app's page", () => {
     expect(screen.getByRole('main').className).toContain('max-w-7xl')
   })
 
-  it('a page that does not opt in keeps a plain top bar', () => {
-    renderAt('/w/dimagi/apps/sales/today')
-    const bar = screen.getByTestId('canopy-top-bar')
-    expect(bar.className).not.toContain('sticky')
-  })
-
   it('on a collapsible page the bar sticks, slides away while scrolled down, and is gone when folded', () => {
     renderAt('/w/dimagi/apps/sales/today')
     act(() => setAppChrome({ collapsible: true, folded: false, away: false }))

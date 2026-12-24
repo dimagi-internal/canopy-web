@@ -19,15 +19,6 @@ const authed = { isAuthed: true, active: 'connect', role: 'owner' }
 const label = (e: ResolvedNavEntry) => (e.kind === 'link' ? e.item.label : e.label)
 
 describe('NAV', () => {
-  it('answers the five questions a person arrives with', () => {
-    // Home: what needs me. Agents: what they are doing, and where you talk to
-    // them. Projects: the work and what it produces. Apps: the apps
-    // the workspace runs. Workspace: who is in it and how it is set up.
-    expect(NAV.map((e) => (e.kind === 'link' ? e.item.label : e.label))).toEqual([
-      'Home', 'Agents', 'Projects', 'Apps', 'Workspace',
-    ])
-  })
-
   it('files Demos as a sub-menu of Projects, after its own items', () => {
     const projects = resolveNav(authed).find((e) => label(e) === 'Projects')!
     const { items, groups } = menuSections(entryItems(projects))

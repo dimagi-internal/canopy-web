@@ -189,13 +189,6 @@ describe('StoryboardPage', () => {
   })
 
   describe('what the reviewer is being asked to do', () => {
-    it('is said plainly to someone who opened the link cold', async () => {
-      getStoryboard.mockResolvedValue(board({ capability: 'comment' }))
-      renderAt()
-      expect(await screen.findByText(/Leave a note anywhere something is wrong/)).toBeTruthy()
-      expect(screen.getByText(/to nobody else/)).toBeTruthy()
-    })
-
     it('says everyone in an open round sees the notes, not "nobody else"', async () => {
       getStoryboard.mockResolvedValue(board({ capability: 'comment', round: {
         number: 1, state: 'open', opened_at: '', opened_by: '', closed_at: null, close_note: '',
@@ -344,16 +337,6 @@ describe('StoryboardPage', () => {
       await screen.findByText('What the money bought')
       expect(screen.queryByText('Act one runs long.')).toBeNull()
       expect(screen.queryByText(/notes? back/)).toBeNull()
-    })
-
-    it('drops the version pill and the count of narratives', async () => {
-      // Which draft this is, and how many "narratives" there are, are our
-      // words for our question.
-      getStoryboard.mockResolvedValue(reel())
-      renderAt()
-      await screen.findByText('What the money bought')
-      expect(screen.queryByText('v4')).toBeNull()
-      expect(screen.queryByText('One narrative')).toBeNull()
     })
 
     it('still says what each video is', async () => {

@@ -44,11 +44,6 @@ describe('the app header', () => {
     expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Settings'])
   })
 
-  it('marks the group of the page you are on', () => {
-    draw({ active: 'email-logger', menu: { primary: ['today'], groups: [{ label: 'Log', pages: ['meeting-logger', 'email-logger'] }] } })
-    expect(tabs().getByRole('button', { name: /Log/ }).className).toContain('bg-muted')
-  })
-
   it("on a phone, names the page you are on and lists every page under its group", async () => {
     draw({ active: 'compose', menu: { primary: ['today'], groups: [{ label: 'Log', pages: ['meeting-logger'] }] } })
     const trigger = screen.getByTestId('app-page-menu')

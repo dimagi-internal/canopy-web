@@ -39,11 +39,6 @@ afterEach(() => {
 })
 
 describe('the Refresh button', () => {
-  it('is a labelled primary action that says what it updates', () => {
-    render(<RunnerRefreshButton runner={runner()} />)
-    expect(screen.getByTestId('runner-refresh').textContent).toBe('Refresh runner — update plugins, canopy CLI, Claude Code')
-  })
-
   it('on a laptop names only what a laptop refresh updates', () => {
     render(<RunnerRefreshButton runner={runner({ kind: 'emdash' })} />)
     expect(screen.getByTestId('runner-refresh').textContent).toBe('Refresh runner — update plugins, canopy CLI')

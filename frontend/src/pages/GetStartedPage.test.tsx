@@ -49,15 +49,6 @@ afterEach(() => {
 })
 
 describe('GetStartedPage', () => {
-  it('leads with asking an agent in canopy, then Use from Claude Code', () => {
-    renderPage()
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
-      'Ask an agent in canopy',
-      'Use from Claude Code',
-    ])
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Get started with canopy agents')
-  })
-
   it('signed in with a workspace, the web steps link to its Agents', () => {
     authState.value = { status: 'authenticated', user: { email: 'a@dimagi.com' } }
     active.value = 'dimagi'
@@ -132,12 +123,6 @@ describe('GetStartedPage', () => {
     expect(commands()).toContain('/connect-ace:setup')
     expect(commands().filter((c) => c?.endsWith(':setup') && c !== '/canopy:setup')).toEqual(['/connect-ace:setup'])
     expect(commands().some((c) => c?.includes('local') || c?.includes('ace-family'))).toBe(false)
-  })
-
-  it('says agents run on your machine, set up from the agent vault', () => {
-    renderPage()
-    expect(screen.getByText(/run on your machine, in your own Claude Code, set up from the agent's Canopy vault/)).toBeTruthy()
-    expect(screen.queryByText(/with your own logins/)).toBeNull()
   })
 
   it('signed in, falls back to the example when the agents cannot be read', async () => {

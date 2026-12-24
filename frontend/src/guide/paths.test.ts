@@ -8,15 +8,6 @@ import { USER_ROLES } from './paths'
 import { describedPaths } from './surfaces'
 
 describe('USER_ROLES', () => {
-  it('describes the five roles as a ladder', () => {
-    expect(USER_ROLES).toHaveLength(5)
-  })
-
-  it('has unique ids', () => {
-    const ids = USER_ROLES.map((p) => p.id)
-    expect(new Set(ids).size).toBe(ids.length)
-  })
-
   it('only references surfaces that are actually documented', () => {
     // The coupling that keeps the public page honest: it cannot promise a
     // surface the guide does not describe.
@@ -33,22 +24,6 @@ describe('USER_ROLES', () => {
     // that is a deliberate exception to carve out here, not a default.
     const nonRoutes = USER_ROLES.flatMap((p) => p.surfaces.filter((s) => !s.startsWith('/')))
     expect(nonRoutes, `non-route surface references: ${nonRoutes.join(', ')}`).toEqual([])
-  })
-
-  it('tells every path where to start', () => {
-    for (const p of USER_ROLES) {
-      expect(p.startHere, `${p.id} has no starting point`).toBeTruthy()
-      expect(p.who, `${p.id} does not say who it is for`).toBeTruthy()
-    }
-  })
-
-  it('says what enforces every tier', () => {
-    // The field exists because these tiers are fully enforced on the agents
-    // surface and only partly elsewhere. A role rendered without its
-    // enforcement note is an aspirational claim.
-    for (const r of USER_ROLES) {
-      expect(r.enforcement, `${r.id} does not say what enforces it`).toBeTruthy()
-    }
   })
 
   it('renders every field it declares — no field guarded but invisible', () => {

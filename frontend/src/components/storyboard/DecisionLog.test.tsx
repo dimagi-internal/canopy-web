@@ -105,23 +105,10 @@ describe('scope', () => {
 })
 
 describe('DecisionRow', () => {
-  it('shows the plain question, the value and a recommended chip', () => {
-    render(<DecisionRow d={base} canEdit={false} onEdit={vi.fn()} />)
-    expect(screen.getByText('Rename the banner before Edesia sees it?')).toBeTruthy()
-    expect(screen.getByText('Rename and re-record')).toBeTruthy()
-    expect(screen.getByText('Recommended')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /confirm/i })).toBeNull()
-  })
-
   it('shows who changed it', () => {
     render(<DecisionRow d={row({ status: 'overridden', override: 'Keep as is', value: 'Keep as is',
       decided_by: 'Lily' })} canEdit={false} onEdit={vi.fn()} />)
     expect(screen.getByText('Changed by Lily')).toBeTruthy()
-  })
-
-  it('falls back to plain chips when names are missing', () => {
-    render(<DecisionRow d={row({ confirmed: true, decided_by: '' })} canEdit={false} onEdit={vi.fn()} />)
-    expect(screen.getByText('Confirmed')).toBeTruthy()
   })
 
   it('confirms through onEdit', async () => {

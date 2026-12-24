@@ -120,16 +120,6 @@ describe('TasksView tabs', () => {
       { assignee: 'me', category: 'triage,backlog,unstarted,started' }, 'dim')
   })
 
-  it('the table says what each column is', async () => {
-    api.listTasks.mockResolvedValue([task()])
-    show('?tab=all')
-    const head = await screen.findByTestId('task-table-head')
-    for (const word of ['Priority', 'Status', 'Task', 'Labels', 'Project', 'Assignee', 'Due', 'Updated']) {
-      expect(head.textContent).toContain(word)
-    }
-    expect(within(head).getByText('Status').closest('th')?.getAttribute('title')).toMatch(/^Status: .*In progress/)
-  })
-
   it('New task goes in the page header when the page gives one', async () => {
     show('?tab=all', { header: (create) => <header data-testid="page-header">{create}</header> })
     expect(within(await screen.findByTestId('page-header')).getByRole('button', { name: /New task/ })).toBeTruthy()

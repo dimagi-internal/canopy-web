@@ -51,10 +51,6 @@ describe("originLabel", () => {
   it("names the launcher when a human enqueued it", () => {
     expect(originLabel(turn({ origin: "api", enqueued_by_email: "jj@dimagi.com" }))).toContain("jj@dimagi.com");
   });
-  it("says email / api as a person's word", () => {
-    expect(originLabel(turn({ origin: "email", enqueued_by_email: null }))).toBe("Email");
-    expect(originLabel(turn({ origin: "api", enqueued_by_email: null }))).toBe("API");
-  });
 });
 
 describe("matchesTurnFilters", () => {

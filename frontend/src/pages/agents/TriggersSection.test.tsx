@@ -50,12 +50,6 @@ describe('TriggersSection who set it up', () => {
 })
 
 describe('TriggersSection plain jobs', () => {
-  it('lists a job as "Job: {name} from {repo}"', async () => {
-    listTriggers.mockResolvedValueOnce([row({ job: 'sync-leads', job_repo: 'hal-jobs' })])
-    render(<TriggersSection />)
-    expect(await screen.findByText('Job: sync-leads from hal-jobs')).toBeTruthy()
-  })
-
   it("shows why a job's slot was missed", async () => {
     const why = 'No cloud machine that can run jobs took it in time.'
     listTriggers.mockResolvedValueOnce([

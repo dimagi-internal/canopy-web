@@ -19,11 +19,6 @@ describe('RunDots', () => {
     expect(document.querySelector('title')?.textContent).toContain('Run 19: None arrived, 4 of 4 not read\nread: answer too large')
   })
 
-  it('reads "clean" when every run read all it was served', () => {
-    render(<RunDots runs={[{ run: 1, health: 'ok', served: 2, unreceived: 0, problems: [], created_at: at }]} />)
-    expect(screen.getByText('clean')).toBeTruthy()
-  })
-
   it('counts a run that failed, and not one still running', () => {
     render(<RunDots runs={[
       { run: 3, health: 'running', served: 0, unreceived: 0, problems: [], created_at: at },

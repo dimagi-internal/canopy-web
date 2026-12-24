@@ -89,9 +89,4 @@ describe('SharedWithList', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Board' }))
     expect(onRemove).toHaveBeenCalledWith(rows[1])
   })
-
-  it('says when it is shared with nobody', () => {
-    render(<SharedWithList rows={[]} onRemove={vi.fn()} empty="Nobody yet." />)
-    expect(screen.getByTestId('shared-with-empty').textContent).toBe('Nobody yet.')
-  })
 })

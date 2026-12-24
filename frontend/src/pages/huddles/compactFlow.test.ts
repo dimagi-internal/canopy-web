@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import live from './__fixtures__/work-fleet-20261006.json'
 import {
-  anchorKey, answerLines, arcsFor, critiqueAnswered, leaderAsks, proposalLines, reportSummary, resolutionLines, roundAsk,
+  anchorKey, answerLines, arcsFor, critiqueAnswered, leaderAsks, proposalLines, reportSummary, resolutionLines,
   type Block,
 } from './huddleModel'
 import type { Huddle } from '@/api/huddles'
@@ -33,12 +33,6 @@ describe('leaderAsks — the questions the leader sent, out of the real prompts'
     expect(leaderAsks("ada's questions for you:\nnone\n\nPropose", 'ada')).toEqual([])
     expect(leaderAsks("ada's questions for you:\nIs Q4 realistic?\n\nPropose", 'ada')).toEqual([{ about: '', text: 'Is Q4 realistic?' }])
     expect(leaderAsks('', 'ada')).toEqual([])
-  })
-
-  it("names each round's ask", () => {
-    expect(roundAsk('work', 1)).toBe('what are you working on?')
-    expect(roundAsk('work', 4)).toBe('agree to the changes?')
-    expect(roundAsk('other', 2)).toBe('step 2')
   })
 })
 

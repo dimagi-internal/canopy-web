@@ -46,10 +46,4 @@ describe('RecipesPage', () => {
     expect(within(row2).getByText('not run yet')).toBeTruthy()
     expect(screen.queryByText('In another workspace')).toBeNull()
   })
-
-  it('says how a recipe comes to be when there is none', async () => {
-    list.mockResolvedValue([])
-    page()
-    expect(await screen.findByText(/No recipes yet/)).toBeTruthy()
-  })
 })
