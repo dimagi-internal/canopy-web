@@ -384,13 +384,15 @@ def _managed_child_of(user, *, turn_id: str, session_id: str):
 def report_person(child: Session):
     """Whom a managed child's report is accountable to: the person the turn that dispatched
     it works for, else that turn's own asker when a person. None when nobody stands behind it."""
-    parent_turn = child.parent_turn if child.parent_turn_id else None
-    if parent_turn is None:
-        return None
-    person = turn_asker.accountable_person(parent_turn)
-    if (person is None and parent_turn.initiator_user_id
-            and ownership.agent_of_login(parent_turn.initiator_user) is None):
-        person = parent_turn.initiator_user
+    return person_behind(child.parent_turn) if child.parent_turn_id else None
+
+
+def person_behind(turn):
+    """The person `turn` works for, else its own asker when a person; None when nobody active stands behind it."""
+    person = turn_asker.accountable_person(turn)
+    if (person is None and turn.initiator_user_id
+            and ownership.agent_of_login(turn.initiator_user) is None):
+        person = turn.initiator_user
     return person if person is not None and person.is_active else None
 
 

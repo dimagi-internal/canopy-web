@@ -34214,6 +34214,8 @@ export interface components {
             readonly assigned: string;
             /** Waiting On Email */
             readonly waiting_on_email?: string | null;
+            /** Stopped Waiting On */
+            readonly stopped_waiting_on?: string | null;
             /**
              * Ask Kind
              * @default
@@ -41785,6 +41787,8 @@ export interface components {
             readonly assigned: string;
             /** Waiting On Email */
             readonly waiting_on_email?: string | null;
+            /** Stopped Waiting On */
+            readonly stopped_waiting_on?: string | null;
             /**
              * Ask Kind
              * @default
@@ -48311,6 +48315,8 @@ export interface components {
             readonly assigned: string;
             /** Waiting On Email */
             readonly waiting_on_email?: string | null;
+            /** Stopped Waiting On */
+            readonly stopped_waiting_on?: string | null;
             /**
              * Ask Kind
              * @default

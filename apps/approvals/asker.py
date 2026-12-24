@@ -1,0 +1,73 @@
+"""The conversation a request was filed from hears what became of it.
+
+An agent that asks for an approval ends its turn and waits, and a decision on a page, in Slack or in
+an email says nothing to that conversation: the approver had to go back and say "approved". One
+message per request goes into it as a turn there, when the request is approved, declined, fails or
+expires, or when someone took the action directly (`services.supersede`). A plain withdrawal says
+nothing: whoever withdrew it knows.
+
+The message is canopy's own (`initiator.system`), accountable to the person the conversation's newest
+turn works for, and goes only into an open conversation that person may still write in. It gives that
+turn nothing the approval did not: the handler has already run.
+"""
+from __future__ import annotations
+
+import logging
+
+from django.db import transaction
+
+from apps.canopy_sessions import access, send_paths, staleness
+from apps.canopy_sessions.lineage_api import person_behind
+from apps.canopy_sessions.models import Session
+from apps.harness import initiator as who
+
+from . import cards, kinds
+from .models import ApprovalRequest
+
+logger = logging.getLogger(__name__)
+
+VIA = "approval_decided"
+
+
+def tell_safely(request_id: int) -> None:
+    """Never raises: the request is already decided."""
+    try:
+        with transaction.atomic():
+            tell(request_id)
+    except Exception:  # noqa: BLE001 — telling the asker is never worth a failed decision
+        logger.exception("approvals: could not tell the asking conversation about request %s", request_id)
+
+
+def tell(request_id: int):
+    """Send the one message; the turn it starts, or None when there is nobody to tell."""
+    req = ApprovalRequest.objects.select_related("session", "decided_by").filter(pk=request_id).first()
+    if req is None or req.is_pending or req.session is None or req.session.status == Session.ARCHIVED:
+        return None
+    if req.status == ApprovalRequest.CANCELLED and not (req.result or {}).get("superseded"):
+        return None
+    try:
+        if not kinds.get(req.kind).tells_asker:
+            return None
+    except kinds.KindError:
+        return None
+    newest = staleness.driving_turns_of(req.session).order_by("-created_at").first()
+    person = person_behind(newest) if newest is not None else None
+    if person is None or not access.can_write(person, req.session):
+        return None
+    _message, turn = send_paths.send_from(
+        "canopy", session=req.session, user=person, runner_requirements=(), chat_surface=False,
+        initiator=who.system(via=VIA, accountable=person), client_id=f"{VIA}-{req.pk}",
+        text=(f"Automatic message from canopy: the approval you asked for here is closed. “{req.title}” "
+              f"({cards.page_url(req)}): {_outcome(req)}"))
+    return turn
+
+
+def _outcome(req: ApprovalRequest) -> str:
+    said = f" They said: “{req.comment}”." if req.comment and req.decided_by_id else ""
+    if req.status == ApprovalRequest.DONE:
+        return (f"{cards.outcome_line(req)}{said} canopy has already carried out what was approved, so do not do "
+                "it again. Go on with what was waiting for it, if you have not already.")
+    if req.status == ApprovalRequest.CANCELLED:
+        return f"{req.comment} It needs no decision any more. Go on with what was waiting for it."
+    return (f"{cards.outcome_line(req)}{said} Nothing was changed. Say so here, and do not do it another way or "
+            "ask again unless the person here wants that.")

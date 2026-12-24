@@ -132,7 +132,21 @@ def test_a_session_s_info_too_long_even_clipped_keeps_the_newest_turns():
     assert f"the {50 - len(got['turns'])} oldest turns" in got["shortened"]
 
 
-@pytest.mark.parametrize("name", ["read_turn_events", "get_session_info"])
+def test_a_long_page_of_messages_keeps_its_newest_rows_and_names_the_next_before():
+    page = {"messages": _session(60)["messages"], "has_more_before": False}
+    got = list_answers.ONE_THING["list_messages"](page)
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    kept = got["messages"]
+    assert kept[-1]["turn_index"] == page["messages"][-1]["turn_index"] and len(kept) < 60
+    assert got["has_more_before"] is True and f"`before` {kept[0]['turn_index']}" in got["shortened"]
+    assert "oldest_loaded_turn_index" not in got
+
+
+def test_a_page_of_messages_that_fits_is_untouched():
+    assert list_answers.shorten_messages({"messages": _session(4)["messages"], "has_more_before": True}) is None
+
+
+@pytest.mark.parametrize("name", ["read_turn_events", "get_session_info", "list_messages"])
 def test_the_shortened_single_reads_are_real_tools(name):
     from apps.api.api import api
 

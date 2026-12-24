@@ -74,6 +74,9 @@ class Kind:
     #: Filed only by its own route, which checks rails the params alone cannot carry (who is asking,
     #: for which agent's vault); `POST /api/approvals/` refuses it.
     own_route: bool = False
+    #: The conversation it was filed from is told how it ended (`asker.tell`). False for a kind that lives
+    #: and dies with the asking turn, which reads the answer itself.
+    tells_asker: bool = True
 
     def describe(self, p) -> Described:  # pragma: no cover — abstract
         raise NotImplementedError

@@ -649,7 +649,8 @@ def _apply_report(task: AgentTask, data: dict, *, was_next: str, was_assigned: s
     - The agent writing a new next step or a new `assigned`, with the wait not
       restated (`waiting_on_email` absent), ends the wait. The card moved on, and
       a wait nobody re-confirmed is how "waiting on X" outlived the step it was
-      about. Still waiting? Send `waiting_on_email` again with the new step. A
+      about. The answer names who it was (`stopped_waiting_on`). Still waiting?
+      Send `waiting_on_email` again with the new step. A
       person re-planning the card keeps the wait; they clear it themselves.
     """
     now = timezone.now()
@@ -667,6 +668,7 @@ def _apply_report(task: AgentTask, data: dict, *, was_next: str, was_assigned: s
     elif by_agent is not None and task.waiting_on_user_id is not None and not restated and (
             ("next_action" in data and task.next_action != was_next)
             or ("assigned" in data and task.assigned != was_assigned)):
+        task.stopped_waiting_on = task.waiting_on_user.email  # said in the answer: the agent may not have meant it
         task.waiting_on_user = None
 
 

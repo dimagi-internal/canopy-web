@@ -20,6 +20,9 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
 - **It links to the session asking** (`ApprovalRequest.session`, card `session_url`), set at filing from
   the act-as grant's conversation or the request's own provenance, and shown only to a viewer who may
   read that session (`cards.session_url`).
+- **The conversation that asked hears the outcome** (`asker.py`): one canopy message, which starts its next
+  turn, for a yes, a no, a failure, an expiry or a supersession. Never for a withdrawal, in an archived
+  session, or for a kind with `Kind.tells_asker` false (`agent.act_as`, whose asking turn reads the answer).
 - **The authority is the approver's own.** Each kind's `may_approve(user, params, described)` is the
   same rule the real route enforces, and `execute` runs as the approver. The person a request is
   about never approves it (`Described.about_email`). `services.create` refuses a request nobody could

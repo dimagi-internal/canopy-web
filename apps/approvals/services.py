@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from apps.canopy_sessions.child_signals import caller_session
 
-from . import cards, delivery, kinds
+from . import asker, cards, delivery, kinds
 from .authority import approvers_of, may_approve  # noqa: F401 — re-exported: the one place callers ask
 from .models import ApprovalEvent, ApprovalRequest
 
@@ -198,6 +198,7 @@ def _close(req: ApprovalRequest, status: str, user, *, via: str, comment: str, e
 
 def _after_close(pk: int) -> None:
     delivery.settle_safely(pk)
+    asker.tell_safely(pk)
 
 
 def already_decided(req: ApprovalRequest) -> str:
