@@ -119,6 +119,23 @@ def test_a_turn_list_narrowed_to_one_agent_needs_no_pin(world):
     assert c.get("/api/harness/turns/").status_code == 422
 
 
+def test_my_stuck_turns_are_listed_across_organisations_and_only_mine(world):
+    """The supervisor page belongs to no workspace: it was refused on every poll, so somebody
+    in two organisations never saw a stuck turn."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.harness.models import Turn
+
+    for n, slug in enumerate(("nanny", "hal")):
+        turn = Turn.objects.create(agent=Agent.objects.get(slug=slug), idempotency_key=slug, prompt="p")
+        Turn.objects.filter(pk=turn.pk).update(created_at=timezone.now() - timedelta(hours=5 - n))
+    path = "/api/harness/turns/unclaimable/mine"
+    assert [r["target"] for r in _client(world["ada"]).get(path).json()] == ["agent nanny", "agent hal"]
+    assert [r["target"] for r in _client(world["dimagi_only"]).get(path).json()] == ["agent hal"]
+
+
 def test_me_and_the_workspace_switcher_are_unaffected(world):
     c = _client(world["ada"])
     assert c.get("/api/me/").status_code == 200

@@ -394,8 +394,9 @@ export async function listMySignInRequests(): Promise<OpenSignInRequest[]> {
   return Array.from(unwrap(res, 'listMySignInRequests'))
 }
 
+/** Across every workspace you are in: the page that shows them belongs to none. */
 export async function listUnclaimableTurns(): Promise<UnclaimableTurn[]> {
-  const res = await apiV2.GET('/api/harness/turns/unclaimable')
+  const res = await apiV2.GET('/api/harness/turns/unclaimable/mine')
   // Array.from for the same Readable<T> reason as listRunners above.
   return Array.from(unwrap(res, 'listUnclaimableTurns'))
 }
