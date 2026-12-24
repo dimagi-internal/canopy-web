@@ -3,16 +3,18 @@
 // tested is what canopy-web must not be able to do: name someone else's key as yours or theirs and get a copy.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const seen = vi.hoisted(() => ({ keyset: null as unknown, state: null as unknown, sent: [] as { what: string; body: unknown }[] }))
-vi.mock('@/api/vault', async (orig) => ({ ...(await orig<typeof import('@/api/vault')>()), getKeyset: async () => seen.keyset }))
-vi.mock('@/api/workspaceApps', () => {
+const seen = vi.hoisted(() => ({ keyset: null as unknown as Awaited<ReturnType<typeof VaultApi.getKeyset>>, state: null as unknown as AppVault, sent: [] as { what: string; body: unknown }[] }))
+vi.mock(import('@/api/vault'), async (orig) => ({ ...(await orig()), getKeyset: async () => seen.keyset }))
+vi.mock(import('@/api/workspaceApps'), () => {
   const took = (what: string) => async (_w: string, _k: string, body: unknown) => { seen.sent.push({ what, body }); return seen.state }
   return {
   enableAppVault: took('enable'), addAppVaultWraps: took('wraps'), rotateAppVault: took('rotate'), approveAppVersion: took('approve'),
-  getAppReseal: vi.fn(), postAppReseal: vi.fn(),
+  getAppReseal: vi.fn<typeof AppsApi.getAppReseal>(), postAppReseal: vi.fn<typeof AppsApi.postAppReseal>(),
   }
 })
 
+import type * as VaultApi from '@/api/vault'
+import type * as AppsApi from '@/api/workspaceApps'
 import type { AppVault } from '@/api/workspaceApps'
 import { approveVersion, changeAppKey, letIn, openAppVault, setUpAppVault, waitingFor } from './appVault'
 import type { Unlocked } from './userKey'
@@ -26,7 +28,7 @@ async function person(userId: string) {
   return { me: { userId, privateKey: pair.privateKey, publicJwk: pair.publicJwk } as Unlocked, jwk: pair.publicJwk }
 }
 type Person = Awaited<ReturnType<typeof person>>
-const keyset = (p: Person, jwk = p.jwk) => ({ exists: true, user_id: p.me.userId, public_jwk: jwk, seals: [{ alg: 'recovery' }] })
+const keyset = (p: Person, jwk = p.jwk) => ({ exists: true, user_id: p.me.userId, prf_input: '', test_key: false, rsa_kid: '', public_jwk: { ...jwk }, seals: [{ alg: 'recovery' }] })
 const target = (p: Person, jwk = p.jwk) => ({ kind: 'member', target: p.me.userId, public_jwk: jwk, email: `${p.me.userId}@x`, label: `${p.me.userId}@x` })
 
 /** The app's vault as canopy-web would answer it after `body`. */
