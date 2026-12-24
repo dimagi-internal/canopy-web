@@ -104,5 +104,5 @@ class AlertActIn(Schema):
 
 class AlertHandOffIn(Schema):
     # The one thing the person is asked to do, in a sentence.
-    ask: str = Field(min_length=1, max_length=300)
+    what_to_do: str = Field(min_length=1, max_length=300)
     to_email: str = ""

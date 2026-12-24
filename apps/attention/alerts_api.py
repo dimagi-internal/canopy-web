@@ -195,7 +195,7 @@ def act_on_alert(request: HttpRequest, id: int, payload: AlertActIn) -> AlertOut
 @router.post("/{id}/hand-off", response=AlertOut, summary="Give an alert you have to a person")
 @gate("self", kind="action")  # only the own login of the agent that has it; checked again under the lock
 def hand_off_alert(request: HttpRequest, id: int, payload: AlertHandOffIn) -> AlertOut:
-    """For the agent that has the alert, when only a person can finish it. `ask` is the one
+    """For the agent that has the alert, when only a person can finish it. `what_to_do` is the one
     thing they are asked to do, and they are told once. `to_email` defaults to the person the
     alert is most likely for, else your owner; they must be able to close it. 404 unless it is
     with you; 422 says why it cannot be handed to them. A failed turn or a product's problem is
@@ -210,7 +210,7 @@ def hand_off_alert(request: HttpRequest, id: int, payload: AlertHandOffIn) -> Al
             raise ProblemError(422, "No such member", detail=f"{payload.to_email} is not a member of "
                                                              f"{alert.workspace_id}")
     try:
-        alerts.hand_off(alert, ask=payload.ask, to=to, by=request.user)
+        alerts.hand_off(alert, ask=payload.what_to_do, to=to, by=request.user)
     except alerts.ActionNotOffered as e:
         raise _not_offered(str(e)) from e
     except ValueError as e:
