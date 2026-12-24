@@ -47,7 +47,7 @@ describe('AgentsPage', () => {
       agent({ slug: 'eva', name: 'Eva', description: 'Chief of staff.', url: '/w/dimagi/agents/eva', owner_email: 'jo@x.org' }),
     ])
     show()
-    const box = await screen.findByRole('searchbox', { name: 'Filter agents' })
+    const box = await screen.findByRole('searchbox', { name: 'Search agents' })
     fireEvent.change(box, { target: { value: 'staff' } })
     expect(screen.queryByRole('link', { name: 'Ask Hal' })).toBeNull()
     expect(screen.getByRole('link', { name: 'Ask Eva' })).toBeTruthy()

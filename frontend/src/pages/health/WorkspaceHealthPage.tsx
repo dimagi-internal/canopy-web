@@ -140,7 +140,7 @@ function Health({ health, failed }: { health: WorkspaceHealthOut; failed: Readon
               {filter === 'done' ? 'Fully set up' : filter === 'used' ? 'Used, 30 days' : `Vault: ${VAULT_LABEL[filter as AgentVault['state']].text}`} ×
             </Chip>
           )}
-          <SearchBox label="Filter agents" value={q} onChange={setQ} placeholder="Name, owner or workspace" className="ml-auto" />
+          <SearchBox label="Search agents" value={q} onChange={setQ} placeholder="Name, owner or workspace" className="ml-auto" />
         </div>
         <p className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
           {order && <span>Setup, in order: {order.map((st) => st.title).join(' · ')}.</span>}
