@@ -36,14 +36,16 @@ from django.db import IntegrityError, transaction
 
 from apps.agents import refusals, turn_context
 from apps.agents.models import Agent
+from apps.canopy_sessions import access as session_access
+from apps.canopy_sessions import caller_conversation, lineage, send_paths
 from apps.canopy_sessions import control as session_control
-from apps.canopy_sessions import send_paths
 from apps.canopy_sessions import services as session_services
 from apps.canopy_sessions.models import Session
 from apps.events import services as events_services
 from apps.events.models import Event
 from apps.harness import clis, sensitivity
 from apps.harness import initiator as who
+from apps.harness import runner_requirements as rr
 from apps.harness.ledger import append_events
 from apps.harness.models import Turn
 from apps.harness.session_sync import readable_title
@@ -859,6 +861,9 @@ def handle_message(inbound: Inbound) -> Outcome:
     if not created and win is None and _confined_elsewhere(session, agent, principal, inbound):
         return _fork_confined(installation, session, agent, principal, inbound, prompt, named=named,
                               linked=linked)
+    if not created and _whole_agent_in_a_callers(session, agent, principal, inbound):
+        return _fork_from_caller(installation, session, agent, principal, inbound, prompt, named=named,
+                                 linked=linked)
     prompt = _with_links(installation, principal, agent, inbound, linked, prompt)
     if created and win is None and inbound.thread_ts and not inbound.is_dm:
         # Mentioned partway into a thread: the agent starts with the thread so
@@ -891,6 +896,19 @@ def _confined_elsewhere(session: Session, agent: Agent, principal: Principal, in
     if inbound.is_dm or not inbound.thread_ts or _owns(session, principal):
         return False
     return _access_in(session, agent, principal, inbound.team_id) == turn_context.CONFINED
+
+
+def _whole_agent_in_a_callers(session: Session, agent: Agent, principal: Principal, inbound: Inbound) -> bool:
+    """Would this message run as the whole agent, in a session confined to what a CALLER may do?
+
+    The other way round from `_confined_elsewhere`: the thread is bound to a caller's own
+    confined session (their emailed conversation, shared here), which would hold the sender to
+    the caller's access. canopy's chat refuses the same send (`caller_conversation.refuse`).
+    A thread a contact OPENED is not this: its session is nobody's confined one, and the
+    runner keeps each profile's turns apart (`<thread>#<profile>`)."""
+    return (principal.user is not None and not session_access.is_content_deleted(session)
+            and caller_conversation.is_confined(session)
+            and _access_in(session, agent, principal, inbound.team_id) == turn_context.FULL)
 
 
 def _access_in(session: Session, agent: Agent, principal: Principal, team_id: str) -> str:
@@ -973,6 +991,60 @@ def _fork_confined(installation: SlackInstallation, parent: Session, agent: Agen
                 f"{_link(fork_url, 'separate thread')} with `{agent.slug}`."))
         except client.SlackApiError:
             logger.exception("could not point the original Slack thread at its confined fork")
+        outcome.extra = {**outcome.extra, "forked_from": str(parent.pk)}
+    return outcome
+
+
+def _fork_from_caller(installation: SlackInstallation, parent: Session, agent: Agent, principal: Principal,
+                      inbound: Inbound, prompt: str, *, named: bool, linked: tuple | list = ()) -> Outcome:
+    """Answer someone who has the whole agent, writing in a CALLER's thread, as themselves.
+
+    The Slack form of `continue_as_yourself`: a thread and session of their own, whose first
+    message quotes the caller's conversation as material others wrote. The caller's session is
+    left as it was. One per (thread, person), like `_fork_confined`."""
+    token, user = installation.bot_token, principal.user
+    origin_key = (parent.metadata or {}).get(SLACK_THREAD_KEY, "")
+    who_name = _principal_name(principal, inbound.slack_user_id)
+    caller = caller_conversation.caller_name(parent) or "someone else"
+    own = next((s for s in Session.objects.filter(agent=agent, created_by=user,
+                                                  **{f"metadata__{FORKED_FROM_KEY}": origin_key})
+                .exclude(status=Session.ARCHIVED).order_by("-created_at")
+                if not caller_conversation.is_confined(s)), None)
+    created = own is None
+    if created:
+        asked_at = client.permalink(token, channel=inbound.channel_id, ts=inbound.ts)
+        root_ts = client.post_message(token, channel=inbound.channel_id, text=(
+            f":twisted_rightwards_arrows: *{who_name}* asked `{agent.slug}` {_link(asked_at, 'in another thread')}. "
+            f"That conversation is held to {caller}'s access, so `{agent.slug}` answers *{who_name}* here, "
+            "with their own. Reply in this thread to continue."))
+    else:
+        root_ts = str((own.metadata or {}).get("slack_thread_ts") or "")
+    own_inbound = replace(inbound, thread_ts=root_ts, follow=False, adopt_ts="", adopt_prefix="")
+    if created:
+        own, _ = thread_session(agent=agent, principal=principal,
+                                key=thread_key(inbound.team_id, inbound.channel_id, root_ts),
+                                inbound=own_inbound, title=prompt or parent.title or "Slack thread")
+        own.metadata = {**(own.metadata or {}), FORKED_FROM_KEY: origin_key, FORKED_FROM_SESSION: str(parent.pk)}
+        own.save(update_fields=["metadata", "updated_at"])
+        binding = getattr(parent, "runner_binding", None)
+        lineage.link(own, parent, relation=lineage.BRANCH,
+                     claude_session=getattr(binding, "transcript_id", "") or "", by=user)
+        # It carries the caller's words on, so it is held to what their conversation requires.
+        session_services.add_runner_requirements(own, rr.requirements_of_session(parent))
+        # Never more than they can already read: else only the Slack thread they wrote in.
+        prompt = (lineage.quoted_prompt(parent, prompt, caller=caller, unseen=False)
+                  if session_access.can_read(user, parent)
+                  else _with_thread(installation, principal, agent, inbound, prompt))
+    prompt = _with_links(installation, principal, agent, inbound, linked, prompt)
+    outcome = _send(own, created, agent, principal, prompt, own_inbound, named=named)
+    if outcome.status == SENT:
+        where = _link(client.permalink(token, channel=inbound.channel_id, ts=root_ts), "a separate thread")
+        try:
+            client.post_message(token, channel=inbound.channel_id, thread_ts=inbound.thread_ts, text=(
+                f":twisted_rightwards_arrows: This conversation is held to {caller}'s access, so `{agent.slug}` "
+                f"is answering *{who_name}* in {where}, with their own."))
+        except client.SlackApiError:
+            logger.exception("could not point a caller's Slack thread at the one that answers its member")
         outcome.extra = {**outcome.extra, "forked_from": str(parent.pk)}
     return outcome
 
