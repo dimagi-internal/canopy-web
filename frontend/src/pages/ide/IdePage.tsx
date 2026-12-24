@@ -54,6 +54,7 @@ import {
   buildTree,
   childLinks,
   collapsedIds,
+  hostId,
   deleteConsequence,
   sessionBelow,
   type IdeFilters,
@@ -189,7 +190,8 @@ export function IdePage() {
     navigate(`/ide/${s.id}`)
   }
   const shown = useMemo(() => tree.flatMap((f) => f.sessions), [tree])
-  const links = useMemo(() => childLinks(sessions, filters), [sessions, filters])
+  const collapsedKids = useMemo(() => collapsedIds(sessions, filters, me), [sessions, filters, me])
+  const links = useMemo(() => childLinks(sessions, filters, collapsedKids), [sessions, filters, collapsedKids])
   // A session opened here that the list does not hold yet — a fork just made
   // from the open chat — is fetched now, not on the next poll, and its folder
   // opened, so it shows highlighted in its place and linked under its parent.
@@ -199,7 +201,6 @@ export function IdePage() {
     fetchedFor.current = id
     void refresh()
   }, [id, loading, sessions, refresh])
-  const collapsedKids = useMemo(() => collapsedIds(sessions, filters, me), [sessions, filters, me])
   const toggleLinks = (sessionId: string) =>
     setCollapsedLinks((prev) => {
       const next = new Set(prev)
@@ -209,11 +210,11 @@ export function IdePage() {
     })
   // Once per opened session (adjusted during render, not in an effect), so a
   // folder collapsed by hand afterwards stays collapsed.
-  // A managed child has no row of its own, only a link under its parent's row: then
-  // it is the parent's folder that opens, and the parent's links with it.
+  // A managed child has no row of its own, only a link under the top row of its
+  // chain: then it is that row's folder that opens, and its links with it.
   const openHost = shown.some((s) => s.id === id)
     ? id
-    : sessions.find((s) => s.id === id && collapsedKids.has(s.id))?.parent_session_id
+    : id && collapsedKids.has(id) ? hostId(new Map(sessions.map((s) => [s.id, s])), collapsedKids, id) : undefined
   const openFolderOf = tree.find((f) => f.sessions.some((s) => s.id === openHost))?.key
   const [revealed, setRevealed] = useState<string | null>(null)
   if (id && openFolderOf !== undefined && revealed !== id) {

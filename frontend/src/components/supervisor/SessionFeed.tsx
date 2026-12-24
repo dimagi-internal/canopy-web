@@ -164,11 +164,11 @@ export function SessionFeed({
   const runnerRows = runnerChips([], pending, false)
   const visible = pending.filter((s) => matches(s, filters, me))
   const filteredOut = pending.length - visible.length
-  // One card per conversation: a managed child folds under its parent's card,
+  // One card per conversation: a managed child folds under the top card of its chain,
   // listed there with the parent's other started sessions — /ide's rule and links.
   const shown = (s: ChatSession) => matches(s, filters, me)
-  const { cards } = feedCards(unhandled, visible, shown)
-  const links = childLinks(unhandled, filters)
+  const { cards, collapsed } = feedCards(unhandled, visible, shown)
+  const links = childLinks(unhandled, filters, collapsed)
   const onFeed = new Set(visible.map((s) => s.id))
   const compact = cards.length > COMPACT_ABOVE
   // Name the workspace only when the feed spans several — one person's feed

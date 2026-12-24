@@ -75,12 +75,16 @@ PRECEDENCE, first match wins (`move_of` is written in this order):
  11. working managed children it dispatched are still running ("N managed sessions
              running"): the agent ended its turn to wait for them, and they report
              back here — unless the agent handed back explicitly asking (`asks`)
- 12. done    the agent's newest turn answered mail to its team's address, acting on its own
+ 12. working it is a managed child, and its agent told the conversation managing it that it
+             is blocked, during its newest turn (ASKED_PARENT): the question reaches the
+             person there, once, if it is theirs at all. Only while that conversation is
+             open and still at work (`session_state.prime_asked_parent`)
+ 13. done    the agent's newest turn answered mail to its team's address, acting on its own
              (ANSWERED_BY_EMAIL): what it had to say went out by email, and there is nothing
              to do here. Not when it handed back asking (`asks`), and not in manual mode,
              where the reply is a draft waiting for a yes. /ide still lists it
- 13. yours   the agent spoke last
- 14. done    nothing has been said in it yet
+ 14. yours   the agent spoke last
+ 15. done    nothing has been said in it yet
 
 That is yours(blocking) > working > yours > done, with two deliberate refinements: a
 box that cannot move (1) outranks even a blocking `yours`, and an explicit close (7)
@@ -154,6 +158,8 @@ NOTHING_SAID = "nothing said yet"
 #: `why` of a session whose agent just answered mail to its team's address. /ide keeps it in
 #: its tree though Done is hidden there (`ANSWERED_BY_EMAIL`, frontend/src/pages/ide/ideTree.ts).
 ANSWERED_BY_EMAIL = "answered by email"
+#: `why` of a managed child whose agent put its question to the conversation managing it.
+ASKED_PARENT = "blocked: asked the session managing it"
 #: `why` of the person's own unsent text blocking their message.
 PROMPT_HELD = "your message is held: send or clear the text in this session's prompt box"
 # What the agent said when it handed back (`Session.handback`).
@@ -212,6 +218,9 @@ class Facts:
     #: Its open managed children with a turn queued or in flight
     #: (`session_state.prime_children_working`, once per page).
     children_working: int = 0
+    #: A managed child that reported itself blocked to its open parent in its newest turn
+    #: (`session_state.prime_asked_parent`, once per page).
+    asked_parent: bool = False
     #: A team email's session (`transcript_read.with_team_mail`) whose newest turn answered mail in auto mode.
     answered_team_mail: bool = False
 
@@ -312,13 +321,17 @@ def move_of(f: Facts, now: dt.datetime | None = None) -> dict:
     # children report back here, so nothing is the person's yet — unless it asked.
     if f.children_working and qualifier_of(f) != ASKS:
         return _verdict(WORKING, children_why(f.children_working), running=True)
-    # 12. One email to a team wakes every agent of it: each answers by email, not here.
+    # 12. The parent's agent has the question (even one handed back as `asks`): it answers,
+    # or puts it to the person in its own conversation.
+    if f.asked_parent:
+        return _verdict(WORKING, ASKED_PARENT)
+    # 13. One email to a team wakes every agent of it: each answers by email, not here.
     if f.agent_spoke_last and f.answered_team_mail and qualifier_of(f) != ASKS:
         return _verdict(DONE, ANSWERED_BY_EMAIL)
-    # 13.
+    # 14.
     if f.agent_spoke_last:
         return _verdict(YOURS, qualifier=qualifier_of(f))
-    # 14.
+    # 15.
     return _verdict(DONE, NOTHING_SAID)
 
 
@@ -463,6 +476,7 @@ def facts_of(session, binding, *, waiting_on_you: bool, agent_spoke_last: bool, 
         runner_name=runner.name if runner is not None else "",
         investigation=getattr(session, "_investigation", None),
         children_working=int(getattr(session, "_children_working", 0) or 0),
+        asked_parent=bool(getattr(session, "_asked_parent", False)),
         answered_team_mail=bool(getattr(session, "_team_mail_via", None)
                                 and getattr(session, "_newest_turn_auto_mail", False)),
     )

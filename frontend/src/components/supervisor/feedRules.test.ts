@@ -121,6 +121,15 @@ describe('feedCards', () => {
     expect(hosting.get('ada')?.map((c) => c.id)).toEqual(['hal'])
   })
 
+  it('folds a whole chain of managed sessions into the card at its top', () => {
+    const top = s('ada', { feed_status: '' })
+    const kid = s('hal', { feed_status: '', ownership: 'managed', parent_session_id: 'ada' })
+    const grandkid = s('ace', { ownership: 'managed', parent_session_id: 'hal' })
+    const { cards, hosting } = feedCards(all(top, kid, grandkid), [grandkid], everyone)
+    expect(cards.map((c) => c.id)).toEqual(['ada'])
+    expect(hosting.get('ada')?.map((c) => c.id)).toEqual(['ace'])
+  })
+
   it('keeps a handoff child on a card of its own', () => {
     const parent = s('ada', { feed_status: '' })
     const kid = s('hal', { ownership: 'handoff', parent_session_id: 'ada' })

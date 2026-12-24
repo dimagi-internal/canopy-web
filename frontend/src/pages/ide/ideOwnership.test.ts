@@ -55,11 +55,27 @@ describe('child-session ownership on /ide', () => {
     expect(ids(buildTree([othersParent, myKid], mine))).toEqual(['k3'])
   })
 
-  it('keeps a managed grandchild on its own row when its parent is itself collapsed (no row to link under)', () => {
+  it('folds a managed grandchild under the top row, linked there with its parent', () => {
     const root = s({ id: 'r' })
     const kid = s({ id: 'k', ownership: 'managed', parent_session_id: 'r' })
     const grandkid = s({ id: 'g', ownership: 'managed', parent_session_id: 'k' })
-    expect([...collapsedIds([root, kid, grandkid], DEFAULT_FILTERS)].sort()).toEqual(['k'])
-    expect(ids(buildTree([root, kid, grandkid], DEFAULT_FILTERS))).toEqual(['g', 'r'])
+    expect([...collapsedIds([root, kid, grandkid], DEFAULT_FILTERS)].sort()).toEqual(['g', 'k'])
+    expect(ids(buildTree([root, kid, grandkid], DEFAULT_FILTERS))).toEqual(['r'])
+    const links = childLinks([root, kid, grandkid], DEFAULT_FILTERS, new Set(['k', 'g']))
+    expect([...links.keys()]).toEqual(['r'])
+    expect(links.get('r')?.map((c) => c.id).sort()).toEqual(['g', 'k'])
+  })
+
+  it('keeps a managed grandchild on its own row when its parent is not shown', () => {
+    const kid = s({ id: 'k', ownership: 'managed', parent_session_id: 'r', status: 'archived' })
+    const grandkid = s({ id: 'g', ownership: 'managed', parent_session_id: 'k' })
+    expect(ids(buildTree([s({ id: 'r' }), kid, grandkid], DEFAULT_FILTERS))).toEqual(['g', 'r'])
+  })
+
+  it('never hides sessions whose parents go round in a circle', () => {
+    const a = s({ id: 'a', ownership: 'managed', parent_session_id: 'b' })
+    const b = s({ id: 'b', ownership: 'managed', parent_session_id: 'a' })
+    const c = s({ id: 'c', ownership: 'managed', parent_session_id: 'a' })
+    expect(ids(buildTree([a, b, c], DEFAULT_FILTERS))).toEqual(['a', 'b', 'c'])
   })
 })

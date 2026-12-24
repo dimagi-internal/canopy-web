@@ -76,6 +76,10 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   person in the parent), `decided` (a call was made, and by whom) or `final`. Only `final` stamps
   `reported_back_at`. Unsaid, `final: false` is `progress` and anything else `final`
   (`lineage_api.report_kind`).
+* **A `blocked` report moves the wait to the parent.** The child reads `working`, not your move, while that
+  parent is open and unfinished (`session_state.prime_asked_parent`, `feed.ASKED_PARENT`), so one question
+  reaches the person once. /ide and the supervisor fold a chain of managed sessions under its top one
+  (`collapsedWhere`, `hostId` in `frontend/src/pages/ide/ideTree.ts`).
 * **The parent hears a managed child as it happens** (`apps/canopy_sessions/child_signals.py`, module
   docstring), never by having to look. A dialog going up in the child (`session_menu_changed` with
   `new_ask`) is told to the parent with its question and options, once per ask, so its agent can

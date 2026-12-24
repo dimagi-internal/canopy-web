@@ -13,8 +13,8 @@
  * (forked, Slack-branched, dispatched) also carries a LINK to it underneath —
  * a reference to the real row, never a move (`childLinks`). The one exception is a
  * `managed` child (its parent agent drives and closes it, `SessionOut.ownership`):
- * while its parent's row is in the tree it has no row of its own and shows only as
- * that link (`collapsedIds`). A `handoff` child keeps its own row as well. The
+ * while its parent is in the tree it has no row of its own and shows only as a link
+ * under the top row of its chain (`collapsedIds`, `hostId`). A `handoff` child keeps its own row as well. The
  * supervisor feed folds its cards by the same rule (`collapsedWhere`, `feedCards`).
  */
 
@@ -178,8 +178,8 @@ export function isMine(s: IdeSession, me?: string | null): boolean {
   return Boolean(s.started_by_you) || handedToMe(s, me)
 }
 
-/** The managed children that are shown only under their parent: those whose parent
- *  has a row of its own in the tree. A managed child whose parent is filtered out (or
+/** The managed children that are shown only as a link: those whose parent is in the
+ *  tree, with a row of its own or under one. A managed child whose parent is filtered out (or
  *  not listed) keeps its own row, so it never disappears from the tree. */
 export function collapsedIds(
   sessions: readonly IdeSession[],
@@ -190,34 +190,45 @@ export function collapsedIds(
 }
 
 /** `collapsedIds` for any surface: `shown` says whether a session would have a row
- *  of its own there (the /ide tree's filters; the supervisor feed's). A managed
- *  child collapses only into a parent that is itself shown and not collapsed, so
- *  a collapsed session's parent always has a row: one hop finds its host. */
+ *  of its own there (the /ide tree's filters; the supervisor feed's). A managed child
+ *  collapses into a parent that is shown, however deep the chain: a managed child of a
+ *  managed child sits under the top session's row (`hostId`). A parent that is not
+ *  shown ends the chain, so the child below it keeps its own row. */
 export function collapsedWhere<T extends IdeSession>(
   sessions: readonly T[],
   shown: (s: T) => boolean,
 ): Set<string> {
   const byId = new Map(sessions.map((s) => [s.id, s]))
-  const memo = new Map<string, boolean>()
-  // Has a row of its own: shown, and not itself collapsed.
-  const topLevel = (s: T, seen: Set<string>): boolean => {
-    const known = memo.get(s.id)
-    if (known !== undefined) return known
-    let out = shown(s)
-    if (out && collapses(s, seen)) out = false
-    memo.set(s.id, out)
-    return out
+  const parentRow = (s: T): T | undefined => {
+    const parent = s.ownership === 'managed' && s.parent_session_id ? byId.get(s.parent_session_id) : undefined
+    return parent && shown(parent) ? parent : undefined
   }
-  const collapses = (s: T, seen: Set<string>): boolean => {
-    const pid = s.parent_session_id
-    if (s.ownership !== 'managed' || !pid || pid === s.id || seen.has(pid)) return false
-    const parent = byId.get(pid)
-    if (!parent) return false
-    return topLevel(parent, new Set(seen).add(s.id))
+  // Parents that go round in a circle have no top row: nothing on it collapses.
+  const reachesTop = (s: T): boolean => {
+    const seen = new Set<string>()
+    for (let at: T | undefined = s; at; at = parentRow(at)) {
+      if (seen.has(at.id)) return false
+      seen.add(at.id)
+    }
+    return true
   }
-  const out = new Set<string>()
-  for (const s of sessions) if (collapses(s, new Set())) out.add(s.id)
-  return out
+  return new Set(sessions.filter((s) => parentRow(s) && reachesTop(s)).map((s) => s.id))
+}
+
+/** The session whose row `id` is found under: itself, or for a collapsed managed child
+ *  the top of its chain. `collapsed` is `collapsedWhere`'s answer for the same list. */
+export function hostId(
+  byId: ReadonlyMap<string, IdeSession>,
+  collapsed: ReadonlySet<string>,
+  id: string,
+): string {
+  let at = id
+  while (collapsed.has(at)) {
+    const parent = byId.get(at)?.parent_session_id
+    if (!parent) break
+    at = parent
+  }
+  return at
 }
 
 export function matches(s: IdeSession, f: IdeFilters, me?: string | null): boolean {
@@ -327,16 +338,23 @@ export function linkKind(s: IdeSession): 'fork' | 'started' {
  *  holds only sessions they can read, so a child they cannot open is never
  *  linked. A link is a reference, so the runner/state/mode filters do not hide
  *  it (its own row may be hidden; the link still opens it); an archived child
- *  is linked only while archived sessions are shown. */
-export function childLinks<T extends IdeSession>(sessions: readonly T[], filters: IdeFilters): Map<string, T[]> {
+ *  is linked only while archived sessions are shown. A child of a `collapsed` session
+ *  is linked under the row that one is found under, since it has none (`hostId`). */
+export function childLinks<T extends IdeSession>(
+  sessions: readonly T[],
+  filters: IdeFilters,
+  collapsed: ReadonlySet<string> = new Set(),
+): Map<string, T[]> {
+  const byId = new Map(sessions.map((s) => [s.id, s]))
   const out = new Map<string, T[]>()
   for (const s of sessions) {
     const parent = s.parent_session_id
     if (!parent || parent === s.id) continue
     if (!filters.archived && s.status === 'archived') continue
-    const list = out.get(parent)
+    const host = hostId(byId, collapsed, parent)
+    const list = out.get(host)
     if (list) list.push(s)
-    else out.set(parent, [s])
+    else out.set(host, [s])
   }
   for (const list of out.values()) list.sort(byNewest)
   return out

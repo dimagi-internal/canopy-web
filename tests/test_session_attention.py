@@ -467,3 +467,70 @@ def test_prime_children_working_counts_per_parent_in_one_query(world, django_ass
 def test_children_why_reads_naturally():
     assert feed.children_why(1) == "1 managed session running"
     assert feed.children_why(4) == "4 managed sessions running"
+
+
+# --- a managed child whose question its parent has (`feed.move_of` step 12) -----------
+# A chain of managed sessions: the one at the bottom reported itself blocked to the agent
+# managing it, and was also put to the person as "your move". One question, asked twice.
+
+@pytest.mark.parametrize(("facts", "expected"), [
+    ({"agent_spoke_last": True}, ("working", feed.ASKED_PARENT)),
+    # handed back asking: it is the parent it asked
+    ({"agent_spoke_last": True, "handback": "asks", "handback_at": AGO(minutes=1)}, ("working", feed.ASKED_PARENT)),
+    # only the person can clear a dialog or their own stop
+    ({"waiting_on_you": True}, ("yours", "waiting on your answer")),
+    ({"agent_spoke_last": True, "stopped": True}, ("yours", "stopped")),
+    ({"archived": True, "agent_spoke_last": True}, ("done", "closed")),
+])
+def test_a_managed_child_blocked_on_its_parent_is_not_the_persons_move(facts, expected):
+    v = verdict(asked_parent=True, **facts)
+    assert (v["move"], v["why"]) == expected
+    assert not v["running"]
+
+
+def _blocked_child(w, *, kind="blocked", ownership="managed", reported=dt.timedelta(minutes=1), **parent_fields):
+    """A child whose turn ended after it reported `kind` to its parent, `reported` after that turn started."""
+    parent = Session.objects.create(workspace=w.ws, agent=w.agent, title="conduct", **parent_fields)
+    child = Session.objects.create(
+        workspace=w.ws, agent=w.agent, title="child", parent_session=parent, relation="dispatch", ownership=ownership)
+    SessionParticipant.objects.create(session=child, user=w.jj, role=SessionParticipant.EDITOR)
+    Message.objects.create(session=child, turn_index=0, role=Message.USER, plaintext="do it")
+    Message.objects.create(session=child, turn_index=1, role=Message.ASSISTANT, plaintext="Blocked: may I?")
+    turn = Turn.objects.create(chat_session=child, idempotency_key=f"b-{child.pk}", status=Turn.DONE,
+                               claimed_by=w.cloud, claimed_at=timezone.now(), finished_at=timezone.now())
+    child.metadata = {"reports_back": [{"at": (turn.created_at + reported).timestamp(), "kind": kind, "final": False}]}
+    child.save(update_fields=["metadata"])
+    return child
+
+
+@pytest.mark.django_db
+def test_a_child_that_told_its_parent_it_is_blocked_is_off_the_feed(world):
+    row = _row(world, _blocked_child(world))
+    assert (row["attention"]["move"], row["attention"]["why"]) == ("working", feed.ASKED_PARENT)
+    assert row["feed_status"] == ""
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("kw", [
+    {"kind": "progress"},                                    # it did not say it is blocked
+    {"reported": dt.timedelta(minutes=-5)},                  # it reported in an earlier turn
+    {"ownership": "handoff"},                                # a person drives it
+    {"status": Session.ARCHIVED},                            # nobody is there to answer
+    {"reap_state": "settled"},
+    {"reported_back_at": timezone.now() + dt.timedelta(hours=1)},  # the parent finished since
+])
+def test_a_blocked_child_nobody_is_answering_stays_the_persons_move(world, kw):
+    row = _row(world, _blocked_child(world, **kw))
+    assert row["attention"]["move"] == "yours"
+    assert row["feed_status"] == feed.WAITING
+
+
+@pytest.mark.django_db
+def test_prime_asked_parent_asks_nothing_unless_a_row_reported_blocked(world, django_assert_num_queries):
+    lone = Session.objects.create(workspace=world.ws, agent=world.agent, title="lone")
+    kids = [_blocked_child(world), _blocked_child(world)]
+    with django_assert_num_queries(0):
+        session_state.prime_asked_parent([lone])
+    with django_assert_num_queries(1):
+        session_state.prime_asked_parent([lone, *kids])
+    assert [s._asked_parent for s in (lone, *kids)] == [False, True, True]

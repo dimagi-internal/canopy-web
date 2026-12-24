@@ -550,6 +550,8 @@ def prime_page(rows, *, reply: bool, viewer=None) -> list:
         from . import session_state  # noqa: PLC0415 — session_state reads this module
 
         session_state.prime_children_working(rows)
+        # Managed children whose question their parent has: one query, when there is one.
+        session_state.prime_asked_parent(rows)
     return rows
 
 
