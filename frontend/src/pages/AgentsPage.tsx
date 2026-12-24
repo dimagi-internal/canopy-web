@@ -7,7 +7,7 @@ import { approvalModeHelp, approvalModeLabel } from '@/lib/vocabulary'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { useOperatorCheck } from '@/workspace/useOperatorCheck'
-import { buttonVariants, Input, Loading } from 'canopy-ui/ui'
+import { buttonVariants, Loading } from 'canopy-ui/ui'
 import { scopedPath } from '../lib/scopedLinks'
 import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
 import { ActorAvatar, ActorChip } from '@/components/people/ActorChip'
@@ -15,6 +15,7 @@ import { WorkspaceBadge } from '@/components/WorkspaceBadge'
 import { PageHeader } from '@/components/PageHeader'
 import { CreateButton } from '@/components/CreateButton'
 import { EmptyState, EmptyValue } from '@/components/EmptyState'
+import { SearchBox } from '@/components/SearchBox'
 
 // The workspace's agents, one row each: who it is, what it is for (About: its
 // description, two lines, the whole of it on hover), and what it is doing — open tasks,
@@ -113,14 +114,7 @@ export function AgentsPage() {
       {!agents && !error && <Loading />}
 
       {agents && agents.length > 0 && (
-        <Input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Filter by name, description or owner"
-          aria-label="Filter agents"
-          className="mb-3 h-8 max-w-xs text-[13px]"
-        />
+        <SearchBox label="Search agents" value={query} onChange={setQuery} placeholder="Name, description or owner" className="mb-3" />
       )}
 
       {shown && shown.length === 0 && agents && agents.length > 0 && (

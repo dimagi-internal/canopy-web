@@ -18,6 +18,7 @@ import { AgentList, AgentName, HealthBadge, PersonalBadge, PersonName, ProgressB
 import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
 import { WorkspaceBadge } from '@/components/WorkspaceBadge'
 import { EmptyState, EmptyValue } from '@/components/EmptyState'
+import { FilterBar, FilterSelect } from '@/components/FilterBar'
 
 /** Tasks filtered to one project: `all` (open tasks, its default categories) or
  *  `waiting` (waiting on you). The counts in a project row are these lists'
@@ -100,43 +101,29 @@ export function ProjectFilters({
 }): JSX.Element {
   const quick: ProjectStatusFilter[] = ['open', 'all']
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-2 text-[12px]" data-testid="project-filters">
-      <Segmented label="Show" value={quick.includes(status) ? status : null} onChange={onStatus}
-        options={quick.map((f) => ({ value: f, label: f === 'open' ? 'Open' : 'All' }))} />
-      <select
-        aria-label="Status"
-        value={quick.includes(status) ? '' : status}
-        onChange={(e) => onStatus((e.target.value || 'open') as ProjectStatusFilter)}
-      >
-        <option value="">Any status</option>
+    <FilterBar
+      lead={<Segmented label="Show" value={quick.includes(status) ? status : null} onChange={onStatus}
+        options={quick.map((f) => ({ value: f, label: f === 'open' ? 'Open' : 'All' }))} />}
+      search={{ label: 'Search projects', value: q, onChange: onQ }}
+      active={(quick.includes(status) ? 0 : 1) + (sort === 'updated' ? 0 : 1)}
+      onClear={() => { if (!quick.includes(status)) onStatus('open'); onSort('updated') }}
+      trailing={children && <span className="ml-auto flex items-center gap-2">{children}</span>}
+    >
+      <FilterSelect label="Status" value={quick.includes(status) ? '' : status}
+        onChange={(v) => onStatus((v || 'open') as ProjectStatusFilter)}>
+        <option value="">Any</option>
         {PROJECT_STATUSES.map((s) => (
           <option key={s.value} value={s.value}>
             {s.label}
           </option>
         ))}
-      </select>
-      <input
-        type="search"
-        value={q}
-        onChange={(e) => onQ(e.target.value)}
-        placeholder="Filter projects"
-        aria-label="Filter projects"
-        className="min-w-0"
-      />
-      <label className="inline-flex items-center gap-1 text-muted-foreground">
-        Sort
-        <select
-          aria-label="Sort"
-          value={sort}
-          onChange={(e) => onSort(e.target.value as ProjectSort)}
-        >
-          <option value="updated">Last updated</option>
-          <option value="target">Target date</option>
-          <option value="name">Name</option>
-        </select>
-      </label>
-      {children && <span className="ml-auto flex items-center gap-2">{children}</span>}
-    </div>
+      </FilterSelect>
+      <FilterSelect label="Sort" value={sort} onChange={(v) => onSort(v as ProjectSort)}>
+        <option value="updated">Last updated</option>
+        <option value="target">Target date</option>
+        <option value="name">Name</option>
+      </FilterSelect>
+    </FilterBar>
   )
 }
 

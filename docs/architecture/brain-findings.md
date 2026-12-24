@@ -102,7 +102,8 @@ event that names what changed and not the words.
 
 ## What a finding needs next (`apps/brain/needs.py`)
 
-`needs.of` is the one rule, sent as `needs` on every output and the groups of the Findings tab:
+`needs.of` is the one rule, sent as `needs` on every output. The page lists `answer` and `start` together as
+**To do**, the one list to work from the top, and each other one as its own group:
 
 - `answer`: open, and its next step is a person's to choose (`route: owner`), however sure the learner is.
 - `start`: open, at least `needs.SURE` sure, nothing to choose: an agent can take it on.
@@ -111,7 +112,13 @@ event that names what changed and not the words.
 - `read`: an update or a contributor page, which is read and not fixed.
 - `closed`: done, dismissed or a duplicate.
 
-`rank` is `review.score`, the order inside a group. The outputs list takes `status=live` or `closed` as well as one
+`rank` is `review.score`, the order inside a group: `impact` (`review.impact`, severity and stakes in one word), times how
+sure the learner is, times how recently it happened (`happened_at`; an old one keeps some weight). Those three are what
+each row shows, so the order explains itself; what else a finding reached only settles ties. Deciding one takes its row
+off the list, with an Undo (`components/UndoBar.tsx`). One handed over keeps its row, with the link to its conversation
+(`fix_session`, only when the viewer reads it).
+
+The outputs list takes `status=live` or `closed` as well as one
 status, and `GET /api/w/<ws>/brain/outputs/{id}` reads one, so a link opens a finding however old it is.
 
 ## Run health (`apps/brain/health.py`, `alerts_run_health.py`)
@@ -139,10 +146,9 @@ only by the Wilson lower bound of people's acceptance in it (`MIN_BAND_PRECISION
 ## The weekly review (`apps/brain/review.py`, `GET /api/brain/review`)
 
 A person is asked to decide at most `review.CAP` findings a week, never the whole inbox: those that need an answer or
-are ready to start (`needs`), ranked by `review.score` (how much it matters times how sure the learner is, then how
-far it reaches). Only findings they may
-decide (`findings.acts_for`), as themselves only. It is the Learning page's default tab ("This week",
-`frontend/src/pages/BrainReview.tsx`), with the auto-decider's agreement under it.
+are ready to start (`needs`), ranked by `review.score`. Only findings they may
+decide (`findings.acts_for`), as themselves only. On the Learning page the same order is the To do list; the
+auto-decider's agreement, sent with it, is on the Setup and audit tab (`frontend/src/pages/brain/AutoDecider.tsx`).
 
 ## Brain's record (`apps/brain/facts.py`)
 
@@ -164,5 +170,5 @@ learning target and with a seed it can reproduce, `FINDINGS_PER_WEEK` findings u
 label carries its weight. **The label is blind**: `GET /api/brain/audits` never sends the finding's stated confidence,
 nor what the learner found in a session; both stay on `BrainAudit` and reach only the `brain.audit.labelled` fact. A
 label is written once, by its person, and changes no finding. Pulse's Learning lens estimates precision, recall,
-incidence and calibration from the labels (pulse.md). The audits wait at the top of the Learning page's "This week" tab
+incidence and calibration from the labels (pulse.md). The audits wait under the Learning page's findings
 (`frontend/src/pages/BrainAudits.tsx`).

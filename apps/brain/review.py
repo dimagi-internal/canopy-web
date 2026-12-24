@@ -7,30 +7,52 @@ says how many. The random audits (`audits`) are what measures the findings nobod
 """
 from __future__ import annotations
 
+import datetime as dt
 import math
 
-from . import findings, needs, outputs
-from .models import BrainOutput
+from django.utils import timezone
+
+from . import findings, happened, needs, outputs
+from .models import AGGREGATE, BrainOutput
 
 #: How many findings one person is asked to decide in a week.
 CAP = 10
 #: How much each severity counts; a project's tasks and risks state none and count as medium.
 SEVERITY = {"high": 1.5, "medium": 1.0, "low": 0.6}
+#: How much high stakes add to it.
+HIGH_STAKES = 2.0
+HIGH, MEDIUM, LOW = "high", "medium", "low"
+IMPACT = {HIGH: 3.0, MEDIUM: 2.0, LOW: 1.0}
 #: How sure a finding nobody rated is taken to be.
 UNRATED = 0.25
+#: What age takes away: half of `1 - OLDEST` every `HALF_LIFE_DAYS`, never below `OLDEST`, since an old problem nobody
+#: fixed is still a problem.
+OLDEST = 0.4
+HALF_LIFE_DAYS = 14
 
 
-def score(out: BrainOutput, reach: dict) -> float:
-    """Higher first, from 0 to about 6.5: how much it matters (stakes and severity) times how sure learning is, then a
-    little for how many people it reached and how often it was seen, which mostly settles ties."""
-    j = out.judgment or {}
-    c = j.get("confidence")
+def impact(out: BrainOutput) -> str:
+    """How much it matters, in one word: its severity and its stakes together."""
     body = out.body if isinstance(out.body, dict) else {}
-    stakes = 2.0 if j.get("stakes") == "high" else 1.0
-    severity = SEVERITY.get(str(body.get("severity") or "").lower(), 1.0)
+    weight = SEVERITY.get(str(body.get("severity") or "").lower(), 1.0)
+    if (out.judgment or {}).get("stakes") == "high":
+        weight *= HIGH_STAKES
+    return HIGH if weight >= 1.5 else MEDIUM if weight >= 1.0 else LOW
+
+
+def score(out: BrainOutput, reach: dict, happened_at: dt.datetime | None, now: dt.datetime) -> float:
+    """Higher first, from 0 to about 3.5: its impact, times how sure learning is, times how recently it happened, the
+    three things the page shows beside it, so the order explains itself. Then a little for how many people it reached
+    and how often it was seen, which settles ties. `happened_at` is `happened.times`'; without one, when it was last
+    read (all an aggregate pattern may ever show, `api_admin._UNTRACEABLE`)."""
+    c = (out.judgment or {}).get("confidence")
     sure = c if isinstance(c, (int, float)) else UNRATED
-    return (2 * stakes * severity * sure + 0.1 * math.log1p(max(reach.get("people", 0), 0))
-            + 0.05 * math.log1p(out.seen))
+    traceable = out.capability.purpose_class != AGGREGATE
+    at = (happened_at if traceable else None) or out.last_seen_at or out.created_at
+    days = max((now - at).total_seconds() / 86400, 0)
+    fresh = OLDEST + (1 - OLDEST) * 0.5 ** (days / HALF_LIFE_DAYS)
+    return (IMPACT[impact(out)] * sure * fresh + 0.03 * math.log1p(max(reach.get("people", 0), 0))
+            + 0.02 * math.log1p(out.seen))
 
 
 def decidable(user, workspace_slugs, *, kinds=(findings.FINDING,)) -> list[BrainOutput]:
@@ -49,6 +71,6 @@ def queue(user, workspace_slugs, *, cap: int = CAP) -> tuple[list[BrainOutput], 
     memo: dict = {}
     mine = [o for o in decidable(user, workspace_slugs, kinds=None)
             if needs.of(o, faded=findings.faded(o, findings.fade_days_of(o, memo))) in (needs.ANSWER, needs.START)]
-    reach = findings.breadth(mine)
-    ranked = sorted(mine, key=lambda o: (-score(o, reach[o.pk]), o.pk))
+    reach, at, now = findings.breadth(mine), happened.times(mine), timezone.now()
+    ranked = sorted(mine, key=lambda o: (-score(o, reach[o.pk], at.get(o.pk), now), o.pk))
     return ranked[:max(1, cap)], len(mine)

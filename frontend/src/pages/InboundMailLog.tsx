@@ -3,6 +3,7 @@ import { Loading } from 'canopy-ui/ui'
 
 import { fetchInboundLog, type MailInboundLogOut } from '@/api/mail'
 import { relativeAge } from '@/lib/relativeAge'
+import { SearchBox } from '@/components/SearchBox'
 import { Td, Th, Tr } from '@/components/DataTable'
 
 // What happened to each message that reached a domain: forwarded, handed to an agent, or
@@ -65,8 +66,7 @@ export function InboundMailLog({ workspace, domainId }: { workspace: string; dom
     <div data-testid="mail-inbound-log">
       <div className="flex flex-wrap items-center gap-3">
         <h4 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Inbound mail</h4>
-        <input aria-label="Filter by recipient" placeholder="Filter by recipient address" value={filter}
-          onChange={(e) => setFilter(e.target.value)} />
+        <SearchBox label="Filter by recipient" placeholder="Recipient address" value={filter} onChange={setFilter} />
         {days > 0 && <span className="text-[11px] text-muted-foreground">{`Kept ${days} days, no message bodies.`}</span>}
       </div>
       {error ? (

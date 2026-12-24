@@ -121,7 +121,7 @@ describe('ProjectsPage', () => {
     fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'target' } })
     const names = within(screen.getByRole('table')).getAllByRole('link').filter((a) => a.getAttribute('href')?.includes('/projects/')).map((a) => a.textContent)
     expect(names).toEqual(['Alpha', 'Beta'])
-    fireEvent.change(screen.getByLabelText('Filter projects'), { target: { value: 'bet' } })
+    fireEvent.change(screen.getByLabelText('Search projects'), { target: { value: 'bet' } })
     expect(screen.queryByText('Alpha')).toBeNull()
   })
 

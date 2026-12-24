@@ -52231,8 +52231,14 @@ export interface components {
              */
             readonly needs: string;
             /**
+             * Impact
+             * @description How much it matters, its severity and stakes together: high, medium or low.
+             * @default medium
+             */
+            readonly impact: string;
+            /**
              * Rank
-             * @description How much it matters times how sure learning is; higher is first.
+             * @description Its impact, times how sure learning is, times how recently it happened; higher is first.
              * @default 0
              */
             readonly rank: number;

@@ -7,8 +7,7 @@
 // makes a filtered list a link and a saved view a stored set of parameters.
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ChevronDown, ChevronRight, ListFilter, Search, X } from 'lucide-react'
-import { cn } from 'canopy-ui/lib'
+import { ChevronDown, ChevronRight, X } from 'lucide-react'
 import { Button, Chip, Segmented, Loading } from 'canopy-ui/ui'
 import { ViewTabs } from '@/components/objectPage/ObjectTabs'
 import { CreateButton } from '@/components/CreateButton'
@@ -27,6 +26,8 @@ import {
 import { describeSelection } from '@/widget/pageState'
 import { usePageState } from '@/widget/usePageState'
 import { TASK_RESOURCE, useResource } from '@/widget/useResource'
+import { FilterBar, FilterSelect } from '@/components/FilterBar'
+import { readStored, writeStored } from '@/lib/stored'
 
 import { BulkBar } from './BulkBar'
 import { DEFAULT_CATEGORY_NAMES, PRIORITIES, STATUS_CATEGORY, STATUS_ORDER, agentName, type Category } from './meta'
@@ -35,7 +36,7 @@ import { SavedViews } from './SavedViews'
 import { TaskBoard, movePatch } from './TaskBoard'
 import { TaskCalendar } from './TaskCalendar'
 import { TaskPeek } from './TaskPeek'
-import { ALL_COLUMNS as TABLE_COLUMNS, TaskTable, groupTasks, type GroupBy } from './TaskTable'
+import { ALL_COLUMNS as TABLE_COLUMNS, TaskTable, groupTasks } from './TaskTable'
 import { useDirectory } from './useDirectory'
 import { usePeek } from './usePeek'
 import { useTaskKeys } from './useTaskKeys'
@@ -60,7 +61,6 @@ import { errorText } from '../../api/problem'
 const COUNT_KEYS = ['agent', 'project', 'status', 'waiting', 'assignee', 'created_by', 'label', 'priority', 'category', 'kind'] as const
 const COUNT_DEBOUNCE_MS = 800
 /** Whether the viewer keeps the filter dropdowns open. */
-const FILTERS_OPEN_KEY = 'canopy:tasks-filters-open'
 
 const LAYOUTS: { value: Layout; label: string }[] = [
   { value: 'table', label: 'Table' },
@@ -103,24 +103,6 @@ interface Kept {
 const closed = (status: TaskStatus) => {
   const c = STATUS_CATEGORY[status]
   return c === 'completed' || c === 'canceled'
-}
-
-function readStored(key: string | undefined): string | null {
-  if (!key) return null
-  try {
-    return window.localStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
-
-function writeStored(key: string | undefined, value: string): void {
-  if (!key) return
-  try {
-    window.localStorage.setItem(key, value)
-  } catch {
-    // Storage is a convenience; a private window simply forgets.
-  }
 }
 
 export function TasksView({
@@ -475,14 +457,6 @@ export function TasksView({
     })
 
   const show = (key: keyof TaskQuery) => !(key in pinned)
-  // The dropdowns fold behind one button, at every width: nine controls in a row above the
-  // list hid the two everyone uses (status, search). Left open, they stay open in this browser.
-  const [filtersOpen, setFiltersOpen] = useState(() => readStored(FILTERS_OPEN_KEY) === '1')
-  const toggleFilters = () =>
-    setFiltersOpen((on) => {
-      writeStored(FILTERS_OPEN_KEY, on ? '' : '1')
-      return !on
-    })
   const activeFilters = [
     show('assignee') && state.assignee,
     show('project') && state.project,
@@ -493,6 +467,10 @@ export function TasksView({
     state.group,
     state.sort,
   ].filter(Boolean).length
+
+  const clearFilters = () => update((next) => {
+    for (const key of ['assignee', 'project', 'label', 'priority', 'kind', 'due', 'group', 'sort']) next.delete(key)
+  })
 
   const createButton = canCreate ? (
     <CreateButton className={header ? undefined : 'order-last ml-auto'} onClick={startCreate} title="New task (C)">
@@ -508,66 +486,57 @@ export function TasksView({
           tabs={TABS.filter((t) => tabList.includes(t.id)).map((t) => ({ ...t, count: counts[t.id] }))} />
       )}
 
-      <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px]" aria-label="Filters" role="group">
-        <div
-          className="inline-flex max-w-full items-center gap-1 overflow-x-auto sm:flex-wrap"
-          role="group"
-          aria-label="Status"
-        >
-          {CATEGORIES.map((c) => {
-            const on = state.categories.includes(c)
-            return (
-              <Chip key={c} pressed={on} onPressedChange={() => toggleCategory(c)} data-testid={`category-${c}`}>
-                {names?.[c] || DEFAULT_CATEGORY_NAMES[c]}
+      <FilterBar
+        remember="canopy:tasks-filters-open"
+        active={activeFilters}
+        onClear={clearFilters}
+        search={{ label: 'Search tasks', value: state.q, onChange: (q) => setParam('q', q), delay: 300, className: 'sm:w-44' }}
+        lead={
+          <div
+            className="inline-flex max-w-full items-center gap-1 overflow-x-auto sm:flex-wrap"
+            role="group"
+            aria-label="Status"
+          >
+            {CATEGORIES.map((c) => {
+              const on = state.categories.includes(c)
+              return (
+                <Chip key={c} pressed={on} onPressedChange={() => toggleCategory(c)} data-testid={`category-${c}`}>
+                  {names?.[c] || DEFAULT_CATEGORY_NAMES[c]}
+                </Chip>
+              )
+            })}
+          </div>
+        }
+        trailing={
+          <>
+            <Segmented
+              label="Layout"
+              size="xs"
+              value={state.layout}
+              options={LAYOUTS}
+              onChange={(v) => setParam('layout', v === 'table' ? '' : v)}
+            />
+            {/* A saved view is the workspace's; one saved from a pinned project list would lose the pin. */}
+            {!pinned.project && (
+              <SavedViews
+                workspace={workspace}
+                activeId={state.saved}
+                current={{ filters: viewFilters(state), group_by: state.group, sort: state.sort, layout: state.layout }}
+                onApply={applyView}
+                onError={setError}
+              />
+            )}
+            {state.batch && (
+              <Chip pressed onPressedChange={() => setParam('batch', '')} title="Showing one batch — click to clear it" data-testid="filter-batch">
+                Batch {state.batch} <X className="size-3" aria-hidden="true" />
               </Chip>
-            )
-          })}
-        </div>
-        <Button
-          size="sm"
-          variant="outline"
-          aria-expanded={filtersOpen}
-          data-testid="filters-toggle"
-          onClick={toggleFilters}
-          className={activeFilters ? 'border-primary/40 text-primary' : undefined}
-        >
-          <ListFilter aria-hidden="true" />
-          Filter and sort{activeFilters ? ` · ${activeFilters}` : ''}
-        </Button>
-        <SearchBox value={state.q} onChange={(q) => setParam('q', q)} />
-        <Segmented
-          label="Layout"
-          size="xs"
-          value={state.layout}
-          options={LAYOUTS}
-          onChange={(v) => setParam('layout', v === 'table' ? '' : v)}
-        />
-        {/* A saved view is the workspace's; one saved from a pinned project list would lose the pin. */}
-        {!pinned.project && (
-          <SavedViews
-            workspace={workspace}
-            activeId={state.saved}
-            current={{ filters: viewFilters(state), group_by: state.group, sort: state.sort, layout: state.layout }}
-            onApply={applyView}
-            onError={setError}
-          />
-        )}
-        {state.batch && (
-          <Chip pressed onPressedChange={() => setParam('batch', '')} title="Showing one batch — click to clear it" data-testid="filter-batch">
-            Batch {state.batch} <X className="size-3" aria-hidden="true" />
-          </Chip>
-        )}
-        {!header && createButton}
-      </div>
-
-      <div
-        data-testid="filters-more"
-        role="group"
-        aria-label="More filters"
-        className={cn('mb-3 flex-wrap items-center gap-1.5 text-[12px]', filtersOpen ? 'flex' : 'hidden')}
+            )}
+            {!header && createButton}
+          </>
+        }
       >
         {show('assignee') && (
-          <select aria-label="Assignee" value={state.assignee} onChange={(e) => setParam('assignee', e.target.value)}>
+          <FilterSelect label="Assignee" value={state.assignee} onChange={(v) => setParam('assignee', v)}>
             <option value="">Anyone</option>
             <option value="me">Me</option>
             <option value="none">Unassigned</option>
@@ -581,10 +550,10 @@ export function TasksView({
                 {m.email}
               </option>
             ))}
-          </select>
+          </FilterSelect>
         )}
         {show('project') && (
-          <select aria-label="Project" value={state.project} onChange={(e) => setParam('project', e.target.value)}>
+          <FilterSelect label="Project" value={state.project} onChange={(v) => setParam('project', v)}>
             <option value="">Any project</option>
             <option value="none">No project</option>
             {directory.projects.map((p) => (
@@ -595,10 +564,10 @@ export function TasksView({
             {state.project && state.project !== 'none' && !directory.projects.some((p) => p.address === state.project) && (
               <option value={state.project}>{state.project}</option>
             )}
-          </select>
+          </FilterSelect>
         )}
         {show('label') && (
-          <select aria-label="Label" value={state.label} onChange={(e) => setParam('label', e.target.value)}>
+          <FilterSelect label="Label" value={state.label} onChange={(v) => setParam('label', v)}>
             <option value="">Any label</option>
             {directory.labels.map((l) => (
               <option key={l.id} value={l.name}>
@@ -606,46 +575,46 @@ export function TasksView({
               </option>
             ))}
             {state.label && !directory.labels.some((l) => l.name === state.label) && <option value={state.label}>{state.label}</option>}
-          </select>
+          </FilterSelect>
         )}
         {show('priority') && (
-          <select aria-label="Priority" value={state.priority} onChange={(e) => setParam('priority', e.target.value)}>
+          <FilterSelect label="Priority" value={state.priority} onChange={(v) => setParam('priority', v)}>
             <option value="">Any priority</option>
             {PRIORITIES.map((p) => (
               <option key={p.value} value={String(p.value)}>
                 {p.label}
               </option>
             ))}
-          </select>
+          </FilterSelect>
         )}
         {show('kind') && (
-          <select aria-label="Kind" value={state.kind} onChange={(e) => setParam('kind', e.target.value)}>
+          <FilterSelect label="Kind" value={state.kind} onChange={(v) => setParam('kind', v)}>
             <option value="">Work and ideas</option>
             <option value="work">Work</option>
             <option value="idea">Ideas</option>
-          </select>
+          </FilterSelect>
         )}
-        <select aria-label="Due" value={state.due} onChange={(e) => setParam('due', e.target.value)}>
+        <FilterSelect label="Due" value={state.due} onChange={(v) => setParam('due', v)}>
           <option value="">Any due date</option>
           <option value="overdue">Overdue</option>
           <option value="week">Due this week</option>
           <option value="none">No due date</option>
-        </select>
-        <select aria-label="Group by" value={state.group} onChange={(e) => setParam('group', e.target.value as GroupBy)}>
+        </FilterSelect>
+        <FilterSelect label="Group by" value={state.group} onChange={(v) => setParam('group', v)}>
           {GROUPS.map((g) => (
             <option key={g.value || 'none'} value={g.value}>
-              {g.value ? `Group: ${g.label}` : g.label}
+              {g.label}
             </option>
           ))}
-        </select>
-        <select aria-label="Sort" value={state.sort} onChange={(e) => setParam('sort', e.target.value)}>
+        </FilterSelect>
+        <FilterSelect label="Sort" value={state.sort} onChange={(v) => setParam('sort', v)}>
           {SORTS.map((s) => (
             <option key={s.value || 'default'} value={s.value}>
-              Sort: {s.label}
+              {s.label}
             </option>
           ))}
-        </select>
-      </div>
+        </FilterSelect>
+      </FilterBar>
 
       {(error || list.error) && (
         <div role="alert" className="mb-2 flex items-start gap-2 rounded border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[12px] text-destructive">
@@ -738,33 +707,6 @@ export function TasksView({
 }
 
 /** The text search: typed freely, written to the URL once typing pauses. */
-function SearchBox({ value, onChange }: { value: string; onChange: (q: string) => void }): JSX.Element {
-  const [draft, setDraft] = useState(value)
-  const latest = useRef(onChange)
-  latest.current = onChange
-  useEffect(() => setDraft(value), [value])
-  useEffect(() => {
-    if (draft === value) return
-    const t = setTimeout(() => latest.current(draft.trim()), 300)
-    return () => clearTimeout(t)
-  }, [draft, value])
-  return (
-    <label className="inline-flex h-7 items-center gap-1 rounded border border-input bg-background px-1.5 text-muted-foreground">
-      <Search className="size-3.5" aria-hidden="true" />
-      <input
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') latest.current(draft.trim())
-          if (e.key === 'Escape') setDraft(value)
-        }}
-        placeholder="Search"
-        aria-label="Search tasks"
-        className="min-h-0 w-36 border-0 bg-transparent p-0 focus-visible:outline-none"
-      />
-    </label>
-  )
-}
 
 /** A project's recurring templates — its chores, say — under the work list: each says how
  *  often it repeats and when it was last done. Folded by default while there is work. */

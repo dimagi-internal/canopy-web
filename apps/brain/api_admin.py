@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.http import HttpRequest
+from django.utils import timezone
 from ninja import Router, Status
 
 from apps.agents.models import Agent, AgentProject
@@ -367,6 +368,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     asked = fixes.sessions_of(user, rows)
     happened_at = happened.times(rows)
     about = needs.about(rows)
+    now = timezone.now()
     faded = {o.pk: findings.faded(o, findings.fade_days_of(o, fades)) for o in rows}
     memo_fixer: dict = {}
     fixer = {}
@@ -392,7 +394,8 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "breadth": findings.breadth_label(o, reach[o.pk]["sessions"]),
              "sightings": findings.sighting_times(o),
              "judgment": o.judgment or {},
-             "needs": needs.of(o, faded=faded[o.pk]), "rank": round(review.score(o, reach[o.pk]), 3),
+             "needs": needs.of(o, faded=faded[o.pk]), "impact": review.impact(o),
+             "rank": round(review.score(o, reach[o.pk], happened_at.get(o.pk), now), 3),
              "about": about[o.pk],
              "may_set_status": may_set(o),
              "fixer": ({"slug": f.slug, "name": f.display_name} if (f := fixer[o.pk]) is not None else None),

@@ -14,7 +14,7 @@ from collections import Counter
 
 from django.utils import timezone
 
-from apps.brain import findings, review
+from apps.brain import findings, happened, review
 from apps.brain.api_admin import outputs_out
 from apps.brain.models import BrainOutput
 from apps.workspaces import permissions as perms
@@ -27,9 +27,9 @@ from .weeks import recent
 #: Opportunities a page shows, unless it asks for more.
 SHOWN = 5
 MOST = 20
-#: How much a finding rises for being about something the numbers show (`review.score` runs from 0 to about 6.5).
-LIFT_AGENT = 1.0
-LIFT_STALE = 0.5
+#: How much a finding rises for being about something the numbers show (`review.score` runs from 0 to about 3.5).
+LIFT_AGENT = 0.5
+LIFT_STALE = 0.25
 
 
 def place(out: BrainOutput) -> str:
@@ -87,9 +87,9 @@ def view(user, root: Workspace, slugs: list[str], *, repo: str | None = None, li
     runs = [s for s in slugs if s in run_by_them]
     failing = _failing(runs, now) if rows and runs else {}
     wanted = [o for o in rows if repo is None or place(o) == repo]
-    reach = findings.breadth(wanted)
+    reach, at = findings.breadth(wanted), happened.times(wanted)
     why = {o.pk: _because(o, failing, now) for o in wanted}
-    wanted.sort(key=lambda o: (-(review.score(o, reach[o.pk]) + why[o.pk][2]), o.pk))
+    wanted.sort(key=lambda o: (-(review.score(o, reach[o.pk], at.get(o.pk), now) + why[o.pk][2]), o.pk))
     best = wanted[:max(1, min(limit, MOST))]
     drawn = outputs_out(user, best, as_person=True)
     return {"workspace": root.slug, "open": len(rows),

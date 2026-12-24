@@ -7,11 +7,12 @@ import {
   askFix, getFixPlan, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
 } from '@/api/brain'
 import { AgentPicker } from '@/components/agents/AgentPicker'
+import { Ago } from '@/components/Ago'
 import { relativeAge } from '@/lib/relativeAge'
 import { sessionHref } from './brain/parts'
 import { LineageStrip, Sightings } from './BrainFindingViz'
 
-// ONE FINDING, wherever it is listed (the Findings tab, This week): its row, and what opening it shows: the question it
+// ONE FINDING, in the list of them (`BrainFindings.tsx`): its row, and what opening it shows: the question it
 // asks if it asks one, what is wrong, the fix, how to tell it is fixed and the quoted evidence, beside what to do with it.
 // A question is answered yes, which starts an agent with that answer, or no, which closes it. Anything else is handed to
 // an agent, the learner's operator or another of yours, to fix or to check whether it is already fixed (`brain.fixes`:
@@ -26,10 +27,10 @@ export function plain(key: string): string {
 
 export const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '')
 
-const SEVERITY_DOT: Record<string, string> = { high: 'bg-destructive', medium: 'bg-warning', low: 'bg-muted-foreground' }
-/** A status in words: `accepted` is a finding someone took up. */
-const STATUS_WORD: Record<string, string> = { open: 'Open', accepted: 'Being fixed', done: 'Done', dismissed: 'Dismissed' }
-const STATUS_TONE: Record<string, StatusTone> = { open: 'info', accepted: 'special', done: 'success', dismissed: 'neutral' }
+const IMPACT_DOT: Record<string, string> = { high: 'bg-destructive', medium: 'bg-warning', low: 'bg-muted-foreground' }
+/** How a closed one ended. */
+const STATUS_WORD: Record<string, string> = { done: 'Done', dismissed: 'Dismissed' }
+const STATUS_TONE: Record<string, StatusTone> = { done: 'success', dismissed: 'neutral' }
 /** How many quotes show before "Show N more". */
 const QUOTES_SHOWN = 2
 /** The body fields drawn on purpose; every other one is under "More about this finding". */
@@ -37,7 +38,6 @@ const KNOWN = new Set(['severity', 'type', 'signal', 'fix_belongs', 'what_happen
   'not_checked', 'success_measure', 'merged_from', 'summary', 'first_step'])
 
 export const statusOf = (o: BrainOutput) => o.status || 'open'
-export const severityOf = (o: BrainOutput) => str(o.body?.severity).toLowerCase()
 const fixBelongs = (o: BrainOutput): Record<string, unknown> => {
   const fb = o.body?.fix_belongs
   return fb && typeof fb === 'object' && !Array.isArray(fb) ? (fb as Record<string, unknown>) : {}
@@ -55,10 +55,12 @@ type Judgment = {
 const judgmentOf = (o: BrainOutput) => (o.judgment ?? {}) as Judgment
 /** The yes-or-no question an open finding puts to a person. */
 const questionOf = (o: BrainOutput) => (o.needs === 'answer' ? str(judgmentOf(o).question) : '')
-const sure = (o: BrainOutput) => {
+/** How sure learning is, 0 to 1; null when nobody rated it. */
+export const surenessOf = (o: BrainOutput): number | null => {
   const c = judgmentOf(o).confidence
-  return typeof c === 'number' ? `${Math.round(c * 100)}% sure` : ''
+  return typeof c === 'number' ? c : null
 }
+const percent = (c: number) => `${Math.round(c * 100)}%`
 /** When a run last read of it, which may be a day or more after it happened. */
 const lastRead = (o: BrainOutput) => o.last_seen_at || o.created_at
 /** When it last happened: the time of what its evidence quotes, or when it was read if it quotes nothing. */
@@ -73,53 +75,107 @@ type Session = NonNullable<BrainOutput['sessions']>[number]
 /** The kinds whose own name is longer than a row's first column. */
 const KIND_WORD: Record<string, string> = { update_draft: 'update', contributor_page: 'page' }
 
-export function FindingRow({ ws, o, open, onToggle, onChange, onError, pick }: {
-  ws: string; o: BrainOutput; open: boolean; onToggle: () => void; onChange: (o: BrainOutput) => void
-  onError: (e: string) => void
-  /** Whether it is chosen to be handed over with others, where a list offers that. */
+/** The columns of the list, shared by its header and its rows. A phone has none: the same facts are one line there. */
+const COLUMN = { choose: 'w-10 shrink-0', impact: 'w-20 shrink-0', sure: 'w-24 shrink-0', when: 'w-28 shrink-0' }
+
+/** What a row of this list says beside the finding: when it `happened` (or, once closed, when it was `closed`), and,
+ *  unless it is something only to read, its impact and how sure learning is. */
+export type Facts = { rated: boolean; when: 'happened' | 'closed' }
+
+export function FindingsHead({ facts, choosing }: { facts: Facts; choosing: boolean }): JSX.Element {
+  return (
+    <div aria-hidden="true" className="hidden border-b border-border text-xs font-medium text-muted-foreground sm:flex">
+      {choosing && <span className={COLUMN.choose} />}
+      <span className="flex flex-1 gap-4 px-4 py-2">
+        <span className="flex-1">Finding</span>
+        {facts.rated && <span className={COLUMN.impact}>Impact</span>}
+        {facts.rated && <span className={COLUMN.sure}>How sure</span>}
+        <span className={COLUMN.when}>{facts.when === 'closed' ? 'Closed' : 'Last happened'}</span>
+      </span>
+    </div>
+  )
+}
+
+/** The date a row shows. One whose evidence has no time says it is the reading that was then, not the event. */
+function When({ o, facts }: { o: BrainOutput; facts: Facts }): JSX.Element {
+  if (facts.when === 'closed') return <Ago at={o.status_at ?? o.created_at} />
+  if (o.happened_at) return <Ago at={o.happened_at} />
+  return <span title="When learning last read it. What it quotes has no time of its own.">read <Ago at={lastRead(o)} /></span>
+}
+
+export function FindingRow({ ws, o, open, facts, choosing, onToggle, onChange, onError, pick }: {
+  ws: string; o: BrainOutput; open: boolean; facts: Facts
+  /** Whether the list has a column of boxes to choose rows with. */
+  choosing: boolean
+  onToggle: () => void; onChange: (o: BrainOutput) => void; onError: (e: string) => void
+  /** Whether this one is chosen to be handed over with others, where it can be. */
   pick?: { on: boolean; set: (on: boolean) => void }
 }): JSX.Element {
-  const severity = severityOf(o)
   const status = statusOf(o)
   const title = o.title || plain(o.kind)
   const question = questionOf(o)
   const sessions = o.sessions_seen ?? 0
   const people = o.people_seen ?? 0
   const meta = [
+    o.kind === 'finding' ? '' : plain(KIND_WORD[o.kind] ?? o.kind),
     o.about,
     repoOf(o),
-    status === 'open' && judgmentOf(o).stakes === 'high' ? 'High stakes' : '',
-    sure(o),
     sessions > 0 ? `${sessions} session${sessions === 1 ? '' : 's'}` : '',
     people > 0 ? `${people} ${people === 1 ? 'person' : 'people'}` : '',
-    o.happened_at ? `happened ${age(o.happened_at)}` : `read ${age(lastRead(o))}`,
   ].filter(Boolean).join(' · ')
   const detailId = `finding-${o.id}`
+  const impact = o.impact ?? ''
+  const c = surenessOf(o)
+  const dot = <span aria-hidden className={`size-2 shrink-0 rounded-full ${IMPACT_DOT[impact] ?? 'bg-muted-foreground'}`} />
   return (
-    <li aria-label={title} className="text-[13px]">
+    <li aria-label={title} data-finding={o.id} className="text-[13px]">
       <div className="flex items-start">
-      {pick && (
-        <label className="flex min-h-11 shrink-0 items-start pb-3 pl-4 pt-[0.95rem]">
-          <input type="checkbox" checked={pick.on} onChange={(e) => pick.set(e.target.checked)} aria-label={`Choose: ${title}`} />
-        </label>
-      )}
-      <button type="button" aria-expanded={open} aria-controls={detailId} onClick={onToggle}
-              className="flex min-w-0 flex-1 items-start gap-3 px-4 py-3 text-left hover:bg-muted/40">
-        <span className="flex h-5 shrink-0 items-center gap-1.5 text-xs text-muted-foreground sm:w-16">
-          <span aria-hidden className={`h-2 w-2 rounded-full ${SEVERITY_DOT[severity] ?? 'bg-muted-foreground'}`} />
-          <span className="sr-only whitespace-nowrap sm:not-sr-only">{plain(severity || (KIND_WORD[o.kind] ?? o.kind))}</span>
-        </span>
-        <span className="min-w-0 flex-1 space-y-0.5">
-          <h3 className={`text-sm font-medium text-foreground ${open ? '' : 'line-clamp-3 sm:line-clamp-2'}`}>{question || title}</h3>
-          {question && <span className={`text-xs text-foreground-secondary ${open ? 'block' : 'line-clamp-1'}`}>{title}</span>}
-          <span className="block text-xs text-muted-foreground">{meta}</span>
-        </span>
-        <span className="flex shrink-0 flex-wrap justify-end gap-1">
-          {status !== 'open' && <StatusBadge tone={STATUS_TONE[status] ?? 'neutral'}>{STATUS_WORD[status] ?? plain(status)}</StatusBadge>}
-          {o.came_back && <StatusBadge tone="warning">Came back</StatusBadge>}
-        </span>
-      </button>
+        {choosing && (pick ? (
+          <label className={`${COLUMN.choose} flex min-h-11 items-start pl-4 pt-[0.95rem]`}>
+            <input type="checkbox" checked={pick.on} onChange={(e) => pick.set(e.target.checked)} aria-label={`Choose: ${title}`} />
+          </label>
+        ) : <span className={COLUMN.choose} />)}
+        <button type="button" aria-expanded={open} aria-controls={detailId} onClick={onToggle}
+                className="flex min-w-0 flex-1 scroll-mb-20 items-start gap-4 px-4 py-3 text-left hover:bg-muted/40">
+          <span className="min-w-0 flex-1 space-y-1">
+            <h3 className={`text-sm font-medium text-foreground ${open ? '' : 'line-clamp-3 sm:line-clamp-2'}`}>{question || title}</h3>
+            {question && <span className={`text-xs text-foreground-secondary ${open ? 'block' : 'line-clamp-1'}`}>{title}</span>}
+            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-foreground-secondary sm:hidden">
+              {facts.rated && <>{dot} {plain(impact)} impact · {c === null ? 'Not rated' : `${percent(c)} sure`} · </>}
+              <When o={o} facts={facts} />
+            </span>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              {question && <StatusBadge tone="info">Needs your answer</StatusBadge>}
+              {(status === 'done' || status === 'dismissed') && <StatusBadge tone={STATUS_TONE[status]}>{STATUS_WORD[status]}</StatusBadge>}
+              {o.came_back && <StatusBadge tone="warning">Came back</StatusBadge>}
+              <span>{meta}</span>
+            </span>
+          </span>
+          {facts.rated && (
+            <span className={`${COLUMN.impact} hidden h-5 items-center gap-1.5 text-foreground sm:flex`}>
+              {dot}<span className="sr-only">Impact: </span>{plain(impact)}
+            </span>
+          )}
+          {facts.rated && (
+            <span className={`${COLUMN.sure} hidden h-5 items-center gap-2 tabular-nums text-foreground sm:flex`}>
+              <span className="sr-only">How sure: </span>
+              {c === null ? <span className="text-muted-foreground">Not rated</span> : (
+                <>
+                  <span aria-hidden className="h-1.5 w-10 overflow-hidden rounded-full bg-muted">
+                    <span className="block h-full rounded-full bg-primary" style={{ width: percent(c) }} />
+                  </span>
+                  {percent(c)}
+                </>
+              )}
+            </span>
+          )}
+          <span className={`${COLUMN.when} hidden h-5 items-center text-foreground sm:flex`}>
+            <span className="sr-only">{facts.when === 'closed' ? 'Closed: ' : 'Last happened: '}</span>
+            <span><When o={o} facts={facts} /></span>
+          </span>
+        </button>
       </div>
+      <FixConversation o={o} className={`px-4 pb-3 ${choosing ? 'sm:pl-14' : ''}`} />
       {open && (
         <div id={detailId} className="grid gap-5 border-t border-border bg-background/40 px-4 py-4 md:grid-cols-[minmax(0,1fr)_17rem]">
           <FindingDetail o={o} />
@@ -127,6 +183,19 @@ export function FindingRow({ ws, o, open, onToggle, onChange, onError, pick }: {
         </div>
       )}
     </li>
+  )
+}
+
+/** Who has it, and the way to the conversation where the work is: nothing for one no agent was asked about. */
+export function FixConversation({ o, className = '' }: { o: BrainOutput; className?: string }): JSX.Element | null {
+  const status = statusOf(o)
+  if (status !== 'accepted' && !(status === 'open' && o.fix_session)) return null
+  const who = o.fix_agent?.name
+  return (
+    <p className={`flex flex-wrap items-center gap-x-2 text-[13px] text-foreground ${className}`}>
+      {status === 'accepted' ? `${who ?? 'Someone'} is fixing this.` : `${who ?? 'An agent'} was asked about this.`}
+      {o.fix_session && <Link className="font-medium text-primary underline" to={o.fix_session}>Open the conversation</Link>}
+    </p>
   )
 }
 
@@ -163,7 +232,7 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
       {str(body.success_measure) && <Field label="Fixed when">{str(body.success_measure)}</Field>}
       {typeof j.confidence === 'number' && (
         <Field label="How sure">
-          {sure(o)}. {str(j.basis)}
+          {percent(j.confidence)} sure. {str(j.basis)}
           {j.stakes === 'high' && ' The stakes are high.'}
           {j.prediction?.claim && (
             <span className="mt-1 block text-xs text-muted-foreground">
@@ -319,16 +388,9 @@ function Decide({ ws, o, onChange, onError }: {
     })).output as BrainOutput)
   const question = questionOf(o)
   const asking = mayAsk && !(current && !current.agent)    // the yes and no are drawn together, with the agent's choices
-  const askedAgent = o.fix_agent?.name ?? ''
-  const conversation = o.fix_session ? <Link className="underline" to={o.fix_session}>the conversation</Link> : null
 
   return (
     <aside aria-label="What to do with it" className="space-y-3 md:border-l md:border-border md:pl-5">
-      {status === 'accepted' && (
-        <p className="text-foreground">
-          {askedAgent ? `${askedAgent} is fixing this` : 'Someone is fixing this'}{conversation ? <>: {conversation}.</> : '.'}
-        </p>
-      )}
       {status === 'done' && <p className="text-foreground">Done{o.status_by ? `, marked by ${o.status_by}` : ''}.</p>}
       {status === 'done' && o.outcome && <p className="text-xs text-muted-foreground">{outcomeText(o.outcome)}</p>}
       {status === 'dismissed' && <p className="text-foreground">Dismissed{o.status_by ? ` by ${o.status_by}` : ''}.</p>}
@@ -339,9 +401,6 @@ function Decide({ ws, o, onChange, onError }: {
                 note="Moves it to Closed. It publishes nothing and tells nobody." />
       ) : status === 'open' ? (
         <>
-          {conversation && (
-            <p className="text-foreground">{askedAgent || 'An agent'} was asked about this: {conversation}.</p>
-          )}
           {!mayAsk && (
             <p className="text-xs text-muted-foreground">
               Asking an agent about it is for a person who decides on it, signed in as themselves.

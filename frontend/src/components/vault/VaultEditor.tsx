@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { Plus, Search } from 'lucide-react'
+import { Plus } from 'lucide-react'
 
 import {
   Button,
@@ -13,6 +13,7 @@ import {
 } from 'canopy-ui/ui'
 import type { StatusTone } from 'canopy-ui/lib'
 import { relativeAge } from '@/lib/relativeAge'
+import { SearchBox } from '@/components/SearchBox'
 
 import { NAME_CELL, VaultRow } from './VaultEditorRow'
 
@@ -266,17 +267,8 @@ export function VaultEditor({
   return (
     <div className="@container" data-testid="vault-editor">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <label className="relative min-w-48 flex-1">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Search ${entries.length} secret${entries.length === 1 ? '' : 's'}…`}
-            aria-label="Search secrets"
-            className="w-full pl-7 pr-2"
-          />
-        </label>
+        <SearchBox label="Search secrets" value={query} onChange={setQuery} className="min-w-48 flex-1"
+          placeholder={`Search ${entries.length} secret${entries.length === 1 ? '' : 's'}`} />
         {badge}
         {canEdit && (
           <Button size="sm" onClick={() => { close(); setAdding(true) }} disabled={busy || adding} data-testid="vault-add">

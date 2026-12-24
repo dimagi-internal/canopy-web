@@ -4,7 +4,7 @@ import { Button } from 'canopy-ui/ui'
 import { getBrainAudits, labelBrainAudit, type BrainAudit, type BrainAuditLabel } from '@/api/brain'
 import { useLoad } from '@/hooks/useLoad'
 
-// RANDOM AUDITS (the Learning page's "This week" tab): findings and sessions drawn at random for the viewer to label,
+// RANDOM AUDITS (under the Learning page's findings): findings and sessions drawn at random for the viewer to label,
 // so Brain is measured on a sample nobody chose (`apps/brain/audits.py`). The label is blind on purpose: the page is
 // never sent the learner's stated confidence, nor what it found in a session. A label changes no finding.
 

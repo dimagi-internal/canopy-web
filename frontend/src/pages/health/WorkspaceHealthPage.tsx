@@ -15,6 +15,7 @@ import { useTreeRead } from './useTreeRead'
 import { useAgentSetup } from './useAgentSetup'
 import { scopedPath } from '../../lib/scopedLinks'
 import { Td, Th } from '@/components/DataTable'
+import { SearchBox } from '@/components/SearchBox'
 
 // WORKSPACE HEALTH: what is not set up right, across this workspace and every one
 // below it. It renders; it never decides. Each agent's steps are its own setup
@@ -139,9 +140,7 @@ function Health({ health, failed }: { health: WorkspaceHealthOut; failed: Readon
               {filter === 'done' ? 'Fully set up' : filter === 'used' ? 'Used, 30 days' : `Vault: ${VAULT_LABEL[filter as AgentVault['state']].text}`} ×
             </Chip>
           )}
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by name, owner, workspace"
-                 aria-label="Filter agents"
-                 className="ml-auto w-full sm:w-64" />
+          <SearchBox label="Search agents" value={q} onChange={setQ} placeholder="Name, owner or workspace" className="ml-auto" />
         </div>
         <p className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
           {order && <span>Setup, in order: {order.map((st) => st.title).join(' · ')}.</span>}

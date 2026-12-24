@@ -4,6 +4,7 @@ import { Button, StatusBadge, Loading } from 'canopy-ui/ui'
 import { getBrainState, type BrainState } from '@/api/brain'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
+import { AutoDecider } from './AutoDecider'
 import { Flags } from './Flags'
 import { Groups } from './Groups'
 import { LearnerForm, LearningReadsSection } from './LearnerSettings'
@@ -187,6 +188,7 @@ function Setup({ ws, state, version, onChanged }: {
 
       <Runs ws={ws} state={state} version={version} onFinished={onChanged} />
       <WhyNotRead ws={ws} state={state} />
+      <AutoDecider ws={ws} />
       <Flags ws={ws} flags={state.flags ?? []} onChanged={onChanged} />
 
       <Section

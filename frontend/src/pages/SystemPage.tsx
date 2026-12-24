@@ -11,6 +11,7 @@ import {
   type CapabilityItem,
   type CapabilityKind,
 } from '@/api/system'
+import { SearchBox } from '@/components/SearchBox'
 import { WORKFLOWS, type WorkflowStep } from './systemWorkflows'
 
 const KIND_LABEL: Record<CapabilityKind, string> = {
@@ -222,13 +223,7 @@ export function SystemPage() {
       {/* Catalog controls (search + kind) — only in catalog mode */}
       {mode === 'catalog' && (
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search the catalog…"
-          className="w-full sm:max-w-xs"
-        />
+        <SearchBox label="Search the catalog" value={query} onChange={setQuery} />
         <Segmented size="md" label="Kind" value={kind} onChange={setKind}
           options={(['all', 'skill', 'agent', 'command'] as KindFilter[]).map((k) => ({ value: k, label: k === 'all' ? 'All' : `${KIND_LABEL[k]}s` }))} />
       </div>

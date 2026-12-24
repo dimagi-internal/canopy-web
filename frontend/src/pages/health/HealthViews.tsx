@@ -1,4 +1,4 @@
-import type { JSX } from 'react'
+import type { JSX, ReactNode } from 'react'
 import { PageHeader } from '@/components/PageHeader'
 import { useParams } from 'react-router-dom'
 import { ObjectTabs } from '@/components/objectPage/ObjectTabs'
@@ -14,11 +14,20 @@ const VIEWS = [
   { to: 'brain', label: 'Learning' },
 ]
 
-export function HealthViews({ title }: { title: string }): JSX.Element {
+export function HealthViews({ title, more }: {
+  title: string
+  /** Links to what else this view has, on the line under its name: fewer rows before the view itself. */
+  more?: ReactNode
+}): JSX.Element {
   const { workspace = '' } = useParams()
   return (
     <>
-      <PageHeader title={title} subtitle={`${workspace} and every workspace below it`} />
+      <PageHeader title={title} subtitle={
+        <span className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+          {`${workspace} and every workspace below it`}
+          {more}
+        </span>
+      } />
       <ObjectTabs label="Dashboard views" className="mb-4"
         tabs={VIEWS.map((v) => ({ to: scopedPath(workspace, `/${v.to}`), label: v.label, end: v.to !== 'machines' }))} />
     </>

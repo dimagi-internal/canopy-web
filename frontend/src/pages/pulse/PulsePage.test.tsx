@@ -122,7 +122,7 @@ describe('the pulse page', () => {
     expect(within(next).getByText('Renew it.')).toBeTruthy()
     expect(within(next).getByText('Details').getAttribute('href')).toBe('/w/dimagi/brain?tab=findings&finding=7')
     fireEvent.click(within(next).getByRole('button', { name: 'Ask Ada to fix this' }))
-    expect((await within(next).findByText('the conversation')).getAttribute('href')).toBe('/w/dimagi/sessions/s1')
+    expect((await within(next).findByRole('link', { name: 'Open the conversation' })).getAttribute('href')).toBe('/w/dimagi/sessions/s1')
     expect(askFix).toHaveBeenCalledWith('dimagi', 7)
   })
 
@@ -130,7 +130,9 @@ describe('the pulse page', () => {
     renderPage()
     const next = await screen.findByTestId('pulse-opportunities')
     fireEvent.click(within(next).getByRole('button', { name: 'Not worth fixing' }))
-    fireEvent.click(await within(next).findByRole('button', { name: 'Undo' }))
+    const undo = await within(next).findByRole('button', { name: 'Undo' })
+    expect(within(next).queryByRole('button', { name: 'Not worth fixing' })).toBeNull()       // gone, not greyed
+    fireEvent.click(undo)
     await within(next).findByRole('button', { name: 'Not worth fixing' })
     expect(setOutputStatus.mock.calls.map((c) => c[2])).toEqual(['dismissed', 'open'])
   })

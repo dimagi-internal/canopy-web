@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import { copyText } from 'canopy-ui/lib'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Loading } from 'canopy-ui/ui'
+import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Loading } from 'canopy-ui/ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { useAuth } from '@/auth/AuthProvider'
 import {
@@ -31,6 +31,7 @@ import { grantableRoles, isAppMember, mayManageMember, memberRoleWord, roleAllow
 import { emailOutcomeText, inviteExpiryLabel, inviteLink, isInviteOutstanding, isInvitePending, type EmailStatus } from './workspaceInvites'
 import { ApiError } from '@/api/problem'
 import { PageHeader } from '@/components/PageHeader'
+import { SearchBox } from '@/components/SearchBox'
 
 
 
@@ -264,14 +265,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
         />
         {members !== null && members.length > 5 && (
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <Input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by name, email or role"
-              aria-label="Search members"
-              className="h-8 max-w-xs text-[13px]"
-            />
+            <SearchBox label="Search members" value={query} onChange={setQuery} placeholder="Name, email or role" />
             <label className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
               Sort by
               <select

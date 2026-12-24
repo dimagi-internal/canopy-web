@@ -2,64 +2,88 @@ import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Button, Loading, confirmAction } from 'canopy-ui/ui'
 
-import { askFix, getBrainOutput, getFixPlan, listBrainOutputs, OUTPUTS_READ, type BrainOutput } from '@/api/brain'
+import {
+  askFix, getBrainOutput, getFixPlan, listBrainOutputs, OUTPUTS_READ, setOutputStatus, type BrainOutput,
+  type BrainOutputStatus,
+} from '@/api/brain'
 import { AgentPicker } from '@/components/agents/AgentPicker'
+import { FilterBar, FilterSelect } from '@/components/FilterBar'
 import { ViewTabs } from '@/components/objectPage/ObjectTabs'
+import { UndoBar } from '@/components/UndoBar'
 import { useLoad } from '@/hooks/useLoad'
-import { FindingRow, lastHappened, plain, repoOf, severityOf, str, whereOf } from './BrainFinding'
+import {
+  FindingRow, FindingsHead, lastHappened, plain, repoOf, statusOf, str, surenessOf, whereOf, type Facts,
+} from './BrainFinding'
 
-// The Findings tab of the brain page: everything learning found, in one group per thing it needs next. The group is the
-// server's word (`needs`, `apps/brain/needs.py`) and so is the order (`rank`: how much it matters times how sure learning
-// is); this file only says what each group means and lets you narrow it. One finding is `BrainFinding.tsx`. The open ones
-// are all read; the closed ones, which only grow, are read when their group is opened. A link to one finding
-// (`?finding=<id>`) opens it in the group it is in, however old it is.
+// The findings of the brain page. "To do" is the list to work from the top: everything open that needs a person's answer
+// or is ready to hand off, best first. The order is the server's (`rank`, `apps/brain/review.py`: impact, times how sure
+// learning is, times how recently it happened), and each row shows those three. The other groups are what can be left
+// alone; which group one is in comes from the server too (`needs`, `apps/brain/needs.py`). Deciding one takes it off the
+// list, with an Undo; handing one over leaves it, with the link to its conversation. One finding is `BrainFinding.tsx`.
+// The open ones are all read; the closed ones, which only grow, are read when their group is opened. A link to one
+// finding (`?finding=<id>`) opens it in the group it is in, however old it is.
 
-type Need = 'answer' | 'start' | 'working' | 'wait' | 'read' | 'closed'
-const GROUPS: { id: Need; label: string; means: string; none: string }[] = [
-  { id: 'answer', label: 'Questions for you', none: 'No questions are waiting.',
-    means: 'What happens next depends on a choice only a person should make, such as who gets access or what a report '
-      + 'shows. Each asks one yes-or-no question. Yes starts an agent with your answer; no closes it.' },
-  { id: 'start', label: 'Ready to hand off', none: 'Nothing is ready to hand off.',
-    means: 'There is nothing to choose: the problem is clear enough for an agent to take on without asking you '
-      + 'anything. Pick the ones worth doing and hand them over.' },
-  { id: 'working', label: 'Being fixed', none: 'Nothing is being fixed.',
-    means: 'Someone took these up. Each links to the conversation where the work is, when you can read it.' },
-  { id: 'wait', label: 'Not sure yet', none: 'Nothing is waiting for more evidence.',
-    means: 'Learning is less than 50% sure, has not rated it, or has not seen it lately. You can leave these: one moves '
-      + 'up when it happens again and learning is surer.' },
-  { id: 'read', label: 'Updates', none: 'No updates to read.',
-    means: 'Project updates and people’s pages that learning drafted. There is nothing to fix.' },
-  { id: 'closed', label: 'Closed', none: 'Nothing is closed yet.', means: 'Fixed, or judged not worth fixing. The newest first.' },
+type Need = 'todo' | 'working' | 'wait' | 'read' | 'closed'
+const BY_IMPACT: Facts = { rated: true, when: 'happened' }
+const GROUPS: { id: Need; label: string; means: string; none: string; facts: Facts }[] = [
+  { id: 'todo', label: 'To do', none: 'Nothing needs you.', facts: BY_IMPACT,
+    means: 'Best first: by impact, how sure learning is, and how recently it happened.' },
+  { id: 'working', label: 'Being fixed', none: 'Nothing is being fixed.', facts: BY_IMPACT,
+    means: 'An agent or a person has these.' },
+  { id: 'wait', label: 'Not sure yet', none: 'Nothing is waiting for more evidence.', facts: BY_IMPACT,
+    means: 'You can leave these. One moves to To do when it happens again and learning is surer.' },
+  { id: 'read', label: 'Updates', none: 'No updates to read.', facts: { rated: false, when: 'happened' },
+    means: 'Drafts learning wrote. There is nothing to fix.' },
+  { id: 'closed', label: 'Closed', none: 'Nothing is closed yet.', facts: { rated: true, when: 'closed' },
+    means: 'Fixed or dismissed, the newest first.' },
 ]
+/** The two things a finding to do can need, in the words its filter and its row use. */
+const NEEDS: Record<string, string> = { answer: 'Needs your answer', start: 'Ready to hand off' }
 /** How many a group shows before "Show all". */
 const TOP = 10
 /** How many are handed over at once: each is a conversation of its own to follow. */
 const HAND_OVER_MOST = 10
 
-const needOf = (o: BrainOutput): Need => (o.needs || 'wait') as Need
+const groupOf = (o: BrainOutput): Need => (o.needs && o.needs in NEEDS ? 'todo' : (o.needs || 'wait') as Need)
 const at = (when: string | null | undefined) => (when ? Date.parse(when) : 0)
-/** A group's order: the server's rank, except where what is newest matters more. */
-const ORDER: Partial<Record<Need, (a: BrainOutput, b: BrainOutput) => number>> = {
+
+type Order = (a: BrainOutput, b: BrainOutput) => number
+const newest: Order = (a, b) => at(lastHappened(b)) - at(lastHappened(a))
+const best: Order = (a, b) => (b.rank ?? 0) - (a.rank ?? 0) || newest(a, b)
+const SORTS: { value: string; label: string; order: Order }[] = [
+  { value: '', label: 'Best first', order: best },
+  { value: 'newest', label: 'Newest first', order: newest },
+  { value: 'surest', label: 'Most sure first', order: (a, b) => (surenessOf(b) ?? -1) - (surenessOf(a) ?? -1) || best(a, b) },
+]
+/** The groups where what is newest is all that orders them, which offer no other order. */
+const BY_DATE: Partial<Record<Need, Order>> = {
   read: (a, b) => at(b.created_at) - at(a.created_at),
   closed: (a, b) => at(b.status_at ?? b.created_at) - at(a.status_at ?? a.created_at),
 }
-const byRank = (a: BrainOutput, b: BrainOutput) => (b.rank ?? 0) - (a.rank ?? 0) || at(lastHappened(b)) - at(lastHappened(a))
 
-type Filters = { about: string; severity: string; repo: string; q: string }
+type Filters = { need: string; about: string; impact: string; repo: string; q: string }
 const ANY = ''
 /** The "About" choice for what is about canopy as a whole, which has no name of its own. */
 const CANOPY = 'Canopy itself'
 const aboutOf = (o: BrainOutput) => o.about || CANOPY
+/** What each choice reads of a finding, and what it is called. */
+const CHOICES: { key: Exclude<keyof Filters, 'q'>; label: string; any: string; of: (o: BrainOutput) => string; word?: (v: string) => string }[] = [
+  { key: 'need', label: 'What it needs', any: 'Anything', of: (o) => (o.needs && o.needs in NEEDS ? o.needs : ''), word: (v) => NEEDS[v] },
+  { key: 'about', label: 'About', any: 'Anything', of: aboutOf },
+  { key: 'impact', label: 'Impact', any: 'Any', of: (o) => o.impact ?? '', word: plain },
+  { key: 'repo', label: 'Fix belongs in', any: 'Anywhere', of: repoOf },
+]
 
 function matches(o: BrainOutput, f: Filters, skip?: keyof Filters): boolean {
-  if (skip !== 'about' && f.about !== ANY && aboutOf(o) !== f.about) return false
-  if (skip !== 'severity' && f.severity !== ANY && severityOf(o) !== f.severity) return false
-  if (skip !== 'repo' && f.repo !== ANY && repoOf(o) !== f.repo) return false
+  if (CHOICES.some(({ key, of }) => key !== skip && f[key] !== ANY && of(o) !== f[key])) return false
   const words = f.q.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const said = [o.title, o.judgment?.question, o.body?.what_happened, o.body?.summary, o.body?.suggested_fix].map(str)
   const text = [...said, whereOf(o), aboutOf(o)].join(' ').toLowerCase()
   return words.every((w) => text.includes(w))
 }
+
+/** What was just done to a finding, in a word. */
+const DID: Record<string, string> = { dismissed: 'Dismissed', done: 'Closed', open: 'Back to open', accepted: 'Taken up' }
 
 export function Findings({ ws }: { ws: string }): JSX.Element {
   const [search, setSearch] = useSearchParams()
@@ -67,13 +91,17 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
   const live = useLoad(() => listBrainOutputs(ws, 'live'), [ws])
   // The one a link names, read by itself: it may be closed, or older than any list goes back.
   const linked = useLoad(() => (asked ? getBrainOutput(ws, asked).catch(() => null) : Promise.resolve(null)), [ws, asked])
-  const named = GROUPS.find((g) => g.id === search.get('group'))?.id
-  const group: Need = named ?? (linked.data ? needOf(linked.data) : 'answer')
+  const wanted = search.get('group') ?? ''
+  const named = wanted in NEEDS ? 'todo' : GROUPS.find((g) => g.id === wanted)?.id
+  const group: Need = named ?? (linked.data ? groupOf(linked.data) : 'todo')
   const closed = useLoad(() => (group === 'closed' ? listBrainOutputs(ws, 'closed') : Promise.resolve(null)), [ws, group === 'closed'],
     { keepData: true })
-  // What was changed here since it was read. One stays in the group it was changed in until another group is opened, so
-  // what happened to it is there to see.
-  const [changed, setChanged] = useState<Map<number, { now: BrainOutput; stays: Need }>>(new Map())
+  // What was changed here since it was read. One handed over stays in the group it was in until another is opened, so its
+  // conversation is there to follow; one decided goes to its own group at once.
+  const [changed, setChanged] = useState<Map<number, { now: BrainOutput; stays?: Need }>>(new Map())
+  const [undo, setUndo] = useState<{ was: BrainOutput; now: BrainOutput } | null>(null)
+  const [undoing, setUndoing] = useState(false)
+  const [error, setError] = useState('')
   const rows = useMemo(() => {
     const byId = new Map<number, BrainOutput>()
     for (const o of [...(live.data ?? []), ...(closed.data ?? []), ...(linked.data ? [linked.data] : [])]) byId.set(o.id, o)
@@ -81,25 +109,50 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
     return [...byId.values()].filter((o) => o.status !== 'duplicate')
   }, [live.data, closed.data, linked.data, changed])
   const choose = (next: Need) => {
-    setChanged((m) => new Map([...m].map(([id, c]) => [id, { ...c, stays: needOf(c.now) }])))
-    setSearch({ tab: 'findings', group: next })
+    setChanged((m) => new Map([...m].map(([id, c]) => [id, { now: c.now }])))
+    setSearch(next === 'todo' ? {} : { group: next })
+  }
+  const change = (now: BrainOutput) => {
+    const was = rows.find((o) => o.id === now.id)
+    const stays = statusOf(now) === 'open' && was && statusOf(was) === 'open' || statusOf(now) === 'accepted'
+    setChanged((m) => new Map(m).set(now.id, { now, stays: stays ? group : undefined }))
+    setUndo(!stays && was ? { was, now } : null)
+  }
+  const putBack = async () => {
+    if (!undo) return
+    setUndoing(true)
+    setError('')
+    try {
+      const now = await setOutputStatus(ws, undo.was.id, statusOf(undo.was) as BrainOutputStatus)
+      setChanged((m) => new Map(m).set(now.id, { now }))
+      setUndo(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not undo that')
+    } finally {
+      setUndoing(false)
+    }
   }
 
   if (!live.data) return live.error ? <Failed words={live.error.message} /> : <Loading rows={2} />
   if (asked && linked.loading) return <Loading rows={2} />
   const tabs = GROUPS.map((g) => ({ id: g.id, label: g.label,
-    count: g.id === 'closed' ? undefined : rows.filter((o) => needOf(o) === g.id).length }))
+    count: (g.id !== 'closed' && rows.filter((o) => groupOf(o) === g.id).length) || undefined }))
   return (
     <section className="space-y-3" aria-label="Findings">
       {asked > 0 && !linked.data && (
         <p className="text-xs text-muted-foreground" role="status">The finding this link names is not one you can see here.</p>
       )}
-      <ViewTabs label="What it needs" tabs={tabs} value={group} onChange={choose} className="mb-3" />
+      <ViewTabs label="What it needs" tabs={tabs} value={group} onChange={choose} />
+      {error && <Failed words={error} />}
       {group === 'closed' && !closed.data ? (closed.error ? <Failed words={closed.error.message} /> : <Loading rows={2} />) : (
-        <Group key={group} ws={ws} group={GROUPS.find((g) => g.id === group)!} asked={asked}
-               rows={rows.filter((o) => (changed.get(o.id)?.stays ?? needOf(o)) === group)}
-               cut={group === 'closed' && (closed.data?.length ?? 0) >= OUTPUTS_READ}
-               onChange={(now) => setChanged((m) => new Map(m).set(now.id, { now, stays: group }))} />
+        <Group key={group} ws={ws} group={GROUPS.find((g) => g.id === group)!} asked={asked} need={wanted in NEEDS ? wanted : ANY}
+               rows={rows.filter((o) => (changed.get(o.id)?.stays ?? groupOf(o)) === group)}
+               cut={group === 'closed' && (closed.data?.length ?? 0) >= OUTPUTS_READ} onChange={change} onError={setError} />
+      )}
+      {undo && (
+        <UndoBar busy={undoing} onUndo={() => void putBack()} onClose={() => setUndo(null)}>
+          {`${DID[statusOf(undo.now)] ?? 'Changed'}: ${undo.now.title || plain(undo.now.kind)}`}
+        </UndoBar>
       )}
     </section>
   )
@@ -107,25 +160,28 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
 
 const Failed = ({ words }: { words: string }) => <p className="text-xs text-destructive" role="alert">{words}</p>
 
-/** One group: what it means, the filters over it, its best first, and handing several over where that makes sense. */
-function Group({ ws, group, rows, asked, cut, onChange }: {
-  ws: string; group: (typeof GROUPS)[number]; rows: BrainOutput[]; asked: number; cut: boolean
-  onChange: (o: BrainOutput) => void
+/** One group: its best first, the filters over it, and handing several over where that makes sense. */
+function Group({ ws, group, rows, asked, need, cut, onChange, onError }: {
+  ws: string; group: (typeof GROUPS)[number]; rows: BrainOutput[]; asked: number; need: string; cut: boolean
+  onChange: (o: BrainOutput) => void; onError: (e: string) => void
 }): JSX.Element {
-  const [filters, setFilters] = useState<Filters>({ about: ANY, severity: ANY, repo: ANY, q: '' })
+  const none: Filters = { need: ANY, about: ANY, impact: ANY, repo: ANY, q: '' }
+  const [filters, setFilters] = useState<Filters>({ ...none, need })
+  const [sort, setSort] = useState('')
   const [openId, setOpenId] = useState(asked)
   const [all, setAll] = useState(false)
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set())
-  const [error, setError] = useState('')
-  // The one a link names is brought into view, once: it can be far down its group.
   const top = useRef<HTMLDivElement>(null)
+  // The one a link names is brought into view, once: it can be far down its group.
   useEffect(() => {
     if (asked) top.current?.querySelector('[aria-expanded="true"]')?.scrollIntoView?.({ block: 'center' })
   }, [asked])
-  const shown = rows.filter((o) => matches(o, filters)).sort(ORDER[group.id] ?? byRank)
+  const byDate = BY_DATE[group.id]
+  const shown = rows.filter((o) => matches(o, filters)).sort(byDate ?? SORTS.find((s) => s.value === sort)!.order)
   const whole = all || shown.findIndex((o) => o.id === asked) >= TOP
   const list = whole ? shown : shown.slice(0, TOP)
-  const mayPick = (o: BrainOutput) => group.id === 'start' && o.status === 'open' && Boolean(o.may_request_fix)
+  const mayPick = (o: BrainOutput) => o.needs === 'start' && statusOf(o) === 'open' && Boolean(o.may_request_fix)
+  const choosing = list.some(mayPick)
   // Only what is on screen is handed over: a filter that hides a chosen one takes it out.
   const chosen = list.filter((o) => picked.has(o.id) && mayPick(o))
   const pick = (id: number, on: boolean) => setPicked((p) => {
@@ -134,55 +190,76 @@ function Group({ ws, group, rows, asked, cut, onChange }: {
     else next.delete(id)
     return next
   })
-  const set = (k: keyof Filters) => (v: string) => setFilters((f) => ({ ...f, [k]: v }))
-  /** The choices of one filter, each counted under the others; none when there is nothing to choose between. */
-  const choices = (k: 'about' | 'severity' | 'repo', of: (o: BrainOutput) => string, any: string, word = (v: string) => v) => {
-    const counts = new Map<string, number>()
-    for (const o of rows) if (of(o)) counts.set(of(o), counts.get(of(o)) ?? 0)
-    const under = rows.filter((o) => matches(o, filters, k))
-    for (const o of under) if (of(o)) counts.set(of(o), (counts.get(of(o)) ?? 0) + 1)
-    if (counts.size < 2 && filters[k] === ANY) return null
-    return [[ANY, `${any} (${under.length})`],
-      ...[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([v, n]) => [v, `${word(v)} (${n})`])] as [string, string][]
+  // Deciding one takes its row away, and the keyboard goes to the row that takes its place, closed, to be read next.
+  const [focus, setFocus] = useState(0)
+  useEffect(() => {
+    if (!focus) return
+    top.current?.querySelector<HTMLElement>(`[data-finding="${focus}"] button[aria-expanded]`)?.focus()
+    setFocus(0)
+  }, [focus])
+  const changeOne = (now: BrainOutput) => {
+    const i = list.findIndex((o) => o.id === now.id)
+    const goes = statusOf(now) !== 'accepted' && i >= 0 && statusOf(now) !== statusOf(list[i])
+    if (goes) setFocus((list[i + 1] ?? list[i - 1])?.id ?? 0)
+    if (goes || statusOf(now) === 'accepted') setOpenId(0)
+    onChange(now)
   }
-  const [about, severity, repo] = [choices('about', aboutOf, 'Anything'), choices('severity', severityOf, 'Any', plain),
-    choices('repo', repoOf, 'Anywhere')]
+  /** The choices of one filter, each counted under the others; none when there is nothing to choose between. */
+  const options = ({ key, any, of, word = (v) => v }: (typeof CHOICES)[number]): [string, string][] | null => {
+    const counts = new Map<string, number>()
+    for (const o of rows) if (of(o)) counts.set(of(o), 0)
+    const under = rows.filter((o) => matches(o, filters, key))
+    for (const o of under) if (of(o)) counts.set(of(o), (counts.get(of(o)) ?? 0) + 1)
+    if (filters[key] !== ANY && !counts.has(filters[key])) counts.set(filters[key], 0)
+    if (counts.size < 2 && filters[key] === ANY) return null
+    return [[ANY, `${any} (${under.length})`],
+      ...[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([v, n]): [string, string] => [v, `${word(v)} (${n})`])]
+  }
+  const active = CHOICES.filter(({ key }) => filters[key] !== ANY).length + (sort ? 1 : 0)
+  if (rows.length === 0) return <p className="text-[13px] text-muted-foreground">{group.none}</p>
 
   return (
     <div ref={top} className="space-y-3">
-      <p className="max-w-3xl text-[13px] text-foreground-secondary">{group.means}</p>
-      {error && <Failed words={error} />}
-      {rows.length === 0 ? <p className="text-[13px] text-muted-foreground">{group.none}</p> : (
-        <>
-          <div role="search" aria-label="Filter findings" className="flex flex-wrap items-end gap-2">
-            <label className="flex w-full flex-col gap-0.5 text-xs text-muted-foreground sm:w-auto sm:min-w-[12rem] sm:flex-1">
-              Search
-              <input type="search" value={filters.q} onChange={(e) => set('q')(e.target.value)} placeholder="Words in a finding" />
-            </label>
-            {about && <Select label="About" value={filters.about} onChange={set('about')} options={about} />}
-            {severity && <Select label="Severity" value={filters.severity} onChange={set('severity')} options={severity} />}
-            {repo && <Select label="Fix belongs in" value={filters.repo} onChange={set('repo')} options={repo} />}
-          </div>
-          {chosen.length > 0 && (
-            <HandOver ws={ws} chosen={chosen} onChange={onChange} onError={setError} onDone={() => setPicked(new Set())} />
-          )}
-          {list.length === 0 ? <p className="text-[13px] text-muted-foreground">None match these filters.</p> : (
-            <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-              {list.map((o) => (
-                <FindingRow key={o.id} ws={ws} o={o} open={openId === o.id} onError={setError} onChange={onChange}
-                            onToggle={() => setOpenId(openId === o.id ? 0 : o.id)}
-                            pick={mayPick(o) ? { on: picked.has(o.id), set: (on) => pick(o.id, on) } : undefined} />
-              ))}
-            </ul>
-          )}
-          <p className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground" role="status">
-            {!whole && shown.length > TOP && `The top ${TOP} of ${shown.length}, by how much each matters and how sure learning is.`}
-            {!whole && shown.length > TOP && (
-              <Button variant="link" size="inline" onClick={() => setAll(true)}>Show all {shown.length}</Button>
-            )}
-            {cut && `Only the newest ${OUTPUTS_READ} are listed.`}
-          </p>
-        </>
+      <FilterBar search={{ label: 'Search findings', value: filters.q, onChange: (q) => setFilters((f) => ({ ...f, q })) }}
+                 active={active} onClear={() => { setFilters({ ...none, q: filters.q }); setSort('') }}
+                 trailing={<p className="w-full text-[13px] text-muted-foreground sm:order-first sm:w-auto sm:flex-1">{group.means}</p>}>
+        {CHOICES.map((c) => {
+          const list = options(c)
+          return list && (
+            <FilterSelect key={c.key} label={c.label} value={filters[c.key]} onChange={(v) => setFilters((f) => ({ ...f, [c.key]: v }))}>
+              {list.map(([v, words]) => <option key={v || '-'} value={v}>{words}</option>)}
+            </FilterSelect>
+          )
+        })}
+        {!byDate && (
+          <FilterSelect label="Sort" value={sort} onChange={setSort}>
+            {SORTS.map((s) => <option key={s.value || '-'} value={s.value}>{s.label}</option>)}
+          </FilterSelect>
+        )}
+      </FilterBar>
+      {chosen.length > 0 && (
+        <HandOver ws={ws} chosen={chosen} onChange={changeOne} onError={onError} onDone={() => setPicked(new Set())} />
+      )}
+      {list.length === 0 ? <p className="text-[13px] text-muted-foreground">None match these filters.</p> : (
+        <div className="overflow-hidden rounded-xl border border-border bg-card">
+          <FindingsHead facts={group.facts} choosing={choosing} />
+          <ul className="divide-y divide-border">
+            {list.map((o) => (
+              <FindingRow key={o.id} ws={ws} o={o} open={openId === o.id} facts={group.facts} choosing={choosing}
+                          onError={onError} onChange={changeOne} onToggle={() => setOpenId(openId === o.id ? 0 : o.id)}
+                          pick={mayPick(o) ? { on: picked.has(o.id), set: (on) => pick(o.id, on) } : undefined} />
+            ))}
+          </ul>
+        </div>
+      )}
+      {((!whole && shown.length > TOP) || cut) && (
+        <p className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground" role="status">
+          {!whole && shown.length > TOP && <>
+            The first {TOP} of {shown.length}.
+            <Button variant="link" size="inline" onClick={() => setAll(true)}>Show all {shown.length}</Button>
+          </>}
+          {cut && `Only the newest ${OUTPUTS_READ} are listed.`}
+        </p>
       )}
     </div>
   )
@@ -232,18 +309,5 @@ function HandOver({ ws, chosen, onChange, onError, onDone }: {
       <Button size="sm" variant="outline" disabled={busy} onClick={onDone}>Clear</Button>
       {n > HAND_OVER_MOST && <span className="text-xs text-muted-foreground">At most {HAND_OVER_MOST} at a time.</span>}
     </div>
-  )
-}
-
-function Select({ label, value, onChange, options }: {
-  label: string; value: string; onChange: (v: string) => void; options: [string, string][]
-}): JSX.Element {
-  return (
-    <label className="flex min-w-0 flex-[1_1_40%] flex-col gap-0.5 text-xs text-muted-foreground sm:flex-none">
-      {label}
-      <select value={value} onChange={(e) => onChange(e.target.value)} className="sm:max-w-44">
-        {options.map(([v, text]) => <option key={v || '-'} value={v}>{text}</option>)}
-      </select>
-    </label>
   )
 }
