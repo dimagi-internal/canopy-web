@@ -52,7 +52,7 @@ def _connection_surface(request, ref):
 
 
 def _vault_members(vault):
-    from .sealed import people  # noqa: PLC0415 — models: the app registry is not ready at module load
+    from .encrypted_records import people  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     return people(vault)
 
