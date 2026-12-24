@@ -590,9 +590,9 @@ def test_an_idle_machines_chats_go_to_the_one_least_likely_to_go_next(w, aws, ne
     assert "because the old one had been idle and is being shut down" in notice
 
 
-def test_idle_removal_does_not_empty_one_machine_onto_another_that_holds_kept_work(w, aws):
-    """Kept work pins its machine until a person settles it. Emptying the OTHER machine
-    onto it would move every session there and back for nothing."""
+def test_kept_work_holds_only_its_own_machine(w, aws):
+    """Kept work pins its machine until a person settles it, and stops no other from going:
+    the pinned one cannot be the next to be emptied, so nothing moved onto it moves back."""
     new = w.machine(NEW)
     aws.desired = 2
     moved, _ = w.session(new[0], "moved")
@@ -600,14 +600,9 @@ def test_idle_removal_does_not_empty_one_machine_onto_another_that_holds_kept_wo
                                   source_session_key="moved", capture_status=SessionHandoff.CAPTURED,
                                   restore_status=SessionHandoff.FAILED, close_status=SessionHandoff.KEPT,
                                   settled_at=timezone.now())
-    late = dt.timedelta(minutes=31)
-    w.tick(late)
-    assert not Row.objects.filter(fleet=w.fleet, reason=Row.IDLE).exists()
-    assert RunnerBinding.objects.get(session=moved).runner_id == new[0].pk
-    # Settled (closed anyway): the fleet may shrink again.
-    SessionHandoff.objects.update(close_status=SessionHandoff.CLOSED)
-    w.tick(late)
-    assert Row.objects.filter(fleet=w.fleet, reason=Row.IDLE).exists()
+    w.tick(dt.timedelta(minutes=31))
+    assert w.row(NEW).reason == Row.IDLE
+    assert not Row.objects.filter(fleet=w.fleet, instance_id=OLD).exists()
 
 
 def test_idle_removal_skips_a_machine_still_owing_a_transfer(w, aws):

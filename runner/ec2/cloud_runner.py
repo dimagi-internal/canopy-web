@@ -7784,6 +7784,7 @@ def _sample_turn_memory() -> None:
         total = sum(procs[p][2] for p in tree)
         unit = _unit_peak_kb(root)
         servers = _servers_held(procs, children, tree)
+        cpu, looked = _process_cpu(tree), time.monotonic()
         keep = None
         with _TURN_MEMORY_LOCK:
             rec = _TURN_MEMORY.get(turn_id)
@@ -7792,6 +7793,8 @@ def _sample_turn_memory() -> None:
             rec["now_kb"] = total
             rec["samples"] = rec.get("samples", 0) + 1
             rec["sum_kb"] = rec.get("sum_kb", 0) + total
+            if cpu:
+                _count_cpu(rec, cpu, looked)
             if avail is not None:
                 rec["avail_kb"] = min(avail, rec.get("avail_kb", avail))
             if unit is not None:
@@ -7806,7 +7809,7 @@ def _sample_turn_memory() -> None:
             rec["unsaved"] = rec.get("unsaved") or not servers.keys() <= seen.keys()
             rec["servers"] = [[*k, max(servers.get(k, 0), seen.get(k, 0))] for k in sorted(seen.keys() | servers.keys())]
             if rec.pop("unsaved", False):
-                keep = {k: v for k, v in rec.items() if k not in ("pid", "now_kb")}
+                keep = {k: v for k, v in rec.items() if k not in ("pid", "now_kb", "cpu_seen", "cpu_at")}
         # Only a turn that has a state already: writing one here would make a finished
         # turn's folder again, or one for a turn nothing will adopt.
         d = _turn_dir(turn_id) if keep else None
@@ -7816,6 +7819,39 @@ def _sample_turn_memory() -> None:
     # turn that ended left running. Never another user's.
     global _OUTSIDE_TURNS
     _OUTSIDE_TURNS = _largest(procs, (p for p, row in procs.items() if row[3] == os.getuid() and p not in held))
+
+
+_CLOCK_TICKS = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+
+
+def _process_cpu(pids) -> dict[str, float]:
+    """{pid and when it started: seconds of processor it has used}, of those still there. The
+    start time tells a process from a later one given the same pid."""
+    out = {}
+    for pid in pids:
+        try:
+            # After the name, which is in brackets and may hold anything: state is field 3.
+            f = (PROC_ROOT / str(pid) / "stat").read_text(errors="replace").rpartition(")")[2].split()
+            out[f"{pid}:{f[19]}"] = (int(f[11]) + int(f[12])) / _CLOCK_TICKS
+        except (OSError, ValueError, IndexError):
+            continue
+    return out
+
+
+def _count_cpu(rec: dict, now: dict[str, float], at: float) -> None:
+    """Add to a turn's record what its processes used since the last look: `cpu_s` in all, and
+    `cores` at its busiest look. A process's last seconds before it ended are missed, so this
+    reads low for a turn of many short commands."""
+    was, before = rec.get("cpu_seen"), rec.get("cpu_at")
+    if was is None:
+        # The turn's first look counts all of it. One adopted from an earlier daemon has a
+        # total already and nothing to compare with: count from here.
+        was = now if "cpu_s" in rec else {}
+    used = sum(max(0.0, s - was.get(k, 0.0)) for k, s in now.items())
+    rec["cpu_s"] = rec.get("cpu_s", 0.0) + used
+    if before is not None and at > before:
+        rec["cores"] = max(rec.get("cores", 0.0), used / (at - before))
+    rec["cpu_seen"], rec["cpu_at"] = now, at
 
 
 def _largest(procs: dict, pids) -> list[tuple[str, int]]:
@@ -7991,6 +8027,9 @@ def _turn_memory_take(turn_id: str) -> dict | None:
         out["box_available_min_mb"] = rec["avail_kb"] // 1024
     if "unit_kb" in rec:
         out["unit_peak_mb"] = rec["unit_kb"] // 1024
+    if "cpu_s" in rec:
+        out["cpu_seconds"] = round(rec["cpu_s"])
+        out["peak_cores_pct"] = round(100 * rec.get("cores", 0.0))
     calls = rec.get("calls") or {}
     out["servers"] = [
         {"plugin": p, "name": s, "mb": kb // 1024,

@@ -166,7 +166,7 @@ def fleet_member_for(session: Session, fleet_id, *, user=None, exclude=None):
     None when no machine of it can take the chat now.
 
     The fleet's own rules pick it, as fail-over does (`harness.fleets.in_service`,
-    then one that is not full, then the fewest executing turns): only a machine in service, never a spare, one
+    then `capacity.Room.order`, as the claim's): only a machine in service, never a spare, one
     being deleted or one leaving. Of those, only the runner that serves the chat's
     workspace tree (a machine runs one runner per tree, `RunnerFleetTree`), that can
     take this chat at all (`_placeable_runner`), and, with `user`, that they may
@@ -192,8 +192,8 @@ def fleet_member_for(session: Session, fleet_id, *, user=None, exclude=None):
                and (user is None or may_place(user, session, m))]
     if not members:
         return None
-    load = fleets.loads(members)
-    return min(members, key=lambda m: (capacity.full(m) is not None, load[m.pk], m.name))
+    room = capacity.rooms(members)
+    return min(members, key=lambda m: room[m.pk].order(m.name))
 
 
 def _placement_forbidden(session: Session, runner) -> ValueError:

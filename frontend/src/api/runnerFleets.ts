@@ -8,6 +8,7 @@ export type RunnerFleetOut = components['schemas']['RunnerFleetOut']
 export type RunnerFleetMachineOut = components['schemas']['RunnerFleetMachineOut']
 export type RunnerFleetAgentOut = components['schemas']['RunnerFleetAgentOut']
 export type RunnerFleetReplacementOut = components['schemas']['RunnerFleetReplacementOut']
+export type RunnerFleetReportOut = components['schemas']['RunnerFleetReportOut']
 export type RunnerFleetRotationIn = components['schemas']['RunnerFleetRotationIn']
 export type RunnerFleetSizeIn = components['schemas']['RunnerFleetSizeIn']
 export type FleetCharterOfferOut = components['schemas']['FleetCharterOfferOut']
@@ -42,6 +43,11 @@ export async function listFleetAgents(id: string): Promise<RunnerFleetAgentOut[]
 export async function listFleetReplacements(id: string): Promise<RunnerFleetReplacementOut[]> {
   const res = await apiV2.GET('/api/harness/runner-fleets/{fleet_id}/replacements', fleetPath(id))
   return unwrap(res, 'listFleetReplacements') as RunnerFleetReplacementOut[]
+}
+
+export async function getFleetReport(id: string): Promise<RunnerFleetReportOut> {
+  const res = await apiV2.GET('/api/harness/runner-fleets/{fleet_id}/report', fleetPath(id))
+  return unwrap(res, 'getFleetReport') as RunnerFleetReportOut
 }
 
 export async function setFleetSize(id: string, body: RunnerFleetSizeIn): Promise<RunnerFleetOut> {
