@@ -198,7 +198,7 @@ def test_patch_onto_a_sibling_name_is_409_not_500(client, agent):
 
 def test_run_now_enqueues_a_manual_turn(client, agent):
     sid = _create(client).json()["id"]
-    resp = client.post(f"/api/agents/echo/schedules/{sid}/run-now")
+    resp = client.post(f"/api/agents/echo/schedules/{sid}/run-now", {}, content_type="application/json")
     assert resp.status_code == 202, resp.content
     turn = Turn.objects.get()
     assert turn.origin == Turn.ORIGIN_CANOPY_SCHEDULER
@@ -312,7 +312,7 @@ def test_non_member_gets_404_not_403_on_every_route_and_nothing_leaks_or_writes(
     )
     patch_resp = c.patch(base + "999", {"enabled": False}, content_type="application/json")
     delete_resp = c.delete(base + "999")
-    run_now_resp = c.post(base + "999/run-now")
+    run_now_resp = c.post(base + "999/run-now", {}, content_type="application/json")
 
     for label, resp in [
         ("list", list_resp), ("create", create_resp), ("preview", preview_resp),
@@ -353,7 +353,7 @@ def test_member_of_the_agents_workspace_can_reach_every_route(scoped_workspace, 
     patch_resp = c.patch(base + f"{sid}", {"enabled": False}, content_type="application/json")
     assert patch_resp.status_code == 200
 
-    run_now_resp = c.post(base + f"{sid}/run-now")
+    run_now_resp = c.post(base + f"{sid}/run-now", {}, content_type="application/json")
     assert run_now_resp.status_code == 202
 
     delete_resp = c.delete(base + f"{sid}")
@@ -383,7 +383,7 @@ def test_viewer_cannot_run_a_schedule_now(client, viewer, agent):
     cycle, on demand. Both halves have to close.
     """
     sid = _create(client).json()["id"]
-    res = viewer.post(f"/api/agents/echo/schedules/{sid}/run-now")
+    res = viewer.post(f"/api/agents/echo/schedules/{sid}/run-now", {}, content_type="application/json")
     assert res.status_code == 403, res.content
     assert not Turn.objects.exists(), "a viewer's run-now enqueued a turn anyway"
 

@@ -29,6 +29,10 @@ it finishes: its agent's own login reports for it, and a close-out that did not 
 from __future__ import annotations
 
 import re
+import time
+
+from django.db import transaction
+from django.utils import timezone
 
 from .exports import BRANCH_SEED_CHARS, build_branch_seed
 from .models import Session
@@ -41,6 +45,7 @@ INHERITS_PEOPLE = frozenset({DISPATCH})
 #: Session metadata on a child: each report it sent its parent, newest last
 #: (`lineage_api.report_back`).
 REPORTS_KEY = "reports_back"
+REPORTS_KEPT = 20
 DEFAULT_ASK = "Carry on from here."
 
 
@@ -65,12 +70,35 @@ def link(child: Session, parent: Session, *, relation: str, claude_session: str 
         child.parent_claude_session = claude_session[:100]
         fields.append("parent_claude_session")
     declared = ownership.born_of_person(relation, by) if not child.ownership else ownership.NONE
-    if declared.ownership:
+    if declared:
         ownership.stamp(child, declared)
         fields += ["ownership", "handoff_to", "handoff_reason"]
     child.save(update_fields=[*fields, "updated_at"])
-    if declared.ownership:
+    if declared:
         ownership.born(child, actor=by)
+
+
+def record_report(child: Session, *, kind: str, final: bool, by=None, turn=None, agent_slug: str = "",
+                  relayed: bool = False) -> None:
+    """Keep on `child` that its parent has heard from it. A final one stamps
+    `Session.reported_back_at`, which tells the reaper the work is done."""
+    entry = {"at": time.time(), "by": getattr(by, "pk", None), "final": bool(final), "kind": kind,
+             "turn": str(turn.pk) if turn is not None else ""}
+    if agent_slug:
+        entry["agent"] = agent_slug
+    if relayed:
+        entry["relayed"] = True
+    with transaction.atomic():
+        locked = Session.objects.select_for_update().get(pk=child.pk)
+        meta = dict(locked.metadata or {})
+        meta[REPORTS_KEY] = (list(meta.get(REPORTS_KEY) or []) + [entry])[-REPORTS_KEPT:]
+        locked.metadata = meta
+        fields = ["metadata", "updated_at"]
+        if final:
+            locked.reported_back_at = timezone.now()
+            fields.append("reported_back_at")
+        locked.save(update_fields=fields)
+    child.metadata, child.reported_back_at = meta, locked.reported_back_at
 
 
 def context_prompt(parent: Session, ask: str, *, how: str = "BRANCH", after: str = "") -> str:

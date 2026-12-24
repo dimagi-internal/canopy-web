@@ -29,6 +29,7 @@ from apps.workspaces import services as wsvc
 
 from . import schedule_services as ss
 from .schemas import (
+    OwnershipFields,
     ScheduledFireOut,
     ScheduleIn,
     ScheduleOut,
@@ -219,12 +220,22 @@ def delete_schedule(request: HttpRequest, slug: str, schedule_id: int) -> Status
     return Status(204, None)
 
 
-@router.post("/{slug}/schedules/{schedule_id}/run-now", response={202: ScheduleOut},
+def _asked(payload: OwnershipFields | None) -> dict:
+    from apps.canopy_sessions import ownership  # noqa: PLC0415 — canopy_sessions imports harness
+
+    return ownership.requested(payload)
+
+
+@router.post("/{slug}/schedules/{schedule_id}/run-now", response={202: ScheduleOut, **refusals(422)},
              summary="Trigger a schedule off-cycle, now",)
 @gate("agent.work", kind="action")
-def run_schedule_now(request: HttpRequest, slug: str, schedule_id: int) -> Status:
+def run_schedule_now(request: HttpRequest, slug: str, schedule_id: int,
+                     payload: OwnershipFields | None = None) -> Status:
+    """Fire a schedule now, off its cadence. An agent says who owns the session this makes
+    (`ownership`, else 422 `ownership_required`); a person need not send a body."""
     try:
-        schedule = ss.run_schedule_now(request.user, slug, schedule_id, workspace_slug=_pin(request))
+        schedule = ss.run_schedule_now(request.user, slug, schedule_id, workspace_slug=_pin(request),
+                                        asked=_asked(payload))
     except ss.ScheduleNotFound as exc:
         raise _not_found(exc) from None
     except ss.ScheduleForbidden as exc:
@@ -315,14 +326,17 @@ def delete_trigger(request: HttpRequest, slug: str, trigger_id: int) -> Status:
     return Status(204, None)
 
 
-@router.post("/{slug}/triggers/{trigger_id}/run-now", response={202: TriggerOut},
+@router.post("/{slug}/triggers/{trigger_id}/run-now", response={202: TriggerOut, **refusals(422)},
              summary="Fire a cron trigger off-cycle, now")
 @gate("agent.work", "agent-admin", kind="action")
-def run_trigger_now(request: HttpRequest, slug: str, trigger_id: int) -> Status:
+def run_trigger_now(request: HttpRequest, slug: str, trigger_id: int,
+                    payload: OwnershipFields | None = None) -> Status:
     """Cron triggers only — mail is what fires an inbound_mail trigger (404 here).
-    409 when its creator lost the right to it, or when it is a job still running."""
+    409 when its creator lost the right to it, or when it is a job still running. An agent
+    says who owns the session this makes (`ownership`, else 422 `ownership_required`)."""
     try:
-        trigger = ss.run_schedule_now(request.user, slug, trigger_id, workspace_slug=_pin(request))
+        trigger = ss.run_schedule_now(request.user, slug, trigger_id, workspace_slug=_pin(request),
+                                       asked=_asked(payload))
     except ss.ScheduleNotFound as exc:
         raise _not_found(exc) from None
     except ss.ScheduleForbidden as exc:

@@ -96,7 +96,7 @@ def list_sessions(
     since: dt.datetime | None = None, until: dt.datetime | None = None, runner: str = "",
     of_user: int | None = None, slack_channel: str = "",
     parent_session: uuid.UUID | None = None, parent_turn: uuid.UUID | None = None,
-    ownership: Literal["managed", "handoff", "none"] | None = None, handoff_to: str = "",
+    ownership: Literal["managed", "handoff", "own", "none"] | None = None, handoff_to: str = "",
     reap_state: Literal["reaped", "needs_judgment", "settled", "none"] | None = None,
     orphaned: bool | None = None, handoff_stale: bool | None = None, agent: str = "",
 ):
@@ -118,7 +118,7 @@ def list_sessions(
     A `pr` in none of its three forms is a 422.
 
     Lineage and ownership: `parent_session` / `parent_turn` (its children), `ownership`
-    (`managed`, `handoff`, or `none`), `handoff_to=me` (handed to you; or an email),
+    (`managed`, `handoff`, `own` for work canopy itself started, or `none`), `handoff_to=me` (handed to you; or an email),
     `reap_state` (`reaped`, `needs_judgment`, `settled`, `none`; with it, `since` / `until`
     window when that was decided), `orphaned=true` (managed, open, its parent turn over, and
     gone quiet without reporting back: no turn in flight, no activity for

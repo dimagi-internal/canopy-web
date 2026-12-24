@@ -1,11 +1,13 @@
 # Child-session ownership
 
-Agents start sessions for other agents and for people. Every such child says, at birth, **who
-drives it to done** — an agent (`managed`) or a named person (`handoff`), there is no third
-state — so a parent never leaves work running unowned and a person's
+Agents start sessions for other agents and for people, and canopy starts some itself. Every such
+session says, at birth, **who drives it to done**: an agent that asked for it (`managed`), a named
+person (`handoff`), or, for canopy's own work, the agent running it (`own`). An agent always
+chooses between the first two; nothing chooses for it. So no work runs unowned, and a person's
 session list is not filled with agent work they cannot tell apart. The rule and its one writer
-are `apps/canopy_sessions/ownership.py` (module docstring); the state is on
-`canopy_sessions.Session` and the log is `SessionOwnershipEvent`.
+are `apps/canopy_sessions/ownership.py` (module docstring, which names the modules beside it); the words
+are `apps/harness/session_ownership.py`; the state is on `canopy_sessions.Session` and the log is
+`SessionOwnershipEvent`.
 
 **See also:** [access-sessions-and-people.md](access-sessions-and-people.md) (who can see a
 session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the routes),
@@ -24,21 +26,34 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   (`turn_asker.accountable_person`: its verified asker, or the person an agent's chain carries),
   else the caller when the caller is a person. It is on that person's attention list until
   closed. The parent's duty ends at the handoff.
-* **`""`** — no parent, or a row older than the rule. A person's own branch or fork of a
+* **`own`** — work canopy itself started: a schedule, a trigger, an investigation, a drill, an
+  approved card that named nobody. `owner_agent` is the agent RUNNING it. It may name a parent (an
+  investigation names the turn that failed) but owes it no report, so the turn-end settle closes it
+  like any unattended session. No caller may ask for it (`session_ownership.ASKABLE`).
+* **`""`** — a person's own conversation or work, or a row older than the rule. A person's own branch or fork of a
   session is born `handoff` to them, "you branched/forked this" (`ownership.born_of_person`,
   from `services.create_session` and `lineage.link`); it asks nothing of them, so it is not an
   attention row.
 
 ## Invariants
 
-* **One check at birth, before anything is written** (`ownership.for_create`), asked by REST
-  and MCP `create_session` and `POST /api/harness/turns/`, with the parent resolved exactly as the
-  creation resolves it (`provenance.parent_fields`). Only **an agent's own login creating a child
-  with a parent** must declare a mode; leaving it out, or a handoff with no reason, is a 422 with
-  `error: ownership_required` and a message naming the fix (`ownership.FIX`). A person's create
-  and a parentless one are never refused for leaving it out. A board card's `on_approve[]` turns
-  are held to the same declaration when the card is filed (`ownership.check_spec`, from
-  `api_board.create_tasks`) and carry it onto their turn at approval (`ownership.for_spec`).
+* **An agent never gets a default** (`ownership.for_create`, one check, before anything is written).
+  It is asked wherever a caller starts an agent's work: `create_session`, `POST /api/harness/turns/`,
+  a fork, Run now on a schedule or trigger, an agent task and a recipe dispatch. When an agent is
+  behind the create, with a parent or without, leaving the mode out, or a handoff with no reason, is a
+  422 with `error: ownership_required` and a message naming the fix (`ownership.FIX`). A person may
+  leave it out. A board card's `on_approve[]` turns are held to the same declaration when the card is
+  filed (`ownership.check_spec`) and carry it onto their turn at approval (`ownership.for_spec`).
+* **Who is behind a create is read from the credential** (`ownership.creating_agent`): an agent's own
+  login, or a token a turn speaks for a person with (its caller token, an act-as-you permission), which
+  signs in as that person but is that turn's agent acting. So an agent acting as you that says
+  `managed` owns the session itself, and still reaches it after the permission has ended.
+* **Exempt from the question, each for its reason:** mail joins its sender's own thread; a chat opened in a
+  host site's panel is its visitor's conversation, even when the site signs in as an agent; Run now on a
+  plain job or an app's own schedule opens no session of the caller's
+  (`schedule_services._run_now_ownership`); an agent asking from outside the target's workspace may not
+  own a session there, so its task is the target's `own` (`agent_tasks.api._asked_from_outside`).
+* **A turn that says nothing fails the build** (`tests/test_turns_say_who_owns_them.py`).
 * **Spawn caps** (agent creates only, `error: spawn_cap`): open managed children per parent turn
   (`SESSION_SPAWN_CAP_MANAGED_PER_TURN`, counting sessions not archived and dispatched turns
   still without one, `ownership.open_managed_children`) and lineage depth
@@ -47,18 +62,19 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   value and a `managed` child with no turn to drive it are refused without a record.
 * **A turn carries its declaration to the session its runner makes** (`Turn.ownership`,
   `handoff_to`, `handoff_reason`; `ownership.adopt_from_turn`, from
-  `session_sync._thread_session` and, for a session made first, `session_sync.link_turn_session`
-  when both share the parent turn). Never onto a session some other conversation started.
+  `session_sync._thread_session` and, for a session recorded first, `session_sync.link_turn_session`
+  when `ownership.made_for` says it was made for that turn). Never onto a session some other conversation started.
 * **Access follows ownership, narrowly.** The parent agent's login is an editor of a `managed`
   child it spawned (`access._managed_child_q`, leg 9, and `access.is_managing_agent` in
   `role_for`), so it can drive it, read its outcome and close it, whenever it next runs; a `handoff` child gives it nothing beyond the other legs. The
-  handoff person is made an editor participant (`ownership._join`), the one participant grant
+  handoff person is made an editor participant (`ownership.join`), the one participant grant
   this module makes (`tests/test_session_acl.py::ALLOWED_GRANTERS`).
 * **After birth, `ownership.transition` is the only writer** (`POST
   /api/canopy-sessions/{id}/ownership`): take over (`handoff` to yourself, anyone with write),
   hand off (`handoff` to a named person with a reason; an agent may leave the person out for
   the one its turn works for), hand back (`managed`, only by the person it was handed to, and only
-  with an `owner_agent`). Each change clears `reap_state` and writes one event with actor, from,
+  with an `owner_agent`; what was `own` goes back to `own`, `ownership._before_handoff`). The settle
+  hands over through `ownership.hand_to`. Each change clears `reap_state` and writes one event with actor, from,
   to, reason and time. A close or archive of an owned child is logged too
   (`ownership.note_closed`), which is how lineage-stats tells a close by the parent's own agent.
 * **A managed child reports back to its parent.** It calls `report_back_to_parent`
@@ -66,7 +82,7 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   turn runs as, or the one that dispatched it (`lineage_api._managed_child_of`) — and the report is
   a turn in the parent, accountable to the person behind the dispatching turn
   (`lineage_api.report_person`), so the parent's agent says it wherever the parent lives (its
-  Slack thread, via `slack.relay`). A final report stamps `Session.reported_back_at`. The child
+  Slack thread, via `slack.relay`). A final report stamps `Session.reported_back_at`; the result of a managed agent task is one. The child
   knows it must: the caller envelope's `managed_child` block (`caller_context._managed_child`).
   When its agent closes out a turn (`POST /api/agents/{slug}/turns/`) without having reported back
   since that turn started, canopy relays the close-out's title and summary (none for a sensitive
@@ -90,7 +106,7 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   of any kind during it, is told to the parent at once, once per turn (`child_signals.tell_idle`, on
   `turn_closed`; `child_signals.idle_tick`, run with the reaper, is the backstop for a reply that had not
   arrived; never for a sensitive child, whose words cannot be read to tell idle from just started); one
-  that reported `final` is closed at once when `ownership.reap` is sure. A sensitive child's words are
+  that reported `final` is closed at once when `reaper.reap` is sure. A sensitive child's words are
   never repeated.
 * **A managed child's message to a session other than its parent is not a report.** The send route
   names the calling session from the plugin's provenance headers (`child_signals.caller_session`), keeps
@@ -104,40 +120,41 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   which child and how it ended, never its words. It is canopy's own message, accountable to the person
   behind the parent's turn, and only while they can still write in the parent.
 * **The reaper judges a managed child by its progress, and never closes on doubt**
-  (`ownership.reap`, on the off-request clock from `harness.sweeps.reap_orphan_sessions`). The end
+  (`reaper.reap`, on the off-request clock from `harness.sweeps.reap_orphan_sessions`). The end
   of its parent turn alone means nothing. A candidate is `managed`, open, undecided, its parent
-  turn over (or gone, `ownership.unparented_q`), and with no turn on it in flight — a child still
+  turn over (or gone, `reaper.unparented_q`), and with no turn on it in flight — a child still
   working is never one. One that **reported back** since its last turn started
-  (`ownership.reported_q`) is archived (`reaped`) as soon as `ownership.inert` is sure: nothing
+  (`reaper.reported_q`) is archived (`reaped`) as soon as `judging.inert` is sure: nothing
   running or queued, no dialog, its last turn `done`, an agent reply last that asks nothing, and
   not a sensitive conversation (whose words the server must not judge); if it is not sure, it waits
   `SESSION_ORPHAN_TTL` and is then `needs_judgment`. One that went quiet for `SESSION_ORPHAN_TTL`
-  (no turn in flight, no activity) **without reporting back** is an orphan (`ownership.orphans`,
+  (no turn in flight, no activity) **without reporting back** is an orphan (`reaper.orphans`,
   the list's `orphaned=true` and lineage-stats' `orphaned`) and is `needs_judgment` however inert it
   looks — nobody heard the end of that work. An error while classifying is a judgment too. The
   window measures silence only (a turn in flight is never timed out here), and its default is long
   enough for a parent on a daily cadence to pick a quiet child up on its next turn before a person
   is asked.
 * **The reaper also closes what has been quiet a long time** (`housekeeping.close_quiet`, the same
-  run and kill switch): a top-level session a cloud runner holds (`staleness.cloud_held_q`, whose
+  run and kill switch): a session that answers to nobody (`housekeeping.answers_to_nobody_q`: `own`, or no parent and no
+  ownership) and that a cloud runner holds (`staleness.cloud_held_q`, whose
   openness is never observed, so a manual-mode one stays open until closed) quiet for
   `SESSION_QUIET_CLOSE_AFTER` (default 72 hours: a weekend's quiet) — no activity, no turn created
   or finished — is archived through `control.archive_session`, history kept. Never one with a turn queued, running or waiting on a
   person, a dialog up, a handoff (unless a person made it to themselves when they started the
-  session, `ownership.own_handoff_q`: nobody is waiting) or `needs_judgment` open, a managed child, a Slack thread, a
+  session, `reaper.own_handoff_q`: nobody is waiting) or `needs_judgment` open, a managed child, a Slack thread, a
   learning run's conversation, or a sensitive one (`housekeeping.quiet_candidates_q`).
 * **Housekeeping is testable by hand, through the clock's own function**
   (`apps/canopy_sessions/housekeeping.py`, module docstring). The reaper
   (`POST /api/canopy-sessions/reaper/run`), the turn-end settle (`POST /api/canopy-sessions/settle/run`,
   `POST /api/canopy-sessions/{session_id}/settle`) and the stale-handoff nudges
   (`POST /api/canopy-sessions/handoff-nudges/run`) each run the very function their clock runs
-  (`ownership.reap`, `housekeeping.settle`, `housekeeping.nudge_stale_handoffs`), and `dry_run`
+  (`reaper.reap`, `housekeeping.settle`, `housekeeping.nudge_stale_handoffs`), and `dry_run`
   (required on the API) decides and writes nothing. A row's title shows only to someone who may
   read the session (`housekeeping.rows_out`). A session NAMED in a reaper run that the sweep
   passes over still gets a `skipped` row saying why (`housekeeping._why_not_orphan`): a by-hand
   run never answers with silence.
-* **"Asks a person" is read from the reply's last `ownership.ASK_TAIL` characters**
-  (`ownership._asking_lines`): a question mark, or a waiting-on-you phrasing without one (the
+* **"Asks a person" is read from the reply's last `judging.ASK_TAIL` characters**
+  (`judging._asking_lines`): a question mark, or a waiting-on-you phrasing without one (the
   patterns are there), unless the line says there is nothing. A reply that asks is handed off
   (settle) or left for judgment (reaper), never closed.
 * **Who may run them: `housekeeping.operator_slugs`** — `sessions.operate` (workspace admins), or
@@ -150,12 +167,13 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   row and on the row): off, the clock does nothing (`housekeeping.reaper_tick`, `settle_tick`) and a
   run that would act is 409 `reaper_paused` / `settle_paused`; a dry run still answers. The settle
   also needs `SESSION_SETTLE_ENABLED`.
-* **The turn-end settle closes only an unattended top-level session, and only when sure.** When a
+* **The turn-end settle closes only an unattended session that answers to nobody, and only when sure.** When a
   turn ends done (`turn_close.close_turn` → `housekeeping.settle_after_turn`, after commit; and
   `harness.sweeps.settle_unattended_sessions` as the backstop for a reply that arrived late), a
-  session with no parent, no ownership and no person attending it (`staleness.unattended_q`, the
+  session that answers to nobody (`housekeeping.answers_to_nobody_q`, so an investigation closes though
+  it names a parent) and has no person attending it (`staleness.unattended_q`, the
   same leg the cloud runner's sessions retire on) is judged by the reaper's classifier
-  (`ownership.classify`): clearly done → archived, `reap_state=settled`; its last reply asks
+  (`judging.classify`): clearly done → archived, `reap_state=settled`; its last reply asks
   something → `handoff` to the person who set up its trigger, else its agent's owner
   (`housekeeping.handoff_person`), reason = the asking line; anything else, a failed turn or an
   error → left open, untouched. Never a learning run's own conversation (`housekeeping.candidates_q`):
@@ -191,7 +209,7 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   Slack thread is not delivered (`slack.services._closed_thread_session` → `_closed_notice`), so a
   session bound to a Slack thread is never settled.
 * **A stale handoff is nudged once.** Open past `SESSION_HANDOFF_STALE` with no turn on it since it
-  was handed (`ownership.stale_handoffs`, also the list's `handoff_stale=true` and lineage-stats'
+  was handed (`reaper.stale_handoffs`, also the list's `handoff_stale=true` and lineage-stats'
   count) → one push to its person (`push.services.send_to_user`, the channel "waiting on you"
   already uses) and a `nudged` event, which lifts its attention row (`attention.items`); never a
   second for the same handoff (`housekeeping.nudge_stale_handoffs`).
@@ -201,7 +219,7 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   can be audited.
 * **Reads**: the list filters (`api.LineageFilter`) only narrow what the caller already
   reads. `GET /api/canopy-sessions/lineage-stats` is counts only, over the workspaces where the
-  caller holds `logs.read` (`ownership.stats`). `GET /{id}/info` serves the log and the children
+  caller holds `logs.read` (`ownership_stats.stats`). `GET /{id}/info` serves the log and the children
   the caller can read.
 
 ## On /ide

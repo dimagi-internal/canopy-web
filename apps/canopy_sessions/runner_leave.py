@@ -40,7 +40,7 @@ runner the person administers that can take each session (`_target`). From then:
   pinned to the leaving box is re-pinned to the target here — so it runs on the
   target, after the handoff, and nowhere else.
 * **A dead session is closed, not moved**: whatever the orphan reaper
-  (`ownership.reap`) or the turn-end settle (`housekeeping.settle`) would close
+  (`reaper.reap`) or the turn-end settle (`housekeeping.settle`) would close
   now, by their own rules and kill switches, is closed by them. A session that is
   no longer open (`staleness.active`) is not the leave's to move, as for
   `transfer-all` — unless a message waits on it, which the box would never run.
@@ -88,6 +88,7 @@ from . import (
     lifecycle,
     ownership,
     placement,
+    reaper,
     services,
     staleness,
     transcript_read,
@@ -616,7 +617,7 @@ def _close_if_dead(session: Session) -> str | None:
     """Close `session` if the session housekeeping would close it now, through it
     (its rules, its kill switches, its events). Why, or None when it stays open."""
     if housekeeping.is_on(housekeeping.REAPER):
-        for row in ownership.reap(session_ids=[session.pk]):
+        for row in reaper.reap(session_ids=[session.pk]):
             if row.action == ownership.REAPED:
                 return f"closed by the orphan reaper: {row.why}"
     if housekeeping.settle_enabled() and housekeeping.is_on(housekeeping.SETTLE):

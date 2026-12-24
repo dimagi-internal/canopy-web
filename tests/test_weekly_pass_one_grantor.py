@@ -77,7 +77,8 @@ def _dispatch(bearer, *, reads_for="", agent="trellis", **extra):
     return Client().post("/api/harness/turns/", content_type="application/json",
                          HTTP_AUTHORIZATION=f"Bearer {bearer}",
                          data={"agent_slug": agent, "origin": "api", "prompt": "/trellis:coach --person x",
-                               "idempotency_key": uuid.uuid4().hex, "reads_for": reads_for, **extra})
+                               "idempotency_key": uuid.uuid4().hex, "reads_for": reads_for,
+                               "ownership": "managed", **extra})
 
 
 def _person_turn(w, who="lili"):

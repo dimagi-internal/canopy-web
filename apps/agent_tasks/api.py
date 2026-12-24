@@ -31,10 +31,12 @@ from apps.api.errors import TYPE_CONFLICT, TYPE_PAYLOAD_TOO_LARGE, TYPE_VALIDATI
 from apps.api.route_gates import gate
 from apps.agents import agent_ask
 from apps.agents.models import Agent
+from apps.canopy_sessions import ownership
 from apps.harness import clis, sensitivity, turn_gates
 from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.harness.schemas import TurnIn
+from apps.harness.session_ownership import own
 from apps.tokens import kinds
 from apps.workspaces import permissions as perms
 
@@ -131,6 +133,8 @@ def create_agent_task(request: HttpRequest, payload: AgentTaskCallIn):
     the agent; and another agent in the same organisation, signed in as itself, when
     the agent's access list would answer its email (the turn gets what that email
     would get). This is how one agent asks another for something.
+    An agent in the same workspace says who owns the session this starts (`ownership`:
+    `managed`, or `handoff` with `handoff_reason`), or is refused 422 `ownership_required`.
     An `output_schema` that is not a JSON Schema, or a turn the agent's rules refuse, is a 422."""
     # A TurnIn for the gates enqueue_turn runs, so this route can never be wider.
     turn_in = TurnIn(agent_slug=payload.agent, origin="api", idempotency_key="agent-task",
@@ -151,10 +155,16 @@ def create_agent_task(request: HttpRequest, payload: AgentTaskCallIn):
         initiator = turn_gates.check_asker(request, turn_in, agent)
     if (refused := clis.refusal(agent, "")) is not None:
         raise HttpError(422, refused)
+    # An agent from outside the target's workspace is held to its access list and gets the
+    # result, never the session: it cannot own one, so the work is the target's own.
+    declared = own(agent) if outside is not None else ownership.for_create(
+        request.user, parent=payload.parent, asked=ownership.requested(payload), unsaid=own(agent),
+        workspace_slug=agent.workspace_id)
     task = services.create(
         agent=agent, workspace=workspace, request=request, name=payload.name,
         instructions=payload.instructions, input=payload.input, output_schema=payload.output_schema,
         routing=payload.routing, timeout_s=payload.timeout_s, parent=payload.parent, initiator=initiator,
+        ownership=declared,
     )
     return Status(201, _out(task, CREATOR))
 

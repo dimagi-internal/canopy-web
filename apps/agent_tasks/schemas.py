@@ -7,12 +7,12 @@ from typing import Any, Literal
 from pydantic import Field
 
 from apps.common.schemas import StrictModel
-from apps.harness.schemas import ParentIn, Routing
+from apps.harness.schemas import OwnershipFields, ParentIn, Routing
 
 AgentTaskCallStatus = Literal["queued", "running", "done", "failed", "cancelled"]
 
 
-class AgentTaskCallIn(StrictModel):
+class AgentTaskCallIn(OwnershipFields, StrictModel):
     # The agent's slug.
     agent: str = Field(min_length=1, max_length=64)
     # What kind of task, e.g. `gmail-triage.review`; names a skill when it matches one.

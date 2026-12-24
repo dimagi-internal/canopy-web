@@ -30,6 +30,7 @@ from apps.contacts.models import Person
 from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness.models import Turn
+from apps.harness.session_ownership import own
 from apps.workspaces import permissions as perms
 
 from . import services
@@ -188,6 +189,7 @@ def notify(task: AgentTask, *, by_user) -> list[str]:
                 agent=agent, origin=Turn.ORIGIN_API, idempotency_key=once, prompt=prompt,
                 origin_ref={"project": project.address, "task": task.key, "trigger": "idea_added"},
                 initiator=who.for_user(by_user, via=f"idea:{task.key}", assurance=who.SESSION),
+                ownership=own(agent),
             )
             told.append(agent.display_name)
         except Exception:  # noqa: BLE001 — see docstring

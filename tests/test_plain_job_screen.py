@@ -188,19 +188,19 @@ def test_the_service_starts_no_turn_from_a_job_review_by_any_action(w):
 def test_an_editor_pressing_run_now_on_a_job_is_refused_with_the_sentence(w):
     sched, _ = _failed_job_nag(w)
     before = Turn.objects.count()
-    r = _c(w["ed"]).post(f"/api/agents/hal/triggers/{sched.pk}/run-now")
+    r = _c(w["ed"]).post(f"/api/agents/hal/triggers/{sched.pk}/run-now", {}, content_type="application/json")
     assert r.status_code == 403 and r.json()["detail"] == "Only an admin of hal can change a job."
-    r = _c(w["ed"]).post(f"/api/agents/hal/schedules/{sched.pk}/run-now")
+    r = _c(w["ed"]).post(f"/api/agents/hal/schedules/{sched.pk}/run-now", {}, content_type="application/json")
     assert r.status_code == 403 and r.json()["detail"] == "Only an admin of hal can change a job."
     assert Turn.objects.count() == before
 
 
 def test_an_admin_can_run_a_job_now_and_an_editor_an_ordinary_schedule(w):
     sched, _ = _failed_job_nag(w)
-    assert _c(w["boss"]).post(f"/api/agents/hal/triggers/{sched.pk}/run-now").status_code in (200, 202)
+    assert _c(w["boss"]).post(f"/api/agents/hal/triggers/{sched.pk}/run-now", {}, content_type="application/json").status_code in (200, 202)
     plain = AgentSchedule.objects.create(agent=w["agent"], name="plain", prompt="/hal:turn",
                                          cron="0 9 * * 5", created_by=w["ed"])
-    assert _c(w["ed"]).post(f"/api/agents/hal/triggers/{plain.pk}/run-now").status_code in (200, 202)
+    assert _c(w["ed"]).post(f"/api/agents/hal/triggers/{plain.pk}/run-now", {}, content_type="application/json").status_code in (200, 202)
 
 
 @pytest.mark.parametrize("route", ["triggers", "schedules"])
@@ -216,7 +216,7 @@ def test_run_now_while_the_job_runs_is_refused_in_a_sentence(w, route):
     Turn.objects.update(created_at=timezone.now() - dt.timedelta(minutes=5))
     assert claim.claim_next_turn(runner) is not None
     count = Turn.objects.count()
-    r = _c(w["boss"]).post(f"/api/agents/hal/{route}/{sched.pk}/run-now")
+    r = _c(w["boss"]).post(f"/api/agents/hal/{route}/{sched.pk}/run-now", {}, content_type="application/json")
     assert r.status_code == 409
     assert r.json()["detail"] == "This job is still running."
     assert Turn.objects.count() == count and not Turn.objects.filter(status=Turn.MISSED).exists()

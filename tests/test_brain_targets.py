@@ -288,7 +288,7 @@ def test_one_open_run_per_target_and_each_target_its_own(w):
 
 def test_run_now_on_the_agent_s_schedules_page_is_the_same_run(w):
     t = aim(w["system"], w["connect"])
-    r = _client(w["jj"]).post(f"/api/agents/ada/schedules/{t.schedule_id}/run-now")
+    r = _client(w["jj"]).post(f"/api/agents/ada/schedules/{t.schedule_id}/run-now", {}, content_type="application/json")
     assert r.status_code == 202, r.content
     run = BrainRun.objects.get(target=t)
     assert run.slot is None and run.state == BrainRun.OPEN

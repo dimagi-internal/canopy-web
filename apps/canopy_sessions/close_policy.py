@@ -4,7 +4,7 @@ Three settings, and nothing infers one from another:
 
 * `True`: it closes itself once its work succeeded (`judge`);
 * `False`: it stays open until a person closes it (neither the settle nor the long-quiet close archives it);
-* `None`: nobody said, and the settle reads its last words (`ownership.classify`).
+* `None`: nobody said, and the settle reads its last words (`judging.classify`).
 
 It is apart from auto mode, which is what an agent may do without asking. Whoever starts a session or a turn may set
 it (`create_session`, `enqueue_turn`, `POST /api/canopy-sessions/{id}/close-when-finished`); a turn's is taken by the
@@ -28,7 +28,7 @@ from django.utils import timezone
 
 from apps.harness.models import Turn
 
-from . import ownership, staleness, transcript_read
+from . import judging, ownership, staleness, transcript_read
 from .models import Message, Session
 
 logger = logging.getLogger(__name__)
@@ -124,27 +124,27 @@ def work_changed(kind: str, ref: str) -> None:
 # -- judging it --------------------------------------------------------------------
 
 def judge(session: Session) -> tuple[str, str]:
-    """`(verdict, why)` in `ownership.classify`'s terms, for a session set to close when finished. INERT (close it)
+    """`(verdict, why)` in `judging.classify`'s terms, for a session set to close when finished. INERT (close it)
     needs all of: its last turn ended cleanly with nothing queued or waiting; no child session still at work; no person
     wrote in it since it was set; its work succeeded; and the agent said `finished` in that turn. ASKS: the agent said
     `asks`, or said nothing and its last words ask. Everything else is UNSURE, and stays open."""
-    busy, last = ownership.unsettled(session)
+    busy, last = judging.unsettled(session)
     if busy:
-        return ownership.UNSURE, busy
+        return judging.UNSURE, busy
     if _child_at_work(session):
-        return ownership.UNSURE, "a session it started is still open"
+        return judging.UNSURE, "a session it started is still open"
     if _person_wrote(session):
-        return ownership.UNSURE, "a person wrote in it since it was set to close when finished"
+        return judging.UNSURE, "a person wrote in it since it was set to close when finished"
     said = session.handback if session.handback_at and session.handback_at >= last.created_at else ""
     asking = _asking(session)
     if said == ASKS:
-        return ownership.ASKS, asking or "its agent says it needs an answer"
+        return judging.ASKS, asking or "its agent says it needs an answer"
     outcome = outcome_of(session)
     if outcome.done and (said == FINISHED or outcome.final):
-        return ownership.INERT, f"finished: {outcome.why}"
+        return judging.INERT, f"finished: {outcome.why}"
     if asking and said != FINISHED and not outcome.final:
-        return ownership.ASKS, asking
-    return ownership.UNSURE, outcome.why if not outcome.done else "its agent has not said it finished"
+        return judging.ASKS, asking
+    return judging.UNSURE, outcome.why if not outcome.done else "its agent has not said it finished"
 
 
 def outcome_of(session: Session) -> Outcome:
@@ -157,8 +157,8 @@ def outcome_of(session: Session) -> Outcome:
 
 
 def _asking(session: Session) -> str:
-    text, agent_last = ownership.last_words(session)
-    return ownership.asking_line(text) if agent_last and text and ownership._asks_something(text) else ""
+    text, agent_last = judging.last_words(session)
+    return judging.asking_line(text) if agent_last and text and judging.asks_something(text) else ""
 
 
 def _child_at_work(session: Session) -> bool:

@@ -672,7 +672,7 @@ def test_a_turn_the_token_starts_is_not_a_verified_askers(w):
 
     token, _, _ = _live_token(w, "write")
     payload = {"agent_slug": "hal", "origin": "api", "idempotency_key": uuid.uuid4().hex,
-               "prompt": "and again"}
+               "prompt": "and again", "ownership": "managed"}
     r = Client().post("/api/harness/turns/", json.dumps(payload), content_type="application/json",
                       **bearer_headers(token))
     assert r.status_code in (201, 403), r.content

@@ -15,6 +15,7 @@ from apps.agents.models import Agent
 from . import invocations, services
 from .dispatch_marker import stamp_dispatched, wrap_human_reply
 from .models import Turn
+from .session_ownership import own
 
 
 @dataclass(frozen=True)
@@ -154,7 +155,7 @@ def dispatch(task, *, action, actor_workspace_ids: set[str]) -> list[Turn]:
         parent = _dispatch_parent(task)
         from apps.canopy_sessions import ownership  # noqa: PLC0415 — canopy_sessions imports harness
 
-        declared = ownership.for_spec(spec, parent_turn=(parent or {}).get("turn"), sender_agent=sender,
+        declared = ownership.for_spec(spec, target=target, parent_turn=(parent or {}).get("turn"), sender_agent=sender,
                                       approver=getattr(action, "by_user", None),
                                       workspace_slug=target.workspace_id)
         turn, _created = services.enqueue_turn(
@@ -322,6 +323,7 @@ def enqueue_task_turn(task, *, action, kind: str | None = None) -> tuple[Turn, b
                     "trigger": TASK_TRIGGERS[kind]},
         initiator=_dispatch_initiator(task, action),
         parent=_dispatch_parent(task),
+        ownership=own(task.agent),
     )
     if turn.raised_from_task_id is None:
         turn.raised_from_task = task

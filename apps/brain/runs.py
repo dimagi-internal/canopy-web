@@ -31,6 +31,7 @@ from apps.canopy_sessions.models import BRAIN_RUN_METADATA_KEY, Session
 from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness.models import Turn
+from apps.harness.session_ownership import own
 
 from . import facts, learning_reads, lineage, registry
 from .context import document, prompt_lines
@@ -168,7 +169,8 @@ def start(cap: BrainCapability, *, subject=None, purpose: str = "", scope: str =
         raise StartRefusedError(f"a run of {cap.slug} for this subject is already open") from e
     session = session_services.create_session(
         workspace=agent.workspace, agent=agent, title=f"{cap.name}: learning run {run.pk}",
-        metadata={BRAIN_RUN_METADATA_KEY: str(run.pk), **({"brain_target": target.pk} if target is not None else {})})
+        metadata={BRAIN_RUN_METADATA_KEY: str(run.pk), **({"brain_target": target.pk} if target is not None else {})},
+        ownership=own(agent))
     run.session = session
 
     run.context = document(run, accountable=accountable)     # what its turn is told, kept as it was told

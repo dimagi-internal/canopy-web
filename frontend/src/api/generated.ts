@@ -10105,7 +10105,11 @@ export interface paths {
         };
         readonly get?: never;
         readonly put?: never;
-        /** Trigger a schedule off-cycle, now */
+        /**
+         * Trigger a schedule off-cycle, now
+         * @description Fire a schedule now, off its cadence. An agent says who owns the session this makes
+         *     (`ownership`, else 422 `ownership_required`); a person need not send a body.
+         */
         readonly post: operations["run_schedule_now"];
         readonly delete?: never;
         readonly options?: never;
@@ -10179,7 +10183,8 @@ export interface paths {
         /**
          * Fire a cron trigger off-cycle, now
          * @description Cron triggers only — mail is what fires an inbound_mail trigger (404 here).
-         *     409 when its creator lost the right to it, or when it is a job still running.
+         *     409 when its creator lost the right to it, or when it is a job still running. An agent
+         *     says who owns the session this makes (`ownership`, else 422 `ownership_required`).
          */
         readonly post: operations["run_trigger_now"];
         readonly delete?: never;
@@ -10985,6 +10990,8 @@ export interface paths {
          *     the agent; and another agent in the same organisation, signed in as itself, when
          *     the agent's access list would answer its email (the turn gets what that email
          *     would get). This is how one agent asks another for something.
+         *     An agent in the same workspace says who owns the session this starts (`ownership`:
+         *     `managed`, or `handoff` with `handoff_reason`), or is refused 422 `ownership_required`.
          *     An `output_schema` that is not a JSON Schema, or a turn the agent's rules refuse, is a 422.
          */
         readonly post: operations["create_agent_task"];
@@ -11176,7 +11183,7 @@ export interface paths {
          *     is a number or `latest`; `request_as_sent` replaces the request, `inputs` override the
          *     copied run's; `title` names the new run. Its prompt is composed from the version.
          *     `dispatch` also queues a turn for the agent, under the same gates as any agent turn
-         *     (a 403 or 422 from them writes nothing).
+         *     (a 403 or 422 from them writes nothing), `ownership` included.
          */
         readonly post: operations["recipes_run_copy"];
         readonly delete?: never;
@@ -11284,7 +11291,8 @@ export interface paths {
          *     both stay blank. `prompt` is the exact text the agent received; left out, it is
          *     composed from the version with `inputs` (and, on `dispatch`, replaced by what the
          *     queued turn is told). `title` names the run. `dispatch` also queues a turn for the
-         *     agent, under the same gates as any agent turn.
+         *     agent, under the same gates as any agent turn; an agent asking for it says who owns the
+         *     session that turn makes (`ownership`).
          */
         readonly post: operations["recipes_run_create"];
         readonly delete?: never;
@@ -21561,7 +21569,7 @@ export interface paths {
          *     A `pr` in none of its three forms is a 422.
          *
          *     Lineage and ownership: `parent_session` / `parent_turn` (its children), `ownership`
-         *     (`managed`, `handoff`, or `none`), `handoff_to=me` (handed to you; or an email),
+         *     (`managed`, `handoff`, `own` for work canopy itself started, or `none`), `handoff_to=me` (handed to you; or an email),
          *     `reap_state` (`reaped`, `needs_judgment`, `settled`, `none`; with it, `since` / `until`
          *     window when that was decided), `orphaned=true` (managed, open, its parent turn over, and
          *     gone quiet without reporting back: no turn in flight, no activity for
@@ -21911,7 +21919,8 @@ export interface paths {
          *     when its first message is sent; until then it holds a copy of the history.
          *
          *     Needs a runner on the Claude CLI runtime (422 otherwise). 404 for an unknown
-         *     message; 409 when the cut would fall inside a turn that is still running.
+         *     message; 409 when the cut would fall inside a turn that is still running. An agent
+         *     says who owns the fork (`ownership`, else 422 `ownership_required`).
          */
         readonly post: operations["fork_session"];
         readonly delete?: never;
@@ -45386,6 +45395,22 @@ export interface components {
             /** Cli */
             readonly cli?: ("" | "claude-code" | "codex") | null;
         };
+        /**
+         * OwnershipFields
+         * @description Who owns the session a create makes. An agent must always say, under its own login or
+         *     acting as a person: `managed` (it drives it to done) or `handoff` (a named person takes
+         *     it over), which needs a one-line `handoff_reason` and goes to `handoff_to` (an email or
+         *     user id; default: the person the parent turn works for). There is no default: refused
+         *     422 `ownership_required` otherwise. A person may leave it out.
+         */
+        readonly OwnershipFields: {
+            /** Ownership */
+            readonly ownership?: ("managed" | "handoff") | null;
+            /** Handoff To */
+            readonly handoff_to?: string | number | null;
+            /** Handoff Reason */
+            readonly handoff_reason?: string | null;
+        };
         /** Page[TriggerOut] */
         readonly Page_TriggerOut_: {
             /** Items */
@@ -46866,6 +46891,12 @@ export interface components {
         };
         /** AgentTaskCallIn */
         readonly AgentTaskCallIn: {
+            /** Ownership */
+            readonly ownership?: ("managed" | "handoff") | null;
+            /** Handoff To */
+            readonly handoff_to?: string | number | null;
+            /** Handoff Reason */
+            readonly handoff_reason?: string | null;
             /** Agent */
             readonly agent: string;
             /** Name */
@@ -47471,6 +47502,12 @@ export interface components {
         };
         /** RecipeRunCopyIn */
         readonly RecipeRunCopyIn: {
+            /** Ownership */
+            readonly ownership?: ("managed" | "handoff") | null;
+            /** Handoff To */
+            readonly handoff_to?: string | number | null;
+            /** Handoff Reason */
+            readonly handoff_reason?: string | null;
             /**
              * Start
              * @default fresh
@@ -47626,6 +47663,12 @@ export interface components {
         };
         /** RecipeRunStartIn */
         readonly RecipeRunStartIn: {
+            /** Ownership */
+            readonly ownership?: ("managed" | "handoff") | null;
+            /** Handoff To */
+            readonly handoff_to?: string | number | null;
+            /** Handoff Reason */
+            readonly handoff_reason?: string | null;
             /**
              * Version
              * @default latest
@@ -64346,9 +64389,15 @@ export interface components {
         };
         /**
          * ForkIn
-         * @description Body for POST /{session_id}/fork.
+         * @description Body for POST /{session_id}/fork. A person's own fork is theirs; an agent says who owns it.
          */
         readonly ForkIn: {
+            /** Ownership */
+            readonly ownership?: ("managed" | "handoff") | null;
+            /** Handoff To */
+            readonly handoff_to?: string | number | null;
+            /** Handoff Reason */
+            readonly handoff_reason?: string | null;
             /** Turn Index */
             readonly turn_index: number;
         };
@@ -87263,7 +87312,11 @@ export interface operations {
             };
             readonly cookie?: never;
         };
-        readonly requestBody?: never;
+        readonly requestBody?: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["OwnershipFields"] | null;
+            };
+        };
         readonly responses: {
             /** @description Accepted */
             readonly 202: {
@@ -87272,6 +87325,15 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ScheduleOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -87402,7 +87464,11 @@ export interface operations {
             };
             readonly cookie?: never;
         };
-        readonly requestBody?: never;
+        readonly requestBody?: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["OwnershipFields"] | null;
+            };
+        };
         readonly responses: {
             /** @description Accepted */
             readonly 202: {
@@ -87411,6 +87477,15 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["TriggerOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -101538,7 +101613,7 @@ export interface operations {
                 readonly slack_channel?: string;
                 readonly parent_session?: string | null;
                 readonly parent_turn?: string | null;
-                readonly ownership?: ("managed" | "handoff" | "none") | null;
+                readonly ownership?: ("managed" | "handoff" | "own" | "none") | null;
                 readonly handoff_to?: string;
                 readonly reap_state?: ("reaped" | "needs_judgment" | "settled" | "none") | null;
                 readonly orphaned?: boolean | null;

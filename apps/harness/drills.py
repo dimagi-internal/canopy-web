@@ -20,6 +20,7 @@ from .models import (
     RunnerLeave,
     Turn,
 )
+from .session_ownership import own
 
 # ---------------------------------------------------------------------------
 # Readiness drills — a hard-pinned, read-only doctor turn per (runner, agent),
@@ -192,6 +193,7 @@ def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[Runner
             # A readiness drill is canopy checking a box; whoever started it
             # (the runner's owner by default) is the person it is run for.
             initiator=_drill_initiator(runner, started_by),
+            ownership=own(agent),
         )
         drill.turn = turn
         drill.save(update_fields=["turn"])

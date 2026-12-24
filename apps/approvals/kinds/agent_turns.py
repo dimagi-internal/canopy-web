@@ -14,6 +14,7 @@ from apps.common.schemas import StrictModel
 from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness.dispatch_marker import stamp_dispatched
+from apps.harness.session_ownership import own
 from apps.workspaces import permissions as perms
 
 from . import Described, Kind, KindError, register
@@ -74,6 +75,7 @@ class AgentRunTurns(Kind):
                 prompt=stamp_dispatched(prompt.strip(), sender=sender),
                 origin_ref={"trigger": "approval_request", "approval_request": request.pk,
                             "task_title": request.title},
-                initiator=who.for_user(user, via=f"approval:{request.key}", assurance=who.APPROVAL))
+                initiator=who.for_user(user, via=f"approval:{request.key}", assurance=who.APPROVAL),
+                ownership=own(agent))
             turn_ids.append(str(turn.pk))
         return {"agent": agent.slug, "turns": turn_ids}

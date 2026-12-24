@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-import time
 import uuid
 
 from django.db import transaction
@@ -31,7 +30,7 @@ from apps.workspaces import services as wsvc
 
 from apps.events import audit
 
-from . import access, caller_conversation, close_policy, housekeeping, lineage, ownership, send_paths
+from . import access, caller_conversation, close_policy, housekeeping, lineage, ownership, ownership_stats, reaper, send_paths
 from . import api as session_api
 from .models import Session
 from .schemas import (
@@ -59,7 +58,6 @@ logger = logging.getLogger(__name__)
 REPORT_VIA = "report_back"
 #: A managed child's close-out relayed to its parent because it did not report back itself.
 RELAY_VIA = "report_back_relay"
-_REPORTS_KEPT = 20
 
 
 @router.post("/lineage/report-back", response={200: ReportBackOut, **declared_refusals(422)},
@@ -208,7 +206,7 @@ def lineage_stats(request: HttpRequest, since: dt.datetime | None = None):
     in scope where you hold `logs.read`."""
     since = session_api._aware(since) or (timezone.now() - dt.timedelta(days=7))
     slugs = perms.slugs_with(request.user, perms.LOGS_READ, within=wsvc.request_workspace_slugs(request))
-    return {"since": since, "agents": ownership.stats(slugs, since=since)}
+    return {"since": since, "agents": ownership_stats.stats(slugs, since=since)}
 
 
 # ---- housekeeping by hand (apps/canopy_sessions/housekeeping.py) ----------------
@@ -217,7 +215,7 @@ def lineage_stats(request: HttpRequest, since: dt.datetime | None = None):
 # workspaces that box serves (`housekeeping.operator_slugs`); anyone else 403 `not_operator`.
 
 def _run_out(rows, *, dry_run: bool, viewer, keys=()) -> dict:
-    return {"dry_run": dry_run, "counts": ownership.counts(rows, keys=keys),
+    return {"dry_run": dry_run, "counts": reaper.counts(rows, keys=keys),
             "rows": [SweepRowOut(**r) for r in housekeeping.rows_out(rows, viewer)]}
 
 
@@ -512,23 +510,8 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     except caller_conversation.CallerConversation:
         raise ReportRefusedError(409, "the conversation this came from is confined to what its caller may ask, so "
                                  "this report is not posted into it") from None
-    with transaction.atomic():
-        locked = Session.objects.select_for_update().get(pk=child.pk)
-        meta = dict(locked.metadata or {})
-        entry = {"at": time.time(), "by": asker.pk, "final": bool(final), "kind": kind,
-                 "turn": str(turn.pk) if turn is not None else ""}
-        if agent is not None:
-            entry["agent"] = agent.slug
-        if relayed:
-            entry["relayed"] = True
-        meta[lineage.REPORTS_KEY] = (list(meta.get(lineage.REPORTS_KEY) or []) + [entry])[-_REPORTS_KEPT:]
-        locked.metadata = meta
-        fields = ["metadata", "updated_at"]
-        if final:
-            locked.reported_back_at = timezone.now()
-            fields.append("reported_back_at")
-        locked.save(update_fields=fields)
-    child.metadata, child.reported_back_at = meta, locked.reported_back_at
+    lineage.record_report(child, kind=kind, final=final, by=asker, turn=turn, relayed=relayed,
+                          agent_slug=agent.slug if agent is not None else "")
     return turn
 
 

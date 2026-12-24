@@ -8,6 +8,7 @@ from pydantic import Field, field_validator
 
 from apps.agent_runs.schemas import Artifact, Run, Step, StepStatus, Verdict, VerdictKind
 from apps.common.schemas import StrictModel
+from apps.harness.schemas import OwnershipFields
 
 #: Path words under `/api/recipes/` that are not a recipe's slug.
 RESERVED_SLUGS = frozenset({"runs", "shared"})
@@ -170,7 +171,7 @@ class SharedUnit(StrictModel):
     note: str
 
 
-class RecipeRunStartIn(StrictModel):
+class RecipeRunStartIn(OwnershipFields, StrictModel):
     version: int | Literal["latest"] = "latest"
     # Omit for the recipe's own agent.
     agent: str | None = Field(default=None, max_length=100)
@@ -188,7 +189,7 @@ class RecipeRunStartIn(StrictModel):
     dispatch: bool = False
 
 
-class RecipeRunCopyIn(StrictModel):
+class RecipeRunCopyIn(OwnershipFields, StrictModel):
     start: Start = "fresh"
     # For builds_on: the runs whose outputs and diagnoses are fed in (default: the run copied).
     builds_on: list[str] | None = Field(default=None, max_length=20)

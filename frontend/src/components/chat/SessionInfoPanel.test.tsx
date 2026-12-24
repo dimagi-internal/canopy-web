@@ -134,6 +134,12 @@ describe('SessionInfoPanel', () => {
     expect(screen.getByTestId('session-info-ownership-log').textContent).toContain('take over → jj@dimagi.com')
   })
 
+  it("says work canopy started is its agent's own", async () => {
+    getSessionInfo.mockResolvedValue({ ...INFO, session: { ...INFO.session, ownership: 'own', owner_agent_slug: 'hal' } })
+    render(<SessionInfoPanel sessionId="s1" />)
+    expect((await screen.findByTestId('session-info-ownership')).textContent).toContain("hal's own work")
+  })
+
   it('Raw shows the whole stored record', async () => {
     getSessionInfo.mockResolvedValue(INFO)
     render(<SessionInfoPanel sessionId="s1" />)

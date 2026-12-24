@@ -251,7 +251,7 @@ def test_an_mcp_call_records_the_token_the_tool_and_via(ctx):
                     turn_id=str(parent.pk), turn_ids=[str(parent.pk)], tool_globs=["*"],
                     token_id=pat.pk, token_label="mcp-laptop"):
         async_to_sync(mcp.call_tool)("enqueue_turn", {
-            "agent_slug": "hal", "origin": "api", "idempotency_key": "via-mcp"})
+            "agent_slug": "hal", "origin": "api", "idempotency_key": "via-mcp", "ownership": "managed"})
     turn = Turn.objects.get(idempotency_key="via-mcp")
     assert turn.provenance["mcp_tool"] == "enqueue_turn"
     assert turn.provenance["credential"]["id"] == pat.pk

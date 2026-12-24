@@ -32,6 +32,7 @@ from .models import (
     Turn,
 )
 from .routing import EXECUTING
+from .session_ownership import NONE, Declared, own
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +223,7 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
             # canopy fired it; the schedule's creator is the person accountable
             # for it (spec D3), recorded so a later phase can bound the turn.
             initiator=schedule_initiator(schedule),
+            ownership=own(schedule.agent),
         )
         if created:
             turn = _skip_if_running(turn, running)
@@ -235,7 +237,7 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     return turn, created
 
 
-def run_schedule_now(schedule, clicked_by=None) -> Turn | None:
+def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE) -> Turn | None:
     """Manual off-cycle trigger. Supersedes any still-open occurrence first,
     exactly as fire_schedule does — you only ever owe the newest, however it was
     launched. Run now is the designed remediation for an unfinished slot, so it
@@ -249,6 +251,9 @@ def run_schedule_now(schedule, clicked_by=None) -> Turn | None:
     time). The manual flag lives in origin_ref rather than in origin because WHO
     fired it is not a different SOURCE: both route as scheduler work, which is
     the point of naming the source.
+
+    `ownership` is what an agent that pressed it declared; unsaid, the occurrence is the
+    schedule's agent's own work, as when the clock fires it.
 
     A project check-in's schedule announces now instead (returns None) —
     pressing Run now never reads the channel; the lead's Confirm does.
@@ -278,6 +283,7 @@ def run_schedule_now(schedule, clicked_by=None) -> Turn | None:
             **_job_fields(schedule),
             requested_cli=schedule.cli,
             initiator=schedule_initiator(schedule, manual=True),
+            ownership=ownership or own(schedule.agent),
             # The schedule's creator is who it is FOR; this is who pressed the
             # button, which is the reason it ran now.
             provenance_extra={"clicked_by": getattr(clicked_by, "email", "") or ""},

@@ -1,14 +1,14 @@
 """Session housekeeping: the sweeps that close or hand on what nobody is driving, each
 runnable by hand with a dry run, each with a kill switch.
 
-* **The managed-child reaper** — `ownership.reap` (judges a managed child by its progress:
+* **The managed-child reaper** — `reaper.reap` (judges a managed child by its progress:
   reported back and done → closed; quiet without reporting back → needs judgment).
 * **The long-quiet close** — `close_quiet`, part of the reaper's run: a top-level session a
   cloud runner holds (`staleness.cloud_held_q`; its openness is never observed, so a manual-mode
   one stays open until someone closes it) that has been quiet `SESSION_QUIET_CLOSE_AFTER` (72 h; no
   activity, no turn created or finished) is archived through the reaper's own close
   (`control.archive_session`, history kept). Never one with a turn queued, running or waiting on
-  a person, a dialog up, a handoff (unless someone's to themselves, `ownership.own_handoff_q`)
+  a person, a dialog up, a handoff (unless someone's to themselves, `reaper.own_handoff_q`)
   or a `needs_judgment` decision open, one set to stay open (`close_policy`), a managed child (the
   orphan reaper's), a Slack thread, a learning run's own conversation, or a sensitive one.
 * **The turn-end settle** — `settle`: a TOP-LEVEL session whose last turn ran unattended
@@ -26,7 +26,7 @@ runnable by hand with a dry run, each with a kill switch.
   A session with `close_when_finished` on is judged by its work instead of its words, attended or not
   (`close_policy.judge`); one with it off is never archived here.
 * **Stale-handoff nudges** — `nudge_stale_handoffs`: a handoff open longer than
-  `SESSION_HANDOFF_STALE` and untouched (`ownership.stale_handoffs`) gets ONE push to its
+  `SESSION_HANDOFF_STALE` and untouched (`reaper.stale_handoffs`) gets ONE push to its
   person, and its attention row rises again (`attention.items` reads the nudge's time).
 
 The clock and the manual trigger call the SAME function (`reap`, `settle`,
@@ -54,7 +54,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path
 
-from . import access, close_policy, control, ownership, staleness, stopped_midwork, transcript_read
+from . import access, close_policy, control, judging, ownership, reaper, staleness, stopped_midwork, transcript_read
 from .models import BRAIN_RUN_METADATA_KEY, Session, SessionOwnershipEvent, SessionSweepSwitch
 
 logger = logging.getLogger(__name__)
@@ -158,7 +158,7 @@ def require_operator(request) -> set[str]:
     return slugs
 
 
-def rows_out(rows: list[ownership.Row], viewer) -> list[dict]:
+def rows_out(rows: list[reaper.Row], viewer) -> list[dict]:
     """What a run answers, per session. Its title only to someone who may read the session
     (a private conversation is never titled): running the housekeeping is not reading."""
     ids = [r.session.pk for r in rows]
@@ -179,11 +179,11 @@ def rows_out(rows: list[ownership.Row], viewer) -> list[dict]:
 # -- the reaper, by hand ----------------------------------------------------------
 
 def run_reaper(*, dry_run: bool, workspace_slugs, session_ids=None, ignore_ttl: bool = False,
-               actor=None) -> list[ownership.Row]:
-    """The manual trigger: `ownership.reap`, the tick's own function, narrowed."""
+               actor=None) -> list[reaper.Row]:
+    """The manual trigger: `reaper.reap`, the tick's own function, narrowed."""
     require_on(REAPER, dry_run=dry_run)
-    rows = ownership.reap(dry_run=dry_run, session_ids=session_ids, ignore_ttl=ignore_ttl,
-                          workspace_slugs=workspace_slugs, actor=actor)
+    rows = reaper.reap(dry_run=dry_run, session_ids=session_ids, ignore_ttl=ignore_ttl,
+                       workspace_slugs=workspace_slugs, actor=actor)
     rows += close_quiet(dry_run=dry_run, session_ids=session_ids, workspace_slugs=workspace_slugs,
                         actor=actor)
     if session_ids is None:
@@ -195,12 +195,12 @@ def run_reaper(*, dry_run: bool, workspace_slugs, session_ids=None, ignore_ttl: 
     if workspace_slugs is not None:
         named = named.filter(workspace_id__in=list(workspace_slugs))
     for s in named.select_related("parent_turn", "agent", "owner_agent"):
-        rows.append(ownership.Row(s, SKIPPED, _why_not_orphan(s, ignore_ttl=ignore_ttl)))
+        rows.append(reaper.Row(s, SKIPPED, _why_not_orphan(s, ignore_ttl=ignore_ttl)))
     return rows
 
 
 def _why_not_orphan(s: Session, *, ignore_ttl: bool) -> str:
-    """Why `ownership.reap` passed over `s`, in the order its filters apply."""
+    """Why `reaper.reap` passed over `s`, in the order its filters apply."""
     if s.ownership != ownership.MANAGED:
         return (f"not a managed child (ownership {s.ownership or 'none'}), and not a cloud-held session "
                 "quiet for SESSION_QUIET_CLOSE_AFTER with nothing waiting on it")
@@ -212,18 +212,18 @@ def _why_not_orphan(s: Session, *, ignore_ttl: bool) -> str:
         return f"its parent turn is still {s.parent_turn.status}: the parent is driving it"
     if staleness.driving_turns_of(s).filter(status__in=list(Turn.NON_TERMINAL)).exists():
         return "a turn on it is in flight: it is still working, not an orphan"
-    if ownership.has_reported(s):
+    if reaper.has_reported(s):
         return ("it reported back but is not clearly done yet; judged after SESSION_ORPHAN_TTL "
                 "(pass ignore_ttl to judge it now)")
     if not ignore_ttl:
         return "active within SESSION_ORPHAN_TTL: still working (pass ignore_ttl to judge it now)"
-    return "not eligible (see ownership.reap)"
+    return "not eligible (see reaper.reap)"
 
 
-def reaper_tick() -> list[ownership.Row]:
+def reaper_tick() -> list[reaper.Row]:
     if not is_on(REAPER):
         return []
-    rows = ownership.reap() + close_quiet(dry_run=False)
+    rows = reaper.reap() + close_quiet(dry_run=False)
     # A managed child whose turn ended before its reply arrived: its parent hears now
     # (`child_signals.idle_tick`, the backstop for the turn-end check).
     from . import child_signals  # noqa: PLC0415 — child_signals imports this module lazily
@@ -243,15 +243,22 @@ def quiet_close_after() -> timedelta | None:
     return timedelta(seconds=seconds) if seconds > 0 else None
 
 
+def answers_to_nobody_q() -> Q:
+    """No person was handed it and no parent hears of it, so a sweep may close it when it is
+    done: an agent's own work (`ownership.OWN`, whatever it came from), or a session with no
+    parent and no ownership."""
+    return Q(ownership=ownership.OWN) | Q(ownership="", parent_session__isnull=True, parent_turn__isnull=True)
+
+
 def quiet_candidates_q() -> Q:
-    """A top-level session a cloud runner holds that nothing waits on: open, no ownership
-    (a handoff waits on its person, a managed child is the orphan reaper's) or handed by
-    someone to themselves (`ownership.own_handoff_q`), no decision
+    """A session that answers to nobody, or that someone handed to themselves
+    (`reaper.own_handoff_q`), which a cloud runner holds and nothing waits on: open (any other
+    handoff waits on its person, a managed child is the orphan reaper's), no decision
     left for a person, no dialog up, not bound to a Slack thread (a reply into a closed
     thread is not delivered) and not a learning run's own conversation."""
     no_dialog = Q(runner_binding__pending_question__isnull=True) | Q(runner_binding__pending_question={})
-    return (Q(parent_session__isnull=True) & Q(parent_turn__isnull=True)
-            & (Q(ownership="") | ownership.own_handoff_q())
+    to_themselves = Q(parent_session__isnull=True, parent_turn__isnull=True) & reaper.own_handoff_q()
+    return ((answers_to_nobody_q() | to_themselves)
             & (Q(close_when_finished__isnull=True) | Q(close_when_finished=True))
             & ~Q(status=Session.ARCHIVED) & ~Q(reap_state=ownership.NEEDS_JUDGMENT)
             & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
@@ -259,7 +266,7 @@ def quiet_candidates_q() -> Q:
 
 
 def close_quiet(*, dry_run: bool, session_ids=None, workspace_slugs=None, actor=None,
-                now=None) -> list[ownership.Row]:
+                now=None) -> list[reaper.Row]:
     """Archive the sessions of `quiet_candidates_q` quiet longer than
     `SESSION_QUIET_CLOSE_AFTER`: no activity (`transcript_read.with_activity`) and no turn
     on them created or finished since, and none queued, running or waiting on a person.
@@ -279,7 +286,7 @@ def close_quiet(*, dry_run: bool, session_ids=None, workspace_slugs=None, actor=
     if workspace_slugs is not None:
         rows = rows.filter(workspace_id__in=list(workspace_slugs))
     rows = rows.select_related("agent", "owner_agent", "runner_binding__runner").order_by("_activity")[:BATCH]
-    out: list[ownership.Row] = []
+    out: list[reaper.Row] = []
     for session in rows:
         if sensitivity.is_sensitive(session):
             continue
@@ -290,12 +297,12 @@ def close_quiet(*, dry_run: bool, session_ids=None, workspace_slugs=None, actor=
                     control.archive_session(session, by=ownership.REAPER, user=actor)
                     session.reap_state, session.reaped_at = ownership.REAPED, now
                     Session.objects.filter(pk=session.pk).update(reap_state=ownership.REAPED, reaped_at=now)
-                    ownership._log(session, SessionOwnershipEvent.REAPED, before=session.ownership,
-                                   actor=actor, reason=why, system=ownership.SYS_REAPER)
+                    ownership.log_event(session, SessionOwnershipEvent.REAPED, before=session.ownership, actor=actor,
+                                        reason=why, system=ownership.SYS_REAPER)
             except Exception:  # noqa: BLE001 — one row must not stop the sweep
                 logger.exception("quiet close could not close %s", session.pk)
                 continue
-        out.append(ownership.Row(session, QUIET_CLOSED, why))
+        out.append(reaper.Row(session, QUIET_CLOSED, why))
     return out
 
 
@@ -303,12 +310,11 @@ def close_quiet(*, dry_run: bool, session_ids=None, workspace_slugs=None, actor=
 
 def candidates_q() -> Q:
     """An open session, not yet decided (or settled once and reopened since), not bound to a Slack thread and not a
-    learning run's own conversation, that is either top-level and unattended, or set to close when finished
-    (`close_policy`). One settle handed to a person is a candidate again only once it was set anew after that."""
-    unattended = (Q(parent_session__isnull=True) & Q(parent_turn__isnull=True) & Q(ownership="")
-                  & staleness.unattended_q())
+    learning run's own conversation, that either answers to nobody and was unattended, or is set to close when
+    finished (`close_policy`). One settle handed to a person is a candidate again only once it was set anew after that."""
+    unattended = answers_to_nobody_q() & staleness.unattended_q()
     set_anew = Q(ownership=ownership.HANDOFF) & Q(reaped_at__lt=F("close_when_finished_at"))
-    closes = Q(close_when_finished=True) & (Q(ownership="") | set_anew)
+    closes = Q(close_when_finished=True) & (Q(ownership__in=("", ownership.OWN)) | set_anew)
     return (~Q(status=Session.ARCHIVED) & (Q(reap_state="") | Q(reap_state=ownership.SETTLED))
             & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
             & (unattended | closes))
@@ -318,10 +324,10 @@ def _why_not(session: Session) -> str:
     """Why `session` is not a settle candidate, in a few words."""
     if session.status == Session.ARCHIVED:
         return "already closed"
-    if session.parent_session_id or session.parent_turn_id:
-        return "a child session: the reaper's, not settle's"
-    if session.ownership:
+    if session.ownership not in ("", ownership.OWN):
         return f"already {session.ownership}"
+    if not session.ownership and (session.parent_session_id or session.parent_turn_id):
+        return "a child session nobody said who owns: take it over, or close it"
     if "slack_thread" in (session.metadata or {}):
         return "bound to a Slack thread: a reply into a closed thread would not reach it"
     if access.is_brain_conversation(session):
@@ -354,63 +360,54 @@ def handoff_person(session: Session):
     return None
 
 
-def _stopped_row(session: Session, turn, *, may_open: bool, dry_run: bool, actor) -> ownership.Row:
+def _stopped_row(session: Session, turn, *, may_open: bool, dry_run: bool, actor) -> reaper.Row:
     """The row of a session that stopped mid-work (`stopped_midwork`), its investigation opened."""
     if stopped_midwork.investigated(session, turn):
-        return ownership.Row(session, LEFT_OPEN, "it stopped mid-work: already under investigation")
+        return reaper.Row(session, LEFT_OPEN, "it stopped mid-work: already under investigation")
     if not may_open:
-        return ownership.Row(session, LEFT_OPEN, "it stopped mid-work: this run opened its most investigations")
+        return reaper.Row(session, LEFT_OPEN, "it stopped mid-work: this run opened its most investigations")
     if dry_run or stopped_midwork.investigate(session, turn, actor=actor):
-        return ownership.Row(session, INVESTIGATED, "it stopped mid-work with no closing reply")
-    return ownership.Row(session, LEFT_OPEN, "it stopped mid-work, and auto-debug takes no investigation for it")
+        return reaper.Row(session, INVESTIGATED, "it stopped mid-work with no closing reply")
+    return reaper.Row(session, LEFT_OPEN, "it stopped mid-work, and auto-debug takes no investigation for it")
 
 
-def _settle_one(session: Session, *, dry_run: bool, actor, now, may_investigate: bool = True) -> ownership.Row:
+def _settle_one(session: Session, *, dry_run: bool, actor, now, may_investigate: bool = True) -> reaper.Row:
     try:
         stopped, turn = stopped_midwork.judge(session, now)
         if stopped == stopped_midwork.QUIETING:
-            return ownership.Row(session, LEFT_OPEN, "it stopped mid-work a moment ago")
+            return reaper.Row(session, LEFT_OPEN, "it stopped mid-work a moment ago")
         if stopped:
             return _stopped_row(session, turn, may_open=may_investigate, dry_run=dry_run, actor=actor)
         closes = session.close_when_finished
         verdict, why = (close_policy.judge(session) if closes
-                        else ownership.classify(session, empty_is_inert=False))
+                        else judging.classify(session, empty_is_inert=False))
     except Exception:  # noqa: BLE001 — doubt leaves it open, never closes
         logger.exception("settle could not classify %s", session.pk)
-        return ownership.Row(session, LEFT_OPEN, "could not be read: left open")
-    if verdict == ownership.UNSURE:
-        return ownership.Row(session, LEFT_OPEN, why)
-    if verdict == ownership.INERT and closes is False:
-        return ownership.Row(session, LEFT_OPEN, "it is set to stay open until a person closes it")
-    if verdict == ownership.ASKS:
+        return reaper.Row(session, LEFT_OPEN, "could not be read: left open")
+    if verdict == judging.UNSURE:
+        return reaper.Row(session, LEFT_OPEN, why)
+    if verdict == judging.INERT and closes is False:
+        return reaper.Row(session, LEFT_OPEN, "it is set to stay open until a person closes it")
+    if verdict == judging.ASKS:
         person = handoff_person(session)
         if person is None:
-            return ownership.Row(session, LEFT_OPEN, "it asks something, but nobody here to hand it to")
+            return reaper.Row(session, LEFT_OPEN, "it asks something, but nobody here to hand it to")
         if not dry_run:
-            with transaction.atomic():
-                session.ownership, session.handoff_to, session.handoff_reason = ownership.HANDOFF, person, why
-                if session.agent_id and not session.owner_agent_id:
-                    session.owner_agent = session.agent
-                session.reap_state, session.reaped_at = "", now
-                session.save(update_fields=["ownership", "handoff_to", "handoff_reason", "owner_agent",
-                                            "reap_state", "reaped_at", "updated_at"])
-                ownership._join(session, person)
-                ownership._log(session, SessionOwnershipEvent.HAND_OFF, before="", actor=actor,
-                               reason=why, system=ownership.SYS_SETTLE)
-        return ownership.Row(session, HANDED_OFF, f"to {person.email}: {why}")
+            ownership.hand_to(session, person, reason=why, system=ownership.SYS_SETTLE, actor=actor)
+        return reaper.Row(session, HANDED_OFF, f"to {person.email}: {why}")
     if not dry_run:
         with transaction.atomic():
             control.archive_session(session, by=ownership.REAPER, user=actor)
             session.reap_state, session.reaped_at = ownership.SETTLED, now
             Session.objects.filter(pk=session.pk).update(reap_state=ownership.SETTLED, reaped_at=now)
-            ownership._log(session, SessionOwnershipEvent.SETTLED, before="", actor=actor,
-                           reason=ownership.one_line(why) if closes else "unattended and done: archived",
-                           system=ownership.SYS_SETTLE)
-    return ownership.Row(session, ownership.SETTLED, why)
+            ownership.log_event(session, SessionOwnershipEvent.SETTLED, before=session.ownership, actor=actor,
+                                reason=ownership.one_line(why) if closes else "unattended and done: archived",
+                                system=ownership.SYS_SETTLE)
+    return reaper.Row(session, ownership.SETTLED, why)
 
 
 def settle(*, dry_run: bool, session_ids=None, since=None, agent: str = "", workspace_slugs=None,
-           actor=None, now=None) -> list[ownership.Row]:
+           actor=None, now=None) -> list[reaper.Row]:
     """Settle finished unattended top-level sessions (the module docstring). `session_ids`:
     just those (one not a candidate comes back `skipped` with why); else every candidate
     active since `since` (default `SETTLE_WINDOW` ago). Returns a row per session."""
@@ -422,13 +419,13 @@ def settle(*, dry_run: bool, session_ids=None, since=None, agent: str = "", work
     if agent:
         base = base.filter(agent__slug=agent)
     rows = transcript_read.with_activity(base.filter(candidates_q()))
-    out: list[ownership.Row] = []
+    out: list[reaper.Row] = []
     if session_ids is not None:
         ids = list(session_ids)
         rows = rows.filter(pk__in=ids)
         found = {s.pk for s in rows}
         for s in base.filter(pk__in=ids).exclude(pk__in=found).select_related("agent", "owner_agent"):
-            out.append(ownership.Row(s, SKIPPED, _why_not(s)))
+            out.append(reaper.Row(s, SKIPPED, _why_not(s)))
     else:
         rows = rows.filter(_activity__gte=since or (now - SETTLE_WINDOW))
     rows = rows.select_related("agent", "owner_agent", "runner_binding__runner").order_by("-_activity")[:BATCH]
@@ -467,7 +464,7 @@ def settle_after_turn(turn_id) -> None:
         logger.exception("settle after turn %s failed", turn_id)
 
 
-def settle_tick() -> list[ownership.Row]:
+def settle_tick() -> list[reaper.Row]:
     if not settle_enabled() or not is_on(SETTLE):
         return []
     return [r for r in settle(dry_run=False) if r.action != LEFT_OPEN]
@@ -486,15 +483,15 @@ def last_nudge():
         session=OuterRef("pk"), kind=SessionOwnershipEvent.NUDGED).order_by("-at").values("at")[:1])
 
 
-def nudge_stale_handoffs(*, dry_run: bool, workspace_slugs=None, actor=None, now=None) -> list[ownership.Row]:
-    """One push per stale handoff to its person (`ownership.stale_handoffs`), never a
+def nudge_stale_handoffs(*, dry_run: bool, workspace_slugs=None, actor=None, now=None) -> list[reaper.Row]:
+    """One push per stale handoff to its person (`reaper.stale_handoffs`), never a
     second for the same handoff; recorded as a `nudged` event, which lifts its attention
     row again. Returns a row per session."""
     now = now or timezone.now()
     rows = Session.objects.all()
     if workspace_slugs is not None:
         rows = rows.filter(workspace_id__in=list(workspace_slugs))
-    rows = (ownership.stale_handoffs(rows, now).exclude(Exists(_nudged_since_handed()))
+    rows = (reaper.stale_handoffs(rows, now).exclude(Exists(_nudged_since_handed()))
             .select_related("agent", "owner_agent", "handoff_to").order_by("_handed")[:BATCH])
     out = []
     for s in rows:
@@ -506,13 +503,13 @@ def nudge_stale_handoffs(*, dry_run: bool, workspace_slugs=None, actor=None, now
         if not dry_run:
             try:
                 with transaction.atomic():
-                    ownership._log(s, SessionOwnershipEvent.NUDGED, before=s.ownership, actor=actor,
-                                   reason=why, system=ownership.SYS_NUDGE)
+                    ownership.log_event(s, SessionOwnershipEvent.NUDGED, before=s.ownership, actor=actor,
+                                        reason=why, system=ownership.SYS_NUDGE)
                     transaction.on_commit(lambda s=s, person=person: _push(s, person))
             except Exception:  # noqa: BLE001
                 logger.exception("could not nudge handoff %s", s.pk)
                 continue
-        out.append(ownership.Row(s, NUDGED, why))
+        out.append(reaper.Row(s, NUDGED, why))
     return out
 
 
@@ -530,5 +527,5 @@ def _push(session: Session, person) -> None:
         logger.exception("could not push the nudge for %s", session.pk)
 
 
-def nudge_tick() -> list[ownership.Row]:
+def nudge_tick() -> list[reaper.Row]:
     return nudge_stale_handoffs(dry_run=False)

@@ -15,6 +15,7 @@ from apps.common.token_hash import hash_token
 
 from . import sensitivity
 from .models import CallerToken, Turn
+from .session_ownership import MANAGED
 
 PREFIX = "cct_"
 #: A conversation's token outlives turns but not forever.
@@ -259,9 +260,7 @@ def _works_for_its_manager(turn: Turn, asker) -> bool:
     child = turn.chat_session or turn.canopy_session
     if asker is None or child is None or not child.parent_session_id or child.owner_agent_id is None:
         return False
-    from apps.canopy_sessions import ownership  # noqa: PLC0415 — cycle: ownership -> harness -> this
-
-    return child.ownership == ownership.MANAGED and child.owner_agent.user_id == asker.pk
+    return child.ownership == MANAGED and child.owner_agent.user_id == asker.pk
 
 
 def _handed_to_session(turn: Turn) -> bool:

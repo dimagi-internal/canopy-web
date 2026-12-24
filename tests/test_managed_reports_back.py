@@ -12,7 +12,7 @@ import uuid
 
 import pytest
 
-from apps.canopy_sessions import lineage, lineage_api, ownership
+from apps.canopy_sessions import lineage, lineage_api, reaper
 from apps.canopy_sessions.models import Session
 from apps.harness import caller_context
 from apps.harness.models import Turn
@@ -47,7 +47,7 @@ def test_the_child_s_own_agent_reports_back_as_itself(w):
     child.refresh_from_db()
     assert child.reported_back_at is not None
     assert child.metadata[lineage.REPORTS_KEY][-1]["agent"] == "hal"
-    assert ownership.has_reported(child)
+    assert reaper.has_reported(child)
 
 
 def test_the_dispatching_agent_reports_for_its_child_by_session(w):

@@ -101,6 +101,7 @@ from . import investigation_subjects, login_refusal
 from . import runners as harness_runners
 from . import turn_access
 from .models import FailureInvestigation, Runner, RunnerDrill, Turn
+from .session_ownership import own
 
 logger = logging.getLogger(__name__)
 
@@ -570,6 +571,7 @@ def _trigger(inv: FailureInvestigation, turn: Turn, debugger, now, *, alert=None
         },
         initiator=who.system(via=VIA, accountable=debugger.owner),
         parent={"turn": turn},
+        ownership=own(debugger),
     )
     inv.status = FailureInvestigation.OPEN
     inv.debug_turn = debug_turn

@@ -23,6 +23,7 @@ from apps.agents import refusals
 from apps.api.auth import session_auth
 from apps.embedding import delegation
 from apps.harness import sensitivity
+from apps.harness.session_ownership import HANDOFF
 from apps.workspaces import services as wsvc
 
 from . import (
@@ -136,7 +137,7 @@ class LineageFilter:
         return bool(self.reap_state) and self.reap_state != "none"
 
     def apply(self, rows, user):
-        from . import ownership as owning  # noqa: PLC0415 — cycle: ownership -> control -> api's helpers
+        from . import reaper  # noqa: PLC0415 — cycle: reaper -> control -> api's helpers
 
         if self.parent_session is not None:
             rows = rows.filter(parent_session_id=self.parent_session)
@@ -148,14 +149,14 @@ class LineageFilter:
             who = self.handoff_to.strip()
             rows = (rows.filter(handoff_to=user) if who == "me"
                     else rows.filter(handoff_to__email__iexact=who))
-            rows = rows.filter(ownership=owning.HANDOFF)
+            rows = rows.filter(ownership=HANDOFF)
         if self.reap_state:
             rows = rows.filter(reap_state="" if self.reap_state == "none" else self.reap_state)
         if self.orphaned is not None:
-            lost = owning.orphans(Session.objects.all()).values("pk")
+            lost = reaper.orphans(Session.objects.all()).values("pk")
             rows = rows.filter(pk__in=lost) if self.orphaned else rows.exclude(pk__in=lost)
         if self.handoff_stale is not None:
-            stale = owning.stale_handoffs(Session.objects.all()).values("pk")
+            stale = reaper.stale_handoffs(Session.objects.all()).values("pk")
             rows = rows.filter(pk__in=stale) if self.handoff_stale else rows.exclude(pk__in=stale)
         return rows
 
