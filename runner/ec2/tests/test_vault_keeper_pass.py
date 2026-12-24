@@ -30,11 +30,24 @@ def test_a_pass_runs_the_keeper_and_logs_a_grant(cloud_runner, monkeypatch):
     calls, logs = [], []
     monkeypatch.setattr(cloud_runner.subprocess, "run",
                         lambda argv, **kw: calls.append(argv) or _Done("agent ace\n  granted: user 9"))
-    monkeypatch.setattr(cloud_runner, "_log", logs.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda msg, **kw: logs.append(msg))
     _run_inline(cloud_runner, monkeypatch)
     assert cloud_runner.maybe_keep_vaults(now=1000.0) is True
     assert calls[0][1:] == ["vault", "zk", "keep"]
     assert logs and "granted: user 9" in logs[0]
+
+
+def test_only_a_pass_with_an_error_is_a_warning_and_it_says_how_many(cloud_runner, monkeypatch):
+    _run_inline(cloud_runner, monkeypatch)
+    said = iter(["agent ace\n  waiting: user 9: an admin must approve what it refused",
+                 "agent ace\n  error: sealed for nobody here\nagent hal\n  error: gone"])
+    monkeypatch.setattr(cloud_runner.subprocess, "run", lambda argv, **kw: _Done(next(said)))
+    cloud_runner._WARNINGS.clear()
+    cloud_runner._keep_vaults()
+    assert cloud_runner._warnings_waiting() == []
+    cloud_runner._keep_vaults()
+    assert [w["said"] for w in cloud_runner._warnings_waiting()] == ["vault keeper: the pass ended with 2 error(s)"]
+    cloud_runner._WARNINGS.clear()
 
 
 def test_the_keeper_is_told_this_boxs_canopy_web(cloud_runner, monkeypatch):
@@ -53,7 +66,7 @@ def test_passes_are_spaced_and_repeats_are_quiet(cloud_runner, monkeypatch):
     calls, logs = [], []
     monkeypatch.setattr(cloud_runner.subprocess, "run",
                         lambda argv, **kw: calls.append(argv) or _Done("agent ace\n  waiting: machine"))
-    monkeypatch.setattr(cloud_runner, "_log", logs.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda msg, **kw: logs.append(msg))
     _run_inline(cloud_runner, monkeypatch)
     assert cloud_runner.maybe_keep_vaults(now=1000.0) is True
     assert cloud_runner.maybe_keep_vaults(now=1010.0) is False          # not due yet
@@ -66,7 +79,7 @@ def test_a_failing_keeper_never_raises_and_can_be_turned_off(cloud_runner, monke
         raise subprocess.TimeoutExpired(argv, 1)
     logs = []
     monkeypatch.setattr(cloud_runner.subprocess, "run", boom)
-    monkeypatch.setattr(cloud_runner, "_log", logs.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda msg, **kw: logs.append(msg))
     _run_inline(cloud_runner, monkeypatch)
     assert cloud_runner.maybe_keep_vaults(now=5000.0) is True
     assert "could not run" in logs[0]

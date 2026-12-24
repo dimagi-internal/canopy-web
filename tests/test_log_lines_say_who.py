@@ -138,6 +138,9 @@ logging.getLogger("uvicorn.error").info("Application startup complete.")
 logging.getLogger("uvicorn.error").info("connection open")
 for name in ("httpx", "httpx2", "dulwich.server", "mcp.server.streamable_http_manager"):
     logging.getLogger(name).info("a call to http://x/api/secret-id")
+import fastmcp
+logging.getLogger("fastmcp.server.server").error("Error calling tool 'no'")
+logging.getLogger("fastmcp.server.server").error("Error calling tool 'crash'", exc_info=ValueError("no"))
 logging.getLogger("uvicorn.error").error("Exception in ASGI application\\n", exc_info=ValueError("no"))
 """
     out = subprocess.run([sys.executable, "-c", code], env=production_env(), capture_output=True, text=True, cwd=ROOT)
@@ -147,4 +150,6 @@ logging.getLogger("uvicorn.error").error("Exception in ASGI application\\n", exc
     assert ("uvicorn.error", "Application startup complete.") in ours
     assert ("uvicorn.error", "Exception in ASGI application") in ours
     assert [name for name, _ in ours if name == "py.warnings"]
+    assert [(x["severity"], x["message"]) for x in got if x["logger"].startswith("fastmcp")] == [
+        ("WARNING", "Error calling tool 'no'"), ("ERROR", "Error calling tool 'crash'")]
     assert not [x for x in ours if "connection" in x[1] or "secret-id" in x[1]]

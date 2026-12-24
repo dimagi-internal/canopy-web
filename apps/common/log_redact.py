@@ -61,6 +61,16 @@ class DropConnectionNoise(logging.Filter):
         return record.msg not in ("connection open", "connection closed")
 
 
+class ToolRefusalIsAWarning(logging.Filter):
+    """FastMCP logs a tool that said no (a 404, a missing permission) at ERROR, like one
+    that crashed. Only a crash carries an exception; the rest is a warning."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno == logging.ERROR and not record.exc_info:
+            record.levelno, record.levelname = logging.WARNING, "WARNING"
+        return True
+
+
 def _request_path(request) -> str:
     return str(getattr(request, "path", "") or "")
 

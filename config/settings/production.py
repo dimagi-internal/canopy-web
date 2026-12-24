@@ -3,6 +3,7 @@ Production Django settings for the AWS ECS Fargate deployment
 (https://canopy.dimagi.com/; provisioned by deploy/aws/canopy-web.cfn.yaml).
 """
 import logging
+import os
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -72,6 +73,9 @@ CSRF_TRUSTED_ORIGINS = [f"https://{h}" for h in ALLOWED_HOSTS if h and h != "*"]
 # What is logged, at which level, and how to read it: docs/architecture/logging.md.
 logging.captureWarnings(True)  # a Python warning is a log line (`py.warnings`), not bare text
 
+# FastMCP otherwise gives its logger its own handler, in plain text, when it is imported.
+os.environ.setdefault("FASTMCP_LOG_ENABLED", "false")
+
 CANOPY_REPORT_ERRORS = env.bool("CANOPY_REPORT_ERRORS", default=True)
 
 LOGGING = {
@@ -82,6 +86,7 @@ LOGGING = {
         # No client address, concrete path or query string in any line
         # (apps/common/log_redact.py; see the note on LOGGING in base.py).
         "redact": {"()": "apps.common.log_redact.RedactRequestDetail"},
+        "tool_refusal": {"()": "apps.common.log_redact.ToolRefusalIsAWarning"},
         "no_connection_noise": {"()": "apps.common.log_redact.DropConnectionNoise"},
     },
     "formatters": {
@@ -92,6 +97,11 @@ LOGGING = {
             "class": "logging.StreamHandler",
             "formatter": "json",
             "filters": ["request_id", "redact"],
+        },
+        "mcp_console": {
+            "class": "logging.StreamHandler",
+            "formatter": "json",
+            "filters": ["request_id", "redact", "tool_refusal"],
         },
     },
     "loggers": {
@@ -105,6 +115,7 @@ LOGGING = {
         "httpcore": {"level": "WARNING"},
         "dulwich": {"level": "WARNING"},
         "mcp": {"level": "WARNING"},
+        "fastmcp": {"handlers": ["mcp_console"], "level": "WARNING", "propagate": False},
         "canopy.provenance": {"handlers": ["console"], "level": "INFO", "propagate": False},
     },
     "root": {
