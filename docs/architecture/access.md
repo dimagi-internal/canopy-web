@@ -330,8 +330,9 @@ drill results (`logs.read`), but not start one.
 ## Turn mode
 
 `manual` (the default): every outbound or irreversible action needs an explicit yes first, from whoever drives the
-agent on that turn. A verified asker holding `write` gives it for their own sends, publishing and deploys (their own
-yes in the conversation; a yes relayed from someone else is not one). Anyone else's outbound waits for the owner or an
+agent on that turn. A verified asker holding `write` gives it for their own sends and publishing (their own
+yes in the conversation; a yes relayed from someone else is not one). Push, merge and the deploy that ships the merge
+need none for them: merge and deploy are one decision, the agent's ([deploy.md](deploy.md) § Deploying). Anyone else's outbound waits for the owner or an
 agent admin, and so does a `write` asker's whose every write line is `manual_only` (the owner choosing review for that
 person). The agent is told which in its caller context (the canopy plugin's caller-context hook); when the yes must
 come from the owner or an admin, the agent files an `agent.outbound` approval for that one act rather than asking the

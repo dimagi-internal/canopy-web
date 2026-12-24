@@ -102,7 +102,7 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   failed handler, whose writes were rolled back) closes the request and drops its ciphertext
   ([vault.md](vault.md) § An agent asking to change its own vault).
 - **An outbound act a manual turn cannot approve itself is filed, never relayed.** In manual mode a
-  verified `write` asker's own yes covers their sends, publishing and deploys; anyone else's waits for
+  verified `write` asker's own yes covers their sends and publishing; anyone else's outbound waits for
   the agent's owner or an admin ([access.md](access.md) § Turn mode). For that wait the agent files
   `agent.outbound` (`kinds/agent_outbound.py`, whose `Params` are the one act, exactly) and who asked
   (`asked_by`, who never approves it). Its owner and admins get the card
