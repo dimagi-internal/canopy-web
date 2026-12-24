@@ -515,7 +515,7 @@ schedule, `brain_read`, the learned set and `brain_emit`'s fold by key are those
   /api/brain/capabilities/`, or a row in `registry.LEARNERS` for a built-in one; dark until enabled), its audience its
   class's or narrower; then its lens row and paragraph in `brain-learn` (the kinds it emits, each body's shape, what not
   to emit); then its operators and entry (`configure_learner`, or `registry.PRESETS` for a built-in), a target, and Run
-  now. The scorecard's precision is how it earns its keep.
+  now. What people say was useful to them (brain-findings.md) is how it earns its keep.
 
 
 ## Limits

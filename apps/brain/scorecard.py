@@ -6,6 +6,10 @@ may read (`outputs.visible_to`, the same legs as the Findings tab, never wider; 
 * **weeks**: the last `WEEKS` weeks (UTC, Monday first), the findings made each week by where each stands now;
 * **precision**: of those, the share the people took up, `(accepted + done) / (accepted + done + dismissed)`; null
   while nothing has been decided;
+* **by people**: of those decided, how many a person decided: an operator deciding its own learner's findings proves
+  little;
+* **useful** and **not useful**: what people said of them for themselves (`opinions`);
+* **quiet**: why a target that is on has never run;
 * **open** and **faded**: the open or accepted findings now, split by whether a run re-saw them within the window of
   their type (`findings.faded`);
 * **came back**: findings made in the weeks that repeat one already done (`recurs_of`): a fix that did not hold;
@@ -20,9 +24,11 @@ import datetime as dt
 
 from django.utils import timezone
 
-from . import findings, health, judgment, outputs
+from apps.agents.models import Agent
+
+from . import findings, health, judgment, opinions, outputs, targets
 from .api_manage import targets_out
-from .models import BrainOutput
+from .models import BrainOutput, BrainTarget
 
 #: How many weeks the scorecard covers.
 WEEKS = 8
@@ -41,14 +47,16 @@ def precision(accepted: int, done: int, dismissed: int) -> float | None:
     return round((accepted + done) / decided, 3) if decided else None
 
 
-def of_target(rows: list[BrainOutput], starts: list[dt.date], now=None) -> dict:
+def of_target(rows: list[BrainOutput], starts: list[dt.date], now=None, said: dict | None = None) -> dict:
     """One target's figures from its findings (`rows`, already the viewer's)."""
     now = now or timezone.now()
     first = dt.datetime.combine(starts[0], dt.time.min, tzinfo=dt.UTC)
     weeks = {d: dict.fromkeys(STATUSES, 0) for d in starts}
     totals = dict.fromkeys(STATUSES, 0)
-    came_back = open_now = faded_now = 0
+    came_back = open_now = faded_now = by_people = useful = not_useful = 0
     memo: dict = {}
+    agents = set(Agent.objects.filter(user_id__in={o.status_by_id for o in rows if o.status_by_id})
+                 .values_list("user_id", flat=True)) if any(o.status_by_id for o in rows) else set()
     for o in rows:
         if o.status in findings.FOLDS_INTO and o.state == BrainOutput.ACTIVE:
             if findings.faded(o, findings.fade_days_of(o, memo), now):
@@ -63,10 +71,25 @@ def of_target(rows: list[BrainOutput], starts: list[dt.date], now=None) -> dict:
             weeks[week][o.status] += 1
         totals[o.status] += 1
         came_back += o.recurs_of_id is not None
+        by_people += (o.status != findings.OPEN and o.status_by_id is not None
+                      and o.status_by_id not in agents)
+        yes, no = (said or {}).get(o.pk, (0, 0))
+        useful += yes > 0
+        not_useful += no > 0
     return {"weeks": [{"week": d, **weeks[d]} for d in starts], **totals,
             "precision": precision(totals[findings.ACCEPTED], totals[findings.DONE], totals[findings.DISMISSED]),
+            "by_people": by_people, "useful": useful, "not_useful": not_useful,
             "open_now": open_now, "faded_now": faded_now, "came_back": came_back,
             "bands": judgment.bands(rows)}
+
+
+def why_never_ran(ids) -> dict[int, str]:
+    """Per target that has never run: what stops it, or that nothing it may read has come yet."""
+    rows = BrainTarget.objects.filter(pk__in=ids).select_related("capability", "project", "group", "agent", "person",
+                                                                 "schedule__agent", "schedule__created_by")
+    return {t.pk: targets.why_not(t, accountable=t.schedule.created_by)
+            or ("Waiting for its next scheduled time" if targets.has_new(t) else "No session it may read yet")
+            for t in rows}
 
 
 def scorecard(user, pin: str, slugs, *, as_person: bool, acting=None, now=None) -> dict:
@@ -82,7 +105,10 @@ def scorecard(user, pin: str, slugs, *, as_person: bool, acting=None, now=None) 
     for o in visible:
         by_target.setdefault(o.run.target_id, []).append(o)
     runs = health.of_targets([t["id"] for t in aimed])
+    said = opinions.counts([o for got in by_target.values() for o in got])
+    never = why_never_ran([t["id"] for t in aimed if t["enabled"] and t["last_run"] is None])
     return {"weeks": starts, "targets": [
         {"target": t["id"], "learner": t["learner"], "label": t["label"], "workspace": t["workspace"],
-         "project": t["project"], **of_target(by_target.get(t["id"], []), starts, now),
+         "project": t["project"], **of_target(by_target.get(t["id"], []), starts, now, said),
+         "quiet": never.get(t["id"], ""),
          **runs.get(t["id"], {"runs": [], "health": {}})} for t in aimed]}

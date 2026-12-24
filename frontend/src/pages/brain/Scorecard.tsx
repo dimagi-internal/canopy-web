@@ -9,6 +9,9 @@ import { messageOf, Section, Table } from './parts'
 
 const pct = (p: number | null | undefined) => (p == null ? '—' : `${Math.round(p * 100)}%`)
 
+type Score = BrainScorecard['targets'][number]
+const decided = (t: Score) => (t.accepted ?? 0) + (t.done ?? 0) + (t.dismissed ?? 0)
+
 /** How each target's findings land: made per week by where each stands now, the share taken up, open and faded now,
  *  and how many came back after they were done. Counts of findings the viewer may read, from the server. A new
  *  `version` reads it again. */
@@ -17,8 +20,9 @@ export function Scorecard({ ws, version }: { ws: string; version: number }): JSX
   return (
     <Section
       title="Learner scorecard"
-      note={<>The last eight weeks of each target&apos;s findings that you may see. Precision is the share of the decided
-        ones that were taken up: (accepted + done) ÷ (accepted + done + dismissed). Came back: a finding seen again
+      note={<>The last eight weeks of each target&apos;s findings that you may see. Taken up is the share of the decided
+        ones that were accepted or done; it says learning was right only as far as somebody other than the agent running
+        it decided. Useful is what people said for themselves. Came back: a finding seen again
         after it was done. Right when sure: of the predictions made at each confidence and checked since, how many
         held. Runs: its latest runs, one dot each, by whether it read all it was served (hover for what a run
         reported).</>}
@@ -31,7 +35,8 @@ export function Scorecard({ ws, version }: { ws: string; version: number }): JSX
               <Tr head="label">
                 <Th>Target</Th>
                 <Th>Weekly findings</Th>
-                <Th align="right">Precision</Th>
+                <Th align="right">Taken up</Th>
+                <Th align="right">Useful</Th>
                 <Th align="right">Open</Th>
                 <Th align="right">Faded</Th>
                 <Th align="right">Came back</Th>
@@ -42,12 +47,22 @@ export function Scorecard({ ws, version }: { ws: string; version: number }): JSX
             <tbody>
               {card.targets.map((t) => (
                 <Tr key={t.target} rule="bottom-last">
-                  <Td>{t.learner} <span className="text-muted-foreground">{t.label}</span></Td>
+                  <Td>
+                    {t.learner} <span className="text-muted-foreground">{t.label}</span>
+                    {t.quiet && <span className="block text-xs text-muted-foreground">Never ran. {t.quiet}.</span>}
+                  </Td>
                   <Td><WeekBars score={t} /></Td>
                   <Td numeric align="right">
-                    <span title={`${(t.accepted ?? 0) + (t.done ?? 0)} taken up of ${(t.accepted ?? 0) + (t.done ?? 0) + (t.dismissed ?? 0)} decided`}>
+                    <span title={`${(t.accepted ?? 0) + (t.done ?? 0)} taken up of ${decided(t)} decided`}>
                       {pct(t.precision)}
                     </span>
+                    {decided(t) > 0 && (
+                      <span className="block text-xs text-muted-foreground">{t.by_people ?? 0} of {decided(t)} by a person</span>
+                    )}
+                  </Td>
+                  <Td numeric align="right">
+                    {(t.useful ?? 0) + (t.not_useful ?? 0) === 0 ? <span className="text-muted-foreground">Nobody said</span>
+                      : `${t.useful ?? 0} yes, ${t.not_useful ?? 0} no`}
                   </Td>
                   <Td numeric align="right">{t.open_now ?? 0}</Td>
                   <Td numeric align="right">{t.faded_now ?? 0}</Td>

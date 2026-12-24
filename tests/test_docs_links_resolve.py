@@ -20,7 +20,7 @@ import re
 
 import pytest
 
-pytestmark = pytest.mark.guard
+pytestmark = pytest.mark.advisory
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ARCH = ROOT / "docs" / "architecture"

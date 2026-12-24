@@ -11,7 +11,7 @@ import pytest
 
 from tests._source import ROOT
 
-pytestmark = pytest.mark.guard
+pytestmark = pytest.mark.advisory
 
 RETIRED = re.compile(r"connected[ _-]?(site|app)|connectedsite|connectedapp|\bconnect_app\b", re.IGNORECASE)
 

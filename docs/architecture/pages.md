@@ -53,7 +53,7 @@ shares.
   `use` (the situation, no contents, counts, routes or role gates:
   `guide/surfaces.test.ts` fails on those); a label or control it quotes in
   double quotes (“Keep a copy in canopy”) must be in the page's source
-  (`guide/labels.test.tsx`).
+  (`guide/labels.advisory.test.tsx`).
 - **One editor per object.** A core object people configure — an agent, a
   workspace's settings, a runner, a vault — has ONE page at ONE address, built
   from the shared kit in `frontend/src/components/objectPage/`: `ObjectPage`

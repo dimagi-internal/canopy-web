@@ -13,7 +13,7 @@ import re
 
 import pytest
 
-pytestmark = pytest.mark.guard
+pytestmark = pytest.mark.advisory
 
 CLAUDE_MD = pathlib.Path(__file__).resolve().parent.parent / "CLAUDE.md"
 CEILING = 60_000

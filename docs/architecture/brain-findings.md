@@ -108,8 +108,9 @@ event that names what changed and not the words.
 
 ## What a finding needs next (`apps/brain/needs.py`)
 
-`needs.of` is the one rule, sent as `needs` on every output. The page lists `answer` and `start` together as
-**To do**, the one list to work from the top, and each other one as its own group:
+`needs.of` is the one rule, sent as `needs` on every output. The page lists each as its
+own group, `answer` first (**Your answer**), apart from `start` (**Ready to hand off**), so the few only a person can
+decide are not lost among the ones an agent can take:
 
 - `answer`: open, and its next step is a person's to choose (`route: owner`), however sure the learner is.
 - `start`: open, at least `needs.SURE` sure, nothing to choose: an agent can take it on.
@@ -126,6 +127,14 @@ off the list, with an Undo (`components/UndoBar.tsx`). One handed over keeps its
 
 The outputs list takes `status=live` or `closed` as well as one
 status, and `GET /api/w/<ws>/brain/outputs/{id}` reads one, so a link opens a finding however old it is.
+
+## Whether it works for the people it is for (`apps/brain/opinions.py`)
+
+Status says what was done with a finding, and an operator agent sets most of them, so status alone never says a learner is
+good. Three things beside it do: a person's own yes or no to "was this useful to you?" (`PUT
+/api/brain/outputs/{id}/useful`, a person as themselves, never an agent; it changes no status), what happened after a
+finding was done (`after`: watching, quiet or came back) and the learner's own record at that confidence (`record`). The
+scorecard counts them per target, with how many findings a person decided and why a target that is on has never run.
 
 ## Run health (`apps/brain/health.py`, `alerts_run_health.py`)
 
@@ -153,7 +162,7 @@ only by the Wilson lower bound of people's acceptance in it (`MIN_BAND_PRECISION
 
 A person is asked to decide at most `review.CAP` findings a week, never the whole inbox: those that need an answer or
 are ready to start (`needs`), ranked by `review.score`. Only findings they may
-decide (`findings.acts_for`), as themselves only. On the Learning page the same order is the To do list; the
+decide (`findings.acts_for`), as themselves only. On the Learning page each group is in the same order; the
 auto-decider's agreement, sent with it, is on the Setup and audit tab (`frontend/src/pages/brain/AutoDecider.tsx`).
 
 ## Brain's record (`apps/brain/facts.py`)

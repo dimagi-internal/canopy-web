@@ -250,6 +250,7 @@ def test_the_scorecard_counts_each_target_s_findings_by_week_and_status(w):
     assert (t["accepted"], t["done"], t["dismissed"], t["open"]) == (1, 1, 2, 2)
     assert t["precision"] == 0.5 and t["came_back"] == 1
     assert (t["open_now"], t["faded_now"]) == (2, 1)
+    assert (t["by_people"], t["useful"], t["not_useful"]) == (4, 0, 0)
     assert sum(wk["dismissed"] for wk in t["weeks"]) == 2 and t["weeks"][-1]["open"] == 2
 
 

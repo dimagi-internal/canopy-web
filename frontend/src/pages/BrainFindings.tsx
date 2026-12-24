@@ -15,36 +15,36 @@ import {
   FindingRow, FindingsHead, lastHappened, plain, repoOf, statusOf, str, surenessOf, whereOf, type Facts,
 } from './BrainFinding'
 
-// The findings of the brain page. "To do" is the list to work from the top: everything open that needs a person's answer
-// or is ready to hand off, best first. The order is the server's (`rank`, `apps/brain/review.py`: impact, times how sure
-// learning is, times how recently it happened), and each row shows those three. The other groups are what can be left
-// alone; which group one is in comes from the server too (`needs`, `apps/brain/needs.py`). Deciding one takes it off the
+// The findings of the brain page. "Your answer" is what only a person can decide, and "Ready to hand off" what an agent
+// can do once asked: apart, so the few that wait for a person are not lost among the many that do not. The order is the server's (`rank`, `apps/brain/review.py`: impact, times how sure
+// learning is, times how recently it happened), and each row shows those three. The groups after them are what can be
+// left alone; which group one is in comes from the server too (`needs`, `apps/brain/needs.py`). Deciding one takes it off the
 // list, with an Undo; handing one over leaves it, with the link to its conversation. One finding is `BrainFinding.tsx`.
 // The open ones are all read; the closed ones, which only grow, are read when their group is opened. A link to one
 // finding (`?finding=<id>`) opens it in the group it is in, however old it is.
 
-type Need = 'todo' | 'working' | 'wait' | 'read' | 'closed'
+type Need = 'answer' | 'start' | 'working' | 'wait' | 'read' | 'closed'
 const BY_IMPACT: Facts = { rated: true, when: 'happened' }
 const GROUPS: { id: Need; label: string; means: string; none: string; facts: Facts }[] = [
-  { id: 'todo', label: 'To do', none: 'Nothing needs you.', facts: BY_IMPACT,
-    means: 'Best first: by impact, how sure learning is, and how recently it happened.' },
+  { id: 'answer', label: 'Your answer', none: 'Nothing needs your answer.', facts: BY_IMPACT,
+    means: 'Only a person can decide these. Best first: by impact, how sure learning is, and how recently it happened.' },
+  { id: 'start', label: 'Ready to hand off', none: 'Nothing is ready to hand off.', facts: BY_IMPACT,
+    means: 'Nothing left to choose: ask an agent to fix them. Best first.' },
   { id: 'working', label: 'Being fixed', none: 'Nothing is being fixed.', facts: BY_IMPACT,
     means: 'An agent or a person has these.' },
   { id: 'wait', label: 'Not sure yet', none: 'Nothing is waiting for more evidence.', facts: BY_IMPACT,
-    means: 'You can leave these. One moves to To do when it happens again and learning is surer.' },
+    means: 'You can leave these. One moves up when it happens again and learning is surer.' },
   { id: 'read', label: 'Updates', none: 'No updates to read.', facts: { rated: false, when: 'happened' },
     means: 'Drafts learning wrote. There is nothing to fix.' },
   { id: 'closed', label: 'Closed', none: 'Nothing is closed yet.', facts: { rated: true, when: 'closed' },
     means: 'Fixed or dismissed, the newest first.' },
 ]
-/** The two things a finding to do can need, in the words its filter and its row use. */
-const NEEDS: Record<string, string> = { answer: 'Needs your answer', start: 'Ready to hand off' }
 /** How many a group shows before "Show all". */
 const TOP = 10
 /** How many are handed over at once: each is a conversation of its own to follow. */
 const HAND_OVER_MOST = 10
 
-const groupOf = (o: BrainOutput): Need => (o.needs && o.needs in NEEDS ? 'todo' : (o.needs || 'wait') as Need)
+const groupOf = (o: BrainOutput): Need => ((o.needs || 'wait') as Need)
 const at = (when: string | null | undefined) => (when ? Date.parse(when) : 0)
 
 type Order = (a: BrainOutput, b: BrainOutput) => number
@@ -61,14 +61,13 @@ const BY_DATE: Partial<Record<Need, Order>> = {
   closed: (a, b) => at(b.status_at ?? b.created_at) - at(a.status_at ?? a.created_at),
 }
 
-type Filters = { need: string; about: string; impact: string; repo: string; q: string }
+type Filters = { about: string; impact: string; repo: string; q: string }
 const ANY = ''
 /** The "About" choice for what is about canopy as a whole, which has no name of its own. */
 const CANOPY = 'Canopy itself'
 const aboutOf = (o: BrainOutput) => o.about || CANOPY
 /** What each choice reads of a finding, and what it is called. */
 const CHOICES: { key: Exclude<keyof Filters, 'q'>; label: string; any: string; of: (o: BrainOutput) => string; word?: (v: string) => string }[] = [
-  { key: 'need', label: 'What it needs', any: 'Anything', of: (o) => (o.needs && o.needs in NEEDS ? o.needs : ''), word: (v) => NEEDS[v] },
   { key: 'about', label: 'About', any: 'Anything', of: aboutOf },
   { key: 'impact', label: 'Impact', any: 'Any', of: (o) => o.impact ?? '', word: plain },
   { key: 'repo', label: 'Fix belongs in', any: 'Anywhere', of: repoOf },
@@ -92,8 +91,9 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
   // The one a link names, read by itself: it may be closed, or older than any list goes back.
   const linked = useLoad(() => (asked ? getBrainOutput(ws, asked).catch(() => null) : Promise.resolve(null)), [ws, asked])
   const wanted = search.get('group') ?? ''
-  const named = wanted in NEEDS ? 'todo' : GROUPS.find((g) => g.id === wanted)?.id
-  const group: Need = named ?? (linked.data ? groupOf(linked.data) : 'todo')
+  const named = GROUPS.find((g) => g.id === wanted)?.id
+  const opens: Need = (live.data ?? []).some((o) => groupOf(o) === 'answer') ? 'answer' : 'start'
+  const group: Need = named ?? (linked.data ? groupOf(linked.data) : opens)
   const closed = useLoad(() => (group === 'closed' ? listBrainOutputs(ws, 'closed') : Promise.resolve(null)), [ws, group === 'closed'],
     { keepData: true })
   // What was changed here since it was read. One handed over stays in the group it was in until another is opened, so its
@@ -110,7 +110,7 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
   }, [live.data, closed.data, linked.data, changed])
   const choose = (next: Need) => {
     setChanged((m) => new Map([...m].map(([id, c]) => [id, { now: c.now }])))
-    setSearch(next === 'todo' ? {} : { group: next })
+    setSearch({ group: next })
   }
   const change = (now: BrainOutput) => {
     const was = rows.find((o) => o.id === now.id)
@@ -145,7 +145,7 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
       <ViewTabs label="What it needs" tabs={tabs} value={group} onChange={choose} />
       {error && <Failed words={error} />}
       {group === 'closed' && !closed.data ? (closed.error ? <Failed words={closed.error.message} /> : <Loading rows={2} />) : (
-        <Group key={group} ws={ws} group={GROUPS.find((g) => g.id === group)!} asked={asked} need={wanted in NEEDS ? wanted : ANY}
+        <Group key={group} ws={ws} group={GROUPS.find((g) => g.id === group)!} asked={asked}
                rows={rows.filter((o) => (changed.get(o.id)?.stays ?? groupOf(o)) === group)}
                cut={group === 'closed' && (closed.data?.length ?? 0) >= OUTPUTS_READ} onChange={change} onError={setError} />
       )}
@@ -161,12 +161,12 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
 const Failed = ({ words }: { words: string }) => <p className="text-xs text-destructive" role="alert">{words}</p>
 
 /** One group: its best first, the filters over it, and handing several over where that makes sense. */
-function Group({ ws, group, rows, asked, need, cut, onChange, onError }: {
-  ws: string; group: (typeof GROUPS)[number]; rows: BrainOutput[]; asked: number; need: string; cut: boolean
+function Group({ ws, group, rows, asked, cut, onChange, onError }: {
+  ws: string; group: (typeof GROUPS)[number]; rows: BrainOutput[]; asked: number; cut: boolean
   onChange: (o: BrainOutput) => void; onError: (e: string) => void
 }): JSX.Element {
-  const none: Filters = { need: ANY, about: ANY, impact: ANY, repo: ANY, q: '' }
-  const [filters, setFilters] = useState<Filters>({ ...none, need })
+  const none: Filters = { about: ANY, impact: ANY, repo: ANY, q: '' }
+  const [filters, setFilters] = useState<Filters>(none)
   const [sort, setSort] = useState('')
   const [openId, setOpenId] = useState(asked)
   const [all, setAll] = useState(false)

@@ -182,6 +182,14 @@ export async function setOutputStatus(ws: string, id: number, status: BrainOutpu
   return unwrap(res, 'Could not change its status') as BrainOutput
 }
 
+/** Your own yes or no to "was this useful to you?"; null takes it back. It changes nothing about the finding. */
+export async function sayOutputUseful(ws: string, id: number, useful: boolean | null): Promise<BrainOutput> {
+  const res = await apiV2.PUT('/api/brain/outputs/{output_id}/useful', {
+    params: { path: { output_id: id } }, body: { useful }, headers: pin(ws),
+  })
+  return unwrap(res, 'Could not save that') as BrainOutput
+}
+
 export type BrainFixPlan = components['schemas']['BrainOutputFixPlanOut']
 export type BrainFixStarted = components['schemas']['BrainOutputFixOut']
 
