@@ -14,7 +14,7 @@ import datetime as dt
 from apps.agents import app_entries
 from apps.workspaces import permissions as perms
 
-from . import access, sealed, services
+from . import access, encrypted_records, services
 from . import tasks as app_tasks
 from .models import AppInstallation
 
@@ -47,7 +47,7 @@ def _call(fn, *args, **kwargs):
 
 
 def _refuse_encrypted(inst: AppInstallation, collection: str) -> None:
-    if collection in sealed.collections(inst.manifest):
+    if collection in encrypted_records.collections(inst.manifest):
         raise app_entries.Refused(f"'{collection}' is encrypted: it opens only in the browser of a person who holds the "
                                   "app's key, on the app's own page. No agent can read or write it")
 

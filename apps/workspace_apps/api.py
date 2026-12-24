@@ -48,7 +48,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace
 
-from . import access, bundles, guide, sealed, services
+from . import access, bundles, encrypted_records, guide, services
 from . import ai as app_ai
 from . import tasks as app_tasks
 from .models import LIVE, AppInstallation, AppRoleGrant, AppVersion
@@ -244,7 +244,7 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
                            host_events=m.get("host_events") or [],
                            app_member_roles=access.app_member_roles(m) if maintain else [],
                            needs_key=space == LIVE and any(services.may_read(m["collections"][c], roles)
-                                                           for c in sealed.collections(m)))
+                                                           for c in encrypted_records.collections(m)))
 
 
 def _offered_agents(inst: AppInstallation, maintain: bool) -> list[AppAgentOut]:
@@ -924,16 +924,16 @@ def download_workspace_app_file(request: HttpRequest, workspace: str, key: str, 
     return response
 
 
-# --- the key of an app's encrypted collections (sealed.py) ------------------------------------
+# --- the key of an app's encrypted collections (encrypted_records.py) ------------------------------------
 
 
 def _keyed_app(request: HttpRequest, workspace: str, key: str) -> AppInstallation:
     """An app with encrypted collections, for someone who may hold its key: 404 when it has none, 403 without a
     role that reads them. A write to the key also needs a passkey confirmation in the browser, never a token."""
     inst = _installation(request, workspace, key, guest_ok=True)
-    if inst.vault_id is None or not sealed.collections(inst.manifest):
+    if inst.vault_id is None or not encrypted_records.collections(inst.manifest):
         raise HttpError(404, "this app has no encrypted data")
-    if not sealed.is_eligible(inst, request.user):
+    if not encrypted_records.is_eligible(inst, request.user):
         raise HttpError(403, "you have no role here that opens this app's encrypted data")
     return inst
 
@@ -951,7 +951,7 @@ def _keyed(fn, inst: AppInstallation, **kwargs):
 
 def _vault_state(inst: AppInstallation, user) -> AppVaultOut:
     inst = AppInstallation.objects.select_related("vault__workspace", "live__published_by").get(pk=inst.pk)
-    return AppVaultOut(**sealed.state(inst, user))
+    return AppVaultOut(**encrypted_records.state(inst, user))
 
 
 @router.get("/workspace-apps/{workspace}/{key}/vault", response=AppVaultOut,
@@ -970,7 +970,7 @@ def get_workspace_app_vault(request: HttpRequest, workspace: str, key: str) -> A
 def enable_workspace_app_vault(request: HttpRequest, workspace: str, key: str, payload: ZkEnableIn) -> AppVaultOut:
     inst = _keyed_app(request, workspace, key)
     stepup.require_recent_step_up(request)
-    _keyed(sealed.enable, inst, kv=payload.kv, wraps=payload.wraps, values=payload.values, user=request.user)
+    _keyed(encrypted_records.enable, inst, kv=payload.kv, wraps=payload.wraps, values=payload.values, user=request.user)
     return _vault_state(inst, request.user)
 
 
@@ -981,7 +981,7 @@ def enable_workspace_app_vault(request: HttpRequest, workspace: str, key: str, p
 def add_workspace_app_vault_wraps(request: HttpRequest, workspace: str, key: str, payload: ZkWrapsIn) -> AppVaultOut:
     inst = _keyed_app(request, workspace, key)
     stepup.require_recent_step_up(request)
-    _keyed(sealed.let_in, inst, kv=payload.kv, wraps=payload.wraps, user=request.user)
+    _keyed(encrypted_records.let_in, inst, kv=payload.kv, wraps=payload.wraps, user=request.user)
     return _vault_state(inst, request.user)
 
 
@@ -992,7 +992,7 @@ def add_workspace_app_vault_wraps(request: HttpRequest, workspace: str, key: str
 def rotate_workspace_app_vault(request: HttpRequest, workspace: str, key: str, payload: ZkRotateIn) -> AppVaultOut:
     inst = _keyed_app(request, workspace, key)
     stepup.require_recent_step_up(request)
-    _keyed(sealed.rotate, inst, new_kv=payload.new_kv, wraps=payload.wraps, values=payload.values, user=request.user)
+    _keyed(encrypted_records.rotate, inst, new_kv=payload.new_kv, wraps=payload.wraps, values=payload.values, user=request.user)
     return _vault_state(inst, request.user)
 
 
@@ -1003,7 +1003,7 @@ def rotate_workspace_app_vault(request: HttpRequest, workspace: str, key: str, p
 def approve_workspace_app_version(request: HttpRequest, workspace: str, key: str, payload: ZkValuesIn) -> AppVaultOut:
     inst = _keyed_app(request, workspace, key)
     stepup.require_recent_step_up(request)
-    _keyed(sealed.approve_version, inst, kv=payload.kv, values=payload.values, user=request.user)
+    _keyed(encrypted_records.approve_version, inst, kv=payload.kv, values=payload.values, user=request.user)
     return _vault_state(inst, request.user)
 
 
@@ -1012,7 +1012,7 @@ def approve_workspace_app_version(request: HttpRequest, workspace: str, key: str
 @gate("member", "app-guest")
 def list_workspace_app_reseal(request: HttpRequest, workspace: str, key: str) -> list[AppToResealOut]:
     inst = _keyed_app(request, workspace, key)
-    return [AppToResealOut(**r) for r in _keyed(sealed.to_reseal, inst, user=request.user)]
+    return [AppToResealOut(**r) for r in _keyed(encrypted_records.to_reseal, inst, user=request.user)]
 
 
 @router.post("/workspace-apps/{workspace}/{key}/vault/reseal", response=AppResealOut,
@@ -1021,7 +1021,7 @@ def list_workspace_app_reseal(request: HttpRequest, workspace: str, key: str) ->
       viewer_write="needs a copy of the app's key; it replaces a record only with a sealed one, as it was read")
 def reseal_workspace_app_records(request: HttpRequest, workspace: str, key: str, payload: AppResealIn) -> AppResealOut:
     inst = _keyed_app(request, workspace, key)
-    return AppResealOut(**_keyed(sealed.reseal, inst, records=payload.records, user=request.user))
+    return AppResealOut(**_keyed(encrypted_records.reseal, inst, records=payload.records, user=request.user))
 
 
 # --- role grants ------------------------------------------------------------------------------

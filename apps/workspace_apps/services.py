@@ -29,7 +29,7 @@ from apps.canopy_sessions import attachment_storage
 from . import bundles
 from . import manifest as mf
 from . import overlay as ov
-from . import sealed, template_diff
+from . import encrypted_records, template_diff
 from .models import (
     LIVE,
     AppFile,
@@ -282,7 +282,7 @@ def install(*, workspace_id: str, user, template: str = "", manifest: dict | Non
 def _make_live(inst: AppInstallation, v: AppVersion) -> None:
     m, _ = ov.compose(v.template_version.manifest, v.overlay)
     inst.live, inst.manifest, inst.name = v, m, m["name"]
-    sealed.ensure_vault(inst, m)
+    encrypted_records.ensure_vault(inst, m)
     inst.save()
 
 
@@ -533,7 +533,7 @@ def _publish(v: AppVersion, *, user, authority: str = "") -> AppVersion:
     space = v.space
     if inst.live_id:
         AppVersion.objects.filter(pk=inst.live_id).update(status=AppVersion.SUPERSEDED)
-    sealed.refuse_unsealing(inst, effective(v)[0])
+    encrypted_records.refuse_unsealing(inst, effective(v)[0])
     v.status, v.published_by, v.published_at = AppVersion.PUBLISHED, user, timezone.now()
     v.reach_changes, v.published_under = _reach(inst, effective(v)[0]), authority
     v.save(update_fields=["status", "published_by", "published_at", "reach_changes", "published_under"])
@@ -554,7 +554,7 @@ def rollback(inst: AppInstallation, *, number: int, user, may_widen: bool, autho
     if old is None:
         raise Refused(f"no version {number}", status=404)
     composed = ov.compose(old.template_version.manifest, old.overlay)[0]
-    sealed.refuse_unsealing(inst, composed)
+    encrypted_records.refuse_unsealing(inst, composed)
     reach = _reach(inst, composed)
     if reach and not may_widen:
         raise Refused(f"going back to version {number} " + "; ".join(reach) + " — " + NEEDS_WIDEN)
@@ -773,7 +773,7 @@ def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dic
     else:
         projection = readable(spec, roles)
     if space == LIVE and spec.get("encrypted"):
-        return sealed.query(inst, collection, where=where, order=order, limit=limit)
+        return encrypted_records.query(inst, collection, where=where, order=order, limit=limit)
     fields = spec["fields"]
     qs = _own(AppRecord.objects.filter(installation=inst, space=space, collection=collection), spec, user)
     qs, key = _data_keys(qs, *(k for k in [*where, order.lstrip("-")] if k in fields))
@@ -1179,7 +1179,7 @@ def act(inst: AppInstallation, *, roles: set[str], action: str, record_id: int |
     if not isinstance(input, dict):
         raise ValueError("input must be an object")
     if space == LIVE and m["collections"][spec["collection"]].get("encrypted"):
-        return sealed.act(inst, spec, action=action, record_id=record_id, input=input, params=params, user=user)
+        return encrypted_records.act(inst, spec, action=action, record_id=record_id, input=input, params=params, user=user)
     fields = m["collections"][spec["collection"]]["fields"]
     unknown = sorted(set(input) - set(spec["input"]))
     if unknown:
@@ -1641,9 +1641,9 @@ def subject_export(inst: AppInstallation, *, email: str) -> dict:
     for cname, recs in found.items():
         out["records"][cname] = [{**_row(r), "history": [
             {"action": e.action, "at": e.at.isoformat(), "by": e.actor_label} for e in r.events.all()]} for r in recs]
-    if sealed.collections(m):
+    if encrypted_records.collections(m):
         # canopy cannot look inside these: someone who holds the key must.
-        out["not_searched_encrypted"] = sorted(sealed.collections(m))
+        out["not_searched_encrypted"] = sorted(encrypted_records.collections(m))
     return out
 
 

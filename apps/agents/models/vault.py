@@ -329,7 +329,7 @@ class Vault(models.Model):
     WORKSPACE vault (any number per workspace) keeps its own: `VaultSecret`,
     `VaultKeyWrap`, and the agents it serves are its `VaultAttachment` rows. An APP
     vault holds the data keys of one app's encrypted collections
-    (`apps/workspace_apps/sealed.py`): people only, who the app says they are
+    (`apps/workspace_apps/encrypted_records.py`): people only, who the app says they are
     (`vault_members.on_app_members`), never a machine, a keeper or a link."""
 
     AGENT, WORKSPACE, APP = "agent", "workspace", "app"

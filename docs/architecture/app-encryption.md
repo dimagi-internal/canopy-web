@@ -22,7 +22,7 @@ its own.
 A record is `{"_sealed": "zk1:…", "_uid": …, "_dk": n}` in `AppRecord.data`: all its fields as one JSON text, AES-256-GCM
 under data key `n`, bound to the app's vault, the collection and the record's own random `_uid`, so a stored record
 cannot be passed off as another one (`frontend/src/workspaceApps/sealedCalls.ts`, checked in shape by
-`apps/workspace_apps/sealed.py::_envelope`).
+`apps/workspace_apps/encrypted_records.py::_envelope`).
 
 The page around the sandbox seals and opens records (`AppFrame` → `sealedCalls`). The opened key lives in that page's
 memory: a reload, or **Lock**, forgets it, and one passkey touch opens it again.
@@ -30,7 +30,7 @@ memory: a reload, or **Lock**, forgets it, and one passkey touch opens it again.
 ## Who can open it
 
 - **A role makes someone eligible, and opens nothing.** Whoever holds an app role that reads an encrypted collection may
-  hold its key (`sealed.people`, through `vault_members.on_app_members`). They wait until someone who already holds the
+  hold its key (`encrypted_records.people`, through `vault_members.on_app_members`). They wait until someone who already holds the
   key lets them in from their own browser, after checking the fingerprint of their vault key with them. An admin
   can give themselves the role; they then wait like anyone else.
 - **Only people.** An agent's login, a runner and a key keeper never qualify, and an agent working for a person is
@@ -42,7 +42,7 @@ memory: a reload, or **Lock**, forgets it, and one passkey touch opens it again.
   canopy-web cannot write the value.
 - **Someone who loses the role** is refused at once by the server. The app's bar then asks a holder to change the key: a
   new vault key and a new data key, copies for the holders who still qualify, and every record sealed again in batches
-  (`sealed.rotate`, `reseal`). What that person already saw, they saw.
+  (`encrypted_records.rotate`, `reseal`). What that person already saw, they saw.
 
 ## What an app gives up
 
@@ -64,7 +64,7 @@ encrypted collections offers canopy's agent panel nothing about its page.
 Publish a version that marks the collection. The first person to unlock the app seals every earlier record in the
 background, keeping its times. Once none is left unencrypted, the values the history kept from before are emptied (who
 did what, and when, stays). Database backups from before keep the old records until they expire. A later version cannot
-stop encrypting a collection that holds sealed records (`sealed.refuse_unsealing`), and one that adds an unencrypted
+stop encrypting a collection that holds sealed records (`encrypted_records.refuse_unsealing`), and one that adds an unencrypted
 collection beside an encrypted one needs an admin (`template_diff.changes`).
 
 ## Its limits

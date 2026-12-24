@@ -92,7 +92,7 @@ class AppInstallation(models.Model):
     setup_done = models.JSONField(default=list, blank=True)
     #: A maintainer put the setup list away before finishing it.
     setup_hidden = models.BooleanField(default=False)
-    #: The vault holding the data keys of its encrypted collections (`sealed.py`); made with the first
+    #: The vault holding the data keys of its encrypted collections (`encrypted_records.py`); made with the first
     #: version that declares one, deleted with the app.
     vault = models.OneToOneField("agents.Vault", null=True, blank=True, on_delete=models.SET_NULL, related_name="app")
     installed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,

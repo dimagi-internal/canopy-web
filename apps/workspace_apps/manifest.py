@@ -63,7 +63,7 @@ A ``json`` field holds any JSON value up to ``max_kb`` serialized; it is never m
 public, ``set`` or mailed, and its history records that it changed, never its value.
 
 A collection may be ``encrypted``: every live record is one sealed blob the server cannot open
-(`sealed.py`, docs/architecture/app-encryption.md). canopy's page around the app seals and opens it with a key
+(`encrypted_records.py`, docs/architecture/app-encryption.md). canopy's page around the app seals and opens it with a key
 only people hold, so the app's own code reads and writes as usual and never sees a key. What needs the server
 to read a value is refused on it (`_validate_encrypted`): no public projection, scope, link, ref, file, field
 ``read``, email, ``set``, ``when``, ``then`` or job, and its writers are its readers.
@@ -1399,7 +1399,7 @@ def _validate_personal(collections: dict, actions: dict, links: dict) -> None:
 
 
 def _validate_encrypted(collections: dict, actions: dict, links: dict, retention: list, jobs: dict) -> None:
-    """The server holds an encrypted collection's records as ciphertext (`sealed.py`), so nothing on it may
+    """The server holds an encrypted collection's records as ciphertext (`encrypted_records.py`), so nothing on it may
     need the server to read, compare or set a value."""
     sealed = {c for c, spec in collections.items() if spec.get("encrypted")}
     if not sealed:

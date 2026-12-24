@@ -18,7 +18,7 @@ from apps.agents.models import Vault, VaultKeyWrap, VaultSecret
 from apps.passkeys.models import UserVaultKeyset
 from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.workspace_apps import manifest as mf
-from apps.workspace_apps import sealed, services, template_diff
+from apps.workspace_apps import encrypted_records, services, template_diff
 from apps.workspace_apps.agent_host import Host
 from apps.workspace_apps.models import AppInstallation, AppRecord, AppRecordEvent, AppRoleGrant
 from apps.workspaces.models import WorkspaceMembership
@@ -439,9 +439,9 @@ def test_a_subject_export_says_what_it_could_not_search(ledger):
 
 def test_people_follows_the_roles_that_read(world):
     inst = _install(world)
-    assert sealed.people(inst.vault) == []
+    assert encrypted_records.people(inst.vault) == []
     _give(inst, world["viewer"], world["admin"])
-    assert [u.pk for u in sealed.people(inst.vault)] == [world["viewer"].pk]
+    assert [u.pk for u in encrypted_records.people(inst.vault)] == [world["viewer"].pk]
 
 
 # --- the manifest ----------------------------------------------------------------------------

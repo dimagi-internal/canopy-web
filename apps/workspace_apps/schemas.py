@@ -187,7 +187,7 @@ class InstallationOut(InstallationSummaryOut):
     #: The app roles an app member may be invited to or given here (`access.app_member_roles`), for
     #: someone who maintains the app; empty otherwise.
     app_member_roles: list[str] = []
-    #: This app has encrypted collections the caller's roles read (`sealed.py`): its live pages open with
+    #: This app has encrypted collections the caller's roles read (`encrypted_records.py`): its live pages open with
     #: the app's key, in the browser (`GET …/vault`).
     needs_key: bool = False
 
@@ -203,7 +203,7 @@ class AppVaultVersionOut(Schema):
 
 
 class AppVaultOut(Schema):
-    """The key of an app's encrypted collections (`sealed.py`): ciphertext and public keys only."""
+    """The key of an app's encrypted collections (`encrypted_records.py`): ciphertext and public keys only."""
     zk: ZkStateOut
     #: The data key new records are sealed under (0: encryption is not set up yet).
     data_key: int
