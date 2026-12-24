@@ -64,6 +64,13 @@ describe('SlackSettingsPage', () => {
   })
 })
 
+it('says why when the settings cannot be read, instead of loading for ever', async () => {
+  vi.mocked(slack.getSlackConfig).mockRejectedValueOnce(new Error('Only an admin can see this.'))
+  renderPage()
+  expect((await screen.findByRole('alert')).textContent).toBe('Only an admin can see this.')
+  expect(screen.queryByText('Loading…')).toBeNull()
+})
+
 describe('syncSummary', () => {
   it('says when the webhooks moved', () => {
     expect(slack.syncSummary({ status: 'synced', detail: '', added: [], updated: [], removed: [], unfit: [],

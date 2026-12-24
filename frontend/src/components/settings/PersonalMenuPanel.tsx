@@ -67,7 +67,7 @@ export function PersonalMenuPanel() {
         <p className={`${NOTE} mb-3`}>
           What opens when you click your picture, in this order, one tap from any page. Only you see it.
         </p>
-        {menu === null && <Loading rows={1} />}
+        {menu === null && !error && <Loading rows={1} />}
         {menu !== null && items.length === 0 && <p className={NOTE}>Nothing yet. Add something below.</p>}
         <ol className="divide-y divide-border rounded-lg border border-border" aria-label="Your menu, in order">
           {items.map((e, i) => (

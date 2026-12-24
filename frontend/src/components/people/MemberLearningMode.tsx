@@ -38,9 +38,7 @@ export function MemberLearningModeSection({ slug }: { slug: string }) {
         they are told and can change it themselves.
       </p>
       {error && <p className="mb-2 text-[12px] text-destructive">{error}</p>}
-      {rows === null ? (
-        <Loading rows={2} />
-      ) : (
+      {rows === null ? (!error && <Loading rows={2} />) : (
         <Table>
           <TableHeader>
             <TableRow>

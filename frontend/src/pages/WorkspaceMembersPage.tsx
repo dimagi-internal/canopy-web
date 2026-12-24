@@ -285,9 +285,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
             </label>
           </div>
         )}
-        {people === null ? (
-          <Loading />
-        ) : (
+        {people === null ? (!loadError && <Loading />) : (
           <PeopleTable
             actions={canManage}
             rows={people.map((m): PersonRow => {
@@ -397,9 +395,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
             </code>
           </div>
         )}
-        {invites === null ? (
-          <Loading rows={2} />
-        ) : outstandingInvites.length === 0 ? (
+        {invites === null ? (!loadError && <Loading rows={2} />) : outstandingInvites.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">No pending invites.</p>
         ) : (
           <Table>

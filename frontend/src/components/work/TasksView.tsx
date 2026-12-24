@@ -658,9 +658,7 @@ export function TasksView({
         </div>
       )}
 
-      {shown === null ? (
-        <Loading label="Loading tasks…" rows={5} />
-      ) : state.layout === 'board' ? (
+      {shown === null ? (!list.error && <Loading label="Loading tasks…" rows={5} />) : state.layout === 'board' ? (
         <TaskBoard
           tasks={shown}
           names={names}

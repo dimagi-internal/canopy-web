@@ -171,9 +171,7 @@ export function WorkspaceMemberTreePage(): JSX.Element | null {
         </label>
       </div>
 
-      {tree === null || rows === null ? (
-        <Loading />
-      ) : (
+      {tree === null || rows === null ? (!loadError && <Loading />) : (
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>

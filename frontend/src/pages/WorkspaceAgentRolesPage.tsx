@@ -130,7 +130,7 @@ export function WorkspaceAgentRolesPage(): JSX.Element {
       </p>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-[12px]" data-testid="agent-roles-table">
+        <table className="w-full min-w-[560px] text-[12px]" data-testid="agent-roles-table">
           <thead className="text-left text-muted-foreground">
             <Tr rule="bottom">
               <Th density="compact-gap">Role</Th>

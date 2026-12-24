@@ -109,9 +109,7 @@ export function TriggersSection(): JSX.Element {
 
       {error && <p className="mb-2 text-[11px] text-destructive">{error}</p>}
 
-      {rows === null ? (
-        <Loading rows={5} />
-      ) : rows.length === 0 ? (
+      {rows === null ? (!error && <Loading rows={5} />) : rows.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">
           Nothing starts {agent.name} on its own yet. Add a trigger to start it on a cadence, or when
           mail from a sender (an alarm, CI) arrives.

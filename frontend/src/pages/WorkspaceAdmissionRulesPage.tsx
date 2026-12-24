@@ -199,7 +199,7 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-[12px]" data-testid="admission-rules">
+            <table className="w-full min-w-[640px] text-[12px]" data-testid="admission-rules">
               <thead className="text-left text-muted-foreground">
                 <Tr rule="bottom">
                   <Th density="compact-gap">On</Th>

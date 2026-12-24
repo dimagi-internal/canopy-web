@@ -99,9 +99,7 @@ export function ScheduleCalendar({ showWorkspaceFilter }: { showWorkspaceFilter:
       </div>
 
       {error && <p className="mb-3 text-sm text-destructive">{error}</p>}
-      {items === null ? (
-        <Loading />
-      ) : (
+      {items === null ? (!error && <Loading />) : (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-7">
           {columns.map((col) => (
             <div key={col.index} className="rounded border border-border bg-card">

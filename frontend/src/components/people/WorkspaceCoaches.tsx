@@ -55,9 +55,7 @@ export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; can
         notes on how they work.{canManage ? ' Only owners change this list.' : ''}
       </p>
       {error && <p role="alert" className="mb-2 text-[12px] text-destructive">{error}</p>}
-      {coaches === null ? (
-        <Loading rows={2} />
-      ) : coaches.length === 0 ? (
+      {coaches === null ? (!error && <Loading rows={2} />) : coaches.length === 0 ? (
         <p className="mb-3 text-[13px] text-muted-foreground">Nobody coaches this workspace yet.</p>
       ) : (
         <Table>

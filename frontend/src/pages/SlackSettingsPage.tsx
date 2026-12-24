@@ -80,7 +80,7 @@ export function SlackSettingsPage(): JSX.Element {
     return (
       <div className="max-w-3xl">
         <PageHeader title="Slack" />
-        <Loading rows={5} />
+        {note ? <p role="alert" className="text-[13px] text-destructive">{note.text}</p> : <Loading rows={5} />}
       </div>
     )
   }

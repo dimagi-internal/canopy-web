@@ -122,7 +122,7 @@ function TimelineRail({
     <WorkbenchRail
       header={
         <div className="px-4 py-3">
-          <div className="text-sm font-semibold text-foreground">Activity</div>
+          <h1 className="text-sm font-semibold text-foreground">Activity</h1>
           <div className="text-[11px] text-muted-foreground">Across the workspace</div>
         </div>
       }

@@ -80,9 +80,7 @@ export function ContactDetailsPanel(): JSX.Element {
         </div>
       )}
       {error && <div className="mt-2 text-[12px] text-destructive">{error}</div>}
-      {addresses === null ? (
-        <Loading rows={1} className="mt-3" />
-      ) : (
+      {addresses === null ? (!error && <Loading rows={1} className="mt-3" />) : (
         <MyAddressesEditor addresses={addresses} who={me} onChange={setAddresses} />
       )}
     </div>

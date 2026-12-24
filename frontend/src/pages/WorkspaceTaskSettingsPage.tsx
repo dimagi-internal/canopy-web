@@ -238,7 +238,7 @@ function Labels({ slug, canEdit }: { slug: string; canEdit: boolean }): JSX.Elem
             </Tr>
           </thead>
           <tbody>
-            {labels === null && (
+            {labels === null && !error && (
               <tr>
                 <Td density="none" tone="muted" colSpan={4} className="px-3 py-3">
                   <Loading rows={2} />
