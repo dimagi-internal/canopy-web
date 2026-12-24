@@ -176,6 +176,37 @@ def prime_children_working(rows) -> list:
     return rows
 
 
+def prime_asked_parent(rows) -> list:
+    """`rows` (with `_newest_turn_at`), each given `_asked_parent`: it is a managed child
+    whose latest report to its parent, made since its newest turn started, says it is
+    `blocked`, and that parent is there to act on it: not archived, settled or reaped, and
+    not reported final itself since. At most ONE query for the page, none when no row
+    reported blocked."""
+    from . import lineage, lineage_api, ownership  # noqa: PLC0415 — they import session_state at load
+
+    rows = list(rows)
+    asked = {}
+    for s in rows:
+        s._asked_parent = False
+        reports = (s.metadata or {}).get(lineage.REPORTS_KEY) or []
+        if s.ownership != ownership.MANAGED or not s.parent_session_id or not reports:
+            continue
+        at, newest = reports[-1].get("at") or 0, getattr(s, "_newest_turn_at", None)
+        if reports[-1].get("kind") == lineage_api.BLOCKED and (newest is None or at >= newest.timestamp()):
+            asked[s.pk] = at
+    if not asked:
+        return rows
+    parents = dict(
+        Session.objects.filter(pk__in={s.parent_session_id for s in rows if s.pk in asked})
+        .exclude(status=Session.ARCHIVED).exclude(reap_state__in=("settled", "reaped"))
+        .values_list("pk", "reported_back_at"))
+    for s in rows:
+        if s.pk in asked and s.parent_session_id in parents:
+            ended = parents[s.parent_session_id]
+            s._asked_parent = ended is None or ended.timestamp() < asked[s.pk]
+    return rows
+
+
 def engine_running(binding) -> bool:
     """Its engine reports it working (the module docstring's second leg)."""
     return transcript_read.is_session_running(binding)
