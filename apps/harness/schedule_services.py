@@ -24,9 +24,10 @@ from apps.agents.models import Agent
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import clis, schedule_turns, triggers, turn_asker
+from . import clis, schedule_hooks, schedule_turns, triggers, turn_asker
 from .models import AgentSchedule, Turn
 from .schedule_turns import fire_after_of
+from .session_ownership import Declared, own
 
 
 class ScheduleNotFound(Exception):
@@ -504,11 +505,24 @@ def delete_schedule(
     schedule.delete()
 
 
+def _run_now_ownership(user, schedule: AgentSchedule, asked: dict) -> Declared:
+    """Who owns the session a Run now makes. A plain job and a schedule another app announces
+    (a check-in, a learning run) open none of the caller's, so there is nothing to say."""
+    unsaid = own(schedule.agent)
+    if schedule.job or schedule_hooks.owns(schedule):
+        return unsaid
+    from apps.canopy_sessions import ownership  # noqa: PLC0415 — canopy_sessions imports harness
+
+    return ownership.for_create(user, parent=None, asked=asked, unsaid=unsaid,
+                                workspace_slug=schedule.agent.workspace_id)
+
+
 def run_schedule_now(
-    user, agent_slug: str, schedule_id: int, *, workspace_slug: str | None = None
+    user, agent_slug: str, schedule_id: int, *, workspace_slug: str | None = None, asked: dict | None = None
 ) -> AgentSchedule:
     """Fire a cron trigger off-cycle. Mail fires an inbound_mail trigger, nothing else
-    (404 here, as for any trigger this route does not reach)."""
+    (404 here, as for any trigger this route does not reach). `asked` is who the caller says
+    owns the session it makes (`ownership.requested`): an agent must say."""
     schedule = _resolve_schedule(
         user, agent_slug, schedule_id, workspace_slug=workspace_slug, kind=AgentSchedule.CRON
     )
@@ -516,7 +530,8 @@ def run_schedule_now(
     _check_may_set_up(user, schedule.agent, kind=schedule.kind, turn_mode=schedule.turn_mode,
                       job=bool(schedule.job))
     try:
-        schedule_turns.run_schedule_now(schedule, clicked_by=user)
+        schedule_turns.run_schedule_now(schedule, clicked_by=user,
+                                        ownership=_run_now_ownership(user, schedule, asked or {}))
     except triggers.TriggerRefused as exc:
         raise TriggerStopped(exc.reason) from None
     return schedule

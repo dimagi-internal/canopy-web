@@ -286,7 +286,7 @@ def test_one_list_of_every_kind_and_the_cron_surfaces_never_see_mail(w, alarms):
     # /schedules/{id} does not reach a mail trigger; run-now only fires cron.
     assert c.patch(f"/api/agents/hal/schedules/{alarms.pk}", {"enabled": False},
                    content_type="application/json").status_code == 404
-    assert c.post(f"/api/agents/hal/triggers/{alarms.pk}/run-now").status_code == 404
+    assert c.post(f"/api/agents/hal/triggers/{alarms.pk}/run-now", {}, content_type="application/json").status_code == 404
 
 
 def test_pause_edit_and_delete_through_the_triggers_api(w, alarms):
@@ -305,7 +305,7 @@ def test_run_now_on_a_stopped_trigger_says_why(w):
     AgentAdmin.objects.create(agent=w["agent"], user=w["ed"], granted_by=w["op"])
     w["ed"].is_active = False
     w["ed"].save(update_fields=["is_active"])
-    r = _c(w["op"]).post(f"/api/agents/hal/triggers/{sched.pk}/run-now")
+    r = _c(w["op"]).post(f"/api/agents/hal/triggers/{sched.pk}/run-now", {}, content_type="application/json")
     assert r.status_code == 409 and "deactivated" in r.json()["detail"]
     listed = _c(w["op"]).get("/api/agents/hal/triggers/").json()["items"][0]
     assert "deactivated" in listed["stopped"]

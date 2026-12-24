@@ -33,6 +33,7 @@ from django.utils import timezone
 from apps.agents.models import Agent, AgentProject, AgentTask, ProjectParticipant
 from apps.events.models import Event
 from apps.harness.models import AgentSchedule, Turn
+from apps.harness.session_ownership import own
 from apps.slack import client
 from apps.slack import ingest as ingest_svc
 from apps.slack.models import SlackChannelIngest
@@ -641,7 +642,7 @@ def _start_turn(run: CheckinRun, checkin: ProjectCheckin, *, initiator, manual: 
             agent=project.agent, origin=Turn.ORIGIN_CANOPY_SCHEDULER, idempotency_key=f"checkin-run:{run.pk}",
             prompt=_turn_prompt(checkin, run), origin_ref=origin_ref,
             routing=sched.routing if sched is not None else Turn.PREFER_LOCAL,
-            initiator=initiator,
+            initiator=initiator, ownership=own(project.agent),
         )
         CheckinRun.objects.filter(pk=run.pk).update(status=CheckinRun.RUNNING, turn=turn, **updates)
     run.refresh_from_db()

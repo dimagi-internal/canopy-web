@@ -72,9 +72,12 @@ create a task for an agent in another workspace of the **same tenant tree**:
 - The asking agent reads, long-polls and cancels its own task without being a member.
 - The receiving agent sees who asks: `who.agent_login`, `who.agent_workspace`, and
   `who.on_behalf_of`, the person that agent was working for when there is one.
+- **The session is the receiving agent's own** (`own`): the asker gets the result, never the
+  session. An agent INSIDE the target's workspace says who owns it, as for any turn, and a
+  `managed` one's result is its final report ([session-ownership.md](session-ownership.md)).
 - **Nobody is handed the session.** Once the task has ended, the turn-end settle archives
   it whatever its closing words say, unless they carry a `For <Agent>'s owner:` line
-  (`canopy_sessions.ownership.classify`).
+  (`canopy_sessions.judging.classify`).
 
 ## The completion rule
 

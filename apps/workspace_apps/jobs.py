@@ -41,6 +41,7 @@ from apps.harness import initiator
 from apps.harness import services as harness
 from apps.harness.models import Turn
 from apps.harness.routing import EXECUTING
+from apps.harness.session_ownership import own
 
 from .models import LIVE, AppInstallation, AppJobRun, AppRecord, AppRecordEvent
 
@@ -256,7 +257,8 @@ def _start(run: AppJobRun) -> None:
         idempotency_key=f"app-job:{run.pk}:{run.starts}:{secrets.token_urlsafe(16)}",
         origin_ref={"app_job": run.pk, "app": _app(run.installation), "schedule_name": run.installation.name},
         routing=Turn.CLOUD_ONLY, job=run.spec["job"], job_repo=run.spec["repo"],
-        initiator=initiator.system(via=f"app-job:{run.pk}", accountable=run.approved_by))
+        initiator=initiator.system(via=f"app-job:{run.pk}", accountable=run.approved_by),
+        ownership=own(agent))
     if not made or not _is_its_job(run, turn):
         raise RuntimeError(f"app job run {run.pk}: the queue answered with a turn that is not its own")
     run.turn, run.next_start_at = turn, None

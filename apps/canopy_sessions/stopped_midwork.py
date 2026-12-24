@@ -28,7 +28,7 @@ from django.db import transaction
 from apps.harness import sensitivity
 from apps.harness.models import FailureInvestigation, Runner, RunnerDrill, Turn
 
-from . import ownership, serializers, session_state, staleness
+from . import judging, ownership, serializers, session_state, staleness
 from .models import Message, Session, SessionOwnershipEvent, SessionParticipant
 
 logger = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ def judge(session: Session, now) -> tuple[str, Turn | None]:
     last = turns.order_by("-created_at").first()
     if last is None or last.status != Turn.DONE or turns.filter(status__in=list(Turn.NON_TERMINAL)).exists():
         return "", None
-    if (task := ownership.task_held_by(last)) is not None and task.status in (task.DONE, task.CANCELLED):
+    if (task := judging.task_held_by(last)) is not None and task.status in (task.DONE, task.CANCELLED):
         return "", None  # submitting the result IS the end of an agent task's turn: no closing words are owed
     newest = _unanswered_tool_row(session, binding)
     if newest is None or _person_in(session, turns) or RunnerDrill.objects.filter(turn__in=turns).exists():
@@ -145,7 +145,7 @@ def investigate(session: Session, turn: Turn, *, actor=None) -> bool:
                                           note=_note(session, turn))
         if inv is None:
             return False
-        ownership._log(session, SessionOwnershipEvent.INVESTIGATED, before=session.ownership, actor=actor,
+        ownership.log_event(session, SessionOwnershipEvent.INVESTIGATED, before=session.ownership, actor=actor,
                        reason=f"stopped mid-work: failure investigation {inv.pk}", system=ownership.SYS_SETTLE)
     return True
 

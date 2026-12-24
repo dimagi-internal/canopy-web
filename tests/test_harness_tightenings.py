@@ -250,7 +250,7 @@ def test_an_agent_may_pin_its_own_chat_to_a_box_in_its_runner_order(world):
     box = _runner(owner, ws, projects=["echo"], name="jj-box2")
     RunnerAssignment.objects.create(agent=agent, runner=box, rank=0)
     r = _post(_as(me), "/api/w/canopy/canopy-sessions/",
-              {"agent_slug": "echo", "runner_id": str(box.id)})
+              {"agent_slug": "echo", "runner_id": str(box.id), "ownership": "managed"})
     assert r.status_code == 200, r.content
 
 

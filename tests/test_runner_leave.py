@@ -15,7 +15,7 @@ from django.contrib.auth.models import User
 from django.test import Client, override_settings
 from django.utils import timezone
 
-from apps.canopy_sessions import handoff, housekeeping, ownership, placement, runner_leave
+from apps.canopy_sessions import handoff, housekeeping, ownership, placement, reaper, runner_leave
 from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
 from apps.harness import claim, claim_reach, turn_status
 from apps.harness import runner_requirements as rr
@@ -163,7 +163,7 @@ def test_a_session_the_settle_would_close_is_closed_not_moved(ctx, monkeypatch):
     def settle(*, dry_run, session_ids=None, **kw):
         assert not dry_run and session_ids == [s.pk]
         Session.objects.filter(pk=s.pk).update(status=Session.ARCHIVED)
-        return [ownership.Row(s, ownership.SETTLED, "its last turn is done and asks nothing")]
+        return [reaper.Row(s, ownership.SETTLED, "its last turn is done and asks nothing")]
 
     monkeypatch.setattr(housekeeping, "settle", settle)
     out = _leave(ctx)

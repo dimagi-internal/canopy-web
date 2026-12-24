@@ -222,10 +222,13 @@ def _run_agent(request, recipe: Recipe, named: str | None):
 _GATE_PROBE_KEY = "-".join(("recipe", "run"))
 
 
-def _dispatch_gates(request, agent):
-    """Exactly an agent turn's gates (`POST /api/harness/turns/`), before anything is written."""
+def _dispatch_gates(request, agent, asked: dict):
+    """Exactly an agent turn's gates (`POST /api/harness/turns/`), before anything is written;
+    `asked` is who the caller says owns the session it starts (an agent must say)."""
+    from apps.canopy_sessions import ownership  # noqa: PLC0415 — only a dispatch needs it
     from apps.harness import clis, turn_gates  # noqa: PLC0415 — only a dispatch needs the harness
     from apps.harness.schemas import TurnIn  # noqa: PLC0415 — as above
+    from apps.harness.session_ownership import own  # noqa: PLC0415 — as above
 
     turn_in = TurnIn(agent_slug=agent.slug, origin="api", idempotency_key=_GATE_PROBE_KEY)
     turn_gates.check_shape(turn_in)
@@ -233,10 +236,12 @@ def _dispatch_gates(request, agent):
     initiator = turn_gates.check_asker(request, turn_in, agent)
     if (refused := clis.refusal(agent, "")) is not None:
         raise HttpError(422, refused)
-    return workspace, initiator, turn_in.routing
+    declared = ownership.for_create(request.user, parent=None, asked=asked, unsaid=own(agent),
+                                    workspace_slug=agent.workspace_id)
+    return workspace, initiator, turn_in.routing, declared
 
 
-def _enqueue(request, run: RecipeRun, workspace, initiator, routing) -> None:
+def _enqueue(request, run: RecipeRun, workspace, initiator, routing, ownership) -> None:
     from apps.harness import services as harness  # noqa: PLC0415 — only a dispatch needs the harness
     from apps.harness.models import Turn  # noqa: PLC0415 — as above
 
@@ -246,18 +251,25 @@ def _enqueue(request, run: RecipeRun, workspace, initiator, routing) -> None:
         agent=run.agent_run.agent, workspace=workspace, origin=Turn.ORIGIN_API,
         idempotency_key=f"recipe-run:{ext_id}", prompt=sent,
         origin_ref={"recipe_run": ext_id}, routing=routing, enqueued_by=request.user, initiator=initiator,
+        ownership=ownership,
     )
     # What the turn was told is the run's exact prompt.
     run.turn, run.prompt, run.prompt_exact = turn, sent, True
     run.save(update_fields=["turn", "prompt", "prompt_exact", "updated_at"])
 
 
+def _owned(payload) -> dict:
+    from apps.canopy_sessions import ownership  # noqa: PLC0415 — only a dispatch needs it
+
+    return ownership.requested(payload)
+
+
 def _start(request, recipe: Recipe, *, version, agent_slug, inputs, start, builds_on, request_as_sent,
            request_as_sent_by, delete_after, dispatch, forked_from=None, title="", request_source="",
-           prompt=None) -> RecipeRun:
+           prompt=None, owned: dict | None = None) -> RecipeRun:
     access.require_write(request, recipe)
     agent = _run_agent(request, recipe, agent_slug)
-    gates = _dispatch_gates(request, agent) if dispatch else None
+    gates = _dispatch_gates(request, agent, owned or {}) if dispatch else None
     try:
         with transaction.atomic():
             run = services.start_run(
@@ -440,7 +452,7 @@ def recipes_run_copy(request: HttpRequest, ext_id: str, payload: RecipeRunCopyIn
     is a number or `latest`; `request_as_sent` replaces the request, `inputs` override the
     copied run's; `title` names the new run. Its prompt is composed from the version.
     `dispatch` also queues a turn for the agent, under the same gates as any agent turn
-    (a 403 or 422 from them writes nothing)."""
+    (a 403 or 422 from them writes nothing), `ownership` included."""
     source = access.run_or_404(request, ext_id)
     recipe = source.recipe
     builds = (payload.builds_on if payload.builds_on is not None else [ext_id]) \
@@ -451,7 +463,7 @@ def recipes_run_copy(request: HttpRequest, ext_id: str, payload: RecipeRunCopyIn
         builds_on=_runs_of(recipe, builds),
         request_as_sent=source.request_as_sent if payload.request_as_sent is None else payload.request_as_sent,
         request_as_sent_by=_email(request.user) if payload.request_as_sent is not None else source.request_as_sent_by,
-        delete_after=payload.delete_after, dispatch=payload.dispatch, forked_from=source.agent_run,
+        delete_after=payload.delete_after, dispatch=payload.dispatch, owned=_owned(payload), forked_from=source.agent_run,
         title=payload.title,
         request_source="" if payload.request_as_sent is not None else source.request_source,
     )
@@ -567,12 +579,13 @@ def recipes_run_create(request: HttpRequest, slug: str, payload: RecipeRunStartI
     both stay blank. `prompt` is the exact text the agent received; left out, it is
     composed from the version with `inputs` (and, on `dispatch`, replaced by what the
     queued turn is told). `title` names the run. `dispatch` also queues a turn for the
-    agent, under the same gates as any agent turn."""
+    agent, under the same gates as any agent turn; an agent asking for it says who owns the
+    session that turn makes (`ownership`)."""
     recipe = access.recipe_or_404(request, slug)
     run = _start(
         request, recipe, version=payload.version, agent_slug=payload.agent, inputs=payload.inputs,
         start=payload.start, builds_on=_runs_of(recipe, payload.builds_on), request_as_sent=payload.request_as_sent,
         request_as_sent_by=payload.request_as_sent_by or _email(request.user), delete_after=payload.delete_after,
-        dispatch=payload.dispatch, title=payload.title, request_source=payload.request_source, prompt=payload.prompt,
+        dispatch=payload.dispatch, owned=_owned(payload), title=payload.title, request_source=payload.request_source, prompt=payload.prompt,
     )
     return Status(201, _run_out(request, run))

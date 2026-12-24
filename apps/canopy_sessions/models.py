@@ -145,14 +145,14 @@ class Session(models.Model):
     owner_agent = models.ForeignKey(
         "agents.Agent", on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
     )
-    #: What the orphan reaper (`ownership.reap`) or the turn-end settle (`housekeeping.settle`)
+    #: What the orphan reaper (`reaper.reap`) or the turn-end settle (`housekeeping.settle`)
     #: decided: "" | `reaped` | `needs_judgment` | `settled`; and when (`reaped_at`, what the
     #: list's `since`/`until` read while it filters on `reap_state`).
     reap_state = models.CharField(max_length=16, blank=True, default="", db_default="")
     reaped_at = models.DateTimeField(null=True, blank=True)
     #: When it last reported its outcome back to its parent as finished (`final`,
     #: `lineage_api.report_back`). A managed child that reported back after its last turn
-    #: started is done, not orphaned (`ownership.orphans`, `ownership.reap`).
+    #: started is done, not orphaned (`reaper.orphans`, `reaper.reap`).
     reported_back_at = models.DateTimeField(null=True, blank=True)
     #: What the agent said when it last handed the conversation back (`feed.attention`'s
     #: qualifier): `asks` (it needs an answer or a decision) or `finished` (it reports the

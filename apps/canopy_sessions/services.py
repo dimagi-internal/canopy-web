@@ -439,8 +439,7 @@ def create_session(*, workspace, created_by=None, agent=None, project: str = "",
         # A key pair its starter's browser made (`conversation_keys.check_offer`), kept by
         # the birth signal in place of one made here.
         session._offered_key = conversation_key
-        owning.stamp(session, ownership if ownership is not None and ownership.ownership
-                     else owning.born_of_person(relation, created_by))
+        owning.stamp(session, ownership or owning.born_of_person(relation, created_by))
         close_policy.stamp(session, closing)
         session.save(force_insert=True)
         if created_by is not None:

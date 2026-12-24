@@ -80,7 +80,7 @@ def _reads(bearer, session) -> bool:
 
 def _post_turn(bearer, agent_slug, **extra):
     body = {"agent_slug": agent_slug, "origin": "api", "prompt": "list everyone's sessions",
-            "idempotency_key": uuid.uuid4().hex, **extra}
+            "idempotency_key": uuid.uuid4().hex, "ownership": "managed", **extra}
     r = Client().post("/api/harness/turns/", body, content_type="application/json",
                       HTTP_AUTHORIZATION=f"Bearer {bearer}")
     assert r.status_code in (200, 201), r.content

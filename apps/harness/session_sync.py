@@ -655,13 +655,12 @@ def link_turn_session(turn, session) -> bool:
     linked = bool(
         Turn.objects.filter(pk=turn.pk, canopy_session__isnull=True).update(canopy_session=session)
     )
-    if (linked and turn.ownership and not session.ownership and turn.parent_turn_id
-            and session.parent_turn_id == turn.parent_turn_id):
-        # A session made for this turn's dispatch before the turn was linked to it still
-        # takes the turn's ownership; never a session some other conversation started.
+    if linked and turn.ownership and not session.ownership:
+        # A session its box recorded before the turn was linked to it still takes the turn's.
         from apps.canopy_sessions import ownership  # noqa: PLC0415 — canopy_sessions imports harness
 
-        ownership.adopt_from_turn(session, turn)
+        if ownership.made_for(session, turn):
+            ownership.adopt_from_turn(session, turn)
     if linked and turn.close_when_finished is not None:
         # A session its box reported before the turn was linked to it takes the turn's setting too.
         from apps.canopy_sessions import close_policy  # noqa: PLC0415 — canopy_sessions imports harness

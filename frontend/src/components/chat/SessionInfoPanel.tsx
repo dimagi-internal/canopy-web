@@ -362,6 +362,7 @@ export function ownershipText(s: {
   handoff_reason?: string;
 }): string {
   if (s.ownership === "managed") return `managed by ${s.owner_agent_slug ?? "its parent agent"}`;
+  if (s.ownership === "own") return s.owner_agent_slug ? `${s.owner_agent_slug}'s own work` : "its agent's own work";
   if (s.ownership === "handoff")
     return `handed to ${s.handoff_to ?? "a person"}${s.handoff_reason ? ` — ${s.handoff_reason}` : ""}`;
   return "";
