@@ -297,8 +297,9 @@ def test_a_check_that_passed_closes_its_session_with_no_handback(w):
 
 @pytest.mark.parametrize("outcome", [RunnerDrill.OUTCOME_FAIL, None])
 def test_a_check_that_failed_or_never_reported_stays_open(w, outcome):
-    session = _drill(w, outcome)
+    session = _drill(w, outcome, words="It failed. Can you check the token?")       # a check is nobody's to answer
     assert _settle(session).action == housekeeping.LEFT_OPEN and session.status != Session.ARCHIVED
+    assert session.handoff_to_id is None
 
 
 def test_a_newer_checks_pass_does_not_close_the_older_ones_session(w):

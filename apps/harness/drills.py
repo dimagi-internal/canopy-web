@@ -11,6 +11,7 @@ import datetime as dt
 import uuid
 
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import (
@@ -130,15 +131,20 @@ def _drill_initiator(runner, started_by=None):
     return who.system(via=DRILL_VIA, accountable=started_by or runner.owner)
 
 
-def drill_turns():
-    """Every drill turn. Matched on the initiator, which only canopy sets
+def drill_turn_q() -> Q:
+    """For a Turn queryset: a drill turn. Matched on the initiator, which only canopy sets
     (`initiator.system`), AND the key prefix — never the prefix alone: keys are
     unique only per workspace and the poster picks them, so anyone could key a
     turn `drill:…` and have it expired and cancelled as a stale readiness check."""
     from . import initiator as who
 
-    return Turn.objects.filter(initiator_kind=who.SYSTEM, initiator_via=DRILL_VIA,
-                               idempotency_key__startswith=DRILL_KEY_PREFIX)
+    return Q(initiator_kind=who.SYSTEM, initiator_via=DRILL_VIA,
+             idempotency_key__startswith=DRILL_KEY_PREFIX)
+
+
+def drill_turns():
+    """Every drill turn (`drill_turn_q`)."""
+    return Turn.objects.filter(drill_turn_q())
 
 
 def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[RunnerDrill]:
@@ -275,8 +281,8 @@ def session_outcome(session):
 
     drill = RunnerDrill.objects.filter(turn__idempotency_key=session.work_ref).first()
     if drill is None:
-        return Outcome(False, "a newer readiness check replaced this one")
+        return Outcome(False, "a newer readiness check replaced this one", final=True)
     if drill.outcome == RunnerDrill.OUTCOME_PASS:
         return Outcome(True, "the readiness check passed", final=True)
     return Outcome(False, "the readiness check failed" if drill.outcome == RunnerDrill.OUTCOME_FAIL
-                   else "the readiness check has not reported")
+                   else "the readiness check has not reported", final=True)

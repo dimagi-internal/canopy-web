@@ -493,6 +493,8 @@ def with_prompt_blocked(sessions):
     emdash session's prompt held unsent text (the runner posts a `collision` status
     event, then fails the turn undelivered). The feed then offers "Discard it and
     send" (`SendIn.clear_prompt`) on that card only — never as a standing button."""
+    from apps.harness import drills  # noqa: PLC0415 — drills reaches harness services
+
     newest = staleness.driving_turns().order_by("-created_at")
     sessions = sessions.annotate(
         _newest_turn=Subquery(newest.values("pk")[:1]),
@@ -511,6 +513,7 @@ def with_prompt_blocked(sessions):
         # not asked of `via`, since a reply-all names each agent too, and that copy has none.
         _newest_turn_auto_mail=Exists(Turn.objects.filter(
             pk=OuterRef("_newest_turn"), origin=Turn.ORIGIN_EMAIL, turn_mode="auto", status=Turn.DONE)),
+        _newest_turn_drill=Exists(drills.drill_turns().filter(pk=OuterRef("_newest_turn"))),
     )
 
 
@@ -528,7 +531,8 @@ def prime_page(rows, *, reply: bool, viewer=None) -> list:
     if reply:
         qs = with_prompt_blocked(with_last_reply(qs))
         names += ["_last_speaker", "_last_reply", "_newest_turn", "_newest_turn_status", "_newest_turn_at",
-                  "_newest_turn_finished_at", "_prompt_collision", "_newest_turn_stopped", "_newest_turn_auto_mail"]
+                  "_newest_turn_finished_at", "_prompt_collision", "_newest_turn_stopped", "_newest_turn_auto_mail",
+                  "_newest_turn_drill"]
         if getattr(viewer, "pk", None) is not None:
             qs = with_seen_by(qs, viewer)
             names.append("_seen_at")

@@ -44,7 +44,7 @@ _CHILD_NEWS = "report_back"
 @dataclass(frozen=True)
 class Outcome:
     """What the owner of a session's work says of it. `final`: the outcome is itself the agent's closing word (a check
-    that reports its result), so no `finished` is owed after it."""
+    that reports its result), so no `finished` is owed after it and its last words ask nobody anything."""
 
     done: bool
     why: str
@@ -142,7 +142,7 @@ def judge(session: Session) -> tuple[str, str]:
     outcome = outcome_of(session)
     if outcome.done and (said == FINISHED or outcome.final):
         return ownership.INERT, f"finished: {outcome.why}"
-    if asking and said != FINISHED:
+    if asking and said != FINISHED and not outcome.final:
         return ownership.ASKS, asking
     return ownership.UNSURE, outcome.why if not outcome.done else "its agent has not said it finished"
 
