@@ -110,8 +110,8 @@ def already_held(row: AgentAwsRoleRequest) -> str:
     if held is None or held.pk == row.pk:
         return ""
     return (f"When this was asked, whoever asked already held {row.role}, until "
-            f"{held.expires_at.astimezone(dt.timezone.utc):%d %b %H:%M} UTC: approving adds time, not access, and "
-            "declining does not stop them using it until then (revoking that grant does)")
+            f"{held.expires_at.astimezone(dt.UTC):%d %b %H:%M} UTC: approving adds time, not access, and "
+            "declining does not take that away")
 
 
 def is_agent_login(user) -> bool:
