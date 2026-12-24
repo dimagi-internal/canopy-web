@@ -116,7 +116,8 @@ def _source_out(user, session) -> dict:
             project = AgentProject.objects.filter(pk=link.subject).first()
             if project is not None and may_read_project(user, project):   # never reveal a project they cannot read
                 links.append({"project": project.handle, "name": project.name, "tier": link.tier, "how": link.how})
-    return {"session_id": session.pk, "excluded": out, "projects": links}
+    return {"session_id": session.pk, "excluded": out,
+            "elsewhere": source is not None and source.elsewhere, "projects": links}
 
 
 @router.put("/me/learning/sessions/{session_id}/", response={200: LearningSourceOut, **refusals(403, 404)},

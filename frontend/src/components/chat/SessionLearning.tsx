@@ -97,12 +97,15 @@ export function SessionLearningPanel({
     <div className="space-y-3 text-[12px]">
       <section className="space-y-1.5">
         <p className="font-medium text-foreground" data-testid="session-learning-status">
-          {state.excluded ? 'Removed from learning' : 'Learning may use this session'}
+          {state.excluded ? 'Removed from learning'
+            : state.elsewhere ? 'Not used for learning' : 'Learning may use this session'}
         </p>
         <p className="text-muted-foreground">
           {state.excluded
             ? 'You took it out: nothing may learn from it, including coaching, and what was learned from it was withdrawn.'
-            : 'Within what you agreed to in Settings → Learning, and what everyone else in it agreed to.'}
+            : state.elsewhere
+              ? 'It worked on something of another organisation, so nothing here learns from it. To have that organisation learn, talk to an agent there.'
+              : 'Within what you agreed to in Settings → Learning, and what everyone else in it agreed to.'}
         </p>
         {state.excluded ? (
           <>

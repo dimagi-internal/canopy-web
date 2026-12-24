@@ -19,7 +19,7 @@ from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from apps.agents.models import AgentProject
-from apps.agents.services.projects import project_read_q
+from apps.agents.services.projects import project_learning_q
 
 from .models import BrainOutput, LearningGroup, LearningGroupMember
 
@@ -33,9 +33,9 @@ class GroupRefusedError(ValueError):
 
 
 def readable(user):
-    """The groups `user` reads: those all of whose projects, past ones too, they read."""
+    """The groups `user` reads: those of whose projects, past ones too, they read all the learning."""
     unread = (LearningGroupMember.objects.filter(group=OuterRef("pk"))
-              .exclude(project__in=AgentProject.objects.filter(project_read_q(user)).values("pk")))
+              .exclude(project__in=AgentProject.objects.filter(project_learning_q(user)).values("pk")))
     return LearningGroup.objects.filter(Exists(LearningGroupMember.objects.filter(group=OuterRef("pk")))).exclude(
         Exists(unread))
 

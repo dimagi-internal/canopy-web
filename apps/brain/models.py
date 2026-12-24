@@ -81,6 +81,8 @@ class BrainSource(models.Model):
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
     state = models.CharField(max_length=12, choices=STATE_CHOICES, default=OPEN)
     sealed_reason = models.CharField(max_length=16, blank=True, default="")
+    #: Its session worked on something of ANOTHER organisation, so no learning of this one reads it (`elsewhere.py`).
+    elsewhere = models.BooleanField(default=False, db_default=False)
     #: When the associator should look at this source next (`associate.run_due`, the one column it asks, indexed
     #: over open sources): when it is made, then by an activity fold, so a burst of folds is one look; null once
     #: looked at.
