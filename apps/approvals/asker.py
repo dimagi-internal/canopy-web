@@ -4,7 +4,8 @@ An agent that asks for an approval ends its turn and waits, and a decision on a 
 an email says nothing to that conversation: the approver had to go back and say "approved". One
 message per request goes into it as a turn there, when the request is approved, declined, fails or
 expires, or when someone took the action directly (`services.supersede`). A plain withdrawal says
-nothing: whoever withdrew it knows.
+nothing: whoever withdrew it knows. An approved AWS role whose keys ran out says so once more, when its
+approver makes new ones (`tell_new_keys_safely`): the agent stopped at the expired keys.
 
 The message is canopy's own (`initiator.system`), accountable to the person the conversation's newest
 turn works for, and goes only into an open conversation that person may still write in. It gives that
@@ -12,6 +13,7 @@ turn nothing the approval did not: the handler has already run.
 """
 from __future__ import annotations
 
+import datetime as dt
 import logging
 
 from django.db import transaction
@@ -50,15 +52,35 @@ def tell(request_id: int):
             return None
     except kinds.KindError:
         return None
+    return _say(req, f"{VIA}-{req.pk}", (
+        f"Automatic message from canopy: the approval you asked for here is closed. “{req.title}” "
+        f"({cards.page_url(req)}): {_outcome(req)}"))
+
+
+def tell_new_keys_safely(request_id: int, expires_at: dt.datetime) -> None:
+    """New keys for an approved AWS role whose last ones had run out. Never raises: they are stored."""
+    try:
+        with transaction.atomic():
+            req = ApprovalRequest.objects.select_related("session").filter(pk=request_id).first()
+            if req is None or req.session is None or req.session.status == Session.ARCHIVED:
+                return
+            _say(req, f"{VIA}-{req.pk}-keys-{int(expires_at.timestamp())}", (
+                f"Automatic message from canopy: “{req.title}” ({cards.page_url(req)}) has new keys, good until "
+                f"{expires_at.astimezone(dt.UTC):%d %b %H:%M} UTC. Go on with what was waiting for them, if anything "
+                "still is."))
+    except Exception:  # noqa: BLE001 — telling the asker is never worth failing the renewal
+        logger.exception("approvals: could not tell the asking conversation about new keys for %s", request_id)
+
+
+def _say(req: ApprovalRequest, client_id: str, text: str):
+    """One canopy message into the conversation `req` was filed from; the turn it starts, or None."""
     newest = staleness.driving_turns_of(req.session).order_by("-created_at").first()
     person = person_behind(newest) if newest is not None else None
     if person is None or not access.can_write(person, req.session):
         return None
     _message, turn = send_paths.send_from(
         "canopy", session=req.session, user=person, runner_requirements=(), chat_surface=False,
-        initiator=who.system(via=VIA, accountable=person), client_id=f"{VIA}-{req.pk}",
-        text=(f"Automatic message from canopy: the approval you asked for here is closed. “{req.title}” "
-              f"({cards.page_url(req)}): {_outcome(req)}"))
+        initiator=who.system(via=VIA, accountable=person), client_id=client_id, text=text)
     return turn
 
 
