@@ -250,3 +250,59 @@ def test_the_signed_report_link_lets_any_login_report_that_run_and_only_that_run
     harness_drills.start_drill(r, [a])
     stale = c.post(f"/api/harness/{path}?{query}", body, content_type="application/json")
     assert stale.status_code == 404
+
+
+# --- whose session a drill is ----------------------------------------------------------
+
+
+def _drill_session(django_user_model, *, mode="manual", status=Turn.DONE):
+    """A drill of an agent on its owner's cloud box, started by that owner, whose agent has
+    reported and spoken last: the session as the cloud runner records it."""
+    from apps.canopy_sessions.models import Message, RunnerBinding, Session
+    from apps.harness.testing import enrolled
+    from apps.workspaces.models import WorkspaceMembership
+
+    ws = a_workspace()
+    u = django_user_model.objects.create_user(username="boss", email="boss@dimagi.com", password="x")
+    WorkspaceMembership.objects.create(user=u, workspace=ws, role=WorkspaceMembership.OWNER)
+    r = enrolled(Runner.objects.create(name="cloud", kind=Runner.CLOUD, workspace=ws, owner=u,
+                                       last_heartbeat_at=timezone.now(), status=Runner.ONLINE))
+    a = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=u)
+    [drill] = harness_drills.start_drill(r, [a], started_by=u)
+    s = Session.objects.create(workspace=ws, agent=a, origin=Session.ORIGIN_RUNNER, title="READINESS CHECK")
+    RunnerBinding.objects.create(session=s, runner=r, session_key="k", thread_key=str(s.id))
+    Message.objects.create(session=s, role=Message.ASSISTANT, plaintext="Everything passed.", turn_index=1)
+    Turn.objects.filter(pk=drill.turn_id).update(status=status, turn_mode=mode, canopy_session=s, claimed_by=r,
+                                                 finished_at=timezone.now())
+    client = Client()
+    client.force_login(u)
+    return u, s, client
+
+
+def _listed(client, session):
+    rows = client.get("/api/canopy-sessions/?state=active&reply=true").json()
+    return next(row for row in rows if row["id"] == str(session.pk))
+
+
+@pytest.mark.parametrize(("status", "running"), [
+    (Turn.RUNNING, True), (Turn.DONE, False), (Turn.FAILED, False)])
+def test_a_drill_is_neither_started_by_nor_waiting_on_whoever_pressed_the_button(
+        django_user_model, status, running):
+    # Manual mode, on the presser's own box: housekeeping leaves it open, so only these
+    # two rules keep it off their feed.
+    _, session, client = _drill_session(django_user_model, status=status)
+    row = _listed(client, session)
+    assert row["started_by_you"] is False
+    assert (row["attention"]["move"], row["attention"]["why"]) == ("done", "readiness check")
+    assert row["attention"]["running"] is running
+    assert row["feed_status"] == ""
+
+
+def test_a_person_who_writes_in_a_drills_session_gets_its_answer(django_user_model):
+    u, session, client = _drill_session(django_user_model)
+    Turn.objects.create(workspace=session.workspace, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
+                        prompt="why?", status=Turn.DONE, turn_mode="manual", idempotency_key="chat:1",
+                        chat_session=session, initiator_kind="user", initiator_user=u,
+                        finished_at=timezone.now())
+    row = _listed(client, session)
+    assert row["attention"]["move"] == "yours" and row["feed_status"] == "waiting"

@@ -541,10 +541,14 @@ def _typed_on_your_box(user, pks) -> set:
     files a task in an agent's repo under that agent), started by no canopy login,
     and driven by no turn anyone else started (a canopy turn fired by an email,
     an alarm or another person). Nobody but the box's owner types into it, so it
-    is theirs to the "Started by me" filter while it stays the agent's to read."""
+    is theirs to the "Started by me" filter while it stays the agent's to read.
+    A readiness check is canopy's, though its turn names the person who pressed the
+    button as accountable for it (`drills.start_drill`)."""
+    from apps.harness import drills  # noqa: PLC0415 — drills reaches harness services
+
     if not pks:
         return set()
-    others = staleness.driving_turns().exclude(initiator_user=user)
+    others = staleness.driving_turns().filter(~Q(initiator_user=user) | drills.drill_turn_q())
     return set(Session.objects.filter(
         pk__in=pks, origin=Session.ORIGIN_RUNNER, created_by__isnull=True, agent__isnull=False,
         runner_binding__runner__owner=user,
