@@ -21,6 +21,7 @@ REGISTRY: list[tuple[str, str]] = [
     ("sign_off", "apps.host_grants.attention"),
     ("session_handoff", "apps.canopy_sessions.attention"),
     ("session_moved", "apps.canopy_sessions.attention_moved"),
+    ("learning_question", "apps.brain.attention"),
 ]
 
 

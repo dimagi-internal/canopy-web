@@ -165,6 +165,10 @@ are ready to start (`needs`), ranked by `review.score`. Only findings they may
 decide (`findings.acts_for`), as themselves only. On the Learning page each group is in the same order; the
 auto-decider's agreement, sent with it, is on the Setup and audit tab (`frontend/src/pages/brain/AutoDecider.tsx`).
 
+A question (`needs.ANSWER`) also goes to Home (`apps/brain/attention.py`), to one person: whoever looks after what it is
+about (`attention.asked`), never every admin who could answer it. Three at a time; the rest wait on the Learning page. It
+is written in everyday words (`apps/attention/plain.py`): `emit` refuses one that is not.
+
 ## Brain's record (`apps/brain/facts.py`)
 
 Every analytics fact about learning is written through this one module, where its event happens: a finding raised,

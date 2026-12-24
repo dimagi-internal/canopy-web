@@ -88,6 +88,7 @@ const KIND_LABEL: Record<string, string> = {
   sign_off: 'Sign-off',
   session_handoff: 'Session',
   session_moved: 'Moved',
+  learning_question: 'Yes/no',
 }
 
 /** Home's three kinds of attention row. Tasks are "Waiting on you" — the
@@ -347,7 +348,7 @@ export function HomePage(): JSX.Element {
           <Section
             title="Requests"
             count={requests.length}
-            hint="People asking to join a workspace you manage, and sign-offs."
+            hint="Questions only you can answer, people asking to join a workspace you manage, and sign-offs."
           >
             {requests.map((item) => (
               <AttentionRow key={item.key} item={item} workspaceName={multi ? names.get(item.workspace) : undefined}
@@ -451,15 +452,17 @@ export function waitingListPath(
   return roots.length === 1 ? scopedPath(roots[0].slug, '/tasks?tab=waiting') : '/supervisor?tab=waiting'
 }
 
-/** "Also 1 request to join and 2 sign-offs." — the requests, each kind by name. */
+/** "Also 1 request to join, 2 questions and 2 sign-offs." — the requests, each kind by name. */
 export function requestSummary(items: readonly Pick<AttentionRow, 'kind'>[]): string {
   const join = items.filter((i) => i.kind === 'access_request').length
-  const signOff = items.length - join
+  const asked = items.filter((i) => i.kind === 'learning_question').length
+  const signOff = items.length - join - asked
   const parts = [
     join && `${join} ${join === 1 ? 'request' : 'requests'} to join`,
+    asked && `${asked} ${asked === 1 ? 'question' : 'questions'}`,
     signOff && `${signOff} ${signOff === 1 ? 'sign-off' : 'sign-offs'}`,
   ].filter(Boolean)
-  return parts.length ? `Also ${parts.join(' and ')}.` : ''
+  return parts.length ? `Also ${parts.length > 2 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts.join(' and ')}.` : ''
 }
 
 /** "3 waiting on you (1 gone quiet, 1 hidden)." — the whole set, and how much
