@@ -61,6 +61,15 @@ check "CFBundleVersion is the short sha" \
   test "$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")" = "${SHA:0:12}"
 
 check "codesign --verify --deep --strict (app)" codesign --verify --deep --strict --verbose=2 "$APP"
+# Without it a hardened-runtime build is refused the microphone without a prompt.
+check "the app may ask for the microphone" \
+  sh -c "codesign -d --entitlements - --xml '$APP' 2>/dev/null | grep -q com.apple.security.device.audio-input"
+if [ "${EXPECT_HARDENED:-}" = 1 ] || [ "$(rec signed)" = "true" ]; then
+  for bin in "$APP" "$RT/python/bin/python3.13" "$RT/node/bin/node" "$RT/bin/canopy-device-key"; do
+    check "$(basename "$bin") has the hardened runtime" \
+      sh -c "codesign -dv '$bin' 2>&1 | grep -q 'flags=.*runtime'"
+  done
+fi
 if [ "$(rec notarized)" = "true" ]; then
   check "spctl accepts the dmg (install)" spctl -a -vvv -t install "$DMG"
   check "spctl accepts the app (exec)" spctl -a -vvv -t exec "$APP"

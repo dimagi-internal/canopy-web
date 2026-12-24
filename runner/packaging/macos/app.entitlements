@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements of the menu-bar app itself (Contents/MacOS/CanopyRunner). The bundled
+  runtime has its own file, runtime.entitlements.
+
+  device.audio-input
+    Meeting assistant records through canopy-listen, which the app starts, so macOS holds
+    THIS app responsible for the microphone. Under the hardened runtime (every Developer ID
+    build) macOS refuses the microphone, without asking the person, when the responsible
+    app lacks this key; NSMicrophoneUsageDescription alone is not enough.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.device.audio-input</key><true/>
+</dict>
+</plist>

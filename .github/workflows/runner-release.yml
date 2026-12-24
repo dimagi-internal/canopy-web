@@ -22,8 +22,8 @@ name: Runner release
 # its s3:PutObject on runner-releases/* is granted in deploy/aws/deploy_roles.py and
 # applied by a human).
 #
-# Pull requests touching the packaging build and smoke-test unsigned artifacts with
-# no secrets and upload nothing.
+# Pull requests touching the packaging build and smoke-test with no secrets (macOS signs
+# with a throwaway certificate, to test the signing steps) and upload nothing.
 
 on:
   push:
@@ -109,7 +109,8 @@ jobs:
     # own Python and npm, precompiles bytecode, and the smoke job exercises the real
     # binaries — none of which a cross-install on arm64 could.
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    # Apple's notary service is waited on twice, up to 45 minutes each (build_app.sh).
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -127,6 +128,8 @@ jobs:
       APPLE_API_KEY_P8_BASE64: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_KEY_P8_BASE64 || '' }}
       APPLE_API_KEY_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_KEY_ID || '' }}
       APPLE_API_ISSUER_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_ISSUER_ID || '' }}
+      # A pull request signs with a throwaway certificate, so the signing path is tested.
+      SIGNING_REHEARSAL: ${{ github.event_name == 'pull_request' && '1' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -291,6 +294,8 @@ jobs:
           name: runner-macos-${{ matrix.arch }}
           path: ${{ runner.temp }}/dist
       - name: Smoke test
+        env:
+          EXPECT_HARDENED: ${{ github.event_name == 'pull_request' && '1' || '' }}
         run: bash runner/packaging/smoke/smoke-macos.sh "$RUNNER_TEMP/dist" "${{ matrix.arch }}"
 
   smoke-windows:

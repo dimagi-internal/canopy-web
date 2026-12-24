@@ -13,6 +13,7 @@ pair it from the browser. The developer path
 | `versions.json` | The pinned CPython, Node.js and ACP adapter versions, with sha256 for every download. |
 | `macos/build_app.sh` | Compiles the menu-bar app and `canopy-device-key` for one arch, assembles `Canopy Runner.app` with the payload in `Contents/Resources/runtime`, signs, notarizes and staples it when the secrets are set, and writes the DMG, the update zip and a build record. |
 | `macos/runtime.entitlements` | The hardened-runtime exceptions given to the bundled Python, Node and native modules, with the reason for each. |
+| `macos/app.entitlements` | The menu-bar app's own entitlement: the microphone, which Meeting assistant records with. |
 | `windows/canopy-runner.iss` | Inno Setup script: per-user (`PrivilegesRequired=lowest`), `versions\<sha12>` behind a `current` junction. It runs `canopy-runner setup` at the end unless `/UPDATE` is passed. |
 | `windows/build_installer.ps1` | Compiles the `.iss` with ISCC. If Inno Setup is missing it installs it with Chocolatey. |
 | `manifest.py` | `record` writes a build record for one platform. `assemble` turns the records into the release `manifest.json` and refuses one with a platform missing. |
@@ -91,7 +92,7 @@ installed last runs it, and switching never re-pairs.
 - **Triggers:**
   - Every push to `main` that touches the runner code paths, this directory or the workflow.
   - `workflow_dispatch` on any ref, for testing. Only `main` publishes.
-  - Pull requests touching `runner/packaging/**`, `runner/menubar/**` or the workflow. These build and smoke-test with no secrets and upload nothing.
+  - Pull requests touching `runner/packaging/**`, `runner/menubar/**` or the workflow. These build and smoke-test with no secrets and upload nothing. macOS builds sign with a throwaway self-signed certificate (`SIGNING_REHEARSAL`), so the import, hardened runtime and entitlements are tested; their record still says `signed: false`.
 - **`resolve`:** computes the runner sha the same way `deploy-labs.yml` computes `RUNNER_CODE_SHA`.
 - **`build-macos`:** runs natively on `macos-15` (arm64) and `macos-15-intel` (x86_64). **`build-windows`** runs on `windows-latest`. Each uploads its artifacts and a build record.
 - **`smoke-macos` / `smoke-windows`:** run on fresh runners against the uploaded artifacts.
@@ -114,7 +115,7 @@ Leave any of them out and that platform builds unsigned. The manifest then says
 
 | Secret | Where it comes from |
 |---|---|
-| `MACOS_CERTIFICATE_P12_BASE64` | A **Developer ID Application** certificate. An Account Holder or Admin creates it at developer.apple.com → Certificates. In Keychain Access, export the certificate together with its private key as `.p12`, then run `base64 -i cert.p12 \| pbcopy`. |
+| `MACOS_CERTIFICATE_P12_BASE64` | A **Developer ID Application** certificate. Only the team's **Account Holder** can create it, at developer.apple.com → Certificates. In Keychain Access, export the certificate together with its private key as `.p12`, then run `base64 -i cert.p12 \| pbcopy`. |
 | `MACOS_CERTIFICATE_PASSWORD` | The password you set when exporting the `.p12`. |
 | `MACOS_SIGNING_IDENTITY` | The certificate's full name, for example `Developer ID Application: Dimagi, Inc. (TEAMID1234)`. `security find-identity -v -p codesigning` lists it. |
 | `APPLE_API_KEY_P8_BASE64` | An **App Store Connect API key** for `notarytool`: App Store Connect → Users and Access → Integrations → App Store Connect API → Team Keys, role **Developer**. The `.p8` downloads only once; base64 it. |
@@ -134,7 +135,10 @@ identity and Key ID itself, asks for the password, and sets all six secrets with
 
 An OV/EV certificate in a PFX can no longer be issued: since 2023 the key must
 live in an HSM. Azure Trusted Signing provides that and is used through
-`azure/artifact-signing-action`.
+`azure/artifact-signing-action`. Microsoft now calls the service **Artifact Signing**, and
+the portal uses that name. It needs a pay-as-you-go subscription (not a trial). The
+organization's identity validation takes 1 to 30 business days, and one named person
+completes it with a government ID.
 
 | Secret | Where it comes from |
 |---|---|
