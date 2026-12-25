@@ -20,7 +20,7 @@ Modules:
   capability on a stopped-when-idle EC2 instance.
 """
 # Before the imports: `fetch` names it in its User-Agent.
-__version__ = "0.54.1"
+__version__ = "0.55.0"
 
 from .agent_tasks import AgentTasks  # noqa: E402
 from .contract import CONTRACT_VERSION  # noqa: E402

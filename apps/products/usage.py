@@ -4,7 +4,7 @@ One writer, `store`: it checks every row (`models.check_week`) before any is wri
 (an area or metric the new count leaves out is gone; only a retired area keeps what it had) and records the count
 (`models.AreaReport`), so posting the same week twice leaves one set of numbers. A product's report is checked first by
 `check_week_report`: the closed metrics only, ints only, error classes that look like class names, a split between people
-and agents that is no more than its total, and nothing else; `unmapped` keeps only its request count (its prefixes are
+and agents that is no more than its total, items by key with whole counts, and nothing else; `unmapped` keeps only its request count (its prefixes are
 the product's to read, never stored here)."""
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ class Row(NamedTuple):
     area: str
     metric: str
     value: int
-    #: The class name, for an error class only.
+    #: The class name of an error class, or the item an item's count is of; "" otherwise.
     dim: str = ""
     #: "" for the area's total, or whose part of it this is (`vocabulary.ACTORS`).
     actor: str = v.EVERYONE
@@ -145,6 +145,8 @@ def check_week_report(product: Product, report: dict, *, now=None) -> Checked:
                 .values_list("key", flat=True))
     out = Checked(week_start=week)
     seen: set[str] = set()
+    if sum(len(area.get("items") or []) for area in report.get("areas") or []) > v.MOST_REPORT_ITEMS:
+        raise UsageError(f"a report names at most {v.MOST_REPORT_ITEMS} items")
     for i, area in enumerate(report.get("areas") or []):
         key = area.get("key")
         if not v.is_key(key or ""):
@@ -161,6 +163,7 @@ def check_week_report(product: Product, report: dict, *, now=None) -> Checked:
             if value is not None:
                 out.rows.append(Row(key, metric, _count(value, f"areas[{i}].metrics.{metric}")))
         out.rows += _split(key, metrics, area.get("by_actor") or {}, f"areas[{i}].by_actor")
+        out.rows += _items(key, area.get("items") or [], f"areas[{i}].items")
         classes = metrics.get("error_classes") or {}
         if len(classes) > 200:
             raise UsageError(f"areas[{i}].metrics.error_classes names at most 200")
@@ -193,6 +196,27 @@ def _split(key: str, totals: dict, by_actor: dict, where: str) -> list[Row]:
         if (sum(parts.values()) if v.adds_up(metric) else max(parts.values())) > total:
             raise UsageError(f"{where}: {metric} is more than the area's total")
         out += [Row(key, metric, _count(n, f"{where}.{a}.{metric}"), actor=a) for a, n in parts.items()]
+    return out
+
+
+def _items(key: str, items: list[dict], where: str) -> list[Row]:
+    """The counts of each item of area `key`. A count left out is not reported, never zero."""
+    if len(items) > v.MOST_ITEMS:
+        raise UsageError(f"{where} names at most {v.MOST_ITEMS}")
+    out, seen = [], set()
+    for i, item in enumerate(items):
+        name = item.get("key")
+        if not v.is_item_key(name):
+            raise UsageError(f"{where}[{i}].key is kebab-case, at most {v.KEY_MAX} characters and "
+                             f"{v.ITEM_KEY_DIGITS} digits: a name from the product's own list, never an id")
+        if name in seen:
+            raise UsageError(f"{where}[{i}].key {name!r} is named twice")
+        seen.add(name)
+        rows = [Row(key, metric, _count(item[c], f"{where}[{i}].{c}"), dim=name)
+                for metric, c in v.ITEM_METRICS.items() if item.get(c) is not None]
+        if not rows:
+            raise UsageError(f"{where}[{i}] has no count: give {', '.join(v.ITEM_COUNTS)}, or leave the item out")
+        out += rows
     return out
 
 
@@ -229,12 +253,13 @@ def ingest(product: Product, report: dict, *, via: str = "", now=None) -> Checke
 
 @dataclass
 class AreaSeries:
-    """One area's numbers, per week (oldest first) and metric; error classes per week by name; `by_actor` the parts of
-    them that are people's and agents', where split."""
+    """One area's numbers, per week (oldest first) and metric; error classes per week by name; items per week by key,
+    each with the counts reported of it; `by_actor` the parts of the numbers that are people's and agents', where split."""
 
     values: dict[str, list[int | None]] = field(default_factory=dict)
     by_actor: dict[str, dict[str, list[int | None]]] = field(default_factory=dict)
     error_classes: list[dict[str, int]] = field(default_factory=list)
+    items: list[dict[str, dict[str, int]]] = field(default_factory=list)
     sources: set[str] = field(default_factory=set)
 
 
@@ -255,11 +280,14 @@ def series(products: list[Product], mondays: list[dt.date]) -> dict[tuple[str, s
         source = AreaWeek.PRODUCT if AreaWeek.PRODUCT in by_source else AreaWeek.CANOPY
         parts = by_source[source]
         value = parts.pop(v.EVERYONE)
-        s = out.setdefault((slug, key), AreaSeries(error_classes=[{} for _ in mondays]))
+        s = out.setdefault((slug, key), AreaSeries(error_classes=[{} for _ in mondays],
+                                                 items=[{} for _ in mondays]))
         s.sources.add(source)
         i = index[week]
         if metric == v.ERROR_CLASS_METRIC:
             s.error_classes[i][dim] = value
+        elif metric in v.ITEM_METRICS:
+            s.items[i].setdefault(dim, {})[v.ITEM_METRICS[metric]] = value
         else:
             s.values.setdefault(metric, [None] * len(mondays))[i] = value
             for actor, n in parts.items():
@@ -311,8 +339,8 @@ def _split_of_week(s: AreaSeries | None, i: int) -> dict[str, dict[str, int]]:
 
 def product_usage(p: Product, weeks: int, *, now=None) -> dict:
     """The last `weeks` (1-`MAX_WEEKS`) Monday weeks of `p`'s area numbers, oldest first, the shape of
-    `ProductUsageOut`: every live area (and any area or `_unmapped` row a week holds), each week's metrics, their split
-    and error classes; what each metric counts; and how each week was counted."""
+    `ProductUsageOut`: every live area (and any area or `_unmapped` row a week holds), each week's metrics, their split,
+    error classes and items; what each metric counts; and how each week was counted."""
     n = max(1, min(int(weeks), MAX_WEEKS))
     this = last_complete_week(now) + dt.timedelta(weeks=1)
     mondays = [this - dt.timedelta(weeks=i) for i in range(n - 1, -1, -1)]
@@ -332,7 +360,8 @@ def product_usage(p: Product, weeks: int, *, now=None) -> dict:
                                "metrics": {k: vals[i] for k, vals in (s.values.items() if s else ()) if
                                            vals[i] is not None},
                                "by_actor": _split_of_week(s, i),
-                               "error_classes": s.error_classes[i] if s else {}} for i, m in enumerate(mondays)]})
+                               "error_classes": s.error_classes[i] if s else {},
+                               "items": s.items[i] if s else {}} for i, m in enumerate(mondays)]})
     return {"product": p.slug, "workspace": p.workspace_id, "weeks": mondays, "areas": out,
             "metrics": metrics_out(next((held[(p.slug, m)] for m in reversed(mondays) if (p.slug, m) in held), None)),
             "reports": [report_out(m, held.get((p.slug, m)), counted=m in counted, now=now) for m in mondays]}

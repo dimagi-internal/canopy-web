@@ -139,6 +139,18 @@ def test_pulse_shows_the_products_areas_numbers_and_flags_a_spike(world):
 
 
 @pytest.mark.django_db
+def test_pulse_shows_an_areas_items_week_by_week(world):
+    shown = weeks.recent(2, now=NOW)
+    last, this = (w.start.date() for w in shown)
+    usage.store(world["product"], last, AreaWeek.PRODUCT, [
+        usage.Row("cea", "requests", 30), usage.Row("cea", "item_opened", 7, "wide-table"),
+        usage.Row("cea", "item_blocked", 0, "wide-table")], now=NOW)
+    usage.store(world["product"], this, AreaWeek.PRODUCT, [usage.Row("cea", "requests", 3)], now=NOW)
+    cea = pulse_products.judged([world["product"]], shown)[0][("connect-labs", "cea")]
+    assert cea["items"] == [{"wide-table": {"opened": 7, "blocked": 0}}, {}] and cea["work"] == [30, 3]
+
+
+@pytest.mark.django_db
 def test_a_foundation_is_flagged_for_failing_more_never_for_being_used_more(world):
     ProductArea.objects.filter(key="cea").update(kind="foundation")
     shown = weeks.recent(4, now=NOW)

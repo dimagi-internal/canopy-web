@@ -98,6 +98,7 @@ def judged(products: list[Product], shown: list[Week], *, now=None) -> tuple[dic
             "errors": _metric(s, pv.ERRORS, len(weeks))[skip:],
             "top_share_pct": _metric(s, pv.TOP_SHARE_PCT, len(weeks))[skip:],
             "error_classes": s.error_classes[-1] if s.error_classes else {},
+            "items": s.items[skip:],
             "sources": sorted(s.sources),
             "flags": [{"week": weeks[f.index].start.date(), "kind": f.kind, "value": f.value, "baseline": f.baseline}
                       for f in flags if f.index >= skip],

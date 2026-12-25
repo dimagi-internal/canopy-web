@@ -98,7 +98,10 @@ def brain_run_area_usage(request: HttpRequest, weeks: int = 8) -> list[dict]:
     """For a turn in a learning run: the products owned by the workspace the run was started for, or by one above it,
     with each area's numbers for the last `weeks` (1-26) Monday weeks (requests, actions, people, sessions, errors,
     error classes, p95, views, the busiest person's share), and under `by_actor` how much of it was people using it
-    themselves and how much agents: a busy area may be agents alone. Before you call a move real, read `reports`: a
+    themselves and how much agents: a busy area may be agents alone. An area that is a list people pick from may carry
+    `items`, each week's counts per item: times `opened`, times someone `stayed` (still there three minutes later), times
+    someone was `blocked` (tried something not allowed). They say which items get used and which do not; an item or a
+    count that is missing was not reported, which is not zero. Before you call a move real, read `reports`: a
     week that is not `complete` is not a whole week, and weeks whose `versions` of a metric differ were counted
     differently. An area whose `kind` is `foundation` (sign-in, agent access) is what the features stand on: judge it by
     its errors and speed, and never read its use as interest in it. Add up only a metric whose `adds_up` is true. Counts only: no person, no id. Read them with the

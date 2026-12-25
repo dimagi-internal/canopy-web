@@ -171,7 +171,8 @@ class AreaWeek(models.Model):
     area_key = models.CharField(max_length=64)
     week_start = models.DateField()
     metric = models.CharField(max_length=16, choices=[(m, m) for m in v.METRICS])
-    #: Only for `error_class`: the class name (`vocabulary.is_error_class`); "" otherwise.
+    #: For `error_class` the class name (`vocabulary.is_error_class`), for an item's count (`vocabulary.ITEM_METRICS`)
+    #: the item's key (`vocabulary.is_item_key`); "" otherwise.
     dim = models.CharField(max_length=100, blank=True, default="")
     #: "" the area's total; `person` or `agent` the part of it that is theirs (`vocabulary.ACTORS`), where reported.
     actor = models.CharField(max_length=8, blank=True, default="", db_default="")
@@ -186,8 +187,8 @@ class AreaWeek(models.Model):
                                     name="area_week_one_value"),
             models.CheckConstraint(condition=models.Q(metric__in=list(v.METRICS)), name="area_week_closed_metric"),
             models.CheckConstraint(condition=models.Q(source__in=["canopy", "product"]), name="area_week_source"),
-            models.CheckConstraint(condition=models.Q(metric="error_class") | models.Q(dim=""),
-                                   name="area_week_dim_only_for_error_class"),
+            models.CheckConstraint(condition=models.Q(metric__in=list(v.DIM_METRICS)) | models.Q(dim=""),
+                                   name="area_week_dim_only_where_named"),
             models.CheckConstraint(condition=models.Q(actor="") | models.Q(actor__in=list(v.ACTORS),
                                                                            metric__in=list(v.SPLIT_METRICS)),
                                    name="area_week_actor"),
@@ -210,8 +211,11 @@ def check_week(area_key, week_start, metric, dim, value, actor="") -> None:
     if metric == v.ERROR_CLASS_METRIC:
         if not v.is_error_class(dim):
             raise ValidationError(f"{str(dim)[:70]!r} is not a class name")
+    elif metric in v.ITEM_METRICS:
+        if not v.is_item_key(dim):
+            raise ValidationError(f"{str(dim)[:70]!r} is not an item's key")
     elif dim:
-        raise ValidationError("only error_class carries a class name")
+        raise ValidationError("only error_class and an item's counts carry a name")
     if actor and (actor not in v.ACTORS or metric not in v.SPLIT_METRICS):
         raise ValidationError(f"only {', '.join(v.SPLIT_METRICS)} are split, between {' and '.join(v.ACTORS)}")
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= v.MAX_VALUE:

@@ -12,9 +12,10 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from apps.products import manifest as mf
-from apps.products import services
+from apps.products import services, usage
 from apps.products import vocabulary as v
 from apps.products.models import AreaChange, AreaReport, AreaWeek, Product, ProductArea
+from apps.products.schemas import ProductUsageOut
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as client
 from tests.fixtures.built_once import built_once
@@ -76,6 +77,7 @@ def test_an_area_week_refuses_anything_but_counts(world):
     monday = dt.date(2026, 12, 14)
     for bad in [dict(metric="user_id"), dict(metric="error_class", dim="a@b.org"), dict(value=-1),
                 dict(area_key="Data Workspace"), dict(week_start=dt.date(2026, 12, 15)), dict(dim="x"),
+                dict(metric="item_opened"), dict(metric="item_opened", dim="a@b.org"),
                 dict(value="12")]:
         row = {"product": p, "area_key": "cea", "week_start": monday, "metric": "requests", "dim": "", "value": 3,
                "source": AreaWeek.PRODUCT, **bad}
@@ -318,6 +320,59 @@ def test_people_and_agents_are_kept_apart_and_the_total_stays_the_total(world):
     assert week["by_actor"] == {"person": {"requests": 10, "people": 3}, "agent": {"requests": 90, "people": 2}}
     adds_up = {m["metric"]: m["adds_up"] for m in body["metrics"]}
     assert adds_up["requests"] and not (adds_up["people"] or adds_up["p95_ms"] or adds_up["sessions"])
+
+
+ITEMS = [{"key": "wide-table", "opened": 14, "stayed": 9, "blocked": 0}, {"key": "plan-2026", "opened": 0}]
+
+
+@pytest.mark.django_db
+def test_an_areas_items_are_kept_by_key_and_a_count_left_out_is_not_zero(world):
+    _area(world), _area(world, "maps")
+    r = _send(world, ("cea", {"requests": 20}, {"items": ITEMS}), ("maps", {"requests": 2}))
+    assert r.status_code == 200, r.content
+    # What `get_area_usage`, the product's own read and a Brain run's all answer.
+    got = usage.product_usage(world["product"], 1, now=dt.datetime(2026, 12, 16, tzinfo=dt.UTC))
+    [cea, maps] = ProductUsageOut.model_validate(got).model_dump()["areas"]
+    assert cea["weeks"][0]["items"] == {"wide-table": {"opened": 14, "stayed": 9, "blocked": 0},
+                                        "plan-2026": {"opened": 0}}
+    assert cea["weeks"][0]["metrics"] == {"requests": 20} and cea["weeks"][0]["error_classes"] == {}
+    assert maps["weeks"][0]["items"] == {} and maps["weeks"][0]["metrics"] == {"requests": 2}
+    # The next report of the week replaces them too, and one with none leaves none.
+    assert _send(world, ("cea", {"requests": 20}, {"items": ITEMS[:1]}), ("maps", {"requests": 2})).status_code == 200
+    assert set(AreaWeek.objects.exclude(dim="").values_list("dim", flat=True)) == {"wide-table"}
+    assert _send(world, ("cea", {"requests": 20}), ("maps", {"requests": 2})).status_code == 200
+    assert not AreaWeek.objects.exclude(dim="").exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("items", [
+    [{"key": "wide-table", "opened": 1, "user_id": 7}],
+    [{"key": "wide-table", "opened": 1, "title": "Wide table"}],
+    [{"key": "Wide table", "opened": 1}],
+    [{"key": "a@b.org", "opened": 1}],
+    [{"key": "f47ac10b-58cc-4372-a567-0e02b2c3d479", "opened": 1}],
+    [{"key": "case-48213", "opened": 1}],
+    [{"key": "wide-table", "opened": -1}],
+    [{"key": "wide-table", "opened": 1.5}],
+    [{"key": "wide-table"}],
+    [{"opened": 1}],
+    [{"key": "wide-table", "opened": 1}, {"key": "wide-table", "opened": 2}],
+    [{"key": f"i{'abcdefghij'[i % 10]}{'abcdefghij'[i // 10 % 10]}{'abcdefghij'[i // 100]}", "opened": 1}
+     for i in range(v.MOST_ITEMS + 1)],
+])
+def test_an_item_that_is_not_a_listed_name_with_whole_counts_refuses_the_report(world, items):
+    _area(world)
+    assert _send(world, ("cea", {"requests": 1}, {"items": items})).status_code == 422
+    assert AreaWeek.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_a_whole_report_names_a_bounded_number_of_items(world, monkeypatch):
+    _area(world), _area(world, "maps")
+    monkeypatch.setattr(v, "MOST_REPORT_ITEMS", 3)
+    both = [(k, {"requests": 1}, {"items": ITEMS}) for k in ("cea", "maps")]
+    assert _send(world, *both).status_code == 422 and AreaWeek.objects.count() == 0
+    assert _send(world, both[0]).status_code == 200
 
 
 @pytest.mark.django_db

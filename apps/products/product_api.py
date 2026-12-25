@@ -56,8 +56,9 @@ def _reported(request: HttpRequest) -> None:
 @gate("product-key", kind="telemetry")
 def product_post_area_usage(request: HttpRequest, payload: AreaUsageIn) -> dict:
     """The contract's weekly report for the calling product: counts per area from the closed metrics (split between
-    people and agents where it can), `unmapped.requests`, and what the numbers mean. Anything identifying is refused
-    whole. Posting a week again replaces all of it."""
+    people and agents where it can), each item's counts for an area that is a list people pick from,
+    `unmapped.requests`, and what the numbers mean. Anything identifying is refused whole. Posting a week again replaces
+    all of it."""
     p = _product(request)
     if payload.product != p.slug:
         raise ProblemError(422, "The report was not stored", type_=TYPE_VALIDATION,

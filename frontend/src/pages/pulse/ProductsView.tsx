@@ -59,6 +59,13 @@ function Meanings({ p }: { p: PulseProductOut }): JSX.Element {
         <dt className="text-foreground">By agents</dt>
         <dd>How much of the use was AI agents or other software, including one working for a person, rather than people
           using it themselves.</dd>
+        {p.areas.some((a) => a.usage?.items.some((week) => Object.keys(week).length > 0)) && (
+          <>
+            <dt className="text-foreground">Items</dt>
+            <dd>The things people pick from in an area: the times each was opened, the times someone stayed (was still there
+              three minutes later), and the times someone was blocked (tried something not allowed).</dd>
+          </>
+        )}
         <dt className="text-foreground">Flag</dt>
         <dd>A week far from the ones before it: its number against theirs.</dd>
       </dl>
