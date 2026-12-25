@@ -73,7 +73,7 @@ def test_an_agent_files_it_and_the_owner_is_the_one_who_may_sign(w):
 def test_the_preview_says_whose_keys_are_trusted_and_what_it_allows(w):
     k, p = kinds.parse(KIND, params())
     plan = " ".join(k.describe(p).plan)
-    assert "games.example.com" in plan and URL in plan
+    assert f"signed with the keys games.example.com publishes at {URL}. Whoever controls" in plan
     assert "report for the product Arcade" in plan
     assert "may not show canopy's chat panel" in plan
     assert "who its visitors are" in plan
