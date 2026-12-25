@@ -175,7 +175,7 @@ def _busy_minutes(two, minutes, **machine):
     (4, {"room": True, "emptying": True}, True)])
 def test_busy_processors_grow_the_fleet_only_once_that_has_lasted(two, aws, minutes, second, grows):
     """A minute's burst is over before a new machine is up. Memory that ran out does not wait."""
-    _busy(two, two["first"])
+    _busy(two, two["first"], 2)
     _busy(two, two["last"])
     _busy_minutes(two, minutes, **second)
     _says(two["first"], cpu=70.0)
@@ -184,6 +184,31 @@ def test_busy_processors_grow_the_fleet_only_once_that_has_lasted(two, aws, minu
     assert (aws.calls == [("desired", 3)]) is grows
     if not minutes:
         assert "for a moment" in RunnerFleetMinute.objects.get().why
+
+
+def test_a_machine_busy_with_one_turn_or_its_own_upkeep_starts_no_other(two, aws):
+    """Another machine could not take any of that work."""
+    _busy(two, two["first"])
+    _busy_minutes(two, 5)
+    for r in (two["first"], two["last"]):
+        _says(r, cpu=90.0)
+    fleets.tick()
+    assert aws.calls == []
+
+
+@pytest.mark.parametrize(("free", "minutes", "grows"), [
+    (13 * GB, 0, False),   # a burst: the next sample says what it really holds
+    (13 * GB, 4, True),    # sample after sample, still none
+    (5 * GB, 0, True)])    # and memory measured short waits for nothing
+def test_turns_just_claimed_start_a_machine_only_when_the_shortage_lasts(two, aws, free, minutes, grows):
+    for r in (two["first"], two["last"]):
+        _busy(two, r, 9, minutes=0)
+        _says(r, free=free, ago=30)
+    _busy_minutes(two, minutes)
+    fleets.tick()
+    assert (aws.calls == [("desired", 3)]) is grows
+    if not grows:
+        assert "just claimed" in RunnerFleetMinute.objects.first().why
 
 
 def test_one_machine_at_a_time_is_started_for_room(two, aws):

@@ -28,6 +28,8 @@ FRESH = dt.timedelta(minutes=3)
 TURNS, MEMORY, DISK = "turns", "memory", "disk"
 #: What else a machine can be short of (`Room.short_of`).
 PROCESSOR = "processor"
+#: Memory, if the turns just claimed turn out to hold what one is taken to (`NEW_TURN_MB`).
+EXPECTED = "memory, by what the turns just claimed may use"
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,9 @@ class Room:
     known: bool = False
     full: bool = False
     free_mb: int | None = None
+    #: Of what `free_mb` leaves out, what no sample has shown: `NEW_TURN_MB` for each turn
+    #: claimed since the last one.
+    expected_mb: int = 0
     cpu_wait_pct: float | None = None
     #: Turns executing on the machine, every runner's.
     turns: int = 0
@@ -111,6 +116,13 @@ class Room:
     def has_memory(self) -> bool:
         """It is taking work and could hold a heavy turn, however busy its processors are."""
         return self.known and not self.full and (self.free_mb is None or self.free_mb >= ROOM_MB)
+
+    @property
+    def measured_short(self) -> bool:
+        """It has no memory for a heavy turn, and its own numbers say so: not only the guess at
+        what the turns it has just claimed will hold."""
+        return not self.has_memory and (
+            self.full or self.free_mb is None or self.free_mb + self.expected_mb < ROOM_MB)
 
     @property
     def has(self) -> bool:
@@ -182,6 +194,7 @@ def rooms(runners, now: dt.datetime | None = None) -> dict:
             known=True,
             full=mine["not_claiming"] in (MEMORY, DISK) or bool(cap and len(running.get(r.pk, ())) >= cap),
             free_mb=None if free is None else max(0, free - since * NEW_TURN_MB),
+            expected_mb=0 if free is None else min(free, since * NEW_TURN_MB),
             cpu_wait_pct=mine["cpu_wait_pct"], turns=len(turns),
             turns_mb=sum(newest[pk]["turns_mb"] or 0 for pk in same if pk in newest) + since * NEW_TURN_MB,
             cpus=mine["cpus"] or CPUS)
