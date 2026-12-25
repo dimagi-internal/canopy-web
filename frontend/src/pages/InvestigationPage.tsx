@@ -1,14 +1,17 @@
-import { useEffect, useState, type JSX, type ReactNode } from 'react'
+import { useEffect, useState, type JSX } from 'react'
+import { Ago } from '@/components/Ago'
+import { Fact, Facts } from '@/components/objectPage/Facts'
 import { PageHeader } from '@/components/PageHeader'
+import { StatusChip } from '@/components/StatusChip'
 import { Link, useParams } from 'react-router-dom'
 
-import { buttonVariants, Button, Loading } from 'canopy-ui/ui'
+import { buttonVariants, Button, Field, Input, Loading } from 'canopy-ui/ui'
 import { actOnAlert } from '@/api/alerts'
 import { ApiError } from '@/api/problem'
 import {
   getInvestigationView,
   handOffInvestigation,
-  type InvestigationAlert,
+  type InvestigationAlertEvent,
   type InvestigationSession,
   type InvestigationView,
 } from '@/api/investigations'
@@ -19,11 +22,10 @@ import { scopedPath } from '@/lib/scopedLinks'
  * page, the Supervisor's failure alert and a stuck-message email link to
  * (`/w/:workspace/investigations/:id`).
  *
- * It answers what a person whose message went wrong wants to know: what went wrong and
- * when it started, who has it now, what its status is, what the investigator found once
- * it is fixed, and which of their sessions it is about (with any retry canopy made). It is
- * also the face of the investigation's `turn_failure` alert: its lifecycle and trail, who it
- * is assigned to, and the framework's actions on it (resolve, dismiss, hand off).
+ * Top to bottom: what the person must do and the buttons that end it (the actions of its
+ * `turn_failure` alert), or where it stands when nothing is asked of them; what happened; their
+ * sessions it is about (with any retry canopy made); then the facts, the code error and the trail,
+ * for whoever wants them.
  *
  * Who sees it: whoever can read one of its sessions, the people who handle failures in its
  * workspace, and the person it was handed to. Sessions you cannot read are only counted.
@@ -43,17 +45,6 @@ const KIND_LABEL: Record<string, string> = {
   other: 'Something went wrong',
 }
 
-const when = (iso?: string | null): string => (iso ? new Date(iso).toLocaleString() : '')
-
-function Row({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
-  return (
-    <div className="grid grid-cols-[9rem_minmax(0,1fr)] gap-3 text-[13px]" data-testid={testId}>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 text-foreground">{children}</dd>
-    </div>
-  )
-}
-
 function SessionLine({ s }: { s: InvestigationSession }): JSX.Element {
   return (
     <li className="space-y-0.5 border-t border-border py-2 text-[13px]" data-testid={`investigation-session-${s.id}`}>
@@ -62,37 +53,32 @@ function SessionLine({ s }: { s: InvestigationSession }): JSX.Element {
       </Link>
       {s.agent && <span className="text-muted-foreground"> · {s.agent}</span>}
       <div className="text-muted-foreground">
-        Sent {when(s.sent_at)}
-        {s.ended_at ? ` · ended ${when(s.ended_at)}: ${s.outcome}` : ' · still going'}
+        Sent <Ago at={s.sent_at} />
+        {s.ended_at ? <> · ended <Ago at={s.ended_at} />: {s.outcome}</> : ' · still going'}
         {s.retried
           ? ` · canopy tried it again once by itself (${s.attempts} tries in all)`
           : ' · not retried'}
       </div>
-      {s.recorded && <div className="text-muted-foreground">What canopy recorded: {s.recorded}</div>}
+      {s.recorded && <div className="text-muted-foreground [overflow-wrap:anywhere]">What canopy recorded: {s.recorded}</div>}
     </li>
   )
 }
 
-const ALERT_STATUS: Record<string, string> = {
-  open: 'Open',
-  dismissed: 'Dismissed',
-  resolved: 'Closed',
-}
-
-/** The investigation's alert, as the alert framework holds it: its status, who has it, the
- *  actions the viewer may take on it (the same ones the Supervisor's alert list offers), a
- *  hand-off for the people who handle failures, and its trail. */
-function AlertSection({ alert, inv, onChanged }: {
-  alert: InvestigationAlert
-  inv: InvestigationView
-  onChanged: () => void
-}): JSX.Element {
+/** The page's one main thing: what is asked of a person, what was found, and the actions the
+ *  viewer may take on its alert (the same ones the alert list offers). With nothing asked, where
+ *  it stands. */
+function NowCard({ inv, onChanged }: { inv: InvestigationView; onChanged: () => void }): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [handing, setHanding] = useState(false)
+  // Cancel gives the keyboard back to the button that opened the form.
+  const [cancelled, setCancelled] = useState(false)
   const [ask, setAsk] = useState('')
   const [to, setTo] = useState('')
-  const actions = Array.from(alert.actions ?? [])
-  const events = Array.from(alert.events ?? [])
+  const alert = inv.alert
+  // The one that ends it first; the shared dismiss last, as in the alert list.
+  const rank = (id: string) => (id === 'mark_resolved' ? 0 : id === 'dismiss' ? 2 : 1)
+  const actions = Array.from(alert?.actions ?? []).sort((a, b) => rank(a.id) - rank(b.id))
   const run = (work: () => Promise<unknown>) => {
     setBusy(true)
     setErr(null)
@@ -101,40 +87,64 @@ function AlertSection({ alert, inv, onChanged }: {
       .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false))
   }
+  const canHandOff = inv.can_handle && alert != null && alert.status !== 'resolved'
   return (
-    <section className="space-y-2" data-testid="investigation-alert">
-      <h2 className="text-[13px] font-semibold">Its alert</h2>
-      <dl className="space-y-2">
-        <Row label="Status" testId="investigation-alert-status">
-          {ALERT_STATUS[alert.status] ?? alert.status}
-          {alert.closed_at ? ` · ${when(alert.closed_at)}` : ''}
-          {alert.resolved_reason ? ` · ${alert.resolved_reason}` : ''}
-        </Row>
-        <Row label="Assigned to" testId="investigation-alert-handler">
-          {alert.handler || 'Nobody'}
-        </Row>
-      </dl>
-      {actions.length > 0 && (
-        <div className="flex flex-wrap gap-1.5" data-testid="investigation-alert-actions">
-          {actions.map((a) =>
-            a.href ? (
-              /^https?:\/\//.test(a.href) ? (
-                <a key={a.id} href={a.href} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'outline', size: 'xs' })}>{a.label}</a>
-              ) : (
-                <Link key={a.id} to={a.href} className={buttonVariants({ variant: 'outline', size: 'xs' })}>{a.label}</Link>
-              )
-            ) : (
-              <Button key={a.id} disabled={busy} variant="outline" size="xs"
-                onClick={() => run(() => actOnAlert(alert.id, a.id))}>
-                {a.label}
-              </Button>
-            ),
+    <section className="space-y-4 rounded-lg border border-border bg-card p-5" data-testid="investigation-now">
+      {inv.asked_for ? (
+        <div className="space-y-1">
+          <h2 className="text-[13px] font-semibold">
+            {inv.yours ? 'What you need to do' : `What ${inv.with_person || 'someone'} needs to do`}
+          </h2>
+          <p className="text-sm [overflow-wrap:anywhere]" data-testid="investigation-ask">{inv.asked_for}</p>
+        </div>
+      ) : !(inv.status === 'resolved' && inv.resolution_note) && (
+        <p className="text-sm" data-testid="investigation-status">{inv.status_words}</p>
+      )}
+      {inv.found && (
+        <div className="space-y-1">
+          <h2 className="text-[13px] font-semibold">What happened</h2>
+          <p className="whitespace-pre-wrap text-[13px] [overflow-wrap:anywhere]" data-testid="investigation-found">{inv.found}</p>
+        </div>
+      )}
+      {inv.resolution_note && (
+        <div className="space-y-1" data-testid="investigation-notes">
+          <h2 className="text-[13px] font-semibold">What was found</h2>
+          <p className="whitespace-pre-wrap text-[13px] [overflow-wrap:anywhere]">{inv.resolution_note}</p>
+          {inv.resolved_at && (
+            <p className="text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
+              {inv.resolved_by ? `${inv.resolved_by}, ` : ''}
+              <Ago at={inv.resolved_at} />
+              {inv.fix_pr && <> · {/^https:\/\//.test(inv.fix_pr)
+                ? <a href={inv.fix_pr} target="_blank" rel="noreferrer" className="text-primary hover:underline">See the change</a>
+                : inv.fix_pr}</>}
+            </p>
           )}
         </div>
       )}
-      {inv.can_handle && alert.status !== 'resolved' && (
+      {(actions.length > 0 || canHandOff) && (
+        <div className="flex flex-wrap gap-2" data-testid="investigation-alert-actions">
+          {actions.map((a) => {
+            const look = buttonVariants({ variant: 'outline' })
+            if (a.href) {
+              return /^https?:\/\//.test(a.href)
+                ? <a key={a.id} href={a.href} target="_blank" rel="noreferrer" className={look}>{a.label}</a>
+                : <Link key={a.id} to={a.href} className={look}>{a.label}</Link>
+            }
+            return (
+              <Button key={a.id} disabled={busy} variant={a.id === 'mark_resolved' && inv.yours ? 'default' : 'outline'}
+                onClick={() => run(() => actOnAlert(inv.alert!.id, a.id))}>
+                {a.id === 'dismiss' ? 'Dismiss for everyone' : a.label}
+              </Button>
+            )
+          })}
+          {canHandOff && !handing && (
+            <Button variant="outline" autoFocus={cancelled} onClick={() => setHanding(true)}>Hand to someone else</Button>
+          )}
+        </div>
+      )}
+      {canHandOff && handing && (
         <form
-          className="flex flex-wrap items-center gap-1.5"
+          className="space-y-3 border-t border-border pt-4"
           data-testid="investigation-hand-off"
           onSubmit={(e) => {
             e.preventDefault()
@@ -142,34 +152,41 @@ function AlertSection({ alert, inv, onChanged }: {
             run(() => handOffInvestigation(inv.id, ask.trim(), to.trim()).then(() => {
               setAsk('')
               setTo('')
+              setHanding(false)
             }))
           }}
         >
-          <input
-            aria-label="What you need them for"
-            placeholder="Hand it to a person: what you need them for"
-            value={ask}
-            maxLength={300}
-            onChange={(e) => setAsk(e.target.value)}
-            className="min-w-[16rem] flex-1"
-          />
-          <input
-            aria-label="Their email"
-            placeholder="Their email (blank: the investigator's owner)"
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-            className="w-64"
-          />
-          <Button type="submit" disabled={busy || !ask.trim()} variant="outline" size="xs">Hand off</Button>
+          <Field label="What they need to do" hint="They are emailed this, with what happened.">
+            <Input autoFocus value={ask} maxLength={300} onChange={(e) => setAsk(e.target.value)} />
+          </Field>
+          <Field label="Their email" optional hint="Leave it empty to ask the owner of the agent that investigated.">
+            <Input type="email" value={to} onChange={(e) => setTo(e.target.value)} />
+          </Field>
+          <div className="flex gap-2">
+            <Button type="submit" disabled={busy || !ask.trim()}>Hand it over</Button>
+            <Button type="button" variant="outline" onClick={() => { setHanding(false); setCancelled(true) }}>Cancel</Button>
+          </div>
         </form>
       )}
-      {err && <p className="text-[12px] text-destructive" data-testid="investigation-alert-error">{err}</p>}
-      {events.length > 0 && (
-        <ol className="space-y-0.5 text-[12px] text-muted-foreground" data-testid="investigation-alert-events">
+      {err && <p role="alert" className="text-[13px] text-destructive" data-testid="investigation-alert-error">{err}</p>}
+    </section>
+  )
+}
+
+/** Its alert's trail, folded: who had it when, and who was told. */
+function History({ events }: { events: readonly InvestigationAlertEvent[] }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  return (
+    <section>
+      <Button onClick={() => setOpen((v) => !v)} aria-expanded={open} variant="link-muted" size="inline"
+        className="min-h-6 text-[13px]">
+        <span aria-hidden className="mr-1 inline-block w-2">{open ? '▾' : '▸'}</span>
+        History
+      </Button>
+      {open && (
+        <ol className="mt-1 space-y-1 text-[12px] text-muted-foreground" data-testid="investigation-alert-events">
           {events.map((ev, i) => (
-            <li key={i}>
-              {when(ev.at)} · {ev.words || ev.kind}
-            </li>
+            <li key={i} className="[overflow-wrap:anywhere]"><Ago at={ev.at} /> · {ev.words || ev.kind}</li>
           ))}
         </ol>
       )}
@@ -220,42 +237,17 @@ export function InvestigationPage(): JSX.Element | null {
   const fixed = inv.status === 'resolved' || inv.status === 'pending_deploy'
   const sessions = Array.from(inv.sessions ?? [])
   const others = inv.other_sessions ?? 0
+  const events = Array.from(inv.alert?.events ?? [])
+  const state = inv.alert?.status === 'dismissed' ? 'dismissed' : inv.yours ? 'yours' : inv.status
+  const product = inv.kind === 'product'
   return (
-    <div className="max-w-2xl space-y-5" data-testid="investigation-page">
-      <div className="space-y-1">
-        <PageHeader className="mb-0" title={KIND_LABEL[inv.kind] ?? KIND_LABEL.other}
-          status={<span className="text-[13px] text-muted-foreground">investigation #{inv.id}</span>} />
-        <p className="text-[13px]" data-testid="investigation-status">
-          {inv.status_words}
-        </p>
-      </div>
-      <dl className="space-y-2">
-        <Row label="What went wrong">{inv.what_went_wrong}</Row>
-        <Row label="Who has it" testId="investigation-holder">
-          {inv.handled_by || (fixed ? 'Nobody: it is fixed.' : 'Nobody yet.')}
-        </Row>
-        <Row label="Started">{when(inv.first_seen)}</Row>
-        <Row label="Last seen">
-          {when(inv.last_seen)} · {inv.occurrences === 1 ? 'happened once' : `happened ${inv.occurrences} times`}
-        </Row>
-        <Row label="Investigator runs">
-          {inv.investigator_runs === 0 ? 'Not started yet' : String(inv.investigator_runs)}
-        </Row>
-        {inv.asked_for && <Row label={`Asked of ${inv.with_person}`}>{inv.asked_for}</Row>}
-        {inv.resolution_note && (
-          <Row label="Investigator's notes" testId="investigation-notes">
-            <span className="whitespace-pre-wrap">{inv.resolution_note}</span>
-            {inv.resolved_at && (
-              <span className="block text-muted-foreground">
-                {inv.resolved_by ? `${inv.resolved_by}, ` : ''}
-                {when(inv.resolved_at)}
-                {inv.fix_pr ? ` · ${inv.fix_pr}` : ''}
-              </span>
-            )}
-          </Row>
-        )}
-      </dl>
-      {inv.kind !== 'product' && <section className="space-y-1">
+    <div className="max-w-2xl space-y-6" data-testid="investigation-page">
+      <PageHeader
+        title={product && inv.product ? `${inv.product} has a problem` : KIND_LABEL[inv.kind] ?? KIND_LABEL.other}
+        status={<span role="status"><StatusChip kind="investigation" status={state} /></span>}
+        subtitle={product ? undefined : inv.what_went_wrong} />
+      <NowCard inv={inv} onChanged={() => setReloads((n) => n + 1)} />
+      {!product && <section className="space-y-1">
         <h2 className="text-[13px] font-semibold">Your sessions it is about</h2>
         {sessions.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">None you can open.</p>
@@ -268,7 +260,23 @@ export function InvestigationPage(): JSX.Element | null {
           </p>
         )}
       </section>}
-      {inv.alert && <AlertSection alert={inv.alert} inv={inv} onChanged={() => setReloads((n) => n + 1)} />}
+      <Facts title="Details">
+        <Fact label="Who has it">
+          <span data-testid="investigation-holder">{inv.handled_by || (fixed ? 'Nobody: it is fixed' : 'Nobody yet')}</span>
+        </Fact>
+        <Fact label="Happened">
+          {inv.occurrences === 1 ? <span>Once, <Ago at={inv.last_seen} /></span> : (
+            <span>{inv.occurrences} times, first <Ago at={inv.first_seen} />, last <Ago at={inv.last_seen} /></span>
+          )}
+        </Fact>
+        {product && (
+          <Fact label="Recorded error">
+            <span className="min-w-0 text-[12px] text-muted-foreground [overflow-wrap:anywhere]">{inv.what_went_wrong}</span>
+          </Fact>
+        )}
+        <Fact label="Number">{inv.id}</Fact>
+      </Facts>
+      {events.length > 0 && <History events={events} />}
     </div>
   )
 }

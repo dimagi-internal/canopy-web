@@ -23,6 +23,9 @@ from __future__ import annotations
 
 import uuid
 
+from apps.agents.models import Agent
+
+from . import investigation_subjects
 from .models import FailureInvestigation, Turn
 
 #: `normalized_note` prefixes of the faults canopy opens itself (`auto_debug.on_turn_troubled`):
@@ -92,8 +95,7 @@ def status_words(inv: FailureInvestigation, debugger: str, waiting_for: list[str
         FailureInvestigation.PENDING_DEPLOY: "Fixed. The fix is not live everywhere yet"
                                              + (f" (waiting on {', '.join(waiting_for)})." if waiting_for else "."),
         FailureInvestigation.RESOLVED: "Fixed.",
-        FailureInvestigation.ESCALATED: f"With {_name(inv.handler) or 'a person'}"
-                                        + (f": {inv.ask}" if inv.ask else "."),
+        FailureInvestigation.ESCALATED: f"With {_name(inv.handler) or 'a person'}.",
     }.get(inv.status, inv.status)
 
 
@@ -149,6 +151,9 @@ def view(user, inv: FailureInvestigation) -> dict | None:
         "investigator_runs": inv.triggers,
         "with_person": _name(inv.handler) if inv.status == FailureInvestigation.ESCALATED else "",
         "asked_for": inv.ask if inv.status == FailureInvestigation.ESCALATED else "",
+        "yours": inv.status == FailureInvestigation.ESCALATED and inv.handler_id == user.pk,
+        "found": inv.found if handles else "",
+        "product": investigation_subjects.of(inv).name(inv) if inv.is_product else "",
         "resolution_note": inv.resolution_note, "resolved_at": inv.resolved_at,
         "resolved_by": _name(inv.resolved_by), "fix_pr": inv.fix_pr, "waiting_for_fix_on": waiting_for,
         "can_handle": handles, "sessions": sessions, "other_sessions": len(session_ids - readable),
@@ -157,12 +162,12 @@ def view(user, inv: FailureInvestigation) -> dict | None:
 
 
 _EVENT_WORDS = {
-    "raised": "Raised", "changed": "Its facts changed", "dismissed": "Dismissed{by}",
+    "raised": "Found", "changed": "Updated", "dismissed": "Dismissed{by}",
     "undismissed": "Put back{by}", "resolved": "Resolved{by}", "reopened": "Reopened: it came back",
 }
 
 
-def _event_words(event, *, named: bool, names: dict) -> str:
+def _event_words(event, *, named: bool, names: dict, agents: dict) -> str:
     who = _name(event.actor) if named and event.actor_id else ""
     by = f" by {who}" if who else ""
     payload = event.payload or {}
@@ -176,7 +181,7 @@ def _event_words(event, *, named: bool, names: dict) -> str:
             ask = payload.get("ask") or ""
             return f"Handed to {whom or 'a person'}" + (f": {ask}" if ask and named else "")
         if payload.get("agent"):
-            return f"Taken by {payload['agent']}"
+            return f"Taken by {agents.get(payload['agent'], payload['agent'])}"
         return "Unassigned"
     if event.kind == "acted":
         return f"{who or 'Someone'} chose “{event.action_id}”"
@@ -205,6 +210,8 @@ def alert_of(user, inv: FailureInvestigation) -> dict | None:
     events = list(AlertEvent.objects.filter(alert=alert).select_related("actor").order_by("at", "pk"))
     ids = {pk for e in events for pk in [*((e.payload or {}).get("to") or []), (e.payload or {}).get("user")] if pk}
     names = {u.pk: _name(u) for u in get_user_model().objects.filter(pk__in=ids)} if named else {}
+    slugs = {(e.payload or {}).get("agent") for e in events} - {None, ""}
+    agents = dict(Agent.objects.filter(slug__in=slugs).exclude(name="").values_list("slug", "name"))
     handler = (alert.handler_agent.name or alert.handler_agent.slug) if alert.handler_agent_id else \
         _name(alert.handler_user) if alert.handler_user_id else ""
     return {
@@ -212,6 +219,6 @@ def alert_of(user, inv: FailureInvestigation) -> dict | None:
         "closed_at": alert.closed_at,
         "actions": [{"id": a.id, "label": a.label, "closes": a.closes, "href": a.href} for a in offered],
         "events": [{"at": e.at, "kind": e.kind, "who": _name(e.actor) if named and e.actor_id else "",
-                    "action_id": e.action_id, "words": _event_words(e, named=named, names=names)}
+                    "action_id": e.action_id, "words": _event_words(e, named=named, names=names, agents=agents)}
                    for e in events],
     }

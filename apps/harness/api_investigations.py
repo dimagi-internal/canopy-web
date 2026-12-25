@@ -172,8 +172,8 @@ def resolve_failure_investigation(request: HttpRequest, investigation_id: int,
 @gate("logs.read", "agent-admin", kind="content")
 def hand_off_failure_investigation(request: HttpRequest, investigation_id: int,
                                    payload: HandOffInvestigationIn):
-    """It needs a person: reassign its alert to them with a one-line `ask`,
-    keeping it open. They are notified once; further repeats only count. `to` is
+    """It needs a person: reassign its alert to them with a one-line `ask` (what
+    to do) and `found` (what happened), keeping it open. They are notified once; further repeats only count. `to` is
     their email (default: the debugger agent's owner): someone who may handle
     investigations in its workspace, or the owner of the runner the latest failure
     was on. 409 when it is already resolved."""
@@ -186,6 +186,6 @@ def hand_off_failure_investigation(request: HttpRequest, investigation_id: int,
             raise HttpError(400, f"{payload.to} cannot be handed this: they neither handle investigations in "
                                  f"{inv.workspace_id} nor own the runner that failed")
     try:
-        return auto_debug.hand_off(inv, ask=payload.ask, to=person, by=request.user)
+        return auto_debug.hand_off(inv, ask=payload.ask, found=payload.found, to=person, by=request.user)
     except ValueError as exc:
         raise HttpError(409, str(exc)) from exc

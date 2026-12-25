@@ -129,6 +129,13 @@ REPEAT_WINDOW = dt.timedelta(minutes=30)
 #: debugger's own fix did not hold. After that a recurrence goes to a person.
 MAX_DEBUG_TURNS = 2
 ASK_MAX = 300
+#: How an agent words a hand-off, in every prompt that offers one.
+HAND_OFF_WORDS = (
+    "Their email and the page it opens say only these two things, to someone who has not seen any of this. "
+    "`ask` is ONLY what they must do, one or two short sentences starting with the verb. `found` is the rest, in a "
+    "few short sentences: what happened, what it affects and since when, what you are not sure of, and what "
+    "to do if the ask does not settle it. Write names in full.")
+FOUND_MAX = 1200
 #: What a person's "Mark resolved" on the alert records when nothing was fixed. It
 #: carries the open hand-off ask after it (`resolve_from_alert`), so a recurrence can
 #: say what is still needed instead of quoting a button label back at them.
@@ -446,12 +453,15 @@ def _name(slug: str) -> str:
     return Agent.objects.filter(slug=slug).values_list("name", flat=True).first() or slug
 
 
-def with_person(inv, person, ask: str) -> None:
-    """`inv` waits for `person`, who is asked `ask`. The caller saves it and syncs its alert."""
+def with_person(inv, person, ask: str, found: str = "") -> None:
+    """`inv` waits for `person`, who is asked `ask`. `found` is what they need to know to do it; ""
+    keeps what was found before. The caller saves it and syncs its alert."""
     inv.status = FailureInvestigation.ESCALATED
     inv.handler = person
     ask = _SPACE.sub(" ", ask or "").strip()
     inv.ask = ask if len(ask) <= ASK_MAX else ask[: ASK_MAX - 1].rstrip() + "…"
+    if (found or "").strip():
+        inv.found = found.strip()[:FOUND_MAX]
 
 
 def _add_occurrence(inv, turn, note, agent_slug, runner, now) -> None:
@@ -861,8 +871,8 @@ def close_live_fixes(now=None) -> int:
         if runners_without_fix(inv):
             continue
         inv.status = FailureInvestigation.RESOLVED
-        inv.handler, inv.ask = None, ""
-        inv.save(update_fields=["status", "handler", "ask", "updated_at"])
+        inv.handler, inv.ask, inv.found = None, "", ""
+        inv.save(update_fields=["status", "handler", "ask", "found", "updated_at"])
         sync_alert(inv, payload=_resolution_payload(inv, deploy="live on every runner it hit"))
         closed += 1
     return closed
@@ -1015,12 +1025,11 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
         "runner it hit runs the fix; until then a recurrence on a runner without "
         "the fix only counts.",
         f"- NEEDS A PERSON: POST {base}/api/harness/failure-investigations/<id>/hand-off "
-        "(MCP `hand_off_failure_investigation`) with a one-line `ask` and `to`, the "
+        "(MCP `hand_off_failure_investigation`) with `ask`, `found` and `to`, the "
         "email of the person who can do it. A problem with the machine itself (a sign-in, "
         "a restart, a missing checkout) goes to the failing runner's owner "
         "(`owner_email` in `list_runners`), never to someone else to pass on. Default: "
-        "your own owner. Write the ask to that person, in plain words; it is all their "
-        "email says. "
+        f"your own owner. {HAND_OFF_WORDS} "
         "That is the one notification; the alert stays "
         "open with them. When they say they made the fix, check it against live "
         "state and resolve it yourself, saying in `note` what you checked: do not "
@@ -1085,7 +1094,7 @@ def resolve(inv: FailureInvestigation, *, note: str, by=None, fix_commit: str = 
     inv.fix_commit = (fix_commit or "").strip().lower()
     inv.fix_committed_at = fix_committed_at if inv.fix_commit else None
     inv.fix_pr = (pr or "").strip()
-    inv.handler, inv.ask = None, ""
+    inv.handler, inv.ask, inv.found = None, "", ""
     pending = runners_without_fix(inv)
     inv.status = FailureInvestigation.PENDING_DEPLOY if pending else FailureInvestigation.RESOLVED
     inv.save()
@@ -1115,9 +1124,9 @@ def resolve_from_alert(inv: FailureInvestigation, *, by=None,
     return resolve(inv, note=note, by=by, close_alert=close_alert)
 
 
-def hand_off(inv: FailureInvestigation, *, ask: str, to=None, by=None) -> FailureInvestigation:
+def hand_off(inv: FailureInvestigation, *, ask: str, found: str = "", to=None, by=None) -> FailureInvestigation:
     """It needs a person: reassign its alert to `to` (default: the debugger
-    agent's owner) with a one-line `ask`, keeping it open. That person is told
+    agent's owner) with a one-line `ask` and what was `found`, keeping it open. That person is told
     once (the alert framework's hand-off); repeats after this only count. Refused
     on a resolved row — there is nothing open to hand over."""
     if inv.status == FailureInvestigation.RESOLVED:
@@ -1126,8 +1135,8 @@ def hand_off(inv: FailureInvestigation, *, ask: str, to=None, by=None) -> Failur
     if person is None:
         raise ValueError("there is no one to hand it to: name `to`")
     if by is not None and Agent.objects.filter(user=by).exists():
-        plain.refuse_jargon(ask)  # an agent wrote it: for the person, not for whoever builds canopy
-    with_person(inv, person, ask)
+        plain.refuse_jargon(f"{ask}\n{found}")  # an agent wrote it: for the person, not for whoever builds canopy
+    with_person(inv, person, ask, found)
     inv.save()
     sync_alert(inv, by=by)
     return inv

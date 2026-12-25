@@ -144,7 +144,8 @@ def _name(slug: str) -> str:
 
 def body_for(inv) -> str:
     if inv.status in PERSON_STATUSES:
-        return inv.ask or "An agent looked into it and could not fix it. Open it to see what it found."
+        ask = inv.ask or "An agent looked into it and could not fix it. Open it to see what it found."
+        return f"{ask}\n\nWhat happened: {inv.found}" if inv.found else ask
     if inv.status == FailureInvestigation.PENDING_DEPLOY:
         return "Nothing is needed from you. It is fixed, and the fix is being put in place."
     agent = auto_debug.investigator(inv)

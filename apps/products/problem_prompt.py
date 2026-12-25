@@ -86,8 +86,8 @@ def render(product: Product, rows: list[ProductProblem], agent: Agent) -> str:
         "only counts the error until the product runs a new release, and opens it again if it still happens there. "
         "Without a `pr`, the next time it happens counts as coming back.",
         f"- NEEDS A PERSON: POST {base}/api/harness/failure-investigations/<id>/hand-off (MCP "
-        "`hand_off_failure_investigation`) with a one-line `ask` and `to`, their email (default: "
-        "your own owner). It is the one time a person is told, so say in plain words what they need to do.",
+        "`hand_off_failure_investigation`) with `ask`, `found` and `to`, their email (default: "
+        f"your own owner). It is the one time a person is told. {auto_debug.HAND_OFF_WORDS}",
         "An error that is expected and harmless is best fixed in the product: do not log it as an error, or leave its class "
         "out of what it reports.",
         *_last_look(rows),

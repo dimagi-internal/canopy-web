@@ -21,12 +21,12 @@ export async function getInvestigationView(id: number): Promise<InvestigationVie
 export type InvestigationAlert = components['schemas']['InvestigationAlertOut']
 export type InvestigationAlertEvent = components['schemas']['InvestigationAlertEventOut']
 
-/** Hand it to a person with a one-line ask: its alert is re-handed to them, and they are told
+/** Hand it to a person with a one-line ask; what was found stays with it. Its alert is re-handed to them, and they are told
  *  once (the alert framework's hand-off). `to` is their email; "" = the debugger agent's owner. */
 export async function handOffInvestigation(id: number, ask: string, to: string): Promise<void> {
   const res = await apiV2.POST('/api/harness/failure-investigations/{investigation_id}/hand-off', {
     params: { path: { investigation_id: id } },
-    body: { ask, to },
+    body: { ask, to, found: '' },
   })
   ensureOk(res, 'Could not hand it off')
 }

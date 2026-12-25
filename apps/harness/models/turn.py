@@ -763,6 +763,9 @@ class FailureInvestigation(models.Model):
         related_name="+",
     )
     ask = models.CharField(max_length=300, blank=True, default="")
+    #: What the investigator found, in that person's words: what happened, what it affects and
+    #: what is not certain. Apart from `ask`, so the one thing to do is never buried in the why.
+    found = models.TextField(blank=True, default="", db_default="")
     #: The agent that investigates it, for a product's problem; null = the fleet's debugger.
     agent = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     #: What canopy knew about the failing runner when it saw the failure

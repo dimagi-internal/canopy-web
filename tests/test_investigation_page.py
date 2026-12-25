@@ -79,11 +79,21 @@ def test_the_person_it_was_handed_to_sees_it_and_what_they_were_asked(world, fai
     _s, _turn, inv = failed
     bo = User.objects.create_user("bo", "bo@dimagi.com", "pw", first_name="Bo")
     FailureInvestigation.objects.filter(pk=inv.pk).update(
-        status=FailureInvestigation.ESCALATED, handler=bo, ask="Sign Claude in on jj-laptop")
+        status=FailureInvestigation.ESCALATED, handler=bo, ask="Sign Claude in on jj-laptop",
+        found="Its login ran out.")
     body = _view(bo, inv.pk).json()
-    assert body["status_words"] == "With Bo: Sign Claude in on jj-laptop"
+    assert body["status_words"] == "With Bo." and body["asked_for"] == "Sign Claude in on jj-laptop"
+    assert body["yours"] is True and body["found"] == "Its login ran out."
     assert body["with_person"] == "Bo" and body["handled_by"] == "Bo" and body["can_handle"] is True
     assert body["sessions"] == [] and body["other_sessions"] == 1   # handed the fault, not the conversation
+
+
+def test_what_was_found_is_for_the_person_it_is_with_and_its_handlers(world, failed):
+    """A session's reader sees who has it and what was asked, not the investigator's account."""
+    FailureInvestigation.objects.filter(pk=failed[2].pk).update(
+        status=FailureInvestigation.ESCALATED, handler=world.jj, ask="Restart it", found="Another session broke it.")
+    body = _view(world.mate, failed[2].pk).json()
+    assert body["found"] == "" and body["yours"] is False and body["asked_for"] == "Restart it"
 
 
 def test_a_resolved_one_shows_the_investigators_notes_and_nobody_holding_it(world, failed):
@@ -152,7 +162,7 @@ def test_a_handler_sees_the_alert_its_holder_its_trail_and_the_frameworks_action
     ids = [x["id"] for x in a["actions"]]
     assert ids == ["turns", "mark_resolved", "dismiss"]   # the link back to this very page is left out
     assert [e["kind"] for e in a["events"]][:2] == ["raised", "assigned"]
-    assert a["events"][1]["words"] == "Taken by ada"
+    assert a["events"][1]["words"] == "Taken by Ada"
 
 
 def test_an_action_on_the_page_runs_through_the_alert_framework(world, failed):
