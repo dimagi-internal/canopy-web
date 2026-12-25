@@ -28,7 +28,7 @@ function View({ canopy }) {
 test('a page reads a PDF inside its own sandbox', async ({ page }) => {
   const key = `pdf-${Date.now().toString(36)}`
   await api(page, 'POST', '/api/workspace-apps/dimagi/', {
-    manifest: { key, name: 'PDF e2e', pages: [{ slug: 'read', title: 'Read', code: PAGE }] },
+    manifest: { key, name: 'PDF e2e', collections: { note: { fields: { body: { type: 'text' } } } }, pages: [{ slug: 'read', title: 'Read', code: PAGE }] },
   })
   try {
     await page.goto(`/w/dimagi/apps/${key}/read`)
