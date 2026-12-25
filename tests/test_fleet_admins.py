@@ -12,6 +12,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 
+from apps.agents.models import AgentAdmin
 from apps.canopy_sessions import runner_leave
 from apps.canopy_sessions.models import SessionHandoff
 from apps.events.models import SettingChange
@@ -147,3 +148,28 @@ def test_it_ends_when_the_owner_says_or_when_they_leave_the_workspace(w):
     WorkspaceMembership.objects.filter(user=w.ada).delete()
     assert w.a.get(w.base).status_code == 404 and w.a.get(FLEETS).json() == []
     assert departure.sweep(w.ada, "dimagi")["runner_fleet_admins"] == 1
+
+
+def test_an_admin_checks_the_agents_they_administer_on_the_fleets_machines_and_no_more(w):
+    ours, theirs = w.old
+    url = f"/api/harness/runners/{ours.pk}"
+    start = lambda r=ours, **body: w.a.post(f"/api/harness/runners/{r.pk}/drill", data=body, content_type=JSON)  # noqa: E731
+    assert start().status_code == 404
+
+    _grant(w)
+    # The fleet's admin is not thereby the agent's.
+    assert start().status_code == 422 and start(agents=["echo"]).status_code == 403
+    AgentAdmin.objects.create(agent=w.echo, user=w.ada)
+    assert [d["agent_slug"] for d in start().json()] == ["echo"]
+    assert len(w.a.get(f"{url}/drills").json()) == 1
+
+    row = w.a.get(url + "/").json()
+    assert row["can_check"] and not row["can_administer"] and not row["can_manage"]
+    assert w.a.get(f"{url}/admins").status_code == 404
+    assert w.a.put(f"{url}/flags", data={"flags": []}, content_type=JSON).status_code == 404
+    # The other organisation's runner on the same machine is that organisation's, even to one of its members.
+    WorkspaceMembership.objects.create(user=w.ada, workspace=w.m, role=WorkspaceMembership.EDITOR)
+    assert start(theirs).status_code == 404
+
+    w.c.delete(f"{w.base}/admins/{w.ada.pk}")
+    assert start().status_code == 404 and not w.a.get(url + "/").json()["can_check"]

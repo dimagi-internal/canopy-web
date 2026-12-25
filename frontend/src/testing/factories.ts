@@ -26,7 +26,7 @@ export function makeRunner(over: Partial<RunnerOut> = {}): RunnerOut {
     capabilities: {}, agent_clis: {},
     code_branch: '', code_version: '', code_sha: '', expected_code_sha: '',
     code_committed_at: 0, expected_code_committed_at: 0, expected_canopy_version: '', sync_version: 0,
-    workspace: 'dimagi', owner_email: 'jj@dimagi.com', can_manage: true, can_administer: true,
+    workspace: 'dimagi', owner_email: 'jj@dimagi.com', can_manage: true, can_administer: true, can_check: true,
     repo_workspaces: {}, open_sessions: 0, roots: ['dimagi'], spans_trees: false,
     flags: [], known_flags: ['sensitive_data'], private: false, only_agents: [], directed: false,
     egress_locked: false, egress_allow: [], egress_forced: false, box_features: {},

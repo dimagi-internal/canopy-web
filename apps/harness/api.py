@@ -22,7 +22,7 @@ from apps.api.route_gates import gate
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import drills, routing, schedule_hooks, schedule_turns
+from . import drills, fleet_admins, routing, schedule_hooks, schedule_turns
 from . import runners as harness_runners
 from .models import (
     AgentSchedule,
@@ -89,8 +89,7 @@ def runner_admin_or_404(request: HttpRequest, runner_id: uuid.UUID) -> Runner:
     it, and deliberately not the same predicate.
 
     Reached from the operator-facing routes only: setting credentials, the
-    browser sign-in, and STARTING a readiness drill (admins of a runner may also run readiness
-    checks). Everything that speaks
+    browser sign-in (readiness checks reach a little further: `_checkable_runner_or_404`). Everything that speaks
     FOR the runner — heartbeat, claim, executing a drill's turns, the runner's
     own credential fetch and its half of a mint — keeps `runner_or_404`,
     because those act with the owner's memberships.
@@ -109,6 +108,16 @@ def runner_admin_or_404(request: HttpRequest, runner_id: uuid.UUID) -> Runner:
     # 404 rather than 403, matching runner_or_404: the harness must not leak
     # which runners exist to someone who may not act on them.
     if runner is None or not harness_runners.can_administer_runner(request.user, runner):
+        raise HttpError(404, "runner not found")
+    return runner
+
+
+def _checkable_runner_or_404(request: HttpRequest, runner_id: uuid.UUID) -> Runner:
+    """A runner this caller may run a readiness check on: `runner_admin_or_404`'s, and the
+    machines of a fleet they look after (`fleet_admins.may_check`)."""
+    runner = (Runner.objects.exclude(status=Runner.RETIRED)
+              .filter(runner_read_q(request)).filter(pk=runner_id).first())
+    if runner is None or not fleet_admins.may_check(request.user, runner):
         raise HttpError(404, "runner not found")
     return runner
 
@@ -421,10 +430,10 @@ def fire_schedule_route(
 
 
 @router.post("/runners/{runner_id}/drill", response=list[RunnerDrillOut])
-@gate("runner-admin", "agent-admin", kind="action")  # agent admin of each drilled agent unless runner owner
+@gate("runner-admin", "fleet-admin", "agent-admin", kind="action")  # agent admin of each drilled agent unless runner owner
 def start_runner_drill(request: HttpRequest, runner_id: uuid.UUID, payload: DrillIn):
-    """Fan out a readiness drill. Runner side: the runner's owner or a
-    `RunnerAdmin` (`_runner_admin_or_404`) — starting a drill only QUEUES pinned
+    """Fan out a readiness drill. Runner side: the runner's owner, a
+    `RunnerAdmin`, or an admin of the fleet the machine belongs to — starting a drill only QUEUES pinned
     turns; the box still claims and runs them as itself, so administering it is
     enough. Agent side: someone other than the owner must also be an ADMIN of
     every agent drilled (`Agent.is_admin`) — a drill turn runs as `system`, in
@@ -437,7 +446,7 @@ def start_runner_drill(request: HttpRequest, runner_id: uuid.UUID, payload: Dril
     the intended workflow (prove a standby actually works before flipping it
     live), so a disabled row must stay drillable even though it can never claim
     routed traffic."""
-    runner = runner_admin_or_404(request, runner_id)
+    runner = _checkable_runner_or_404(request, runner_id)
     # No enabled=True filter here on purpose — see the docstring above.
     # An agent following a workspace order that lists this runner counts too.
     assigned = Agent.objects.filter(
@@ -469,7 +478,7 @@ def start_runner_drill(request: HttpRequest, runner_id: uuid.UUID, payload: Dril
 
 
 @router.get("/runners/{runner_id}/drills", response=list[RunnerDrillOut])
-@gate("runner-admin", "logs.read")
+@gate("runner-admin", "fleet-admin", "logs.read")
 def list_runner_drills(request: HttpRequest, runner_id: uuid.UUID):
     # Readiness results are a log about the box: its owner and the admins it
     # granted read them (the same tier that STARTS drills), and so does a
@@ -479,7 +488,7 @@ def list_runner_drills(request: HttpRequest, runner_id: uuid.UUID):
     runner = (Runner.objects.exclude(status=Runner.RETIRED)
               .filter(runner_read_q(request)).filter(pk=runner_id).first())
     if runner is None or not (
-        harness_runners.can_administer_runner(request.user, runner)
+        fleet_admins.may_check(request.user, runner)
         or (runner.workspace_id and perms.can(request.user, runner.workspace_id, perms.LOGS_READ))
     ):
         raise HttpError(404, "runner not found")

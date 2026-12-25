@@ -20089,8 +20089,8 @@ export interface paths {
         readonly put?: never;
         /**
          * Start Runner Drill
-         * @description Fan out a readiness drill. Runner side: the runner's owner or a
-         *     `RunnerAdmin` (`_runner_admin_or_404`) — starting a drill only QUEUES pinned
+         * @description Fan out a readiness drill. Runner side: the runner's owner, a
+         *     `RunnerAdmin`, or an admin of the fleet the machine belongs to — starting a drill only QUEUES pinned
          *     turns; the box still claims and runs them as itself, so administering it is
          *     enough. Agent side: someone other than the owner must also be an ADMIN of
          *     every agent drilled (`Agent.is_admin`) — a drill turn runs as `system`, in
@@ -57400,6 +57400,11 @@ export interface components {
              * @default true
              */
             readonly can_administer: boolean;
+            /**
+             * Can Check
+             * @default true
+             */
+            readonly can_check: boolean;
             /**
              * Repo Workspaces
              * @default {}

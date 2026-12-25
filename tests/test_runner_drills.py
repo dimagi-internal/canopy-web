@@ -305,3 +305,16 @@ def test_a_person_who_writes_in_a_drills_session_gets_its_answer(django_user_mod
                         finished_at=timezone.now())
     row = _listed(client, session)
     assert row["attention"]["move"] == "yours" and row["feed_status"] == "waiting"
+
+
+def test_a_box_in_sensitive_data_mode_is_not_checked(django_user_model):
+    # It refuses every turn that is not confined, so a check there would only ever fail.
+    u = django_user_model.objects.create_user(username="o", password="x")
+    r = Runner.objects.create(name="zdr", kind=Runner.CLOUD, capabilities={"data_mode": "sensitive_data"}, owner=u)
+    a = Agent.objects.create(slug="echo", name="Echo", workspace=a_workspace())
+    RunnerAssignment.objects.create(agent=a, runner=r, rank=0)
+    c = Client()
+    c.force_login(u)
+    got = c.post(f"/api/harness/runners/{r.pk}/drill", data={}, content_type="application/json")
+    assert got.status_code == 422 and "sensitive data" in got.content.decode()
+    assert not RunnerDrill.objects.exists() and not Turn.objects.exists()

@@ -131,12 +131,12 @@ describe('Overview', () => {
   })
 
   it('hides the readiness check from a member who neither paired nor administers it', () => {
-    render(<RunnerOverview {...ctx(runner({ can_manage: false, can_administer: false }))} />)
+    render(<RunnerOverview {...ctx(runner({ can_manage: false, can_administer: false, can_check: false }))} />)
     expect(screen.queryByTestId('runner-drills')).toBeNull()
   })
 
-  it('offers the readiness check to a runner admin who did not pair it', () => {
-    render(<RunnerOverview {...ctx(runner({ can_manage: false, can_administer: true }))} />)
+  it('offers the readiness check to a fleet admin, who does not administer the machine', () => {
+    render(<RunnerOverview {...ctx(runner({ can_manage: false, can_administer: false, can_check: true }))} />)
     expect(screen.getByTestId('runner-drills')).toBeTruthy()
   })
 

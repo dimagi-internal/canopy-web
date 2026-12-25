@@ -8,7 +8,8 @@ const WORDS = {
   refused: 'Only its owner and its admins can see this list.',
   nobody: 'Nobody but the owner.',
   note: 'An admin, a person or an agent, sees the machines, why each was added or removed, which organisations share '
-    + 'them and who started each session, and can replace a machine. They cannot read a session through this, or '
+    + 'them and who started each session, can replace a machine, and can check whether the agents they administer '
+    + 'are ready to run on one. They cannot read a session through this, or '
     + 'change how many machines there are, credentials, approvals or this list.',
 }
 
