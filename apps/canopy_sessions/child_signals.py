@@ -23,6 +23,9 @@ remember to look:
   A child that DID report finished is closed at once when it is clearly done
   (`reaper.reap` for that one session, the reaper's own rule).
 
+An `asked` or `idle` message still queued in the parent when the child closes is withdrawn
+(`withdraw_untold`): it would ask the parent to read and close a session already closed.
+
 `child_failed.py` covers a turn that failed or was lost. Each message is canopy's own
 (`initiator.system`), accountable to the person behind the dispatching turn
 (`lineage_api.report_person`), sent only into an open parent that person may still write
@@ -37,14 +40,15 @@ import time
 from datetime import UTC, datetime, timedelta
 
 from django.db import transaction
-from django.db.models import Exists
+from django.db.models import Exists, Q
 from django.dispatch import receiver
 from django.utils import timezone
 
 from apps.harness import initiator as who
 from apps.harness import sensitivity
 from apps.harness.models import Turn
-from apps.harness.signals import session_menu_changed, transcript_rows_streamed, turn_closed
+from apps.harness.signals import session_menu_changed, sessions_closed, transcript_rows_streamed, turn_closed
+from apps.harness.turn_close import close_turn
 from apps.workspaces import links
 
 from . import access, judging, lineage, ownership, reaper, send_paths, serializers, session_state, staleness
@@ -373,6 +377,28 @@ def _on_rows(sender, session, rows, **kwargs):
     """The closing words of a turn that had already ended: tell the parent now."""
     if session.ownership == ownership.MANAGED and any(kind == "assistant" for _index, kind, _text in rows):
         _safely("idle, reply arrived", _on_reply, session.pk)
+
+
+def withdraw_untold(child: Session) -> int:
+    """`child` was closed: cancel its `asked` and `idle` messages its parent has not started on
+    (a busy parent's wait behind its running turn). What a person answered, and a child's own
+    report, still arrive: those are news whether or not the child is open. Returns how many."""
+    if child.ownership != ownership.MANAGED or not child.parent_session_id:
+        return 0
+    prefix = f"chat:{child.parent_session_id.hex}:"  # the key `send.send_message` gives the turn
+    idle_keys = [f"{prefix}{VIA_IDLE}-{pk}" for pk in staleness.driving_turns_of(child).values_list("pk", flat=True)]
+    waiting = Turn.objects.filter(
+        Q(idempotency_key__in=idle_keys) | Q(idempotency_key__startswith=f"{prefix}{VIA_ASKED}-{child.pk}-"),
+        chat_session_id=child.parent_session_id, status=Turn.QUEUED)
+    return sum(bool(close_turn(turn, Turn.CANCELLED, "withdrawn: the session it was about is closed",
+                               from_states=[Turn.QUEUED])) for turn in waiting)
+
+
+@receiver(sessions_closed, dispatch_uid="managed_child_closed_withdraws_its_queued_notices")
+def _on_closed(sender, session_ids, **kwargs):
+    for child in Session.objects.filter(pk__in=session_ids, ownership=ownership.MANAGED).select_related(
+            "runner_binding"):
+        _safely("withdraw on close", withdraw_untold, child)
 
 
 def idle_tick(now=None) -> int:
