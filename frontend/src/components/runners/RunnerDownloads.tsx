@@ -15,7 +15,9 @@ function megabytes(size: number): string {
 }
 
 function buildNote(d: RunnerDownloadOut): string {
-  if (d.signed && (d.notarized || !d.platform.startsWith('macos'))) return 'Signed'
+  // SmartScreen also warns about a signed file until enough people have downloaded it.
+  if (d.signed && d.platform.startsWith('windows')) return 'Signed. If Windows still warns, choose More info, check the publisher is Dimagi, then Run anyway'
+  if (d.signed && d.notarized) return 'Signed'
   if (d.platform.startsWith('windows')) return 'Unsigned build: Windows SmartScreen will warn — choose More info → Run anyway'
   return 'Unsigned build: macOS will block it — System Settings → Privacy & Security → Open Anyway'
 }
