@@ -25,6 +25,9 @@ the `Alert` / `AlertEvent` docstrings in `models.py`.
   on screen, never mailed, read by the agent that has it. `apps/attention/plain.py` holds the words a person
   is not sent; `tests/test_alerts_plain_words.py` holds every source to it, and a line an agent writes for a
   person (`hand_off_alert`, `hand_off_failure_investigation`) is refused with the words to take out.
+- **What to do and what happened are said apart.** A failure's hand-off has `ask` (only what the person must do)
+  and `found` (what happened, what it affects, what is not certain); the email and the investigation's page show them
+  in that order. Every prompt that offers a hand-off words it with `auto_debug.HAND_OFF_WORDS`.
 - `handler_agent` / `handler_user` — who has it: an agent working it (shown,
   **silent**: nobody is notified), a person it was handed to (told once, on the
   hand-off), or neither (the people holding a closing action).

@@ -518,9 +518,18 @@ def test_the_debugger_hands_off_then_closes_it_once_the_person_fixed_it(
     base = f"/api/harness/failure-investigations/{inv.pk}"
 
     with django_capture_on_commit_callbacks(execute=True):
-        r = c.post(f"{base}/hand-off", data={"ask": "Sign Claude back in on cloud-ec2-2."},
+        r = c.post(f"{base}/hand-off", data={"ask": "Sign Claude back in on cloud-ec2-2.",
+                                               "found": "Its login ran out."},
                    content_type="application/json")
     assert r.status_code == 200, r.content
+    assert r.json()["found"] == "Its login ran out."
+    # Asked again without it: what was found stays.
+    again = c.post(f"{base}/hand-off", data={"ask": "Sign Claude back in on cloud-ec2-2."},
+                   content_type="application/json")
+    assert again.json()["found"] == "Its login ran out."
+    # It is for a person too, so it is held to the same words.
+    assert c.post(f"{base}/hand-off", data={"ask": "Sign in.", "found": "The stderr said so."},
+                  content_type="application/json").status_code == 409
     assert r.json()["status"] == "escalated" and r.json()["ask"] == "Sign Claude back in on cloud-ec2-2."
     alert = _alert(inv)
     assert alert.status == Alert.OPEN and alert.handler_user_id == ada.owner_id
@@ -536,6 +545,7 @@ def test_the_debugger_hands_off_then_closes_it_once_the_person_fixed_it(
     assert r.status_code == 200, r.content
     inv.refresh_from_db()
     assert inv.status == FailureInvestigation.RESOLVED and _alert(inv).status == Alert.RESOLVED
+    assert inv.found == ""
     assert inv.resolution_note == ("Checked: Claude is signed in on cloud-ec2-2. "
                                    "It needed: Sign Claude back in on cloud-ec2-2.")
 

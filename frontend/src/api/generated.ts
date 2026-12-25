@@ -20300,8 +20300,8 @@ export interface paths {
         readonly put?: never;
         /**
          * Hand a failure investigation to a person
-         * @description It needs a person: reassign its alert to them with a one-line `ask`,
-         *     keeping it open. They are notified once; further repeats only count. `to` is
+         * @description It needs a person: reassign its alert to them with a one-line `ask` (what
+         *     to do) and `found` (what happened), keeping it open. They are notified once; further repeats only count. `to` is
          *     their email (default: the debugger agent's owner): someone who may handle
          *     investigations in its workspace, or the owner of the runner the latest failure
          *     was on. 409 when it is already resolved.
@@ -61744,6 +61744,11 @@ export interface components {
              * @default
              */
             readonly ask: string;
+            /**
+             * Found
+             * @default
+             */
+            readonly found: string;
             /** Evidence */
             readonly evidence?: {
                 readonly [key: string]: unknown;
@@ -61904,6 +61909,11 @@ export interface components {
              * @default
              */
             readonly ask: string;
+            /**
+             * Found
+             * @default
+             */
+            readonly found: string;
             /** Evidence */
             readonly evidence?: {
                 readonly [key: string]: unknown;
@@ -62079,6 +62089,21 @@ export interface components {
              */
             readonly asked_for: string;
             /**
+             * Yours
+             * @default false
+             */
+            readonly yours: boolean;
+            /**
+             * Found
+             * @default
+             */
+            readonly found: string;
+            /**
+             * Product
+             * @default
+             */
+            readonly product: string;
+            /**
              * Resolution Note
              * @default
              */
@@ -62145,9 +62170,15 @@ export interface components {
         readonly HandOffInvestigationIn: {
             /**
              * Ask
-             * @description One line: what the person is needed for.
+             * @description One line: only what the person must do, starting with the verb.
              */
             readonly ask: string;
+            /**
+             * Found
+             * @description What they need to know to do it, in plain words: what happened, what it affects and what is not certain. Empty keeps what was said before.
+             * @default
+             */
+            readonly found: string;
             /**
              * To
              * @description The person's email. Default: the debugger agent's owner.

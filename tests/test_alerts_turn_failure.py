@@ -103,6 +103,19 @@ def test_a_hand_off_email_says_the_ask_once(fleet, ada, monkeypatch, django_capt
     assert "delivered" not in text
 
 
+def test_a_hand_off_email_says_what_to_do_then_what_happened(fleet, ada, monkeypatch,
+                                                              django_capture_on_commit_callbacks):
+    sent = []
+    monkeypatch.setattr(alerts, "_send", lambda subject, text, html, to: sent.append((text, html)) or "sent")
+    _inv(fleet, handler=fleet["jj"], ask="Sign Claude back in.", found="Its login ran out on Monday.")
+    with django_capture_on_commit_callbacks(execute=True):
+        alerts.tick(timezone.now())
+    ((text, html),) = sent
+    for said in (text, html):
+        assert said.count("Sign Claude back in.") == 1
+        assert said.index("Sign Claude back in.") < said.index("What happened: Its login ran out on Monday.")
+
+
 def test_the_runners_owner_gets_the_alert_in_the_runners_workspace(fleet, ada):
     """They need be neither in the debugger's workspace nor an admin of their own."""
     owner, other = _user("owner"), _user("other")

@@ -37,6 +37,7 @@ class FailureInvestigationOut(Schema):
     # The person it is with (status escalated), and what they are asked.
     handler_email: str = ""
     ask: str = ""
+    found: str = ""
     # The failing runner as canopy saw it (machine-reported fields only).
     evidence: dict = Field(default_factory=dict)
 
@@ -157,7 +158,7 @@ class InvestigationViewOut(Schema):
     id: int
     #: open | held | debugger_failed | resolved | pending_deploy | escalated.
     status: str
-    #: The status in a sentence: "Ada is investigating it.", "Fixed.", "With Bo: …".
+    #: The status in a sentence: "Ada is investigating it.", "Fixed.", "With Bo.".
     status_words: str
     #: Who holds it now: the debugger agent, the person it was handed to, or "" for nobody.
     handled_by: str
@@ -175,6 +176,12 @@ class InvestigationViewOut(Schema):
     #: Handed to a person: who, and the one line they were asked.
     with_person: str = ""
     asked_for: str = ""
+    #: It is with the caller.
+    yours: bool = False
+    #: What the investigator found, for the person it was handed to and those who handle it here.
+    found: str = ""
+    #: The product whose problem it is, by name; "" for a failed message.
+    product: str = ""
     #: The investigator's notes: what was wrong and what changed, once resolved.
     resolution_note: str = ""
     resolved_at: dt.datetime | None = None
@@ -208,7 +215,10 @@ class ResolveInvestigationIn(Schema):
 
 class HandOffInvestigationIn(Schema):
     ask: str = Field(min_length=1, max_length=300, pattern=r"^[^\n]*$",
-                     description="One line: what the person is needed for.")
+                     description="One line: only what the person must do, starting with the verb.")
+    found: str = Field(default="", max_length=1200,
+                       description="What they need to know to do it, in plain words: what happened, what it affects "
+                                   "and what is not certain. Empty keeps what was said before.")
     to: str = Field(default="", max_length=254,
                     description="The person's email. Default: the debugger agent's owner.")
 

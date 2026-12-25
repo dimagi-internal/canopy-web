@@ -3,13 +3,13 @@ import type { StatusTone } from 'canopy-ui/lib'
 import type { TaskStatus } from '@/api/work'
 import { CATEGORY_TONE, STATUS_CATEGORY, statusName } from '@/components/work/meta'
 
-// The one map from a session's, a run's or a task's status to the word a person reads
+// The one map from a session's, a run's, a task's or an investigation's status to the word a person reads
 // and the tone of its chip (docs/ui-vocabulary.md, "A status is a chip with a person's
 // word"). Every screen that shows one of these statuses asks `statusWord` and draws
 // `StatusChip`, so "done" never reads "done" on one page and "Done" on another, and a
 // raw enum ("claimed", "lost", "needs_human") never reaches a screen.
 
-export type StatusKind = 'session' | 'run' | 'task'
+export type StatusKind = 'session' | 'run' | 'task' | 'investigation'
 export type StatusWord = { label: string; tone: StatusTone }
 
 /** A run (`Turn.status`, apps/harness/models/turn.py). */
@@ -50,6 +50,20 @@ const SESSION: Record<string, StatusWord> = {
   'runner paused': { label: 'Computer paused', tone: 'neutral' },
 }
 
+/** A failure investigation (`FailureInvestigation.status`); `yours` and `dismissed` are its page's. */
+const INVESTIGATION: Record<string, StatusWord> = {
+  open: { label: 'Being investigated', tone: 'info' },
+  held: { label: 'Waiting to start', tone: 'neutral' },
+  debugger_failed: { label: 'Nobody has it', tone: 'warning' },
+  pending_deploy: { label: 'Fix on its way', tone: 'info' },
+  resolved: { label: 'Fixed', tone: 'success' },
+  escalated: { label: 'Waiting on a person', tone: 'warning' },
+  yours: { label: 'Waiting on you', tone: 'warning' },
+  dismissed: { label: 'Dismissed', tone: 'neutral' },
+}
+
+const WORDS = { run: RUN, session: SESSION, investigation: INVESTIGATION }
+
 const capitalised = (s: string) => {
   const words = s.replace(/_/g, ' ')
   return words.charAt(0).toUpperCase() + words.slice(1)
@@ -69,7 +83,7 @@ export function statusWord(
     const cat = STATUS_CATEGORY[status as TaskStatus]
     if (cat) return { label: statusName(status as TaskStatus, names), tone: CATEGORY_TONE[cat] }
   } else {
-    const found = (kind === 'run' ? RUN : SESSION)[status]
+    const found = WORDS[kind][status]
     if (found) return found
   }
   return { label: capitalised(status), tone: 'neutral' }

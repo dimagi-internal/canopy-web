@@ -163,7 +163,7 @@ def _open(product: Product, problem_id: int, now: dt.datetime) -> None:
             inv.triggers = 0
         inv.recurred_after_resolve = row.why == ProductProblem.RETURNED
         inv.status = Inv.HELD
-        inv.handler, inv.ask = None, ""
+        inv.handler, inv.ask, inv.found = None, "", ""
     if agent is not None and inv.triggers >= auto_debug.MAX_DEBUG_TURNS:
         _to_person(inv, f"{agent.name or agent.slug} has tried {inv.triggers} times and it keeps happening. Decide "
                         "whether someone else should look at it, or ignore it on the product's page.")

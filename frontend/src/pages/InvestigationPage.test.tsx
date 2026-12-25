@@ -27,7 +27,7 @@ function view(over: Partial<InvestigationView> = {}): InvestigationView {
     id: 7, status: 'open', status_words: 'Ada is investigating it.', handled_by: 'Ada', kind: 'failed',
     what_went_wrong: 'A message failed: it ended with an error before the agent answered.',
     first_seen: '2026-12-20T10:00:00Z', last_seen: '2026-12-20T10:05:00Z', occurrences: 3, investigator_runs: 1,
-    with_person: '', asked_for: '', resolution_note: '', resolved_at: null, resolved_by: '', fix_pr: '',
+    with_person: '', asked_for: '', yours: false, found: '', product: '', resolution_note: '', resolved_at: null, resolved_by: '', fix_pr: '',
     waiting_for_fix_on: [], can_handle: false, other_sessions: 2, alert: null,
     sessions: [{
       id: 's-1', workspace: 'acme', title: 'Ship the release', agent: 'Hal', agent_slug: 'hal',
@@ -68,7 +68,7 @@ describe('InvestigationPage', () => {
     renderPage()
     expect(await screen.findByTestId('investigation-notes')).toBeTruthy()
     expect(screen.getByText('Pruned old worktrees.')).toBeTruthy()
-    expect(screen.getByTestId('investigation-holder').textContent).toBe('Who has itNobody: it is fixed.')
+    expect(screen.getByTestId('investigation-holder').textContent).toBe('Nobody: it is fixed')
   })
 
   it('tells someone without access who can see it — the same words as for no investigation', async () => {
@@ -94,8 +94,9 @@ describe('InvestigationPage', () => {
     getInvestigationView.mockResolvedValue(view({ alert } as Partial<InvestigationView>))
     actOnAlert.mockResolvedValue(partial({}))
     renderPage()
-    expect((await screen.findByTestId('investigation-alert-status')).textContent).toContain('Open')
-    expect(screen.getByTestId('investigation-alert-handler').textContent).toContain('Ada')
+    expect(await screen.findByText('Being investigated')).toBeTruthy()
+    expect(screen.queryByTestId('investigation-alert-events')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'History' }))
     expect(screen.getByTestId('investigation-alert-events').textContent).toContain('Taken by ada')
     expect(screen.getByRole('link', { name: 'See the failed turns' }).getAttribute('href'))
       .toBe('/w/acme/supervisor/turns?inv=7')
@@ -104,19 +105,44 @@ describe('InvestigationPage', () => {
     await vi.waitFor(() => expect(getInvestigationView).toHaveBeenCalledTimes(2))
   })
 
+  const handed = {
+    status: 'escalated', status_words: 'With Bo.', with_person: 'Bo', handled_by: 'Bo', kind: 'product',
+    product: 'Acme Maps', asked_for: 'Ask Cy to sign in again.', found: 'The nightly report was refused.',
+    what_went_wrong: 'Acme Maps: maps.api.AuthError in maps/api.py, load()', sessions: [], alert,
+  }
+
+  it('leads with what you need to do, once, then what happened; the code error is only a detail', async () => {
+    getInvestigationView.mockResolvedValue(view({ ...handed, yours: true } as Partial<InvestigationView>))
+    renderPage()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Acme Maps has a problem' })).toBeTruthy()
+    expect(screen.getByText('Waiting on you')).toBeTruthy()
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent))
+      .toEqual(['What you need to do', 'What happened', 'Details'])
+    expect(screen.getAllByText('Ask Cy to sign in again.')).toHaveLength(1)
+    expect(screen.getByTestId('investigation-now').textContent).not.toContain('AuthError')
+  })
+
+  it('names who has to do it when that is someone else', async () => {
+    getInvestigationView.mockResolvedValue(view(handed as Partial<InvestigationView>))
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'What Bo needs to do' })).toBeTruthy()
+    expect(screen.getByText('Waiting on a person')).toBeTruthy()
+  })
+
   it('offers a hand-off only to someone who handles failures', async () => {
     getInvestigationView.mockResolvedValue(view({ alert } as Partial<InvestigationView>))
     renderPage()
-    await screen.findByTestId('investigation-alert')
-    expect(screen.queryByTestId('investigation-hand-off')).toBeNull()
+    await screen.findByTestId('investigation-now')
+    expect(screen.queryByRole('button', { name: 'Hand to someone else' })).toBeNull()
     cleanup()
 
     getInvestigationView.mockResolvedValue(view({ alert, can_handle: true } as Partial<InvestigationView>))
     handOffInvestigation.mockResolvedValue()
     renderPage()
-    fireEvent.change(await screen.findByLabelText('What you need them for'), { target: { value: 'restart your laptop' } })
-    fireEvent.change(screen.getByLabelText('Their email'), { target: { value: 'jj@example.com' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Hand off' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Hand to someone else' }))
+    fireEvent.change(screen.getByLabelText('What they need to do'), { target: { value: 'restart your laptop' } })
+    fireEvent.change(screen.getByLabelText(/Their email/), { target: { value: 'jj@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Hand it over' }))
     await vi.waitFor(() => expect(handOffInvestigation).toHaveBeenCalledWith(7, 'restart your laptop', 'jj@example.com'))
   })
 })
