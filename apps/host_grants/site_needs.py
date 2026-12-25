@@ -38,6 +38,8 @@ from . import self_host
 
 FRESH_SECONDS = 600
 STALE_SECONDS = 24 * 60 * 60
+#: `discover` tries no further address once it has spent this long.
+DISCOVER_SECONDS = 15
 
 
 @dataclass(frozen=True)
@@ -54,7 +56,16 @@ class Needs:
 def _get(url: str) -> str:
     # As jwks.py: canopy's own document is answered in-process, not over the network.
     own = self_host.loopback_site_document(url)
-    return own if own is not None else sdk_fetch.get_text(url, accept=wire.MEDIA_TYPE)
+    if own is not None:
+        return own
+    try:
+        return sdk_fetch.get_text(url, accept=wire.MEDIA_TYPE)
+    except sdk_fetch.FetchError as exc:
+        if exc.status is None:
+            raise
+        # The SDK quotes a refusal's own `detail`. Nobody reading this asked to see
+        # what that address says, so only its status is repeated.
+        raise sdk_fetch.FetchError(f"{url} answered {exc.status}", status=exc.status) from None
 
 
 def _fetch(app, url: str) -> wire.SiteNeeds:
@@ -200,7 +211,7 @@ class Discovery:
 
 
 def candidate_urls(address: str) -> list[str]:
-    """Where a site's `site.json` may be, given whatever address an owner has:
+    """Where a site's `site.json` may be, given whatever address somebody has:
     the document itself, its JWKS (`document_url`), or just the site's address —
     then the address's own `…/site.json` (an SDK mount typed in), the origin's
     `.well-known/canopy-site.json` (`wire.WELL_KNOWN_PATH`), and the SDK's default
@@ -210,7 +221,10 @@ def candidate_urls(address: str) -> list[str]:
         return []
     if "://" not in url:
         url = f"https://{url}"
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # "https://[" and the like
+        return []
     if not parts.netloc:
         return []
     path = parts.path.rstrip("/")
@@ -230,11 +244,13 @@ def _published_keys(jwks_url: str, token: str) -> list:
         kid = str((jwt.get_unverified_header(token) or {}).get("kid") or "")
     except Exception:  # noqa: BLE001 - the verifier refuses it with its own reason
         kid = ""
-    if not jwks_url.startswith("https://"):
-        raise wire.SiteDocumentError("bad_jwks_url", f"the keys the document names ({jwks_url}) "
-                                                     "are not at an https URL")
     try:
-        # `keys_for` refuses private address space itself, as for any site's keys.
+        # Nothing has verified this URL yet: hold it to the fetch's rules before repeating it.
+        sdk_fetch.vet_url(jwks_url)
+    except sdk_fetch.FetchError as exc:
+        raise wire.SiteDocumentError("bad_jwks_url", f"canopy cannot read the {KEYS_URL} the document "
+                                                     f"names: {exc}") from exc
+    try:
         return jwks_mod.keys_for(jwks_url, kid=kid)
     except jwks_mod.JwksError as exc:
         raise wire.SiteDocumentError("keys_unreachable", f"could not read the keys the document "
@@ -258,7 +274,11 @@ def discover(address: str = "", *, app=None) -> Discovery:
 
     `address` may be the site's address, its JWKS URL or the document's own; for
     a registered `app` it defaults to beside its keys, then its first origin.
-    Fresh every time (no cache): the owner is about to act on what it says.
+    Fresh every time (no cache): somebody is about to act on what it says.
+
+    A refusal never repeats what an address answered, only what canopy made of it:
+    until a signature is checked the answer could be anything. The one exception is
+    the keys URL the document names, once it is known to be a plain public https URL.
     """
     if not (address or "").strip() and app is not None:
         address = document_url(app.jwks_url) or next(iter(app.frame_origins()), "")
@@ -268,7 +288,10 @@ def discover(address: str = "", *, app=None) -> Discovery:
                                                    "of its keys, or of its site.json")
     tried: list[str] = []
     token, url, failures = "", "", []
+    started = time.monotonic()
     for candidate in candidates:
+        if time.monotonic() - started > DISCOVER_SECONDS:
+            break
         tried.append(candidate)
         try:
             token, url = _get(candidate), candidate
@@ -283,13 +306,13 @@ def discover(address: str = "", *, app=None) -> Discovery:
     try:
         claims = unverified_claims(token)
         unverified = wire.SiteNeeds.from_claims(claims)
-    except wire.SiteDocumentError:
-        raise
     except Exception as exc:  # noqa: BLE001 - ContractError: not a token at all
-        raise wire.SiteDocumentError("malformed", f"{url} is not a signed site document") from exc
+        # Not the parser's own message: it quotes the value it could not read.
+        raise wire.SiteDocumentError("malformed", f"{url} is not a signed site document canopy can "
+                                                  "read") from exc
     name = str(claims.get("iss") or "").strip()
     if app is not None and name != app.name:
-        raise wire.SiteDocumentError("bad_issuer", f"the document at {url} is {name!r}'s, not "
+        raise wire.SiteDocumentError("bad_issuer", f"the document at {url} is another site's, not "
                                                    f"{app.name!r}'s")
     if unverified.site is None:
         raise wire.SiteDocumentError("no_facts", f"the document at {url} declares none of the "

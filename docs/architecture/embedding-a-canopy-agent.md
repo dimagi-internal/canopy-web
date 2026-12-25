@@ -64,12 +64,16 @@ always means one of them is missing.
 Go to **Host sites** in your workspace, **`/w/<workspace>/settings/host-sites`**,
 as a workspace owner (`frontend/src/pages/HostSitesPage.tsx`).
 
-**An agent can prepare this for an owner to sign.** It files the approval
+**An agent can prepare this for an owner to sign.** It first reads the site's own
+values with `discover_site` and the site's address, which takes the workspace's
+admin role. Then it files the approval
 `workspace.host_site.connect` (`file_approval`) with the site's Name and Signing
 keys URL, and for a site that shows agents its Site URLs and the Agents it may
 offer; the owner reads it and signs with a passkey, and the site is connected. An
 agent asked to connect a site does that first, rather than telling a person what
-to type. The approval does not carry the Sign-in issuer or MCP server: an owner
+to type, and asks only for what the site does not publish. An admin who is not an
+owner can read a site on the same page, under **Prepare a connection**, and copy a
+message for their agent. The approval does not carry the Sign-in issuer or MCP server: an owner
 adds those on the site's card.
 
 To fill it in by hand, type your site's **Site address** and click **Fill from the
@@ -123,7 +127,7 @@ tick ([§11](embedding-reference.md#11-reference-canopy-embedding-its-own-pages)
 **By API or MCP**: `POST /api/workspaces/<ws>/host-sites` and `PATCH /api/workspaces/<ws>/host-sites/<id>`
 (MCP `register_host_site`, `update_host_site`) take the same fields with the same
 validation, `GET …/host-sites/discover?address=…` (MCP `discover_site`) reads the
-site's declared facts, and each change is recorded in the settings audit
+site's declared facts (an admin may, not only an owner; it saves nothing), and each change is recorded in the settings audit
 ([settings-audit.md](settings-audit.md)). Registering a site, and changing what
 it may sign (Signing keys URL, Public key, Sign-in issuer), need a person at a
 browser who just confirmed with their passkey: a token (a PAT, an MCP call) is

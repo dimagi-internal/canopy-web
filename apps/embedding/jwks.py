@@ -23,27 +23,25 @@ the guards here are the point of the file, not decoration:
   and internal services on it; `http://169.254.169.254/...` as a "JWKS URL"
   would turn this into a credential reader. Every resolved address is checked,
   not just the hostname, because a public name can resolve anywhere.
+* **The address checked is the address connected to**, so a name cannot answer
+  one thing to the check and another to the connection (DNS rebinding).
 * **No redirects.** A redirect is the cheapest way around a host check.
 * **Bounded time and size**, so a hostile endpoint cannot hold a worker open or
   feed canopy an unbounded body.
 * **Cached, and fail-closed.** A fetch failure falls back to the last good
   copy; with no copy, verification refuses rather than "succeeding" on nothing.
 
-Residual, stated rather than hidden: a name that passes the check and then
-resolves elsewhere on the connection (DNS rebinding) is not defeated here.
-Closing it means pinning the resolved address into the connection, which
-`requests` cannot express; the practical bound is that the response must also
-parse as a JWKS and verify a signature, so a rebound host yields nothing
-useful.
+All but the last are `canopy_sdk.fetch`, which also sends no credentials of
+canopy's (no cookies, no `.netrc`, no proxy settings) and connects only to the
+default https port. `_refuse_private` is the same address rule, asked when a URL
+is saved.
 """
 from __future__ import annotations
 
-import ipaddress
-import json
 import socket
 from urllib.parse import urlparse
 
-import requests
+from canopy_sdk import fetch as sdk_fetch
 from django.core.cache import cache
 
 from .site_fields import KEYS_URL
@@ -79,12 +77,7 @@ def _refuse_private(host: str) -> None:
         raise JwksError(f"{host!r} does not resolve ({exc})") from exc
     for info in infos:
         addr = info[4][0]
-        try:
-            ip = ipaddress.ip_address(addr)
-        except ValueError:  # pragma: no cover - getaddrinfo returned nonsense
-            raise JwksError(f"{host!r} resolved to something that is not an address") from None
-        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
-                or ip.is_multicast or ip.is_unspecified):
+        if not sdk_fetch.address_allowed(addr):
             # Deliberately says WHICH address, because the honest cause is
             # usually a staging URL, not an attack.
             raise JwksError(
@@ -103,6 +96,10 @@ def validate_url(url: str) -> str:
         raise JwksError(f"the {KEYS_URL} must be https — a key fetched in the clear is not a key")
     if not parsed.hostname:
         raise JwksError(f"the {KEYS_URL} has no host")
+    try:
+        sdk_fetch.vet_url(value)  # what the fetch will hold it to: say so now, not at the first signature
+    except sdk_fetch.FetchError as exc:
+        raise JwksError(f"the {KEYS_URL} cannot be used: {exc}") from exc
     _refuse_private(parsed.hostname)
     return value
 
@@ -116,28 +113,13 @@ def _fetch(url: str) -> list[dict]:
     own = self_host.loopback_get(url)
     if own is not None:
         return [k for k in own.get("keys") or [] if isinstance(k, dict)]
-    _refuse_private(urlparse(url).hostname or "")
     try:
-        resp = requests.get(
-            url,
-            timeout=TIMEOUT_SECONDS,
-            allow_redirects=False,
-            headers={"Accept": "application/json"},
-            stream=True,
-        )
-    except requests.RequestException as exc:
-        raise JwksError(f"could not reach {url} ({exc})") from exc
-    if resp.status_code != 200:
-        raise JwksError(f"{url} answered {resp.status_code}")
-    body = resp.raw.read(MAX_BYTES + 1, decode_content=True) or b""
-    if len(body) > MAX_BYTES:
-        raise JwksError(f"{url} returned more than {MAX_BYTES} bytes")
-    try:
-        doc = json.loads(body)
-        keys = doc["keys"]
-        assert isinstance(keys, list)
-    except Exception as exc:  # noqa: BLE001
-        raise JwksError(f"{url} did not return a JWKS document ({exc})") from exc
+        doc = sdk_fetch.get_json(url, timeout=TIMEOUT_SECONDS, max_bytes=MAX_BYTES)
+    except sdk_fetch.FetchError as exc:
+        raise JwksError(str(exc)) from exc
+    keys = doc.get("keys")
+    if not isinstance(keys, list):
+        raise JwksError(f"{url} did not return a JWKS document")
     return [k for k in keys if isinstance(k, dict)]
 
 

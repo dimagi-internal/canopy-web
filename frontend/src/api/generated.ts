@@ -14075,13 +14075,16 @@ export interface paths {
          * Read a site's own facts from its signed site.json
          * @description Reads the site's signed `site.json` and returns the facts it declares
          *     about itself — its Signing keys URL, Site URLs, Sign-in issuer and MCP
-         *     server — so an owner can fill a host site from them instead of
-         *     typing them. `address` is the site's address, the URL of its keys, or of the
+         *     server — so whoever prepares a connection uses the site's own values
+         *     instead of typing them. For a workspace admin or owner, an agent with that role
+         *     included; connecting the site stays an owner's. An agent reads this before it
+         *     files the approval `workspace.host_site.connect`. `address` is the site's address, the URL of its keys, or of the
          *     document itself; the document is looked for beside its keys, at
          *     `/.well-known/canopy-site.json` and at `canopy/site.json`. With `app_id` (a
          *     site this workspace registered) `address` is optional, the document must be
          *     that site's, and the answer includes what canopy holds now and which fields
-         *     differ. Nothing is saved: adopt the values with the create or update route.
+         *     differ. Nothing is saved: an owner adopts the values with the create or update
+         *     route, or by signing the approval. 429 `rate_limited` past a few reads a minute.
          */
         readonly get: operations["discover_site"];
         readonly put?: never;

@@ -61,11 +61,16 @@ function Purpose({ label, help, checked, onChange, children }: {
   )
 }
 
-/** What to send an agent so it fills this in: it files the approval, and an owner signs it. */
-export function askAgentMessage(workspace: string): string {
+/**
+ * What to send an agent so it fills this in: it reads the site's own values, files the approval, and an owner signs it.
+ * It carries the address, never the values read from it: those are the site's words, and the agent reads them itself.
+ */
+export function askAgentMessage(workspace: string, address = ''): string {
   return (
-    `Prepare a host site connection for an owner to sign in the canopy workspace "${workspace}": file the approval ` +
-    `workspace.host_site.connect with the site's ${SITE_FIELDS.name} and ${SITE_FIELDS.jwks_url}. If it will show ` +
+    `Prepare a host site connection for an owner to sign in the canopy workspace "${workspace}". First read what the ` +
+    `site publishes about itself: discover_site with ${address ? `the address ${address}` : "the site's address"}. ` +
+    `Then file the approval workspace.host_site.connect with those values: the site's ${SITE_FIELDS.name} and ` +
+    `${SITE_FIELDS.jwks_url}. Ask me for anything the site does not publish. If it will show ` +
     `agents, add its ${SITE_FIELDS.origins} and the ${SITE_FIELDS.agents}. If it reports for a product, name the product.`
   )
 }

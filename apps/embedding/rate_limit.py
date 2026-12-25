@@ -175,3 +175,25 @@ def check_resources_updated(client_ip, issuer: str = "") -> None:
         f"tokens:resources-updated:ip:{client_ip or 'unknown'}"
     if over(key, limit, window):
         raise SiteAgentsRateLimitError(f"too many resource notifications ({limit} per {window}s)")
+
+
+# --- reading what a site publishes --------------------------------------------
+#
+# `GET /api/workspaces/{slug}/host-sites/discover` makes canopy fetch an address the
+# caller typed, several requests for one call. Per PERSON (an agent's login is one),
+# whatever workspace they name: the requests leave from canopy either way.
+
+
+class SiteDiscoveryRateLimitError(Exception):
+    """Raised when one person makes canopy read sites too often."""
+
+
+def check_site_discovery(user_id) -> None:
+    """Count one read by `user_id` against both budgets: per minute
+    (`SITE_DISCOVERY_PER_MINUTE`) and per hour (`SITE_DISCOVERY_PER_HOUR`)."""
+    per_minute = int(getattr(settings, "SITE_DISCOVERY_PER_MINUTE", 10))
+    per_hour = int(getattr(settings, "SITE_DISCOVERY_PER_HOUR", 60))
+    if over(f"host-sites:discover:min:{user_id}", per_minute, 60):
+        raise SiteDiscoveryRateLimitError(f"too many sites read ({per_minute} a minute); wait a minute and try again")
+    if over(f"host-sites:discover:hour:{user_id}", per_hour, 3600):
+        raise SiteDiscoveryRateLimitError(f"too many sites read ({per_hour} an hour); try again later")

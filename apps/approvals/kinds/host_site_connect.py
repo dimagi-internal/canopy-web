@@ -5,7 +5,8 @@ that set a site's side up fills everything in, and an owner reads it and signs. 
 workspace and a passkey from a browser, because a connected site's key can vouch for who its visitors are; this kind
 asks for the same, so it carries `step_up`.
 
-It carries only what connecting needs. What lets a site do more (act-as-you's Sign-in issuer and MCP server, the reply
+The agent reads the values with `discover_site` before it files, which a workspace admin's login may: values the site
+signed itself, not ones a person typed. It carries only what connecting needs. What lets a site do more (act-as-you's Sign-in issuer and MCP server, the reply
 webhook, Claude calls) is set on the site's card by hand. The keys come from a Signing keys URL, never pasted: a URL
 names whose site it is, which the approver can check, and a pasted key does not.
 """
@@ -77,7 +78,8 @@ class HostSiteConnect(Kind):
     params_model = Params
     needs = "an owner of the workspace, with a passkey confirmation"
     does = ("Registers the site in the workspace (Settings › Host sites) with the address of its public keys, and links "
-            "it to `product` when one is named, so the site may report for it.")
+            "it to `product` when one is named, so the site may report for it. Before filing, read the site's own values "
+            "with `discover_site` and its address, and use those; ask a person only for what the site does not publish.")
     step_up = True
 
     def describe(self, p: Params) -> Described:

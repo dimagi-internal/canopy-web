@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { listHostSites, updateHostSite } from '@/api/hostSites'
+import { discoverSite, listHostSites, updateHostSite } from '@/api/hostSites'
 import { HostSitesPage } from './HostSitesPage'
 import { askAgentMessage } from './hostSites/ConnectSiteForm'
 import type * as AgentsApi from '@/api/agents'
@@ -14,6 +14,7 @@ vi.mock(import('@/api/hostSites'), async (real) => ({
   ...(await real()),
   listHostSites: vi.fn<typeof HostSitesApi.listHostSites>(),
   updateHostSite: vi.fn<typeof HostSitesApi.updateHostSite>(),
+  discoverSite: vi.fn<typeof HostSitesApi.discoverSite>(),
 }))
 vi.mock(import('@/api/agents'), async (real) => ({
   ...(await real()),
@@ -78,6 +79,53 @@ describe('an admin, who cannot connect a site', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy a message to send your agent' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(askAgentMessage('acme')))
     expect(askAgentMessage('acme')).toContain('for an owner to sign')
+    expect(askAgentMessage('acme')).toContain('discover_site')
     vi.unstubAllGlobals()
+  })
+
+  it('reads what a new site publishes, and the message then names its address and none of the site\'s own words', async () => {
+    const writeText = vi.fn(async () => undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    vi.mocked(discoverSite).mockResolvedValue({
+      url: 'https://new.example/canopy/site.json', tried: [], name: 'new-site', signed_by: 'published_keys',
+      registered_keys_verify: null, current: null, changes: [],
+      site: { jwks_url: 'https://new.example/canopy/jwks.json', origins: ['https://new.example'], issuer: '', mcp_resource: '' },
+    })
+    me.role = 'admin'
+    await open({})
+    fireEvent.change(screen.getByLabelText('Site address'), { target: { value: 'https://new.example' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Read the site' }))
+    await screen.findByText('new-site')
+    expect(screen.getByText('https://new.example/canopy/jwks.json')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy a message to send your agent' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(askAgentMessage('acme', 'https://new.example')))
+    expect(askAgentMessage('acme', 'https://new.example')).toContain('the address https://new.example')
+    vi.unstubAllGlobals()
+  })
+
+  it('compares a connected site with what it publishes, and cannot save it', async () => {
+    vi.mocked(discoverSite).mockResolvedValue({
+      url: 'https://site.example/canopy/site.json', tried: [], name: 'example-site', signed_by: 'registered_keys',
+      registered_keys_verify: true, changes: ['mcp_resource'],
+      current: { jwks_url: '', origins: ['https://site.example'], issuer: '', mcp_resource: '' },
+      site: { jwks_url: '', origins: ['https://site.example'], issuer: '', mcp_resource: 'https://site.example/mcp/' },
+    })
+    me.role = 'admin'
+    await open({})
+    fireEvent.click(screen.getByRole('button', { name: "Read the site's own documents" }))
+    await screen.findByText('https://site.example/mcp/')
+    expect(discoverSite).toHaveBeenCalledWith('acme', { appId: 7 })
+    expect(screen.getByText(/Ask a workspace owner/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Save these values' })).toBeNull()
+  })
+})
+
+describe('an editor, who can only look', () => {
+  it('is offered nothing to read or prepare', async () => {
+    me.role = 'editor'
+    await open({})
+    expect(screen.queryByLabelText('Site address')).toBeNull()
+    expect(screen.queryByRole('button', { name: /own documents/ })).toBeNull()
   })
 })

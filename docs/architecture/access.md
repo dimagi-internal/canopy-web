@@ -119,7 +119,8 @@ the table does not make obvious:
 
 * An editor reshapes agents and sends them work (`agent.work`), but whether a turn of theirs runs the whole agent is
   the agent's access list, not this role.
-* A workspace **admin** runs the workspace (logs, members below admin, integrations) and **holds no agent keys**: not
+* A workspace **admin** runs the workspace (logs, members below admin, integrations, reading what a site publishes
+  about itself before an owner connects it) and **holds no agent keys**: not
   an agent admin (`Agent.is_admin` answers yes for the agent's owner, a workspace owner or an `AgentAdmin`, and no
   while acting under a role cap).
 * An **owner** holds the keys and is an agent admin of every agent in the workspace.

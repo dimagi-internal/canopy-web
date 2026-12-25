@@ -608,13 +608,63 @@ def test_nowhere_to_find_it_lists_where_canopy_looked(w, monkeypatch):
     assert detail.startswith("unreachable") and ".well-known/canopy-site.json" in detail
 
 
-def test_only_an_owner_reads_a_site_to_fill_it(w, monkeypatch):
+def _member(w, name, role):
+    user = get_user_model().objects.create_user(name, f"{name}@dimagi.com", "pw")
+    if role:
+        WorkspaceMembership.objects.create(user=user, workspace=w["ws"], role=role)
+    return user
+
+
+@pytest.mark.parametrize("role, status", [
+    (WorkspaceMembership.OWNER, 200), (WorkspaceMembership.ADMIN, 200),
+    (WorkspaceMembership.EDITOR, 403), (WorkspaceMembership.VIEWER, 403), (None, 404),
+])
+def test_an_admin_or_owner_reads_what_a_site_publishes_and_nobody_below(w, monkeypatch, role, status):
+    calls = _serve_site_json(monkeypatch, w["key"])
+    user = _member(w, "reader", role)
+    assert _discover(w, user=user, address="https://labs.example.org").status_code == status
+    assert bool(calls) is (status == 200), "a refused caller makes canopy fetch nothing"
+
+
+def test_an_agent_with_the_admin_role_reads_it_with_its_own_login_and_connects_nothing(w, monkeypatch):
     _serve_site_json(monkeypatch, w["key"])
-    admin = get_user_model().objects.create_user("ad", "ad@dimagi.com", "pw")
-    WorkspaceMembership.objects.create(user=admin, workspace=w["ws"], role=WorkspaceMembership.ADMIN)
-    stranger = get_user_model().objects.create_user("s2", "s2@dimagi.com", "pw")
-    assert _discover(w, user=admin, address="https://labs.example.org").status_code == 403
-    assert _discover(w, user=stranger, address="https://labs.example.org").status_code == 404
+    bot = _member(w, "helper-bot", WorkspaceMembership.ADMIN)
+    Agent.objects.filter(slug="bare").update(user=bot)
+    assert _discover(w, user=bot, address="https://labs.example.org").status_code == 200
+    client = Client()
+    client.force_login(bot)
+    grant_step_up(client)
+    at = "/api/workspaces/connect/host-sites"
+    before = AppCredential.objects.count()
+    body = {"name": "new-site", "jwks_url": FACTS["jwks_url"]}
+    assert client.post(at, data=body, content_type="application/json").status_code == 403
+    assert client.patch(f"{at}/{w['app'].pk}", data={"jwks_url": FACTS["jwks_url"]},
+                        content_type="application/json").status_code == 403
+    assert client.delete(f"{at}/{w['app'].pk}").status_code == 403
+    assert AppCredential.objects.count() == before
+
+
+def test_an_admin_of_another_workspace_is_told_nothing(w, monkeypatch):
+    _serve_site_json(monkeypatch, w["key"])
+    other = Workspace.objects.create(slug="elsewhere", display_name="Elsewhere", created_by=w["owner"])
+    user = _member(w, "outsider", None)
+    WorkspaceMembership.objects.create(user=user, workspace=other, role=WorkspaceMembership.ADMIN)
+    assert _discover(w, user=user, address="https://labs.example.org").status_code == 404
+
+
+def test_each_person_has_a_budget_and_a_refused_read_fetches_nothing(w, monkeypatch):
+    calls = _serve_site_json(monkeypatch, w["key"])
+    admin = _member(w, "busy", WorkspaceMembership.ADMIN)
+    with override_settings(SITE_DISCOVERY_PER_MINUTE=2):
+        for _ in range(2):
+            assert _discover(w, user=admin, address="https://labs.example.org").status_code == 200
+        fetched = len(calls)
+        refused = _discover(w, user=admin, address="https://labs.example.org")
+        assert refused.status_code == 429 and refused.json()["detail"].startswith("rate_limited")
+        assert len(calls) == fetched
+        assert _discover(w, address="https://labs.example.org").status_code == 200, "another person's is their own"
+    with override_settings(SITE_DISCOVERY_PER_MINUTE=100, SITE_DISCOVERY_PER_HOUR=2):
+        assert _discover(w, user=admin, address="https://labs.example.org").status_code == 429
 
 
 def test_candidate_urls_from_whatever_the_owner_has():
@@ -626,6 +676,7 @@ def test_candidate_urls_from_whatever_the_owner_has():
         ["https://labs.example.org/.well-known/canopy-site.json",
          "https://labs.example.org/canopy/site.json"]
     assert site_needs.candidate_urls("") == []
+    assert site_needs.candidate_urls("https://[") == []
 
 
 def test_the_page_shows_the_sites_surfaces_and_the_agents_serving_each(w, monkeypatch):

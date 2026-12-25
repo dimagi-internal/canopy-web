@@ -21,8 +21,9 @@ On the product's card, **How it reports**, choose one:
 | **Host site** (preferred) | the product is, or can be, a site connected to canopy ([Settings › Host sites](host-sites.md)): it publishes a public key | only the public key. Nothing secret is handed over; the product rotates its key itself by publishing the next one |
 | **Product key** (`cprk_…`) | anything else: a script, a hosted tool, a product with no site | a hash. The key is shown once; keep it in the product's own secrets, wherever it runs |
 
-An agent can prepare the host site for you: it files the approval `workspace.host_site.connect` (the workspace, the
-site's Name, its Signing keys URL and the product), and an owner of the workspace reads it and signs with a passkey. That
+An agent can prepare the host site for you. It reads the site's Name and Signing keys URL from the site itself
+(`discover_site` with its address; a workspace admin or owner, an agent with that role included), files the approval
+`workspace.host_site.connect` (the workspace, those two and the product), and an owner of the workspace reads it and signs with a passkey. That
 connects the site and links it to the product in one step.
 
 A host site needs no agent, no page and no OAuth settings to report: its Name and its Signing keys URL (or a

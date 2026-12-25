@@ -87,7 +87,8 @@ export function adoptedFacts(site: SiteFacts): AdoptedFacts {
  * "Fill from the site's own documents" on a registered site: read its signed
  * `site.json`, show what it declares beside what canopy holds, and save only
  * when the owner says so — through the ordinary, audited update. A site never
- * changes its own trusted origins by publishing a document.
+ * changes its own trusted origins by publishing a document. An admin, who may
+ * read but not save (no `onSave`), sees the same comparison to tell an owner.
  */
 export function FillFromSite({
   slug,
@@ -98,7 +99,7 @@ export function FillFromSite({
   slug: string
   app: Pick<HostSite, 'id'>
   busy: boolean
-  onSave: (facts: AdoptedFacts) => void
+  onSave?: (facts: AdoptedFacts) => void
 }): JSX.Element {
   const [found, setFound] = useState<SiteDiscovery | null>(null)
   const [reading, setReading] = useState(false)
@@ -122,11 +123,12 @@ export function FillFromSite({
     <div className="space-y-2 border-t border-border pt-2">
       <div className="flex flex-col items-start gap-x-3 gap-y-1.5 sm:flex-row sm:items-center">
         <Button size="sm" variant="outline" className="shrink-0" disabled={reading || busy} onClick={() => void onRead()}>
-          {reading ? 'Reading…' : "Fill from the site's own documents"}
+          {reading ? 'Reading…' : onSave ? "Fill from the site's own documents" : "Read the site's own documents"}
         </Button>
         <span className="text-xs text-muted-foreground">
           Reads the {FACT_ROWS.slice(0, -1).map((f) => f.label).join(', ')} and {FACT_ROWS[FACT_ROWS.length - 1].label} the
-          site publishes about itself. You see what would change before you save it.
+          site publishes about itself.{' '}
+          {onSave ? 'You see what would change before you save it.' : 'You see what differs. Only an owner can change it.'}
         </span>
       </div>
       {error && <p className="text-xs text-destructive">{error}</p>}
@@ -138,6 +140,10 @@ export function FillFromSite({
           <SiteFactsTable discovery={found} />
           {changes.length === 0 ? (
             <p className="text-xs text-success">canopy already has what the site says.</p>
+          ) : !onSave ? (
+            <p className="text-xs text-muted-foreground">
+              canopy does not have what the site says. Ask a workspace owner to open this page, read it again and save.
+            </p>
           ) : (
             <div className="flex items-center gap-2">
               <Button
@@ -163,15 +169,23 @@ export function FillFromSite({
 
 /**
  * The first step of connecting a site: type its address, and canopy reads the
- * rest from the site's signed site.json into the form below for the owner to
- * check before connecting.
+ * rest from the site's signed site.json, into the form below for the owner to
+ * check before connecting, or for an admin to see (`PrepareSite`, which gives
+ * its own words).
  */
 export function SiteAddressFill({
   slug,
   onFill,
+  hint = 'The quick way: canopy reads the values below from the site, if the site publishes them. Or type them in.',
+  action = 'Fill from the site',
+  next = 'Check the values below, then Connect.',
 }: {
   slug: string
-  onFill: (found: SiteDiscovery) => void
+  /** What the site publishes, and the address it was read from. */
+  onFill: (found: SiteDiscovery, address: string) => void
+  hint?: string
+  action?: string
+  next?: string
 }): JSX.Element {
   const [address, setAddress] = useState('')
   const [reading, setReading] = useState(false)
@@ -185,8 +199,8 @@ export function SiteAddressFill({
     setNote(null)
     try {
       const found = await discoverSite(slug, { address: address.trim() })
-      onFill(found)
-      setNote(`${discoverySource(found)} Check the values below, then Connect.`)
+      onFill(found, address.trim())
+      setNote(`${discoverySource(found)} ${next}`)
     } catch (e) {
       setError(siteRefusal(e instanceof Error ? e.message : "Could not read the site's own documents.").text)
     } finally {
@@ -200,7 +214,7 @@ export function SiteAddressFill({
         <Field
           label="Site address"
           className="flex-1"
-          hint="The quick way: canopy reads the values below from the site, if the site publishes them. Or type them in."
+          hint={hint}
           error={error}
         >
           <Input
@@ -222,7 +236,7 @@ export function SiteAddressFill({
           disabled={reading}
           onClick={() => void onRead()}
         >
-          {reading ? 'Reading…' : 'Fill from the site'}
+          {reading ? 'Reading…' : action}
         </Button>
       </div>
       <p role="status" className="text-xs text-muted-foreground empty:hidden">{note}</p>
