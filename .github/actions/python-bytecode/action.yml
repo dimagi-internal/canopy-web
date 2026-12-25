@@ -1,0 +1,43 @@
+name: Saved Python bytecode
+description: >-
+  Restore the bytecode main compiled for the test suite, so a job does not compile every test
+  file again in each xdist worker (about 15 s off each start). Run it after `uv sync`, and give
+  the pytest steps PYTHONPYCACHEPREFIX=/tmp/pycache. A changed file is compiled as usual.
+
+inputs:
+  save:
+    description: "'true' on a push to main: compile and save, once a day for each uv.lock."
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Date sources by their content
+      id: today
+      shell: bash
+      run: |
+        python3 scripts/stable_mtimes.py . .venv
+        echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the bytecode
+      id: bytecode
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: /tmp/pycache
+        key: pycache-v1-${{ hashFiles('uv.lock') }}-${{ steps.today.outputs.date }}
+        restore-keys: pycache-v1-${{ hashFiles('uv.lock') }}-
+
+    # Collecting imports every test module and what it needs, which is what writes the bytecode.
+    - name: Compile what the suite imports
+      if: inputs.save == 'true' && steps.bytecode.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        PYTHONPYCACHEPREFIX: /tmp/pycache
+      run: uv run pytest --collect-only -qq > /dev/null
+
+    - name: Save the bytecode
+      if: inputs.save == 'true' && steps.bytecode.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: /tmp/pycache
+        key: ${{ steps.bytecode.outputs.cache-primary-key }}

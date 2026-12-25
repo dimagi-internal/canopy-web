@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import contextlib
 import importlib.util
 import json
 import os
@@ -184,12 +185,17 @@ def test_concurrent_connections_are_bounded(kb):
             except BrokenPipeError:
                 pass
             assert "busy" in json.loads(c.makefile().readline())["error"]
-        idle.close()                   # the slot comes back
-        time.sleep(0.2)
-        with socket.socket(socket.AF_UNIX) as c:
-            c.connect(path)
-            c.sendall(b'{"op": "public_key"}\n')
-            assert "jwk" in json.loads(c.makefile().readline())
+        idle.close()                   # the slot comes back, once its thread has seen the close
+        deadline = time.monotonic() + 30
+        reply = {}
+        while "jwk" not in reply and time.monotonic() < deadline:
+            with socket.socket(socket.AF_UNIX) as c:
+                c.connect(path)
+                with contextlib.suppress(BrokenPipeError):
+                    c.sendall(b'{"op": "public_key"}\n')
+                reply = json.loads(c.makefile().readline())
+            time.sleep(0.02)
+        assert "jwk" in reply
     finally:
         idle.close()
         server.shutdown()
