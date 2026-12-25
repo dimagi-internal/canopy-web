@@ -5,7 +5,8 @@ conformance run fetches a host's metadata. Each is a server-side request to an
 address that came from configuration or from another document, made from inside
 a network that usually has a metadata service on it. So every fetch here:
 
-* is ``https`` only, on the default port, with no credentials in the URL;
+* is ``https`` only, on the default port (unless a caller says ``any_port``), with no
+  credentials in the URL;
 * resolves the host ITSELF and refuses if ANY address it resolves to is private,
   loopback, link-local (the cloud metadata endpoint lives there), multicast,
   reserved, unspecified or otherwise not globally routable — and then CONNECTS
@@ -30,9 +31,13 @@ import ssl
 import time
 from urllib.parse import urlencode, urlsplit
 
+from . import __version__
+
 TIMEOUT_SECONDS = 5
 MAX_DOCUMENT_BYTES = 64 * 1024
 MAX_URL_LENGTH = 2048
+#: Some firewalls refuse a request that names no client.
+USER_AGENT = f"dimagi-canopy/{__version__}"
 
 
 class FetchError(Exception):
@@ -65,7 +70,7 @@ def address_allowed(address: str) -> bool:
     )
 
 
-def vet_url(url: str) -> tuple[str, int]:
+def vet_url(url: str, *, any_port: bool = False) -> tuple[str, int]:
     """The host and port of ``url`` if it may be fetched, else ``FetchError``.
 
     An IP literal is judged here; a name is judged at connect time, on every
@@ -82,8 +87,8 @@ def vet_url(url: str) -> tuple[str, int]:
         raise FetchError("only https URLs are fetched")
     if not parts.hostname or parts.username or parts.password:
         raise FetchError("the URL must name a host and carry no credentials")
-    if port not in (None, 443):
-        raise FetchError("only the default https port is fetched")
+    if port not in (None, 443) and not any_port:
+        raise FetchError(f"port {port} is not read, only the standard https port (443)")
     try:
         ipaddress.ip_address(parts.hostname)
     except ValueError:
@@ -91,23 +96,28 @@ def vet_url(url: str) -> tuple[str, int]:
     else:
         if not address_allowed(parts.hostname):
             raise FetchError("that address is not public")
-    return parts.hostname, 443
+    return parts.hostname, 443 if port is None else port
 
 
 def resolve_public(host: str, port: int = 443) -> str:
-    """Resolve ``host`` and return ONE vetted address — or refuse if ANY
+    """The first of ``resolve_all_public``."""
+    return resolve_all_public(host, port)[0]
+
+
+def resolve_all_public(host: str, port: int = 443) -> list[str]:
+    """Resolve ``host`` and return its addresses, each vetted — or refuse if ANY
     address it resolves to is not public (a name resolving to one public and one
     private address is exactly the shape a rebinding attack takes)."""
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError) as exc:  # UnicodeError: a name IDNA cannot encode
         raise FetchError(f"could not resolve {host}") from exc
-    addresses = [info[4][0] for info in infos]
+    addresses = list(dict.fromkeys(info[4][0] for info in infos))
     if not addresses:
         raise FetchError(f"{host} resolved to nothing")
     if not all(address_allowed(a) for a in addresses):
         raise FetchError(f"{host} resolves to an address that is not public")
-    return addresses[0]
+    return addresses
 
 
 class _DeadlineSocket(ssl.SSLSocket):
@@ -126,37 +136,49 @@ class _DeadlineSocket(ssl.SSLSocket):
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    """Connects to an address vetted in advance while doing TLS (SNI and
+    """Connects to one of the addresses vetted in advance (the next when one does not
+    answer) while doing TLS (SNI and
     certificate verification) against the hostname."""
 
-    def __init__(self, host: str, address: str, *, timeout: float):
+    def __init__(self, host: str, port: int, addresses: list[str], *, timeout: float):
         context = ssl.create_default_context()
         context.sslsocket_class = _DeadlineSocket
-        super().__init__(host, 443, timeout=timeout, context=context)
-        self._address = address
+        super().__init__(host, port, timeout=timeout, context=context)
+        self._addresses = addresses
 
     def connect(self):  # noqa: D401 - http.client API
-        sock = socket.create_connection((self._address, self.port), self.timeout)
+        deadline = time.monotonic() + 2 * self.timeout
+        for i, address in enumerate(self._addresses, start=1):
+            try:
+                sock = socket.create_connection((address, self.port), self.timeout)
+                break
+            except OSError:
+                if i == len(self._addresses) or time.monotonic() >= deadline:
+                    raise
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
-def _request(method: str, url: str, *, body: bytes | None, headers: dict,
-             timeout: float, max_bytes: int) -> tuple[int, bytes, dict]:
-    host, _ = vet_url(url)
-    address = resolve_public(host)
+def request(method: str, url: str, *, body: bytes | None = None, headers: dict | None = None,
+            timeout: float = TIMEOUT_SECONDS, max_bytes: int | None = MAX_DOCUMENT_BYTES,
+            any_port: bool = False) -> tuple[int, bytes, dict]:
+    """One request under every rule above: ``(status, body, headers)``, whatever the status.
+    A redirect is an answer like any other. ``max_bytes=None`` leaves the body unread, for
+    a caller that wants only the status."""
+    host, port = vet_url(url, any_port=any_port)
+    addresses = resolve_all_public(host, port)
     parts = urlsplit(url)
     target = parts.path or "/"
     if parts.query:
         target += "?" + parts.query
-    conn = _PinnedHTTPSConnection(host, address, timeout=timeout)
+    conn = _PinnedHTTPSConnection(host, port, addresses, timeout=timeout)
     try:
         conn.connect()
         # The answer has `timeout` to begin and `timeout` to finish.
         conn.sock.deadline = time.monotonic() + 2 * timeout
-        conn.request(method, target, body=body, headers=headers)
+        conn.request(method, target, body=body, headers={"User-Agent": USER_AGENT, **(headers or {})})
         resp = conn.getresponse()
-        data = resp.read(max_bytes + 1)
-        if len(data) > max_bytes:
+        data = b"" if max_bytes is None else resp.read(max_bytes + 1)
+        if max_bytes is not None and len(data) > max_bytes:
             raise FetchError(f"{url} answered with more than {max_bytes} bytes")
         return resp.status, data, {k: v for k, v in resp.getheaders()}
     except (OSError, http.client.HTTPException, UnicodeError) as exc:
@@ -179,7 +201,7 @@ def get_json(url: str, *, timeout: float = TIMEOUT_SECONDS,
              max_bytes: int = MAX_DOCUMENT_BYTES) -> dict:
     """GET a JSON object. Anything but a 200 is a ``FetchError`` (a redirect
     included — it is never followed)."""
-    status, data, _ = _request("GET", url, body=None, headers={"Accept": "application/json"},
+    status, data, _ = request("GET", url, body=None, headers={"Accept": "application/json"},
                                timeout=timeout, max_bytes=max_bytes)
     if status != 200:
         raise FetchError(f"{url} answered {status}", status=status)
@@ -190,7 +212,7 @@ def get_text(url: str, *, headers: dict | None = None, accept: str = "applicatio
              timeout: float = TIMEOUT_SECONDS, max_bytes: int = MAX_DOCUMENT_BYTES) -> str:
     """GET a text body (a compact JWS, say). Anything but a 200 is a
     ``FetchError`` (a redirect included — it is never followed)."""
-    status, data, _ = _request("GET", url, body=None, headers={"Accept": accept, **(headers or {})},
+    status, data, _ = request("GET", url, body=None, headers={"Accept": accept, **(headers or {})},
                                timeout=timeout, max_bytes=max_bytes)
     if status != 200:
         # A refusal names its reason in an RFC 7807 `detail`; that is the one
@@ -213,7 +235,7 @@ def post_form(url: str, data: dict, *, headers: dict | None = None,
     """POST a form. Returns ``(status, json_body, response_headers)`` — OAuth
     errors are read from the body, so a non-200 is not raised. A redirect is."""
     body = urlencode(data).encode()
-    status, raw, resp_headers = _request(
+    status, raw, resp_headers = request(
         "POST", url, body=body,
         headers={"Accept": "application/json",
                  "Content-Type": "application/x-www-form-urlencoded", **(headers or {})},
@@ -232,7 +254,7 @@ def post_bytes(url: str, body: bytes, *, content_type: str, headers: dict | None
                max_bytes: int = MAX_DOCUMENT_BYTES) -> tuple[int, bytes, dict]:
     """POST ``body`` as ``content_type`` (a signed request whose body IS the JWS); returns
     the raw response. Redirects are refused, as everywhere here."""
-    status, raw, resp_headers = _request(
+    status, raw, resp_headers = request(
         "POST", url, body=body, headers={"Content-Type": content_type, **(headers or {})},
         timeout=timeout, max_bytes=max_bytes)
     if 300 <= status < 400:
@@ -244,7 +266,7 @@ def post_json(url: str, payload, *, headers: dict | None = None,
               timeout: float = TIMEOUT_SECONDS,
               max_bytes: int = MAX_DOCUMENT_BYTES) -> tuple[int, bytes, dict]:
     """POST a JSON body; returns the raw response (MCP answers JSON or SSE)."""
-    status, raw, resp_headers = _request(
+    status, raw, resp_headers = request(
         "POST", url, body=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json", **(headers or {})},
         timeout=timeout, max_bytes=max_bytes)

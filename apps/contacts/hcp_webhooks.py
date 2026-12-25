@@ -21,7 +21,6 @@ import json
 import logging
 import uuid
 
-import requests
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
@@ -78,11 +77,9 @@ def _post(url: str, body: bytes, headers: dict) -> int:
     from apps.host_grants import outbound
 
     try:
-        outbound.check_url(url, what="webhook URL")
+        return outbound.post_status(url, body, headers=headers, what="webhook URL", timeout=WEBHOOK_TIMEOUT_S)
     except outbound.OutboundError as exc:
         raise OSError(str(exc)) from exc
-    resp = requests.post(url, data=body, headers=headers, timeout=WEBHOOK_TIMEOUT_S, allow_redirects=False)
-    return resp.status_code
 
 
 def attempt(d: HcpRevocationDelivery, *, now: dt.datetime | None = None, post=None) -> None:

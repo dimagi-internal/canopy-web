@@ -67,6 +67,12 @@ describe('SiteNeedsTable', () => {
     expect(screen.queryByText('Surfaces')).toBeNull()
   })
 
+  it('draws no agents table when there is no agent to show', () => {
+    render(<SiteNeedsTable needs={{ ...NEEDS, agents: [] }} />)
+    expect(screen.queryByText('Offered on the site')).toBeNull()
+    expect(screen.getByText(/names ghost/)).toBeTruthy()
+  })
+
   it('leads with the agents and says only what the owner can act on', () => {
     const { container } = render(<SiteNeedsTable needs={NEEDS} />)
     expect(screen.getByText('Can handle sensitive data')).toBeTruthy()

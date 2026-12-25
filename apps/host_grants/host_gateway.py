@@ -174,6 +174,9 @@ class SiteContext:
     #: The surface of the site a subject-mode call goes to (`surfaces`), "" for the site
     #: itself. A surface's tools are kept out of the site's MCP Apps index, which is its pages'.
     surface: str = ""
+    #: The public addresses the site's MCP server had when `_check_target` looked, which are the
+    #: only ones this call connects to (`_pinned_transport`).
+    addresses: list[str] = field(repr=False, default_factory=list)
 
     def allows(self, tool: str) -> bool:
         return tool_allowed(tool, ceiling=self.ceiling)
@@ -630,6 +633,33 @@ def _capped_transport(inner, cap: _ByteCap):
     return _Transport()
 
 
+def _pinned_transport(ctx: SiteContext, inner):
+    """Connects to the addresses `_check_target` vetted, never to a second lookup of the
+    name, which could answer differently. The request keeps the site's name everywhere
+    else: its `Host`, and the name its certificate is checked against. The next address is
+    tried only when a connection was never made, so nothing is ever sent twice."""
+    import httpx2  # noqa: PLC0415 — as _client: the HTTP client loads with a call
+
+    class _Pinned(httpx2.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            if not ctx.addresses or request.url.host != httpx2.URL(ctx.resource).host:
+                raise httpx2.ConnectError("no vetted address for this host", request=request)
+            for address in ctx.addresses:
+                pinned = httpx2.Request(
+                    request.method, request.url.copy_with(host=address), headers=request.headers,
+                    stream=request.stream, extensions={**request.extensions, "sni_hostname": request.url.host})
+                try:
+                    return await inner.handle_async_request(pinned)
+                except (httpx2.ConnectError, httpx2.ConnectTimeout):
+                    if address == ctx.addresses[-1]:
+                        raise
+
+        async def aclose(self):
+            await inner.aclose()
+
+    return _Pinned()
+
+
 #: How a request proves possession. Only `dpop` is ever used for a real call;
 #: the rest exist so the live probe can show the host REFUSES a bound token
 #: without a valid proof — through this same client, not a hand-built request.
@@ -795,7 +825,8 @@ def _client(ctx: SiteContext, *, mode: str = "dpop", statuses: list | None = Non
         }
         if statuses is not None:
             kwargs["event_hooks"] = {"response": [record]}
-        inner = _transport_override if _transport_override is not None else httpx2.AsyncHTTPTransport()
+        inner = _transport_override if _transport_override is not None else \
+            _pinned_transport(ctx, httpx2.AsyncHTTPTransport())
         kwargs["transport"] = _capped_transport(inner, cap or _ByteCap())
         return httpx2.AsyncClient(**kwargs)
 
@@ -825,7 +856,7 @@ async def _check_target(ctx: SiteContext) -> None:
     if _transport_override is not None:
         return
     try:
-        await asyncio.to_thread(outbound.check_url, ctx.resource, what="site's MCP server")
+        ctx.addresses = await asyncio.to_thread(outbound.addresses_of, ctx.resource, what="site's MCP server")
     except outbound.OutboundError as exc:
         raise GatewayRefusal("bad_resource", str(exc)) from exc
 
