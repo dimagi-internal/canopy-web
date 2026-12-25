@@ -1,6 +1,8 @@
 """scripts/guards.py finds every guard: a file it missed would pass locally by not running."""
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 from scripts import guards
@@ -38,3 +40,20 @@ def test_a_part_that_does_not_exist_is_refused_not_run_as_nothing(bad):
 def test_part_is_ours_and_the_rest_goes_to_pytest():
     assert guards.split_args(["--part", "2/4", "-k", "tenancy"]) == ("2/4", ["-k", "tenancy"])
     assert guards.split_args(["-x"]) == ("1/1", ["-x"])
+
+
+def test_two_runs_at_once_take_turns_instead_of_sharing_the_cores(tmp_path):
+    """Four parts started together were 16 workers on 4 cores, and none finished."""
+    lock, order, waiting = tmp_path / "lock", [], threading.Event()
+
+    def second():
+        with guards.one_at_a_time(lock, say=lambda _: waiting.set()):
+            order.append("second")
+
+    with guards.one_at_a_time(lock, say=lambda _: pytest.fail("nothing to wait for")):
+        t = threading.Thread(target=second)
+        t.start()
+        assert waiting.wait(10), "the second run did not say it is waiting"
+        order.append("first")
+    t.join(10)
+    assert order == ["first", "second"]
