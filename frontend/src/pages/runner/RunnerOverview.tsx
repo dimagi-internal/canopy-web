@@ -104,8 +104,8 @@ export function RunnerOverview({ runner, agents }: RunnerOutletContext): JSX.Ele
       {/* Sessions moved off this box this week, and the ones that lost or risked their
           work. Nothing when none moved. */}
       <RunnerTransfers runnerId={runner.id} />
-      {/* Readiness checks are runner-ADMIN: the owner, or anyone they granted it. */}
-      {(runner.can_administer || runner.can_manage) && (
+      {/* Readiness checks: the owner, anyone they granted, or an admin of the machine's fleet. */}
+      {(runner.can_check || runner.can_manage) && (
         <Section id="readiness" title="Readiness">
           <RunnerDrills runnerId={runner.id} />
         </Section>

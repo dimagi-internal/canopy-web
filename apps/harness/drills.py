@@ -22,6 +22,7 @@ from .models import (
     RunnerLeave,
     Turn,
 )
+from .runner_requirements import DATA_MODE_KEY
 from .session_ownership import own
 
 # ---------------------------------------------------------------------------
@@ -155,6 +156,11 @@ def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[Runner
         # A leaving box claims nothing new, and its leave would send the drill to
         # another box — whose run would then report into this box's drill row.
         raise ValueError(f"{runner.name} is leaving: a readiness check of it would never run there")
+    if (runner.capabilities or {}).get(DATA_MODE_KEY):
+        # Such a box refuses every turn not confined to a profile that handles sensitive data,
+        # a check's included: it would report every agent as unable to run where it runs fine.
+        raise ValueError(f"{runner.name} runs only conversations set up for sensitive data, so a "
+                         "readiness check cannot run on it")
     drills: list[RunnerDrill] = []
     from apps.agents.facts import facts_of  # noqa: PLC0415
     from apps.canopy_sessions import close_policy  # noqa: PLC0415 — canopy_sessions imports harness

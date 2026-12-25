@@ -330,7 +330,8 @@ either.
   machines are replaced daily, so a runner admin's grant on one does not last; this one is on the fleet. The owner gives
   it to a member of the fleet's workspace, a person or an agent's login, and takes it back; leaving the workspace ends
   it. An admin **reads** the fleet, its machines, its report (every change of size and why), its replacements and its
-  admins, and **replaces a machine or stops that**. They see which organisations share the machines, who started each
+  admins, and **replaces a machine or stops that**. They also **start readiness checks** on the machines of the fleet's own
+  workspace, for agents they are an admin of, and read the results (`fleet_admins.may_check`). They see which organisations share the machines, who started each
   session, and how much a session left behind (counts), never a title, prompt, message or file name; it opens no
   session and is not a runner admin of the machines. Size, rotation, box features, keys, approvals, names, the agents
   list, retirement and the admins themselves stay with the owner, and an admin is not told which account lists or

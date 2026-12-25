@@ -12,6 +12,7 @@ from ninja.errors import HttpError
 from apps.api.route_gates import gate
 
 from . import (
+    fleet_admins,
     fleet_replacements,
     routing,
     runner_repos,
@@ -87,6 +88,7 @@ def _runner_rows(request: HttpRequest, qs) -> list:
     routing.prime_dedicated_agents(rows)
     open_by_runner = _open_sessions_by_runner([r.pk for r in rows], request.user)
     administered = harness_runners.administered_runner_ids(request.user, rows)
+    checkable = fleet_admins.checkable_runner_ids(request.user, rows)
     leaving = set(RunnerLeave.objects.filter(runner__in=[r.pk for r in rows]).values_list("runner_id", flat=True))
     machine_states = fleet_replacements.machine_states(rows)
     for r in rows:
@@ -105,6 +107,7 @@ def _runner_rows(request: HttpRequest, qs) -> list:
         # its own flag rather than overloading can_manage — the credentials block
         # and the drill panel are gated by different routes.
         r.can_administer = r.pk in administered
+        r.can_check = r.pk in checkable
     runner_repos.annotate_for_caller(request.user, rows, administered)
     prime_github_readiness([r for r in rows if r.health])
     return _with_roots(request, rows)
