@@ -40,6 +40,18 @@ describe('RunnerDownloads', () => {
     expect(screen.getByText(DEV)).toBeTruthy()
   })
 
+  it('tells people to check the publisher when a signed Windows build still warns', async () => {
+    getRunnerDownloads.mockResolvedValue({
+      sha: 'abc',
+      downloads: [
+        { platform: 'windows-x86_64', label: 'Windows', file: 'b.exe', size: 0, signed: true, notarized: false,
+          href: '/download/runner/windows-x86_64' },
+      ],
+    })
+    render(<RunnerDownloads authed />)
+    expect(await screen.findByText(/^Signed\. .*check the publisher is Dimagi/)).toBeTruthy()
+  })
+
   it('says when nothing is built', async () => {
     getRunnerDownloads.mockResolvedValue({ sha: '', downloads: [] })
     render(<RunnerDownloads authed developerCommand={DEV} />)
