@@ -63,7 +63,7 @@ in-memory SQLite database by default on your machine (`config/settings/test.py`)
   (the `_no_live_*` fixtures in `conftest.py`); a test of one of those patches its own seam.
 - **A migration test puts the schema back** after walking the graph (`needs_migrations`).
 - **A file's world is built once, and still every test starts from it fresh.** A fixture that sets up
-  rows is written `@built_once` (`tests/fixtures/built_once.py`), not `@pytest.fixture`. Its rows are
+  rows is written `@built_once` (`tests/fixtures/built_once.py`, the SDK's `canopy_sdk/testing/built_once.py`), not `@pytest.fixture`. Its rows are
   made once per file and worker, inside a transaction that stays open; each test runs in its own
   savepoint over them and gets its own copy of the objects, so a test may change both. Building a world
   per test was a quarter of the suite's time. It may ask for `db`, `client`, other `@built_once`

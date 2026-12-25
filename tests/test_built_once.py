@@ -1,10 +1,10 @@
-"""`@built_once` (tests/fixtures/built_once.py): built once, and still nothing passes from test to test."""
+"""`@built_once` (canopy_sdk/testing/built_once.py): built once, and still nothing passes from test to test."""
 import pytest
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.test import Client
 
-from tests.fixtures import built_once as machinery
+from canopy_sdk.testing import built_once as machinery
 from tests.fixtures.accounts import user_named
 from tests.fixtures.built_once import built_once
 

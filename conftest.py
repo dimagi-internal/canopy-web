@@ -50,7 +50,7 @@ socket.getaddrinfo = _no_production
 # never moves here — a suite that wants one asks for it by name
 # (`pytest.mark.usefixtures`), so it cannot quietly apply to every test.
 pytest_plugins = [
-    "tests.fixtures.built_once",
+    "canopy_sdk.testing.built_once",
     "tests.fixtures.aws_proof",
     "tests.fixtures.connections",
     "tests.fixtures.people_brain",
