@@ -12,7 +12,9 @@ evidence, not proof, and a person who opens the session can tell a hang from slo
 stop it there.
 
 WHAT COUNTS AS PROGRESS (`quiet_since`, the newest of): the agent's words and tool calls in the
-turn's ledger, a transcript row nobody typed, what the box reports of the session's transcript
+turn's ledger, the end of a wait on a person (`session_sync.ASK_ENDED`: hours on an unanswered
+card are the person's, and the answered command has only just begun), a transcript row nobody
+typed, what the box reports of the session's transcript
 (a laptop), and its subagents' (they write to files of their own). Not the lease, the runner's
 own notes (`lifecycle`: a restart that took the turn over says nothing about the agent), nor a
 person's message: chasing a hung turn must not reset its clock.
@@ -41,6 +43,7 @@ from apps.canopy_sessions import serializers
 from apps.canopy_sessions.models import Message
 from apps.harness import sensitivity, turn_asker
 from apps.harness.models import Turn
+from apps.harness.session_sync import ASK_ENDED
 from apps.push.services import agent_audience, can_open
 
 logger = logging.getLogger(__name__)
@@ -89,9 +92,43 @@ def _stamp(value) -> dt.datetime | None:
     return timezone.make_aware(at, dt.UTC) if at is not None and timezone.is_naive(at) else at
 
 
+def _ask_ended_at(turn: Turn) -> dt.datetime | None:
+    return (turn.events.filter(kind="lifecycle", payload__event=ASK_ENDED)
+            .aggregate(m=Max("ts"))["m"])
+
+
+def _last_work(turn: Turn):
+    return turn.events.filter(kind__in=_WORK_EVENTS).order_by("-seq").first()
+
+
+def _doing(turn: Turn, since: dt.datetime, *, words: bool) -> str:
+    """What the record says the agent was doing when it went quiet, in a sentence or two.
+    `words` False leaves out the step's own description (the reader may not read the session)."""
+    at = f"{since:%H:%M} UTC on {since:%a %d %b}"
+    last = _last_work(turn)
+    if last is None:
+        return f"It started at {at} and has done nothing since."
+    if last.kind != "tool_start":
+        return f"It finished its last step at {at} and has not started another."
+    step = ""
+    session = _session(turn)
+    if words and session is not None:
+        row = (Message.objects.filter(session=session, role=Message.TOOL_USE,
+                                      content__id=(last.payload or {}).get("id") or "")
+               .order_by("-turn_index").first())
+        given = ((row.content or {}).get("input") or {}) if row is not None else {}
+        step = str(given.get("description") or "").strip()[:160] if isinstance(given, dict) else ""
+    step = f"one step, “{step}”," if step else "one step"
+    ended = _ask_ended_at(turn)
+    if ended is not None and ended > last.ts:
+        return (f"It is still on {step} with no result. It had asked a person about it, and that wait "
+                f"ended at {at}.")
+    return f"It is still on {step} with no result since {at}."
+
+
 def quiet_since(turn: Turn) -> dt.datetime:
     """When the agent last did anything in `turn` (the module docstring's list), or when it started."""
-    times = [turn.claimed_at, turn.started_at,
+    times = [turn.claimed_at, turn.started_at, _ask_ended_at(turn),
              turn.events.filter(kind__in=_WORK_EVENTS).aggregate(m=Max("ts"))["m"]]
     session = _session(turn)
     if session is not None:
@@ -108,7 +145,7 @@ def _waits_on_a_person(turn: Turn) -> bool:
     session = _session(turn)
     if session is not None and serializers.pending_menu(session) is not None:
         return True
-    last = turn.events.filter(kind__in=_WORK_EVENTS).order_by("-seq").first()
+    last = _last_work(turn)
     return (last is not None and last.kind == "tool_start"
             and (last.payload or {}).get("name") in _ASKS_A_PERSON)
 
@@ -138,7 +175,8 @@ def _raise(turn: Turn, since: dt.datetime) -> Raise | None:
         logger.warning("stalled_turn: turn %s is quiet since %s and nobody answers for it", turn.pk, since)
         return None
     name = agent.name if agent is not None else "An agent"
-    title = (session.title or "").strip()[:120] if opens and not sensitivity.is_sensitive(turn) else ""
+    words = opens and not sensitivity.is_sensitive(turn)
+    title = (session.title or "").strip()[:120] if words else ""
     where = f" in the session “{title}”" if title else ""
     url = (f"/w/{session.workspace_id}/sessions/{session.pk}" if opens
            else f"/w/{workspace}/agents/{agent.slug}")
@@ -153,7 +191,8 @@ def _raise(turn: Turn, since: dt.datetime) -> Raise | None:
         scopes=(f"workspace:{workspace}", f"runner:{turn.claimed_by_id}",
                 *([f"agent:{agent.slug}"] if agent is not None else []),
                 *([f"session:{session.pk}"] if session is not None else [])),
-        body=f"It still looks busy{where}, but it has done nothing for a while. Canopy has not stopped it.\n\n{todo}",
+        body=(f"It still looks busy{where}. {_doing(turn, since, words=words)} "
+              f"Canopy has not stopped it.\n\n{todo}"),
         details=f"Quiet since {since:%H:%M} UTC on {since:%a %d %b}, on {turn.claimed_by.name}. Turn {turn.pk}.",
         fingerprint=since.isoformat(),
         handler_user=user.pk,

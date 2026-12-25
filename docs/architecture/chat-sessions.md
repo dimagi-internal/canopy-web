@@ -275,7 +275,9 @@ A turn has no time limit and its lease renews while the runner's process holds i
 agent reads `running` indefinitely. The `stalled_turn` alert source
 (`apps/harness/alerts/stalled_turn.py`) tells the session's owner once when nothing has
 happened on a turn for `QUIET_AFTER`. It only flags: the turn, its lease and its process are
-left alone. Its docstring says what counts as progress, what is not a stall, and who is told.
+left alone. A turn waiting on a person is not silent, and its hour starts again when that wait
+ends: `session_sync._note_ask` writes `asked_person` and `ask_ended` on the turn's ledger, the only
+record of the wait once the card is gone. Its docstring says what counts as progress, what is not a stall, and who is told.
 `faults.sweep`'s own `stalled` is the other case: an engine that says it is running with no
 turn in flight.
 

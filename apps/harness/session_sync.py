@@ -1534,11 +1534,38 @@ def _publish_menu_changes(menu_changes: list[tuple], new_asks: list[tuple]) -> N
     # `new_ask`: the agent just STARTED waiting (apps/push buzzes the phone).
     asking = {session_id for session_id, _ in new_asks}
     for session_id, menu in menu_changes:
+        if session_id in asking or not menu:
+            _note_ask(session_id, menu)
         try:
             session_menu_changed.send(sender=RunnerBinding, session_id=session_id, menu=menu,
                                       new_ask=session_id in asking)
         except Exception:  # noqa: BLE001 — a consumer must not break the report
             logger.exception("session_menu_changed receiver failed")
+
+
+#: Ledger events (`lifecycle`) around a dialog: when a turn began waiting on a person, and
+#: when that ended. The binding's `pending_question` is a cache and is wiped with the answer,
+#: so these are the only record that a silent hour was a person's, not the agent's.
+ASKED, ASK_ENDED = "asked_person", "ask_ended"
+_ASK_WORDS_MAX = 300
+
+
+def _note_ask(session_id, menu: dict | None) -> None:
+    """Record on the session's running turn that it started (`menu`) or stopped (None)
+    waiting on a person."""
+    from .ledger import append_events  # noqa: PLC0415 — as _publish_menu_changes
+
+    try:
+        turn = (Turn.objects.filter(Q(chat_session_id=session_id) | Q(canopy_session_id=session_id),
+                                    status__in=(Turn.CLAIMED, Turn.RUNNING), rides_turn__isnull=True)
+                .order_by("-claimed_at").first())
+        if turn is None:
+            return
+        payload = ({"event": ASKED, "question": str(menu.get("question") or "")[:_ASK_WORDS_MAX]} if menu
+                   else {"event": ASK_ENDED})
+        append_events(turn, [{"kind": "lifecycle", "payload": payload}])
+    except Exception:  # noqa: BLE001 — a record must not break the report
+        logger.exception("could not record the ask on session %s", session_id)
 
 
 def end_turns_ask(turn: Turn) -> None:
