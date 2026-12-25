@@ -40,7 +40,7 @@ import logging
 import re
 import threading
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx2
 from asgiref.sync import sync_to_async
@@ -452,10 +452,27 @@ def valid_workspace(value) -> bool:
 FILE_PATH_ARGS = {"get_agent_definition_file": "path"}
 
 
+#: How many layers of percent-encoding a path argument may have; one with more is refused.
+_MAX_DECODINGS = 5
+
+
 def bad_path_arg(value) -> bool:
-    """A path parameter that would change WHICH route the call reaches."""
+    """A path parameter that would change WHICH route the call reaches.
+
+    A separator or dot part is looked for under percent-encoding too, as FastMCP does: what it
+    refuses first is logged as canopy's own failure (`apps/mcp/refusals.py`), and this is the
+    caller's mistake."""
     text = str(value)
-    return text in (".", "..") or any(c in text for c in "/?#\\")
+    if any(c in text for c in "?#"):
+        return True
+    for _ in range(_MAX_DECODINGS):
+        if any(c in text for c in "/\\") or text in (".", ".."):
+            return True
+        decoded = unquote(text)
+        if decoded == text:
+            return False
+        text = decoded
+    return True
 
 
 def bad_file_path_arg(value) -> bool:
