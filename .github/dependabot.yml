@@ -9,22 +9,23 @@
 # review quickly: a breaking surface change fails CI on the Dependabot PR rather
 # than in production.
 #
-# Deliberately NARROW. This is not a general "upgrade everything weekly" policy —
-# canopy-web has a large dependency tree and that would produce noise nobody
-# reads, which is worse than no automation because it trains people to ignore the
-# PRs. Only the cross-repo package is watched here. Widen it if and when someone
-# actually wants the rest.
+# The rest of uv.lock moves too, because the image installs exactly what it names
+# (Dockerfile): a lock nobody updates keeps production off security fixes. ONE grouped
+# PR a week, not one per package: noise nobody reads trains people to ignore the PRs.
 version: 2
 updates:
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
-    # Everything except the package this file exists for.
-    ignore:
-      - dependency-name: "*"
+    # Indirect dependencies too: production runs those from the lock as well.
     allow:
-      - dependency-name: "canopy-agent-factory"
+      - dependency-type: "all"
+    groups:
+      python:
+        patterns: ["*"]
+        # Ours ships on its own, without waiting for the rest.
+        exclude-patterns: ["canopy-agent-factory"]
     # A release waits out a cooldown before Dependabot proposes it, so a compromised
     # version is usually yanked first. Our own package is exempt: it ships from
     # dimagi-internal/canopy, and waiting on it would only slow us down.
