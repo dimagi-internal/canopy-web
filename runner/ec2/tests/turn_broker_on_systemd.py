@@ -44,7 +44,7 @@ def turn(n, session):
     cr._chat_session_id = lambda _t: session
     cwd = cr._turn_cwd(t, tid)
     proc = cr.RelayProc.spawn(tid, cli, cwd=cwd, env={"PATH": "/usr/bin:/bin"}, stdin=False, executor="cli")
-    said = proc.stdout.read()
+    said = "".join(proc.stdout)
     return cwd, {"code": proc.wait(timeout=60), "said": said.split("\\n"), "adopted": cr._adopted_link(cwd)}
 _cwd, out["chat"] = turn(1, "chat-1")
 _cwd, out["again"] = turn(2, "chat-1")
