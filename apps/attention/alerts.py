@@ -22,6 +22,8 @@ framework app never imports a product app. A source module exposes:
   (its raises name the agent or person themselves). A registry test holds that every kind
   says so, and that a `blocking` kind is never left to an agent alone.
 - `default_person(alert)` — optional, `agent` kinds: the person it is most likely for.
+- `PERSON_WITHOUT_STEWARD: bool` — optional, `agent` kinds: in a workspace with no steward, a new alert is handed to
+  `default_person` (told once), not left with nobody told. For what keeps failing until somebody acts.
 - `DECISION: bool` — optional; True when the alert asks the viewer for their own yes or no
   (`needs_you`).
 
@@ -329,17 +331,24 @@ def _assign(alert: Alert, r: Raise, at, *, created: bool) -> None:
         transaction.on_commit(lambda: _notify_handler(pk, user_id, r.ask))
 
 
-def _with_handler(source, r: Raise, alert: Alert | None, *, fresh: bool) -> Raise:
+def _with_handler(source, r: Raise, alert: Alert, *, fresh: bool) -> Raise:
     """`r` with whoever has an `agent` kind's alert: the steward when it is new or came back,
     and after that whoever it is with now, so a tick never takes it back from the person the
-    agent handed it to. No steward for the workspace leaves it to the people who can close it."""
+    agent handed it to. No steward for the workspace leaves it to the people who can close it, or puts
+    it to the one it is most likely for (`PERSON_WITHOUT_STEWARD`)."""
     if getattr(source, "HANDLER", PEOPLE) != AGENT or r.handler_agent is not None or r.handler_user is not None:
         return r
-    kept = alert is not None and (alert.handler_agent_id or _still_here(alert))
+    kept = alert.handler_agent_id or _still_here(alert)
     if kept and not fresh:
         return replace(r, handler_agent=alert.handler_agent_id, handler_user=alert.handler_user_id)
     steward = import_string(STEWARD)(r.workspace)
-    return replace(r, handler_agent=steward.pk) if steward is not None else r
+    if steward is not None:
+        return replace(r, handler_agent=steward.pk)
+    if getattr(source, "PERSON_WITHOUT_STEWARD", False):
+        person = source.default_person(alert)
+        if person is not None and _may_close(alert, person):
+            return replace(r, handler_user=person.pk)
+    return r
 
 
 def _still_here(alert: Alert) -> bool:
@@ -389,7 +398,7 @@ def _upsert(kind: str, severity: str, r: Raise, now) -> None:
                     alert = Alert.objects.create(kind=kind, subject_key=r.subject_key, first_seen_at=now,
                                                  last_seen_at=now, **fields)
                     _log(alert, AlertEvent.RAISED, at=now)
-                    r = _with_handler(source, r, None, fresh=True)
+                    r = _with_handler(source, r, alert, fresh=True)
                     _assign(alert, r, now, created=True)
                     _note_work(alert, r.work, now, changed=True)
                     _inform(alert, r.inform, now)

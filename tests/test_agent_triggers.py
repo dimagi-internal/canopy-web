@@ -194,7 +194,7 @@ def test_auto_holds_only_while_its_creator_is_an_agent_admin(w):
     w["agent"].owner = w["boss"]          # op is no longer an admin of hal
     w["agent"].save(update_fields=["owner"])
     # The trigger has stopped altogether (an inbound trigger needs an agent admin)…
-    assert "no longer an admin of hal" in triggers.refusal(AgentSchedule.objects.get(turn_mode="auto"))
+    assert "is not an admin of hal" in triggers.refusal(AgentSchedule.objects.get(turn_mode="auto"))
     # …and a turn it fired before, still queued, is withheld auto at its claim.
     resolved = turn_mode.for_turn(Turn.objects.get(pk=t.pk), fresh=True)
     assert resolved.mode == "manual" and "auto withheld" in resolved.basis
@@ -228,6 +228,88 @@ def test_a_cron_trigger_whose_creator_lost_the_right_does_not_fire_and_consumes_
         schedule_turns.fire_schedule(sched, slot)
     sched.refresh_from_db()
     assert sched.last_slot == slot and not Turn.objects.exists()
+
+
+def _cron(w, by, **extra):
+    return AgentSchedule.objects.create(agent=w["agent"], name=extra.pop("name", "weekly"), prompt="/hal:turn",
+                                        cron="0 9 * * 5", created_by=by, **extra)
+
+
+def _own_login(w):
+    bot = User.objects.create_user("hal-login", "hal@dimagi-ai.com", "pw")
+    M.objects.create(user=bot, workspace=w["ws"], role=M.EDITOR)
+    w["agent"].user = bot
+    w["agent"].save(update_fields=["user"])
+    return bot
+
+
+@pytest.mark.parametrize("who", ["editor", "own login"])
+def test_an_admin_may_not_turn_auto_on_for_a_creator_who_may_not_have_it(w, who):
+    """The creator's authority is what it fires with: saved, it would be refused at every firing."""
+    by = w["ed"] if who == "editor" else _own_login(w)
+    sched = _cron(w, by)
+    url = f"/api/agents/hal/triggers/{sched.pk}"
+    r = _c(w["op"]).patch(url, {"turn_mode": "auto"}, content_type="application/json")
+    assert r.status_code == 422, r.content
+    said = r.json()["detail"]
+    assert by.email in said and "is not an admin of hal" in said and "auto" in said and "set it up again" in said
+    sched.refresh_from_db()
+    assert sched.turn_mode == "" and triggers.refusal(sched) is None
+    # What its creator may have is saved as before.
+    assert _c(w["op"]).patch(url, {"turn_mode": "manual"}, content_type="application/json").status_code == 200
+
+
+def test_a_trigger_already_refused_may_be_paused_edited_or_mended_but_not_switched_on(w):
+    sched = _cron(w, w["ed"], turn_mode="auto")
+    c, url = _c(w["op"]), f"/api/agents/hal/triggers/{sched.pk}"
+
+    def patch(**body):
+        return c.patch(url, body, content_type="application/json").status_code
+
+    assert patch(name="renamed") == 200 and patch(enabled=False) == 200
+    assert patch(enabled=True) == 422
+    assert patch(enabled=True, turn_mode="manual") == 200
+    sched.refresh_from_db()
+    assert triggers.refusal(sched) is None
+
+
+def test_the_reason_names_what_the_trigger_needs_never_a_right_its_creator_lost(w):
+    said = triggers.refusal(_cron(w, w["ed"], turn_mode="auto"))
+    assert said == "ed@dimagi.com, who set it up, is not an admin of hal, and a trigger in auto mode needs one"
+    mail = triggers.refusal(_mail_trigger(w["agent"], w["ed"], turn_mode="manual"))
+    assert "is not an admin of hal" in mail and "started by mail" in mail
+
+
+def _tick():
+    from apps.attention import alerts
+
+    now = timezone.now()
+    alerts.apply_reconcile(alerts_trigger.KIND, alerts_trigger.reconcile(now), now)
+    return Alert.objects.get(kind=alerts_trigger.KIND)
+
+
+def test_with_no_steward_agent_a_stopped_trigger_is_put_to_the_agents_owner_once(
+        w, django_capture_on_commit_callbacks, mailoutbox):
+    """It was raised and assigned to nobody, so nobody was told while it missed its slots."""
+    from apps.attention import alerts
+    from apps.attention.models import AlertEvent
+
+    _cron(w, w["ed"], turn_mode="auto")
+    with django_capture_on_commit_callbacks(execute=True):
+        alert = _tick()
+    assert alert.handler_agent_id is None and alert.handler_user_id == w["op"].pk
+    assert alerts.needs_you(alert, w["op"], alerts.visible_actions(alert, w["op"])) == alerts.NOW
+    assert [m.to for m in mailoutbox] == [["op@dimagi.com"]] and "is not an admin of hal" in mailoutbox[0].body
+    with django_capture_on_commit_callbacks(execute=True):
+        _tick()
+    assert len(mailoutbox) == 1 and alert.events.filter(kind=AlertEvent.NOTIFIED).count() == 1
+
+
+def test_a_steward_agent_still_has_a_stopped_trigger_first(w, monkeypatch, mailoutbox):
+    monkeypatch.setattr("apps.harness.alert_work.steward_for", lambda ws: w["other"])
+    _cron(w, w["ed"], turn_mode="auto")
+    alert = _tick()
+    assert (alert.handler_agent_id, alert.handler_user_id) == (w["other"].pk, None) and not mailoutbox
 
 
 def test_a_pre_attribution_cron_row_keeps_firing(w):

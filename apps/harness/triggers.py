@@ -99,7 +99,11 @@ def refusal(trigger: AgentSchedule) -> str | None:
     needed = may_set_up(person, agent, kind=trigger.kind, turn_mode=trigger.turn_mode,
                         job=bool(trigger.job))
     if needed == "agent admin":
-        return f"{person.email}, who set it up, is no longer an admin of {agent.slug}"
+        # What it lacks, never that it was lost: whoever set it up may never have had it (an
+        # admin can turn auto on for somebody else's trigger, or could once).
+        what = ("started by mail" if trigger.kind == INBOUND_MAIL else "that runs a job" if trigger.job
+                else "in auto mode")
+        return f"{person.email}, who set it up, is not an admin of {agent.slug}, and a trigger {what} needs one"
     if needed is not None:
         return f"{person.email}, who set it up, may no longer direct {agent.slug}'s work"
     return None

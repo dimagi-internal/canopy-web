@@ -290,7 +290,9 @@ its first kind's name), `apps/harness/triggers.py::KINDS`; routes in `api-turns-
   agent admin, re-checked at every claim.
 * **It stops loudly** when its creator is deactivated, leaves the agent's workspace, or loses the right to set it up
   (`triggers.refusal`): every firing path refuses it, and the `trigger_stopped` alert stays open until the right
-  returns or the trigger is paused or deleted. A cron row with no creator fires as canopy's own; an `inbound_mail`
+  returns or the trigger is paused or deleted (with no steward agent in the workspace, the agent's owner is told
+  once). An edit that asks for what the creator may not have (auto, a job, switching it on) is refused when it is
+  saved (422, `schedule_services._check_creator_may`). A cron row with no creator fires as canopy's own; an `inbound_mail`
   trigger with no creator is shut.
 * **How mail fires one** (`apps/harness/channels/email.py::trigger_behind_email`): THIS message is aligned (a
   `SenderTrust` exception never applies), no canopy user provably holds the address, exactly one enabled `inbound_mail`
