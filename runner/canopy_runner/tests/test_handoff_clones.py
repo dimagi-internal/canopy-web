@@ -77,6 +77,42 @@ def test_unpushed_and_uncommitted_work_in_a_clone_beside_the_folder_travels(sess
     assert "1 clone" in handoff.summary(report)
 
 
+def side_branch_on_a_deleted_one(origin, tmp_path, log, wt):  # noqa: F811
+    """A clone whose unpushed `side` was started on a branch origin then deleted (a squash
+    merge); its `origin/feature` is still remembered here."""
+    c = beside(origin, tmp_path, log, wt)
+    git(c, "checkout", "-q", "-b", "feature")
+    (c / "feature.py").write_text("feature\n" + os.urandom(40_000).hex())
+    git(c, "add", ".")
+    git(c, "commit", "-q", "-m", "merged by squash")
+    git(c, "push", "-q", "origin", "feature")
+    git(c, "checkout", "-q", "-b", "side")
+    (c / "side.py").write_text("side\n")
+    git(c, "add", ".")
+    git(c, "commit", "-q", "-m", "never pushed")
+    git(c, "checkout", "-q", "-b", "fix", "origin/main")
+    git(origin, "update-ref", "-d", "refs/heads/feature")
+    return c
+
+
+def test_a_side_branch_started_on_a_branch_origin_deleted_travels(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    c = side_branch_on_a_deleted_one(origin, tmp_path, log, wt)
+    _, m, target, report = move(wt, log, origin, tmp_path)
+    assert m["clones"][0]["branches"] == ["side"] and report["ok"] is True, report
+    assert git(target / handoff.CLONES_DIR / "canopy", "rev-parse", "side") == git(c, "rev-parse", "side")
+
+
+def test_a_base_left_out_for_size_is_fetched_by_its_sha(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    c = side_branch_on_a_deleted_one(origin, tmp_path, log, wt)
+    git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")     # as GitHub does
+    _, m, target, report = move(wt, log, origin, tmp_path, max_bytes=20_000)
+    assert m["clones"] and report["ok"] is True, report
+    assert any("by its sha" in n for n in report["clones"][0]["notes"])
+    assert git(target / handoff.CLONES_DIR / "canopy", "rev-parse", "side") == git(c, "rev-parse", "side")
+
+
 def test_a_second_move_carries_the_clone_on(session, origin, tmp_path):  # noqa: F811
     wt, log = session
     c = beside(origin, tmp_path, log, wt)

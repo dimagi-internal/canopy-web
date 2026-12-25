@@ -567,9 +567,15 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
                  *([base] if base else ["--remotes"]))
 
         others = Path(tmp) / "branches.bundle"
-        if manifest.get("branches"):
+
+        def pack_branches(*without: str) -> None:
             _git(worktree, "bundle", "create", str(others),
-                 *(f"refs/heads/{b}" for b in manifest["branches"]), "--not", "--remotes")
+                 *(f"refs/heads/{b}" for b in manifest["branches"]), "--not", *without)
+
+        if manifest.get("branches"):
+            # Against the default branch, as HEAD's bundle is and for the same reason: a
+            # branch made on one origin has since deleted would need commits the target cannot get.
+            pack_branches(base or "--remotes")
 
         def pack(with_transcript: bool) -> bytes:
             buf = io.BytesIO()
@@ -602,12 +608,14 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
 
         has_transcript = transcript is not None and Path(transcript).is_file()
         archive = pack(has_transcript)
-        if len(archive) > max_bytes and base and carried > local:
+        if len(archive) > max_bytes and base and (carried > local or manifest.get("branches")):
             # Too big carrying the whole branch: carry only what is on no remote ref.
             bundle.unlink(missing_ok=True)
             if local:
                 _git(worktree, "bundle", "create", str(bundle), "HEAD", "--not", "--remotes")
             manifest["carried_commits"] = local
+            if manifest.get("branches"):
+                pack_branches("--remotes")
             archive = pack(has_transcript)
         if len(archive) > max_bytes and has_transcript:
             manifest["transcript_dropped"] = "the transcript did not fit under the size cap"
@@ -1037,6 +1045,7 @@ def _restore(worktree: Path, manifest: dict, members: dict, report: dict, env) -
                 # The bundle's base (a commit on origin) is not in a shallow clone:
                 # deepen it, then the bundle applies.
                 _deepen(worktree, head, env, report)
+                _fetch_bases(worktree, bundle, env, report)
                 _git(worktree, "fetch", "--quiet", fh.name, "HEAD")
         finally:
             os.unlink(fh.name)
@@ -1061,6 +1070,7 @@ def _restore(worktree: Path, manifest: dict, members: dict, report: dict, env) -
         with tempfile.NamedTemporaryFile(suffix=".bundle", delete=False) as fh:
             fh.write(members["branches.bundle"])
         try:
+            _fetch_bases(worktree, members["branches.bundle"], env, report)
             _git(worktree, "fetch", "--quiet", fh.name,
                  *(f"refs/heads/{b}:refs/heads/{b}" for b in manifest.get("branches") or []))
         finally:
@@ -1106,6 +1116,18 @@ def _restore(worktree: Path, manifest: dict, members: dict, report: dict, env) -
 
 def _has_commit(worktree: Path, sha: str) -> bool:
     return _git(worktree, "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode == 0
+
+
+def _fetch_bases(worktree: Path, bundle: bytes, env, report: dict) -> None:
+    """Get the commits `bundle` builds on that this clone lacks, each by its sha: origin
+    keeps a deleted branch's commits for a while, but a plain `fetch` never brings them.
+    Best effort: the bundle's own fetch says what is still missing."""
+    for line in bundle.split(b"\n\n", 1)[0].splitlines():
+        sha = line[1:].split(b" ", 1)[0].decode("ascii", "replace")
+        if not line.startswith(b"-") or _has_commit(worktree, sha):
+            continue
+        if _git(worktree, "fetch", "--quiet", "origin", sha, env=env, check=False).returncode == 0:
+            report["notes"].append(f"fetched {sha[:12]} from origin by its sha (no branch there has it now)")
 
 
 def _is_shallow(worktree: Path) -> bool:
