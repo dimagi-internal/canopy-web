@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from apps.canopy_sessions import (
     child_signals,
+    control,
     exports,
     handoff,
     lineage,
@@ -144,6 +145,33 @@ def test_a_child_whose_turn_ends_without_a_report_tells_the_parent_once(w, djang
     assert "Should I also run it for the four partners?" in told.prompt
     assert child_signals.idle_tick() == 0  # the backstop does not tell it again
     assert _told(w, child_signals.VIA_IDLE).count() == 1
+
+
+def test_closing_the_child_withdraws_what_its_parent_has_not_started_on(w, django_capture_on_commit_callbacks):
+    child, other = _managed_child(w), _managed_child(w)
+    for c in (child, other):
+        turn = _child_turn(c)
+        _reply(c, "Both checks passed.")
+        _end(django_capture_on_commit_callbacks, turn)
+    child_signals.tell_asked(child.pk, MENU)
+    assert _told(w, child_signals.VIA_IDLE).filter(status=Turn.QUEUED).count() == 2
+    with django_capture_on_commit_callbacks(execute=True):
+        assert control.close_session(session=child) == "closed"
+    assert [t.status for t in _told(w, child_signals.VIA_ASKED)] == [Turn.CANCELLED]
+    left = _told(w, child_signals.VIA_IDLE).get(status=Turn.QUEUED)  # the other child's still arrives
+    assert str(other.pk) in left.prompt
+
+
+def test_closing_the_child_leaves_a_notice_its_parent_is_already_reading(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    _reply(child, "Both checks passed.")
+    _end(django_capture_on_commit_callbacks, turn)
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)  # the parent moves on to the notice
+    _told(w, child_signals.VIA_IDLE).update(status=Turn.RUNNING)
+    with django_capture_on_commit_callbacks(execute=True):
+        control.close_session(session=child)
+    assert _told(w, child_signals.VIA_IDLE).get().status == Turn.RUNNING
 
 
 def test_the_parent_is_told_what_the_quiet_child_last_said(w, django_capture_on_commit_callbacks):
