@@ -16,26 +16,20 @@ from __future__ import annotations
 
 import re
 
-from apps.harness.drills import DRILL_PROMPT, _drill_github_check
-
-
-class _Eva:
-    slug = "eva"
-    repo_url = "https://github.com/dimagi-internal/eva"
+from apps.harness.drills import DRILL_PROMPT
 
 
 def _prompt() -> str:
-    # With the real GitHub step in it: that step is a POST, so every read-only
-    # assertion below has to hold with it present, not just without it.
     return DRILL_PROMPT.format(agent_slug="eva", report_url="https://example.test/report",
-                               github_check=_drill_github_check(_Eva()))
+                               facts="- Code: on GitHub (org/eva)", facts_json="'{}'")
 
 
 def test_the_report_is_named_as_exempt_from_the_read_only_rule():
     """The no-outward-action line must carry its own exception, in the same breath.
     An exemption stated three paragraphs later loses to the prohibition."""
     text = _prompt()
-    para = text[text.index("take NO outward action"):text.index("3.")]
+    start = text.index("take NO outward action")
+    para = text[start:text.index(".", text.index("exception", start))]
     assert "exception" in para.lower(), (
         "the read-only prohibition does not name the report as an exception:\n" + para)
 
@@ -64,8 +58,14 @@ def test_a_failing_check_must_still_be_reported():
 def test_the_report_call_is_still_present_and_addressed():
     text = _prompt()
     assert "https://example.test/report" in text
+    assert "canopy agent doctor --slug eva --facts '{}' --report \"https://example.test/report\"" in text
+    # The way out when that command is missing or older than --report.
     assert "curl -s -X POST" in text
-    assert '"outcome": "pass"' in text and '"fail"' in text
+    assert '"outcome": "warn"' in text and '"pass"' in text and '"fail"' in text
+
+
+def test_a_service_the_agent_cannot_use_never_stops_it():
+    assert "never\n   a reason you cannot run" in _prompt()
 
 
 def test_everything_else_is_still_read_only():

@@ -22,6 +22,7 @@ function drill(id: number, overrides: Partial<RunnerDrillOut> = {}): RunnerDrill
     agent_slug: 'echo',
     outcome: 'pass',
     summary: 'ok',
+    checks: [],
     started_at: '2026-07-24T11:00:00Z',
     finished_at: '2026-07-24T11:01:00Z',
     turn_id: null,
@@ -50,16 +51,36 @@ describe('RunnerDrills', () => {
     render(<RunnerDrills runnerId="r1" />)
 
     const pass = await screen.findByTestId('drill-outcome-1')
-    expect(pass.textContent).toBe('pass')
+    expect(pass.textContent).toBe('ready')
     expect(pass.className).toContain('text-success')
 
     const fail = screen.getByTestId('drill-outcome-2')
-    expect(fail.textContent).toBe('fail')
+    expect(fail.textContent).toBe("can't run")
     expect(fail.className).toContain('text-destructive')
 
     const pending = screen.getByTestId('drill-outcome-3')
     expect(pending.textContent).toBe('pending')
-    expect(pending.className).toContain('text-warning')
+    expect(pending.className).toContain('text-muted-foreground')
+  })
+
+  it('lists what needs fixing, worst first, and who fixes it', async () => {
+    listDrills.mockResolvedValue([
+      drill(1, {
+        outcome: 'warn',
+        checks: [
+          { name: 'Skills', level: 'ok', detail: '', owner: 'agent' },
+          { name: 'GitHub', level: 'problem', detail: 'cannot push', owner: 'agent' },
+          { name: 'Safety rules', level: 'blocker', detail: 'not running', owner: 'machine' },
+        ],
+      }),
+    ])
+    render(<RunnerDrills runnerId="r1" />)
+    expect((await screen.findByTestId('drill-outcome-1')).textContent).toBe('works, with problems')
+    const items = [...screen.getByTestId('drill-problems-1').querySelectorAll('li')].map((li) => li.textContent)
+    expect(items).toEqual([
+      'Safety rules: not running (fixed by whoever looks after this machine)',
+      "GitHub: cannot push (fixed by the agent's owner)",
+    ])
   })
 
   it('renders a stale pending row as timed out', async () => {

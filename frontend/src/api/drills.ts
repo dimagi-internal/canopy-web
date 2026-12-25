@@ -8,7 +8,16 @@ import type { components } from './generated'
 import { unwrap } from './problem'
 
 export type RunnerDrillOut = components['schemas']['RunnerDrillOut']
+export type DrillCheck = components['schemas']['DrillCheck']
 
+// openapi-fetch's Readable<T> helper degrades `readonly Foo[]` into an ArrayLike-shaped
+// object (numeric index + length, no Symbol.iterator), at every depth — see ./agents.ts's
+// toPage comment. Array.from rebuilds real arrays rather than casting.
+type Row = Omit<RunnerDrillOut, 'checks'> & { readonly checks: ArrayLike<DrillCheck> }
+
+function toRows(rows: ArrayLike<Row>): RunnerDrillOut[] {
+  return Array.from(rows, (r) => ({ ...r, checks: Array.from(r.checks) }))
+}
 
 // Fan out a readiness drill for this runner. Default (omitted/empty `agents`)
 // drills every agent assigned to the runner; the server returns one
@@ -21,11 +30,7 @@ export async function startDrill(
     params: { path: { runner_id: runnerId } },
     body: { agents: agents ? [...agents] : null },
   })
-  // openapi-fetch's Readable<T> helper degrades `readonly Foo[]` into an
-  // ArrayLike-shaped object (numeric index + length, no Symbol.iterator) — see
-  // ./agents.ts's toPage comment for the full explanation. Array.from rebuilds
-  // a real array rather than casting.
-  return Array.from(unwrap(res, 'startDrill'))
+  return toRows(unwrap(res, 'startDrill'))
 }
 
 // List this runner's drill outcomes across all its (runner, agent) pairs.
@@ -33,5 +38,5 @@ export async function listDrills(runnerId: string): Promise<RunnerDrillOut[]> {
   const res = await apiV2.GET('/api/harness/runners/{runner_id}/drills', {
     params: { path: { runner_id: runnerId } },
   })
-  return Array.from(unwrap(res, 'listDrills'))
+  return toRows(unwrap(res, 'listDrills'))
 }

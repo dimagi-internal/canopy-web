@@ -290,8 +290,9 @@ def _drill(w, outcome, words="Reported."):
     return session
 
 
-def test_a_check_that_passed_closes_its_session_with_no_handback(w):
-    session = _drill(w, RunnerDrill.OUTCOME_PASS, words="Reported. Want me to look at the warning?")
+@pytest.mark.parametrize("outcome", [RunnerDrill.OUTCOME_PASS, RunnerDrill.OUTCOME_WARN])
+def test_a_check_that_found_the_agent_can_work_closes_its_session_with_no_handback(w, outcome):
+    session = _drill(w, outcome, words="Reported. Want me to look at the warning?")
     assert session.close_when_finished is True and session.work_kind == drills.WORK
     assert _settle(session).action == ownership.SETTLED
 

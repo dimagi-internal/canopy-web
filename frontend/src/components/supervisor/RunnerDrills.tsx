@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Button, Loading } from 'canopy-ui/ui'
-import { startDrill, listDrills, type RunnerDrillOut } from '@/api/drills'
+import { startDrill, listDrills, type DrillCheck, type RunnerDrillOut } from '@/api/drills'
 import { relativeAge } from '@/lib/relativeAge'
 import { Td, Th, Tr } from '@/components/DataTable'
 
@@ -17,10 +17,11 @@ const PENDING_TIMEOUT_MS = 30 * 60 * 1000 // 30 minutes
 
 type ChipInfo = { label: string; cls: string }
 
-const CHIP: Record<'pass' | 'fail' | 'pending' | 'timed out', string> = {
+const CHIP: Record<'pass' | 'warn' | 'fail' | 'pending' | 'timed out', string> = {
   pass: 'bg-success/10 text-success border-success/30',
+  warn: 'bg-warning/10 text-warning border-warning/30',
   fail: 'bg-destructive/10 text-destructive border-destructive/30',
-  pending: 'bg-warning/10 text-warning border-warning/30',
+  pending: 'bg-muted text-muted-foreground border-border',
   // A pending drill that has sat unresolved for 30+ minutes reads as failed —
   // client-side only, the row's actual `outcome` stays "pending" server-side
   // until a report callback (or the drill turn itself failing) resolves it.
@@ -35,8 +36,23 @@ function chipFor(d: RunnerDrillOut, now: Date): ChipInfo {
     }
     return { label: 'pending', cls: CHIP.pending }
   }
-  if (d.outcome === 'pass') return { label: 'pass', cls: CHIP.pass }
-  return { label: 'fail', cls: CHIP.fail }
+  if (d.outcome === 'pass') return { label: 'ready', cls: CHIP.pass }
+  if (d.outcome === 'warn') return { label: 'works, with problems', cls: CHIP.warn }
+  return { label: "can't run", cls: CHIP.fail }
+}
+
+const FIXED_BY: Record<DrillCheck['owner'], string> = {
+  agent: "the agent's owner",
+  machine: 'whoever looks after this machine',
+  canopy: 'canopy',
+}
+
+// What needs someone's attention, worst first; what is fine is not listed.
+function problemsOf(d: RunnerDrillOut): DrillCheck[] {
+  return [
+    ...d.checks.filter((c) => c.level === 'blocker'),
+    ...d.checks.filter((c) => c.level === 'problem'),
+  ]
 }
 
 function ageFor(d: RunnerDrillOut, now: Date): string {
@@ -179,9 +195,23 @@ export function RunnerDrills({ runnerId }: { runnerId: string }): JSX.Element {
                       </span>
                     </Td>
                     <Td density="tight" tone="muted">{ageFor(d, now)}</Td>
-                    <Td density="tight" tone="secondary" className="max-w-[16rem] truncate" title={d.summary}>
-                      {d.summary || '—'}
-                    </Td>
+                    {problemsOf(d).length > 0 ? (
+                      <Td density="tight" tone="secondary" className="max-w-[28rem]">
+                        <ul className="flex flex-col gap-1" data-testid={`drill-problems-${d.id}`}>
+                          {problemsOf(d).map((c, i) => (
+                            <li key={`${c.name}-${i}`}>
+                              <span className="font-medium">{c.name}</span>
+                              {c.detail && `: ${c.detail}`}{' '}
+                              <span className="text-muted-foreground">(fixed by {FIXED_BY[c.owner]})</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </Td>
+                    ) : (
+                      <Td density="tight" tone="secondary" className="max-w-[16rem] truncate" title={d.summary}>
+                        {d.summary || '—'}
+                      </Td>
+                    )}
                     <Td density="tight" tone="muted">
                       {d.turn_id ? (
                         // No established single-turn-detail route exists yet (the

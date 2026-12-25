@@ -43,13 +43,14 @@ EDITABLE_GLOBS: tuple[str, ...] = ("**",)
 GENERATED_GLOBS: tuple[str, ...] = (".claude-plugin/marketplace.json", "bin/<slug>-email")
 
 #: The paths an agent writes and canopy completes: canopy sets its own keys (the plugin's
-#: name and version, the agent's ``CANOPY_AGENT``) and leaves the rest as written.
-MERGED_GLOBS: tuple[str, ...] = (".claude-plugin/plugin.json", ".claude/settings.json", ".gitignore")
+#: name and version, the agent's ``CANOPY_AGENT``, its addresses in ``config/agent.json``) and leaves the rest as written.
+MERGED_GLOBS: tuple[str, ...] = (".claude-plugin/plugin.json", ".claude/settings.json", ".gitignore",
+                                 "config/agent.json")
 
 #: Claude Code settings files in a definition: each is held to ``settings_problem``.
 SETTINGS_PATHS = frozenset({".claude/settings.json", ".claude/settings.local.json"})
 #: Files that must be a JSON object, because canopy reads or completes them.
-_JSON_OBJECT_PATHS = SETTINGS_PATHS | {".claude-plugin/plugin.json"}
+_JSON_OBJECT_PATHS = SETTINGS_PATHS | {".claude-plugin/plugin.json", "config/agent.json"}
 
 #: Characters HFS+ ignores in a name, so ``.g<one of these>it`` opens ``.git`` there.
 _IGNORABLE = dict.fromkeys([*range(0x200C, 0x2010), *range(0x202A, 0x202F), *range(0x206A, 0x2070), 0xFEFF])

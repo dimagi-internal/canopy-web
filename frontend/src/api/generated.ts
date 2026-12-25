@@ -20139,8 +20139,9 @@ export interface paths {
         readonly put?: never;
         /**
          * Report Drill
-         * @description The drilled agent's callback: accepted with the run's signed report link
-         *     (`t`), from the drilled agent's own login, or from the runner's owner.
+         * @description The checked agent's report, accepted with that run's signed link (`t`) and nothing
+         *     else. No login is asked for: an agent without one of its own can still say what it
+         *     found. The link names one run, so it reports that run only; any other answer is 404.
          */
         readonly post: operations["report_drill"];
         readonly delete?: never;
@@ -39949,6 +39950,55 @@ export interface components {
             readonly enabled: boolean;
         };
         /**
+         * AgentFactsOut
+         * @description What this agent is made of, stated: a check asks these instead of guessing from the
+         *     files on a machine, so it only looks for what the agent has (`apps/agents/facts.py`).
+         */
+        readonly AgentFactsOut: {
+            /**
+             * Code Host
+             * @enum {string}
+             */
+            readonly code_host: "github" | "canopy" | "none";
+            /**
+             * Github Repo
+             * @default
+             */
+            readonly github_repo: string;
+            readonly mail: components["schemas"]["AgentMailFactsOut"];
+            /**
+             * Google Account
+             * @default
+             */
+            readonly google_account: string;
+            /** Canopy Login */
+            readonly canopy_login: boolean;
+            /**
+             * Secrets
+             * @default []
+             */
+            readonly secrets: readonly string[];
+        };
+        /**
+         * AgentMailFactsOut
+         * @description Where the agent's mail lives. `none` is a complete answer, not a missing one.
+         */
+        readonly AgentMailFactsOut: {
+            /**
+             * Kind
+             * @default none
+             * @enum {string}
+             */
+            readonly kind: "none" | "hosted" | "google";
+            /**
+             * Address
+             * @default
+             */
+            readonly address: string;
+            /** Live */
+            readonly live?: boolean | null;
+        };
+        /**
          * AgentRuntimeOut
          * @description What a runner needs from canopy-web to run this agent: the repo pointer,
          *     the secret-reference names to resolve from the env store, the agent CLIs it
@@ -39980,6 +40030,7 @@ export interface components {
                 readonly [key: string]: string;
             };
             readonly definition?: components["schemas"]["AgentSourceOut"];
+            readonly facts: components["schemas"]["AgentFactsOut"];
         };
         /**
          * AgentSourceOut
@@ -61452,6 +61503,30 @@ export interface components {
              */
             readonly slot: string;
         };
+        /**
+         * DrillCheck
+         * @description One thing a readiness check looked at, and who can put it right.
+         */
+        readonly DrillCheck: {
+            /** Name */
+            readonly name: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            readonly level: "ok" | "advice" | "problem" | "blocker";
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
+            /**
+             * Owner
+             * @default agent
+             * @enum {string}
+             */
+            readonly owner: "agent" | "machine" | "canopy";
+        };
         /** RunnerDrillOut */
         readonly RunnerDrillOut: {
             /** Id */
@@ -61462,6 +61537,8 @@ export interface components {
             readonly outcome: string;
             /** Summary */
             readonly summary: string;
+            /** Checks */
+            readonly checks: readonly components["schemas"]["DrillCheck"][];
             /**
              * Started At
              * Format: date-time
@@ -61483,12 +61560,14 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            readonly outcome: "pass" | "fail";
+            readonly outcome: "pass" | "warn" | "fail";
             /**
              * Summary
              * @default
              */
             readonly summary: string;
+            /** Checks */
+            readonly checks?: readonly components["schemas"]["DrillCheck"][];
         };
         /**
          * ProjectOptInOut

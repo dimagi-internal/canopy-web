@@ -544,6 +544,33 @@ class AgentSourceOut(StrictModel):
     git_url: str | None = None
 
 
+class AgentMailFactsOut(StrictModel):
+    """Where the agent's mail lives. `none` is a complete answer, not a missing one."""
+
+    #: `none` (no mailbox), `hosted` (canopy keeps it) or `google` (Gmail).
+    kind: Literal["none", "hosted", "google"] = "none"
+    address: str = ""
+    #: A hosted mailbox: mail to it reaches this agent. None for the other kinds, which
+    #: canopy-web cannot answer from its own records.
+    live: bool | None = None
+
+
+class AgentFactsOut(StrictModel):
+    """What this agent is made of, stated: a check asks these instead of guessing from the
+    files on a machine, so it only looks for what the agent has (`apps/agents/facts.py`)."""
+
+    #: Where its code lives: `github` (`github_repo`), `canopy` (a stored agent) or `none`.
+    code_host: Literal["github", "canopy", "none"]
+    github_repo: str = ""
+    mail: AgentMailFactsOut
+    #: The Google account it signs in with, or "" when it uses none of its own.
+    google_account: str = ""
+    #: It has its own canopy login stored.
+    canopy_login: bool
+    #: The secret names it declares; empty means it needs none.
+    secrets: list[str] = []
+
+
 class AgentRuntimeOut(StrictModel):
     """What a runner needs from canopy-web to run this agent: the repo pointer,
     the secret-reference names to resolve from the env store, the agent CLIs it
@@ -560,6 +587,7 @@ class AgentRuntimeOut(StrictModel):
     #: Where the definition comes from: a stored agent has no `repo_url`, and its box
     #: materializes `definition.revision` from canopy instead of cloning.
     definition: AgentSourceOut = Field(default_factory=AgentSourceOut)
+    facts: AgentFactsOut
 
 
 class AgentPluginOut(StrictModel):

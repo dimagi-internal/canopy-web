@@ -510,6 +510,46 @@ def test_services_refuse_a_draft_on_a_repo_agent(w, repo_agent):
 # --- the rest of canopy reads a stored agent right ---------------------------
 
 
+def test_its_config_says_the_addresses_canopy_has_whatever_a_draft_says(agent):
+    """A placeholder address in it was read as the agent's own by its health check."""
+    Agent.objects.filter(pk=agent.pk).update(email="scout@dimagi.test", google_account="")
+    agent.refresh_from_db()
+    files = {**store.files_of(agent.live_revision),
+             "config/agent.json": (b'{"email": "scout@example.com", "google_account": "x@y.test", "mine": 1}', False)}
+    config = json.loads(store.generated_files(agent, 2, files)["config/agent.json"][0])
+    assert config == {"email": "scout@dimagi.test", "mine": 1}
+
+
+def test_a_runners_report_never_changes_its_catalog(agent):
+    """canopy holds its files: a box still on an older copy dropped a published skill, and
+    setup then asked for a job the agent already had."""
+    from django.utils import timezone
+
+    from apps.agents import skill_catalog
+    from apps.harness.models import Runner, RunnerSlashCommands
+
+    box = Runner.objects.create(name="cloud", kind=Runner.CLOUD, owner=agent.owner, workspace=agent.workspace,
+                                status=Runner.ONLINE, last_heartbeat_at=timezone.now())
+    RunnerSlashCommands.objects.create(runner=box, commands=[
+        {"name": f"{SLUG}:turn", "description": "d", "args_hint": "", "source": "plugin"}])
+    published = set(agent.skills.values_list("name", flat=True))
+    assert len(published) > 1
+    assert skill_catalog.refresh(agent) is None
+    # One a report already removed comes back.
+    agent.skills.exclude(name="turn").delete()
+    skill_catalog.refresh_all()
+    assert set(agent.skills.values_list("name", flat=True)) == published
+
+
+def test_runtime_says_what_an_agent_is_made_of(w, agent, repo_agent):
+    c = _browser(w["viewer"])
+    facts = c.get(f"/api/agents/{SLUG}/runtime").json()["facts"]
+    assert (facts["code_host"], facts["github_repo"], facts["mail"]["kind"]) == ("canopy", "", "none")
+    assert (facts["google_account"], facts["canopy_login"]) == ("", False)
+    facts = c.get("/api/agents/ranger/runtime").json()["facts"]
+    assert facts["code_host"] == "github" and facts["github_repo"].count("/") == 1
+
+
 def test_agent_detail_runtime_and_list_name_the_stored_definition(w, agent):
     c = _browser(w["viewer"])
     d = c.get(f"/api/agents/{SLUG}/").json()["definition"]

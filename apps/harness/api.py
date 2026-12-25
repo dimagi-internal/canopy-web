@@ -486,25 +486,14 @@ def list_runner_drills(request: HttpRequest, runner_id: uuid.UUID):
     return list(runner.drills.select_related("agent"))
 
 
-@router.post("/drills/{drill_id}/report", response=RunnerDrillOut)
-@gate("signed-link", "runner", kind="runner-protocol")  # ?t= link, the drilled agent's own login, or the owner
+@router.post("/drills/{drill_id}/report", response=RunnerDrillOut, auth=None)
+@gate("signed-link", kind="runner-protocol")
 def report_drill(request: HttpRequest, drill_id: int, payload: DrillReportIn, t: str = ""):
-    """The drilled agent's callback: accepted with the run's signed report link
-    (`t`), from the drilled agent's own login, or from the runner's owner."""
-    # Two callers, both legitimate. An agent with its own canopy login
-    # (`Agent.user`, per-agent PATs) reports AS ITSELF and correctly refuses to
-    # borrow the operator's token — gating on the runner owner alone 404'd that
-    # report and stranded the drill. The owner leg stays
-    # for agents with no login, which run on the owner's token. Anyone else gets
-    # the same 404, so a drill's existence never leaks.
-    drill = get_object_or_404(
-        RunnerDrill.objects.select_related("runner", "agent"), pk=drill_id
-    )
-    # The signed link comes first and is sufficient: it names this one run, so
-    # it lets its holder report that run and nothing else — whichever canopy
-    # login the agent happens to authenticate with.
+    """The checked agent's report, accepted with that run's signed link (`t`) and nothing
+    else. No login is asked for: an agent without one of its own can still say what it
+    found. The link names one run, so it reports that run only; any other answer is 404."""
+    drill = get_object_or_404(RunnerDrill.objects.select_related("runner", "agent"), pk=drill_id)
     if not drills.drill_report_token_ok(drill, t):
-        agent_user_id = drill.agent.user_id
-        if agent_user_id is None or agent_user_id != request.user.id:
-            runner_or_404(request, drill.runner_id)  # the owner gate; 404 on non-owner
-    return drills.report_drill(drill, outcome=payload.outcome, summary=payload.summary)
+        raise HttpError(404, "readiness check not found")
+    return drills.report_drill(drill, outcome=payload.outcome, summary=payload.summary,
+                               checks=[c.dict() for c in payload.checks])

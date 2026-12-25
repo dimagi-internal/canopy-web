@@ -1039,14 +1039,18 @@ class RunnerDrill(models.Model):
     pending on each fan-out; resolved by the agent's report callback or by the
     drill turn failing. Freshness = finished_at age (no server TTL)."""
 
-    OUTCOME_PENDING, OUTCOME_PASS, OUTCOME_FAIL = "pending", "pass", "fail"
-    OUTCOME_CHOICES = [(OUTCOME_PENDING, "Pending"), (OUTCOME_PASS, "Pass"), (OUTCOME_FAIL, "Fail")]
+    #: `warn`: the agent can work there, and something needs fixing (`checks` says what).
+    OUTCOME_PENDING, OUTCOME_PASS, OUTCOME_WARN, OUTCOME_FAIL = "pending", "pass", "warn", "fail"
+    OUTCOME_CHOICES = [(OUTCOME_PENDING, "Pending"), (OUTCOME_PASS, "Pass"),
+                       (OUTCOME_WARN, "Works, with problems"), (OUTCOME_FAIL, "Fail")]
 
     runner = models.ForeignKey(Runner, on_delete=models.CASCADE, related_name="drills")
     agent = models.ForeignKey("agents.Agent", on_delete=models.CASCADE, related_name="runner_drills")
     turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     outcome = models.CharField(max_length=8, choices=OUTCOME_CHOICES, default=OUTCOME_PENDING)
     summary = models.TextField(blank=True, default="")
+    #: What the check looked at, as reported (`schemas.DrillCheck`).
+    checks = models.JSONField(blank=True, default=list, db_default=[])
     # default=timezone.now (not auto_now_add) so start_drill's update_or_create can
     # reset it on every re-drill — auto_now_add only stamps on the INITIAL insert.
     started_at = models.DateTimeField(default=timezone.now)

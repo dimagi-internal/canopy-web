@@ -2,6 +2,13 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.52.1 — 2026-12-25
+
+**A stored agent's `config/agent.json` is completed by canopy.**
+
+- `agent_definition.merged_paths()` includes `config/agent.json`, whose `email` and `google_account` canopy writes from the
+  agent's own record. It must now be a JSON object, as `plugin.json` must.
+
 ## 0.52.0 — 2026-12-24
 
 **In Django, a 5xx your code returned is counted at the view that answered.**

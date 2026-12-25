@@ -47,7 +47,7 @@ from apps.tokens.middleware import minting_refusal
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import access, agent_login, definition_store, profile_settings, command_sync, creation, mailbox, services
+from . import access, agent_login, definition_store, facts, profile_settings, command_sync, creation, mailbox, services
 from . import move as agent_move
 from .creation import repo_url
 from .credentials import delegations, licenses, login_test_key
@@ -1065,6 +1065,7 @@ def get_agent_runtime(request: HttpRequest, slug: str) -> AgentRuntimeOut:
         clis=list(agent.clis or []),
         cli_models=dict(agent.cli_models or {}),
         definition=definition_store.source_of(agent),
+        facts=facts.facts_of(agent),
     )
 
 
