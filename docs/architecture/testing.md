@@ -93,12 +93,15 @@ Declared in `pyproject.toml`:
 
 ### Running locally
 
+pytest is in the `dev` extra, so each command names it: a plain `uv run pytest` in a fresh clone
+fails with `Failed to spawn: pytest`.
+
 ```bash
-uv run pytest -n 4 tests/test_agents.py           # the files you touched
-uv run python scripts/guards.py                    # the guards
-uv run pytest -n 4 -m advisory                     # the advisory checks (frontend: npm run test:advisory)
-uv run pytest -n 4 -p randomly tests/test_x.py     # in a random order, as CI runs it
-PYTEST_SHARD=2/4 uv run pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
+uv run --extra dev pytest -n 4 tests/test_agents.py           # the files you touched
+uv run --extra dev python scripts/guards.py                    # the guards
+uv run --extra dev pytest -n 4 -m advisory                     # the advisory checks (frontend: npm run test:advisory)
+uv run --extra dev pytest -n 4 -p randomly tests/test_x.py     # in a random order, as CI runs it
+PYTEST_SHARD=2/4 uv run --extra dev pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
 ```
 
 `--nomigrations` is the default (`addopts`): without it every worker would replay the migration
@@ -111,7 +114,7 @@ can pass here and fail in CI. Run it on PostgreSQL as CI does:
 ```bash
 docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg18
 DATABASE_URL=postgres://postgres:postgres@localhost:5433/postgres \
-  uv run pytest --ds=config.settings.pgtest tests/test_x.py
+  uv run --extra dev pytest --ds=config.settings.pgtest tests/test_x.py
 ```
 
 ### CI
