@@ -44,6 +44,8 @@ from django.core.cache import cache
 from django.db import models
 from django.utils import timezone
 
+from apps.embedding.site_fields import ISSUER, MCP_SERVER
+
 from . import client_identity, outbound
 
 log = logging.getLogger(__name__)
@@ -214,7 +216,7 @@ def redeem(app, id_jag: str, *, subject: str, contact=None, user=None,
                                         "which only a canopy user has")
     if not app.issues_host_grants():
         raise HostGrantError("not_configured",
-                             f"{app.name!r} has no host issuer / MCP resource configured")
+                             f"{app.name!r} has no {ISSUER} and {MCP_SERVER} set")
     if not client_identity.configured():
         raise HostGrantError("no_client_key", "this canopy has no OAuth client keys")
 

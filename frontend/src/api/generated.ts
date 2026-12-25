@@ -13930,8 +13930,8 @@ export interface paths {
         /**
          * Change what a host site may do
          * @description Change what a host site may do. A change to what it may sign — its
-         *     public keys, key URL or issuer — or to where its contacts' replies are sent
-         *     (`reply_webhook_url`) needs a person at a browser who just confirmed with their
+         *     Signing keys URL (`jwks_url`), Public key (`public_keys`) or Sign-in issuer
+         *     (`host_issuer`) — or to its Reply webhook URL (`reply_webhook_url`) needs a person at a browser who just confirmed with their
          *     passkey (403 `step_up_required` otherwise); a token is refused it.
          */
         readonly patch: operations["update_host_site"];
@@ -14074,8 +14074,8 @@ export interface paths {
         /**
          * Read a site's own facts from its signed site.json
          * @description Reads the site's signed `site.json` and returns the facts it declares
-         *     about itself — its origins, the URL of its keys, its sign-in issuer and its
-         *     MCP server — so an owner can fill a host site from them instead of
+         *     about itself — its Signing keys URL, Site URLs, Sign-in issuer and MCP
+         *     server — so an owner can fill a host site from them instead of
          *     typing them. `address` is the site's address, the URL of its keys, or of the
          *     document itself; the document is looked for beside its keys, at
          *     `/.well-known/canopy-site.json` and at `canopy/site.json`. With `app_id` (a
@@ -52025,78 +52025,122 @@ export interface components {
             /** Refusals 24H */
             readonly refusals_24h: number;
         };
-        /** ConnectIn */
+        /**
+         * ConnectIn
+         * @description In the page's order. A site that only reports for a product needs a name and its signing keys, nothing else.
+         */
         readonly ConnectIn: {
-            /** Name */
+            /**
+             * Name
+             * @description "Name" on the Host sites page. Letters, digits, hyphens and underscores. The site signs with it and passes it to `canopy.init`.
+             */
             readonly name: string;
             /**
+             * Jwks Url
+             * @description "Signing keys URL" on the Host sites page. The public https address where the site publishes its public signing keys (a JWKS). Every site needs this or a Public key.
+             * @default
+             */
+            readonly jwks_url: string;
+            /**
+             * Public Keys
+             * @description "Public key" on the Host sites page. PEM public keys, for a site with no Signing keys URL. Never a private key.
+             * @default []
+             */
+            readonly public_keys: readonly string[];
+            /**
              * Origins
+             * @description "Site URLs" on the Host sites page. Addresses whose pages may show the agent panel: scheme, host and port, no path. Only for a site that shows agents.
              * @default []
              */
             readonly origins: readonly string[];
             /**
              * Agents
+             * @description "Agents it may offer" on the Host sites page. Agents of this workspace the panel may offer, by slug. Only for a site that shows agents.
              * @default []
              */
             readonly agents: readonly string[];
             /**
-             * Default Agent
-             * @default
+             * Show On Canopy Pages
+             * @description "Show the agent panel on canopy's own pages" on the Host sites page. Adds canopy's own address to the Site URLs. One site at a time.
+             * @default false
              */
-            readonly default_agent: string;
-            /**
-             * Public Keys
-             * @default []
-             */
-            readonly public_keys: readonly string[];
-            /**
-             * Jwks Url
-             * @default
-             */
-            readonly jwks_url: string;
+            readonly show_on_canopy_pages: boolean;
             /**
              * Host Issuer
+             * @description "Sign-in issuer" on the Host sites page. The site's OAuth issuer (RFC 8414). Only for a site that lets agents use its tools as the visitor; needs the MCP server too.
              * @default
              */
             readonly host_issuer: string;
             /**
              * Host Mcp Resource
+             * @description "MCP server" on the Host sites page. The address of the site's MCP server (RFC 9728 `resource`). Needs the Sign-in issuer too.
              * @default
              */
             readonly host_mcp_resource: string;
             /**
-             * Show On Canopy Pages
-             * @default false
+             * Default Agent
+             * @description "Default agent" on the Host sites page. The agent the panel opens on: one of the agents it may offer, or blank.
+             * @default
              */
-            readonly show_on_canopy_pages: boolean;
+            readonly default_agent: string;
         };
         /** UpdateIn */
         readonly UpdateIn: {
-            /** Origins */
-            readonly origins?: readonly string[] | null;
-            /** Jwks Url */
+            /**
+             * Jwks Url
+             * @description "Signing keys URL" on the Host sites page. The public https address where the site publishes its public signing keys (a JWKS). Every site needs this or a Public key.
+             */
             readonly jwks_url?: string | null;
-            /** Agents */
-            readonly agents?: readonly string[] | null;
-            /** Default Agent */
-            readonly default_agent?: string | null;
-            /** Public Keys */
+            /**
+             * Public Keys
+             * @description "Public key" on the Host sites page. PEM public keys, for a site with no Signing keys URL. Never a private key.
+             */
             readonly public_keys?: readonly string[] | null;
-            /** Host Issuer */
-            readonly host_issuer?: string | null;
-            /** Host Mcp Resource */
-            readonly host_mcp_resource?: string | null;
-            /** Show On Canopy Pages */
+            /**
+             * Origins
+             * @description "Site URLs" on the Host sites page. Addresses whose pages may show the agent panel: scheme, host and port, no path. Only for a site that shows agents.
+             */
+            readonly origins?: readonly string[] | null;
+            /**
+             * Agents
+             * @description "Agents it may offer" on the Host sites page. Agents of this workspace the panel may offer, by slug. Only for a site that shows agents.
+             */
+            readonly agents?: readonly string[] | null;
+            /**
+             * Show On Canopy Pages
+             * @description "Show the agent panel on canopy's own pages" on the Host sites page. Adds canopy's own address to the Site URLs. One site at a time.
+             */
             readonly show_on_canopy_pages?: boolean | null;
+            /**
+             * Host Issuer
+             * @description "Sign-in issuer" on the Host sites page. The site's OAuth issuer (RFC 8414). Only for a site that lets agents use its tools as the visitor; needs the MCP server too.
+             */
+            readonly host_issuer?: string | null;
+            /**
+             * Host Mcp Resource
+             * @description "MCP server" on the Host sites page. The address of the site's MCP server (RFC 9728 `resource`). Needs the Sign-in issuer too.
+             */
+            readonly host_mcp_resource?: string | null;
+            /**
+             * Default Agent
+             * @description "Default agent" on the Host sites page. The agent the panel opens on: one of the agents it may offer, or blank.
+             */
+            readonly default_agent?: string | null;
             /** Asserts Verified Email */
             readonly asserts_verified_email?: boolean | null;
             /** Contact Token Issuer Limit */
             readonly contact_token_issuer_limit?: number | null;
             /** May Call Claude */
             readonly may_call_claude?: boolean | null;
-            /** Reply Webhook Url */
+            /**
+             * Reply Webhook Url
+             * @description "Reply webhook URL" on the Host sites page. Where canopy posts the agent's replies in the conversations this site relays; blank to stop. Changing it needs a passkey.
+             */
             readonly reply_webhook_url?: string | null;
-            /** Reply Mode */
+            /**
+             * Reply Mode
+             * @description "Reply mode" on the Host sites page. `final` posts once when a run ends, `stream` posts each reply as it lands.
+             */
             readonly reply_mode?: ("final" | "stream") | null;
         };
         /**
@@ -52460,13 +52504,25 @@ export interface components {
         };
         /** SiteFactsOut */
         readonly SiteFactsOut: {
-            /** Origins */
-            readonly origins: readonly string[];
-            /** Jwks Url */
+            /**
+             * Jwks Url
+             * @description "Signing keys URL" on the Host sites page. Where the site publishes its public signing keys.
+             */
             readonly jwks_url: string;
-            /** Issuer */
+            /**
+             * Origins
+             * @description "Site URLs" on the Host sites page. Addresses whose pages may show the agent panel.
+             */
+            readonly origins: readonly string[];
+            /**
+             * Issuer
+             * @description "Sign-in issuer" on the Host sites page. The site's OAuth issuer, blank when it does not let agents use its tools as the visitor.
+             */
             readonly issuer: string;
-            /** Mcp Resource */
+            /**
+             * Mcp Resource
+             * @description "MCP server" on the Host sites page. The site's MCP server, blank likewise.
+             */
             readonly mcp_resource: string;
         };
         /** PulseAreaFlagOut */

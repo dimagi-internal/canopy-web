@@ -8,7 +8,7 @@ A registered site hosts an agent only when **both** of these exist. They are sep
 
 | Record | What it says | Who sets it | Code |
 |---|---|---|---|
-| **The site** (`AppCredential`) | canopy knows this host: it may vouch for its visitors with a signed assertion and frame the widget; with `host_issuer` + `host_mcp_resource` it also issues act-as-you permissions (`AppCredential.issues_host_grants`) | workspace owner (Settings › Host sites) | `apps/tokens/models.py`, `apps/embedding/embed_apps.py` (`register`, `update`, `revoke`) |
+| **The site** (`AppCredential`) | canopy knows this host: it may vouch for its visitors with a signed assertion and frame the widget; with a Sign-in issuer (`host_issuer`) and an MCP server (`host_mcp_resource`) it also issues act-as-you permissions (`AppCredential.issues_host_grants`) | workspace owner (Settings › Host sites) | `apps/tokens/models.py`, `apps/embedding/embed_apps.py` (`register`, `update`, `revoke`) |
 | **Agents it may offer** (`AppCredentialAgent`) | the site's picker may show this agent | workspace owner, on the site's card | `embed_apps.set_agents` |
 | **The agent's host site** (one entry of `Agent.interface["capabilities"]`, listing the site in `sites:`) | how this agent behaves in a conversation held on that site: the confined profile a visitor gets, and the site's narrowing and login rules for everyone there | agent owner or agent admin (Agent settings › Channels › Read mode and host sites) | `apps/agents/profile_settings.py` (`set_site`, `remove_site`); fields and validation: `published_profiles.parse` |
 
@@ -26,7 +26,7 @@ The entry key and the site name differ. An access line opens an entry by **key**
 
 ## Setting one up
 
-1. **Workspace owner:** register the site: its name, signing key or JWKS URL, frame origins; for act-as-you, its `host_issuer` and MCP resource URL. Tick the agents it may offer.
+1. **Workspace owner:** register the site: its Name and Signing keys URL (or a Public key); to show agents, its Site URLs and the Agents it may offer; for act-as-you, its Sign-in issuer (`host_issuer`) and MCP server (`host_mcp_resource`). An agent can prepare it for the owner to sign: the approval `workspace.host_site.connect` ([approvals.md](approvals.md)). Each field's one label: `apps/embedding/site_fields.py`.
 2. **Agent owner or admin:** add the site under the agent's Read mode and host sites. A new entry starts from `profile_settings.new_site_defaults`; set its tools and paths, and whether it handles sensitive data.
 3. **Access list:** who gets what on the site is the agent's access list, never the entry. Someone holding `read` reaches the entry on that site; a `use:<key>` line opens exactly that entry; `write`, owner and admin reach the whole agent (narrowed on the site's pages, below).
 4. **Runner:** some runner must take the agent's turns, with the `sensitive_data` flag if the entry handles sensitive data.

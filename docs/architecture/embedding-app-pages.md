@@ -14,7 +14,7 @@ it by the page, from a click, in an event it declared.
 ## What the host does
 
 1. Register the site in the app's own workspace (Settings → Host sites, `/w/<workspace>/settings/host-sites`)
-   with its frame origins, and give it a token endpoint exactly as for the chat widget
+   with its Site URLs, and give it a token endpoint exactly as for the chat widget
    ([embedding-a-canopy-agent.md](embedding-a-canopy-agent.md) §3). The visitor must exchange to a
    canopy USER: a contact (a visitor without a canopy account) is refused with a sentence that says so.
 2. Load `https://canopy.dimagi.com/embed/app.js` (the same file as `/embed/widget.js`: one `canopy`
@@ -62,7 +62,7 @@ shared with the chat panel) and posts it in. That token reaches only the site's 
 
 - only a SITE's delegated token is exchanged: not a session, a PAT, a contact's token, canopy's own
   panel's (`own_panel`) or an app-scoped one (no exchange chains);
-- the site must be registered in the app's workspace, with frame origins;
+- the site must be registered in the app's workspace, with Site URLs;
 - the person must be able to open the page on canopy: the app is enabled, they are a member of the
   workspace or an app member its scope names (`_installation`), and the page is a member page whose
   role they hold;

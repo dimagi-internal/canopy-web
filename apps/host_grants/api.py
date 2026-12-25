@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from canopy_sdk import site as site_doc
 from canopy_sdk import site_agents as wire
 from django.http import HttpRequest, HttpResponse
-from ninja import Router, Schema
+from ninja import Field, Router, Schema
 from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
@@ -25,6 +25,7 @@ from apps.embedding.rate_limit import (
     check_site_agents_client,
     check_site_agents_issuer,
 )
+from apps.embedding.site_fields import described
 from apps.mcp_apps_host import mcp_apps_views
 from apps.workspaces import permissions as perms
 
@@ -293,14 +294,11 @@ def _surfaces_out(app, document) -> list[SiteSurfaceOut]:
 
 
 class SiteFactsOut(Schema):
-    #: The origins (scheme, host, port) whose pages may frame the agent panel.
-    origins: list[str]
-    #: Where the site publishes its signing keys.
-    jwks_url: str
-    #: The site's OAuth issuer and MCP server, when it grants canopy access to its
-    #: tools as the visitor ("" when it does not).
-    issuer: str
-    mcp_resource: str
+    jwks_url: str = Field(description=described("jwks_url", "Where the site publishes its public signing keys."))
+    origins: list[str] = Field(description=described("origins", "Addresses whose pages may show the agent panel."))
+    issuer: str = Field(description=described(
+        "host_issuer", "The site's OAuth issuer, blank when it does not let agents use its tools as the visitor."))
+    mcp_resource: str = Field(description=described("host_mcp_resource", "The site's MCP server, blank likewise."))
 
 
 class SiteDiscoveryOut(Schema):
@@ -336,8 +334,8 @@ def _facts_out(origins, jwks_url, issuer, mcp_resource) -> SiteFactsOut:
 def discover_site(request: HttpRequest, slug: str, address: str = "",
                   app_id: int | None = None) -> SiteDiscoveryOut:
     """Reads the site's signed `site.json` and returns the facts it declares
-    about itself — its origins, the URL of its keys, its sign-in issuer and its
-    MCP server — so an owner can fill a host site from them instead of
+    about itself — its Signing keys URL, Site URLs, Sign-in issuer and MCP
+    server — so an owner can fill a host site from them instead of
     typing them. `address` is the site's address, the URL of its keys, or of the
     document itself; the document is looked for beside its keys, at
     `/.well-known/canopy-site.json` and at `canopy/site.json`. With `app_id` (a

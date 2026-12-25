@@ -651,8 +651,8 @@ Who may approve is canopy's answer, and it is the visitor bar the panel already 
 person whose verified address resolves to them and who is a member of the site's
 workspace approves their own (15 minutes); for one of the workspace's agents, its owner
 or an admin approves (24 hours); anyone else is `no_approver`, and the site decides what
-that means. `return_url` must be https on an origin the site registered (its frame
-origins or its JWKS URL). The wire is `canopy_sdk.sign_offs`.
+that means. `return_url` must be https on an origin the site registered (its Site
+URLs or its Signing keys URL). The wire is `canopy_sdk.sign_offs`.
 
 ### On the site's own page (no trip to canopy)
 

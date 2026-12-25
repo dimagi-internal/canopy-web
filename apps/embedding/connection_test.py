@@ -37,21 +37,23 @@ from canopy_sdk import conformance, contract, fetch
 
 from apps.host_grants import client_identity, outbound, self_host
 
+from .site_fields import ISSUER, KEYS_URL, MCP_SERVER, PUBLIC_KEY
+
 #: Plain-language names for the SDK's check ids. An unknown id (a newer SDK)
 #: falls back to the id itself rather than disappearing.
 LABELS = {
-    "signing_keys_registered": "Signing keys registered",
-    "jwks_reachable": "JWKS URL answers",
-    "jwks_has_keys": "JWKS lists keys",
-    "as_metadata_reachable": "Authorization server metadata (RFC 8414) answers",
-    "as_metadata_issuer": "Metadata names the configured issuer",
+    "signing_keys_registered": f"{KEYS_URL} or {PUBLIC_KEY} given",
+    "jwks_reachable": f"{KEYS_URL} answers",
+    "jwks_has_keys": f"{KEYS_URL} lists keys",
+    "as_metadata_reachable": f"{ISSUER} metadata (RFC 8414) answers",
+    "as_metadata_issuer": f"Its metadata names the {ISSUER}",
     "token_endpoint_https": "Token endpoint is public https",
     "grant_type_jwt_bearer": "Advertises the jwt-bearer grant",
     "auth_method_private_key_jwt": "Advertises private_key_jwt client auth",
     "dpop_algs": "DPoP algorithms are EdDSA / ES256 only",
-    "prm_reachable": "Protected resource metadata (RFC 9728) answers",
-    "prm_resource": "Resource metadata names the configured MCP URL",
-    "prm_authorization_server": "Resource metadata names the configured issuer",
+    "prm_reachable": f"{MCP_SERVER} metadata (RFC 9728) answers",
+    "prm_resource": f"Its metadata names the {MCP_SERVER}",
+    "prm_authorization_server": f"{MCP_SERVER} metadata names the {ISSUER}",
     "client_token_endpoint": "Token endpoint discovered",
     "client_accepted": "Accepts canopy as its client",
     "client_refuses_foreign_grant": "Refuses a grant it did not sign",
@@ -83,7 +85,7 @@ class Row:
         # `key[0]_public_only`, `pasted_key[1]_type` — which key, and what of it.
         head, sep, tail = self.name.partition("]_")
         if sep and tail in _KEY_LABELS:
-            which = head.replace("pasted_key[", "Pasted key ").replace("key[", "Key ")
+            which = head.replace("pasted_key[", f"{PUBLIC_KEY} ").replace("key[", "Key ")
             return f"{which}: {_KEY_LABELS[tail]}"
         return self.name
 
@@ -147,7 +149,7 @@ def run(app) -> list[Row]:
     # --- signing keys -----------------------------------------------------------------
     if not app.jwks_url and not app.public_keys:
         rows.append(Row("signing_keys_registered", "fail",
-                        "no JWKS URL and no pasted key: nothing this site signs can be verified"))
+                        f"no {KEYS_URL} and no {PUBLIC_KEY}: nothing this site signs can be verified"))
     if app.jwks_url:
         rows.extend(_rows(conformance.check_jwks(app.jwks_url, fetch_json=_fetch_json,
                                                  allow_rsa=not grants)))
@@ -157,7 +159,7 @@ def run(app) -> list[Row]:
     if not grants:
         if app.host_issuer or app.host_mcp_resource:
             rows.append(Row("host_grants", "fail",
-                            "set BOTH the sign-in issuer and the MCP server, or neither"))
+                            f"set both the {ISSUER} and the {MCP_SERVER}, or neither"))
         else:
             rows.append(Row("host_grants", "skip",
                             "not configured: the agent cannot act as a visitor on this site"))

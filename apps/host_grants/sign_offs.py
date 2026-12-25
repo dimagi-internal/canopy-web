@@ -30,6 +30,7 @@ from apps.agents.credentials.login_test_key import agent_of_login, is_person
 from apps.agents.models import Agent
 from apps.contacts.services import user_for_verified_email
 from apps.embedding import assertions
+from apps.embedding.site_fields import KEYS_URL, SITE_URLS
 from apps.tokens.models import SiteSignOff
 from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path, scoped_url
@@ -107,7 +108,7 @@ def site_origins(app) -> set[str]:
 def check_return_url(app, url: str) -> None:
     if _origin(url) not in site_origins(app):
         raise SiteAgentsRefused(wire.BAD_RETURN_URL, "return_url must be https, on an origin this "
-                                "site registered (its frame origins or its JWKS URL)", 422)
+                                f"site registered (its {SITE_URLS} or its {KEYS_URL})", 422)
 
 
 # --- who may approve ----------------------------------------------------------------

@@ -160,8 +160,8 @@ owner for reference, but never enforces them or tells an agent. Agents never nee
 know your pages — they declare only `sites:` and `data: sensitive`; you enforce your
 own page scopes.
 
-The same document carries a **`site` block** (your origins, JWKS URL, issuer and MCP
-resource, filled by the SDK from settings you already have: `canopy_sdk/site.py`). canopy's
+The same document carries a **`site` block** (your Site URLs, Signing keys URL, Sign-in issuer and MCP
+server, filled by the SDK from settings you already have: `canopy_sdk/site.py`). canopy's
 owner adopts them with "Fill from the site" ([§1](embedding-a-canopy-agent.md#1-register-your-app-in-canopy)) — never automatically. Mount
 `canopy_sdk.django.views.site_document` at `/.well-known/canopy-site.json` as well,
 so your address alone finds it. Details: `sdk/python/README.md` § The site agents
