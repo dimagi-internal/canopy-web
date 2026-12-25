@@ -593,6 +593,12 @@ jobs:
           # so one breaks its own PR instead of ejecting every merge-queue entry
           # behind it. The guard marker picks them: a new guard needs no edit here.
           uv run pytest -n auto -q -m "guard and not slow_guard and not needs_migrations"
+          # A sweep over the test files would outlast this job's time limit on one machine. The
+          # merge queue runs every test on four, and nothing merges without it.
+          if [ "$(echo $CHANGED | wc -w)" -gt 60 ]; then
+            echo "::notice::$(echo $CHANGED | wc -w) test files changed: the merge queue runs them, not this check."
+            CHANGED=
+          fi
           echo "changed=$(echo $CHANGED)" >> "$GITHUB_OUTPUT"
 
       # The PR's own test files, on PostgreSQL as in the queue: SQLite would pass what the queue
