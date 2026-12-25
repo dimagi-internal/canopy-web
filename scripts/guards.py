@@ -5,16 +5,22 @@ sweep of the source, and every worker imports the whole suite to find the guards
 worker and hands pytest only the files that hold a guard.
 
     uv run python scripts/guards.py              # all of them, one worker per core
-    uv run python scripts/guards.py --part 1/4   # a quarter of the files: on a busy machine, run 1/4 to 4/4
+    uv run python scripts/guards.py --part 1/4   # a quarter of the files: on a busy machine, run 1/4 to 4/4,
+                                                 # one after another
     uv run python scripts/guards.py -k tenancy   # anything else goes to pytest
+
+Each run uses every core, so runs started together take turns.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +55,36 @@ def command(extra: list[str], cores: int, part: str = "1/1") -> list[str]:
             *part_of(guard_files(), part), *extra]
 
 
+def _say(text: str) -> None:
+    print(text, file=sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def one_at_a_time(lock: Path, say=_say):
+    """Wait for this checkout's other guard runs: together they finish later than in turn, or not at all."""
+    try:
+        import fcntl
+    except ImportError:  # Windows has no flock: runs there share the cores
+        yield
+        return
+    with open(lock, "w") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            say("guards: another run in this checkout is using the cores; waiting for it to finish")
+            fcntl.flock(held, fcntl.LOCK_EX)
+        yield
+
+
+def lock_path(root: Path = ROOT) -> Path:
+    """One lock per checkout and user, outside the repository."""
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    return Path(tempfile.gettempdir()) / f"canopy-web-guards-{uid}-{hashlib.sha256(str(root).encode()).hexdigest()[:12]}.lock"
+
+
 if __name__ == "__main__":
     part, extra = split_args(sys.argv[1:])
-    sys.exit(subprocess.call(command(extra, os.cpu_count() or 1, part), cwd=ROOT))
+    cmd = command(extra, os.cpu_count() or 1, part)
+    with one_at_a_time(lock_path()):
+        code = subprocess.call(cmd, cwd=ROOT)
+    sys.exit(code)
