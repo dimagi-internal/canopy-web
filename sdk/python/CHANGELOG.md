@@ -2,6 +2,13 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.54.1 — 2026-12-25
+
+**`built_once` fits more test files as they are.**
+
+- A test that asks for a `@built_once` fixture needs no `django_db` mark of its own.
+- An autouse fixture may ask for a `@built_once` fixture. It then runs after the world is built.
+
 ## 0.54.0 — 2026-12-25
 
 **`canopy_sdk.testing.built_once`: database set-up built once per test file.**

@@ -16,7 +16,8 @@ objects, and the next one still starts from the world as built.
   fixture that touches no rows and asks for nothing but `settings`, `monkeypatch`, other switches and
   `request`, of which it may read `request.node` (its test's markers)
   (`key = pytest.fixture(software_server_key)`). A switch is on while the world is built, off again,
-  then on for each test as usual; the file's own autouse fixtures must be switches too. Anything
+  then on for each test as usual; the file's own autouse fixtures must be switches too, unless they ask
+  for the world themselves and so come after it. Anything
   else a single test owns (`monkeypatch` itself, `tmp_path`) is refused.
 - **What it may not do:** yield, or change anything besides the database and what it returns.
 - **A test that commits** (`transaction=True`) gets the fixture built afresh, as before.
@@ -190,8 +191,14 @@ def _of_the_file(item) -> list[str]:
     # The whole run's own hold for every test, or forget what the last one left.
     unasked = [n for n in item.session._fixturemanager._getautousenames(item)
                if defs.get(n) and defs[n][-1].baseid not in _whole_run]
-    return [n for n in unasked + asked if defs[n][-1].scope == "function"
-            and not hasattr(defs[n][-1].func, "built_once")]
+
+    def on_a_world(name: str, seen=()) -> bool:
+        """It is a world, or asks for one: then it acts on rows already built, so it comes after them."""
+        fn = defs[name][-1].func if defs.get(name) and name not in seen else None
+        return fn is not None and (hasattr(fn, "built_once") and fn.built_once is not browser or any(
+            on_a_world(a, (*seen, name)) for a in inspect.signature(fn).parameters))
+
+    return [n for n in unasked + asked if defs[n][-1].scope == "function" and not on_a_world(n)]
 
 
 def _marks(item, switches: list[str]) -> tuple:
@@ -238,7 +245,7 @@ def _open(item, blocker) -> None:
         for name in switches:
             if (defs := item._fixtureinfo.name2fixturedefs.get(name)) and defs[-1].cached_result is not None:
                 raise pytest.UsageError(f"`{name}` was on for this test before its database was open, and building the "
-                                        "shared world would turn it off: mark the file `django_db`, or ask for `db` first")
+                                        "shared world would turn it off: mark the file `django_db`")
         with _switched_on(item, switches, blocker) as on:
             _build(module, todo, on, blocker)
     _worlds.current = _worlds.stack[-1][2] if _worlds.stack else {}
@@ -312,6 +319,19 @@ def _commits(item) -> bool:
     return bool(marker and (marker.kwargs.get("transaction") or marker.kwargs.get("reset_sequences")
                             or marker.args and marker.args[0])
                 or {"transactional_db", "live_server", "django_db_reset_sequences"} & set(item.fixturenames))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items):
+    # A shared world is built just before a test's own transaction opens. Marked, that is the first thing a
+    # test does; opened by a fixture asking for `db`, it can come after the file's switches are already on.
+    for item in items:
+        found = getattr(item, "_fixtureinfo", None)
+        worlds = found and any(
+            defs and getattr(defs[-1].func, "built_once", browser) is not browser
+            for defs in (found.name2fixturedefs.get(name) for name in item.fixturenames))
+        if worlds and not item.get_closest_marker("django_db") and not _commits(item):
+            item.add_marker(pytest.mark.django_db)
 
 
 @pytest.hookimpl(tryfirst=True)

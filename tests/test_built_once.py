@@ -1,4 +1,6 @@
 """`@built_once` (canopy_sdk/testing/built_once.py): built once, and still nothing passes from test to test."""
+import types
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -169,3 +171,25 @@ def test_what_a_copy_would_share_is_refused():
         with pytest.raises(pytest.UsageError, match="every test would share it"):
             machinery._refuse_what_a_copy_would_share(_own_thing, value)
     machinery._refuse_what_a_copy_would_share(_own_thing, [Client, Empty(), lambda: "plain", {"a": held}])
+
+
+@pytest.mark.parametrize("asks, marked", [(["world"], True), (["client"], False), (["world", "transactional_db"], False)])
+def test_a_test_that_asks_for_a_world_needs_no_django_db_mark(request, world, client, asks, marked):
+    """Its database then opens before anything else a test does; a test with only a `client` gets none."""
+    added = []
+    item = types.SimpleNamespace(fixturenames=asks, _fixtureinfo=request.node._fixtureinfo, add_marker=added.append,
+                                 get_closest_marker=lambda name: None)
+    machinery.pytest_collection_modifyitems([item])
+    assert added == ([pytest.mark.django_db] if marked else [])
+
+
+class TestAnAutouseFixtureThatAsksForTheWorld:
+    @pytest.fixture(autouse=True)
+    def renamed_by_hand(self, world):
+        User.objects.filter(pk=world["owner"].pk).update(first_name="June")
+
+    @pytest.mark.parametrize("turn", range(2))
+    def test_comes_after_it_in_each_test(self, world, extra, turn):
+        world["owner"].refresh_from_db()
+        assert world["owner"].first_name == "June"
+        assert extra["boss"] is world["owner"]
