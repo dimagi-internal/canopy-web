@@ -18,14 +18,15 @@ from django.urls import reverse
 from apps.agents.models import Agent
 from apps.connections.models import Connection
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import FakeSF, _resp, _token_body, jj_with_a_vault_key, sf_app
 
 pytestmark = pytest.mark.django_db
 
-user = pytest.fixture(jj_with_a_vault_key)
+user = built_once(jj_with_a_vault_key)
 
 
-@pytest.fixture
+@built_once
 def ws(user):
     """The person's one workspace, with Salesforce set up: where their flow connects."""
     w = Workspace.objects.create(slug="w", display_name="W", created_by=user)
@@ -34,14 +35,14 @@ def ws(user):
     return w
 
 
-@pytest.fixture
+@built_once
 def client(user, ws):
     c = Client()
     c.force_login(user)
     return c
 
 
-@pytest.fixture
+@built_once
 def eva(user, ws):
     return Agent.objects.create(slug="eva", name="Eva", workspace=ws, owner=user)
 

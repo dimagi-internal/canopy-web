@@ -27,11 +27,12 @@ from apps.tokens.models import DelegatedToken, PersonalToken
 from tests.fixtures import passkey_confirm
 from tests.fixtures import site_gateway as sg
 from tests.token_helpers import bearer_client, bearer_headers
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w():
     x = sg.world()
     login = User.objects.create_user("ace-login", "ace@dimagi-ai.com", "pw")

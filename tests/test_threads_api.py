@@ -19,14 +19,15 @@ from apps.threads.models import AgentThread
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.accounts import connect_of_owner, outside_owner_signs_up
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(outside_owner_signs_up)
-ws = pytest.fixture(connect_of_owner)
+owner = built_once(outside_owner_signs_up)
+ws = built_once(connect_of_owner)
 
 
-@pytest.fixture()
+@built_once
 def agents(ws):
     return {s: Agent.objects.create(slug=s, name=s.title(), workspace=ws)
             for s in ("ada", "eva", "echo", "hal")}

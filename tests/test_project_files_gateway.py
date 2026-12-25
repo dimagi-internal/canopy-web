@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from apps.agents import project_files as pf
 from apps.agents.models import AgentProject
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.project_gateway import _text, run_sessions
 from tests.token_helpers import pat_token as _token
 
@@ -19,7 +20,7 @@ SKILL = "---\nname: intacct-login\ndescription: Sign in to Intacct read-only\n--
 SCRIPT = "print('hello from intacct')\n"
 
 
-@pytest.fixture
+@built_once
 def world():
     users = get_user_model().objects
     lead = users.create_user("lead", "lead@dimagi.com", "pw")

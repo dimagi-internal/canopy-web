@@ -24,6 +24,7 @@ from django.test import Client, override_settings
 from apps.host_grants import client_identity, outbound, self_host
 from apps.tokens.models import AppCredential
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -39,7 +40,7 @@ def _base():
         yield
 
 
-@pytest.fixture()
+@built_once
 def tenant():
     owner = User.objects.create_user("op", "op@dimagi.com", "pw")
     editor = User.objects.create_user("ed", "ed@dimagi.com", "pw")

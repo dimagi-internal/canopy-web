@@ -32,6 +32,7 @@ from apps.contacts import hcp, hcp_oauth, hcp_webhooks
 from apps.contacts import services as contacts
 from apps.contacts.models import HcpRevocationDelivery, HcpToken, Person, PersonAuditEvent, PersonFact, PersonGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.hcp_oauth import (
     READ,
     REDIRECT,
@@ -53,17 +54,17 @@ pytestmark = pytest.mark.django_db
 _on = pytest.fixture(autouse=True)(production_footing)
 
 
-@pytest.fixture()
+@built_once
 def admin():
     return User.objects.create_superuser("root", "root@dimagi.com", "pw")
 
 
-@pytest.fixture()
+@built_once
 def lili():
     return User.objects.create_user("lili", "lili@dimagi.com", "pw")
 
 
-@pytest.fixture()
+@built_once
 def client_id(admin):
     r = _as(admin).post("/api/hcp-admin/clients", data=json.dumps({
         "name": "Recipe Planner", "operator": "Example Co", "redirect_uris": [REDIRECT],

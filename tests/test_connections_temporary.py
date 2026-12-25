@@ -22,6 +22,7 @@ from apps.connections.models import Connection, ConnectionApp, TemporaryAccess
 from apps.connections.providers import google as _google
 from apps.harness import initiator as who
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import FakeGoogle
 
 pytestmark = pytest.mark.django_db
@@ -44,7 +45,7 @@ class ShortGoogle(FakeGoogle):
         return resp
 
 
-@pytest.fixture
+@built_once
 def world(db):
     users = get_user_model().objects
     lender = users.create_user("lender", email="someone@gmail.com")
@@ -260,7 +261,7 @@ def test_my_connections_lists_one_for_screens_with_no_agent(world, fake):
 CHILD_START = "/auth/connections/google/c/start/"
 
 
-@pytest.fixture
+@built_once
 def child(world):
     """Workspace c below w, and a person who is in c only."""
     c = Workspace.objects.create(slug="c", display_name="C", created_by=world.lender, parent=world.ws)

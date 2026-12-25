@@ -13,6 +13,7 @@ from apps.harness import schedule_turns, claim
 from apps.harness.models import AgentSchedule, Runner, RunnerAssignment, Turn
 from apps.workspaces.testing import a_member, a_workspace
 from apps.harness.testing import enrolled
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -20,12 +21,12 @@ SLOT_A = dt.datetime(2026, 7, 10, 13, tzinfo=dt.UTC)
 SLOT_B = dt.datetime(2026, 7, 17, 13, tzinfo=dt.UTC)
 
 
-@pytest.fixture()
+@built_once
 def agent():
     return Agent.objects.create(slug="echo", name="Echo", workspace=a_workspace())
 
 
-@pytest.fixture()
+@built_once
 def schedule(agent):
     return AgentSchedule.objects.create(
         agent=agent, name="Weekly manager report", prompt="/echo:manager-report",

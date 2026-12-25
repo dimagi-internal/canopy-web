@@ -8,12 +8,13 @@ import pytest
 from django.utils import timezone
 
 from apps.tokens.models import AppCredential
+from tests.fixtures.built_once import built_once
 
 SITE = "https://site.test"
 PROD = {"CORS_ALLOW_ALL_ORIGINS": False, "CORS_URLS_REGEX": r"^/api/.*$"}
 
 
-@pytest.fixture
+@built_once
 def site(default_workspace):
     app = AppCredential.objects.create(name="site", workspace=default_workspace)
     app.allowed_frame_origins = [SITE]

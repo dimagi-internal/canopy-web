@@ -33,6 +33,7 @@ from apps.harness.sweeps import expire_unrun_sensitive_turns
 from apps.harness.turn_close import close_turn
 from apps.workspaces.models import WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 from tests.fixtures.sensitive import minted, unwrap, vault_key, world
 
@@ -73,7 +74,7 @@ def bucket(settings):
         yield b
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = world()
     # A private conversation runs only in a profile that handles sensitive data.

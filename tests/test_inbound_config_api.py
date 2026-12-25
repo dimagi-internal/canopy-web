@@ -18,16 +18,17 @@ from apps.inbound.models import InboundMailbox, InboundPushConfig
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _c
 from tests.fixtures.agents import eva_in_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def owner():
     return User.objects.create_user("own", "own@dimagi.com", "pw")
 
 
-@pytest.fixture()
+@built_once
 def workspace(owner):
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
     WorkspaceMembership.objects.create(workspace=ws, user=owner, role="owner")
@@ -41,7 +42,7 @@ def editor(workspace):
     return u
 
 
-@pytest.fixture()
+@built_once
 def outsider():
     u = User.objects.create_user("out", "out@dimagi.com", "pw")
     other = Workspace.objects.create(slug="otherco", display_name="E", created_by=u)
@@ -49,7 +50,7 @@ def outsider():
     return u
 
 
-agent = pytest.fixture(eva_in_workspace)
+agent = built_once(eva_in_workspace)
 
 
 # ── push config ──────────────────────────────────────────────────────────────

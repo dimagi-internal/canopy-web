@@ -13,6 +13,7 @@ from django.core import mail
 from django.test import Client, override_settings
 
 from apps.beta_requests.models import BetaRequest
+from tests.fixtures.built_once import built_once
 
 URL = "/api/beta-requests"
 
@@ -111,12 +112,12 @@ def _signed_in(email: str, *, ws=None, role: str = "owner") -> Client:
     return c
 
 
-@pytest.fixture
+@built_once
 def pending(db):
     return BetaRequest.objects.create(email="ada@example.org", reason="CHW oversight")
 
 
-@pytest.fixture
+@built_once
 def ws(db):
     from apps.workspaces.testing import a_workspace
 

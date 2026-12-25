@@ -21,6 +21,7 @@ from apps.pulse.counts import count
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_at as _user
 from tests.fixtures.brain_world import brain_world
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import get_as as _get
 
 pytestmark = pytest.mark.django_db
@@ -34,7 +35,7 @@ def _at(days_ago: int, hour: int = 12) -> dt.datetime:
     return (NOW - dt.timedelta(days=days_ago)).replace(hour=hour)
 
 
-@pytest.fixture
+@built_once
 def org():
     ceo, staff, viewer, builder, outsider = (_user(e) for e in (
         "ceo@x.org", "staff@x.org", "viewer@x.org", "b@x.org", "out@y.org"))

@@ -28,12 +28,13 @@ from apps.mcp.server import mcp
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_pat_of as as_user
 
 User = get_user_model()
 
 
-@pytest.fixture()
+@built_once
 def world(db):
     """dimagi → connect (one organisation) and marshellis (another root)."""
     jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")

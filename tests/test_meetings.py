@@ -21,6 +21,7 @@ from apps.meetings.models import Meeting
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
@@ -36,7 +37,7 @@ def post(c, path, **body):
     return c.post(path, data=json.dumps(body), content_type=J)
 
 
-@pytest.fixture
+@built_once
 def world():
     root = User.objects.create_user("root", "root@x.org")
     ws = Workspace.objects.create(slug="acme", display_name="Acme", created_by=root)

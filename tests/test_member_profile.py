@@ -9,6 +9,7 @@ from apps.agents.models import Agent
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -16,7 +17,7 @@ M = WorkspaceMembership
 WS = "profile-ws"
 
 
-@pytest.fixture
+@built_once
 def team():
     ws = a_workspace(WS)
     other = a_workspace("profile-other")

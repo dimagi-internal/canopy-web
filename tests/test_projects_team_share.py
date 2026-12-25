@@ -15,6 +15,7 @@ from apps.workspaces import teams
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
 from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -24,7 +25,7 @@ ADDR = "/api/workspace-projects/dimagi/canopy-support/"
 SHARES = ADDR + "shares/"
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner, captain, editor, sailor = _user("jj"), _user("captain"), _user("ed"), _user("sailor")
     dimagi = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

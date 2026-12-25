@@ -17,6 +17,7 @@ from apps.harness import runners
 from apps.harness.models import Runner
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.accounts import logged_in as _client, owned_workspace as _ws
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -40,22 +41,22 @@ def _join(user, ws, role=M.EDITOR):
     M.objects.update_or_create(user=user, workspace=ws, defaults={"role": role})
 
 
-@pytest.fixture()
+@built_once
 def jj():
     return _user("jj")
 
 
-@pytest.fixture()
+@built_once
 def dimagi(jj):
     return _ws("dimagi", jj)
 
 
-@pytest.fixture()
+@built_once
 def family(jj):
     return _ws("marshellis", jj)
 
 
-@pytest.fixture()
+@built_once
 def runner(jj, dimagi):
     return Runner.objects.create(name="jj-mbp", kind=Runner.EMDASH, host="jj-mbp",
                                  owner=jj, workspace=dimagi)

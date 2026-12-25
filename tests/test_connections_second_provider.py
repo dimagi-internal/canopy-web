@@ -27,6 +27,7 @@ from apps.connections.models import Connection
 from apps.connections.providers.base import Identity, Provider
 from apps.harness.models import Runner, RunnerAccessToken, RunnerAssignment, RunnerDeviceKey, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import in_force, jj_with_a_vault_key, sf_app
 
 pytestmark = pytest.mark.django_db
@@ -114,10 +115,10 @@ def acme(monkeypatch):
         yield fake
 
 
-user = pytest.fixture(jj_with_a_vault_key)
+user = built_once(jj_with_a_vault_key)
 
 
-@pytest.fixture
+@built_once
 def ws(user):
     """The workspace with Acme set up: its admin saved the client id and secret."""
     w = Workspace.objects.create(slug="w", display_name="W", created_by=user)

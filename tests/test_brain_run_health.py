@@ -18,6 +18,7 @@ from apps.harness import services as harness
 from apps.harness.models import FailureInvestigation, Turn
 from tests.fixtures.brain_world import aim, brain_world, member, user
 from tests.fixtures.brain_world import start_target as _start
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -30,7 +31,7 @@ def _chat(ws, who, title):
     return s
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = brain_world()
     out.pop("session").delete()

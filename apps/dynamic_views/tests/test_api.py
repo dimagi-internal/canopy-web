@@ -10,6 +10,7 @@ from apps.dynamic_views.models import DynamicView
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
 from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -18,7 +19,7 @@ CODE = "function View({ data }) { return <Card title='Hi'>{String(data.open?.len
 SOURCES = [{"alias": "open", "model": "tasks", "params": {"category": "started", "limit": 50}}]
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner, editor, viewer, outsider = (_user(n) for n in ("owner", "editor", "viewer", "outsider"))
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

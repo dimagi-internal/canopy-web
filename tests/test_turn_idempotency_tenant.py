@@ -21,11 +21,12 @@ from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from tests.access_helpers import editors_run
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def two_tenants():
     ws_a = a_workspace("idem-a")
     ws_b = a_workspace("idem-b")

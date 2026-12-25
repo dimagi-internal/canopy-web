@@ -26,6 +26,7 @@ from apps.harness import device_keys
 from apps.harness.models import Runner, RunnerDeviceKey
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.vault_zk import ref
 from tests.token_helpers import pat_token
 
@@ -48,7 +49,7 @@ def _device(runner, *, approved=True, status=RunnerDeviceKey.ACTIVE):
     return row, priv
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)

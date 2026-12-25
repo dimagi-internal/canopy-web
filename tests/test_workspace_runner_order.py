@@ -18,6 +18,7 @@ from apps.harness.models import Runner, Turn, WorkspaceRunnerOrder
 from apps.workspaces.models import WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.fixtures.accounts import logged_in as _client, owned_workspace as _ws, user_named as _user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -42,7 +43,7 @@ def _order(ws, *runners, disabled=()):
                                             enabled=r not in disabled)
 
 
-@pytest.fixture
+@built_once
 def fleet():
     jj = _user("jj")
     ws = _ws("dimagi", jj)

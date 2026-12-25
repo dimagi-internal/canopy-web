@@ -31,6 +31,7 @@ from apps.harness.models import Runner, RunnerAssignment, Turn
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -43,7 +44,7 @@ def _bucket(settings):
     settings.CANOPY_ATTACHMENTS_BUCKET = "test-bucket"
 
 
-@pytest.fixture
+@built_once
 def agent():
     ws = a_workspace()
     owner = User.objects.create_user("olive", "olive@dimagi.com", "pw")
@@ -52,7 +53,7 @@ def agent():
                                 repo_url="git@github.com:dimagi-internal/ace.git")
 
 
-@pytest.fixture
+@built_once
 def operator(agent):
     # Pairs the box and is trusted with the agent — but is NOT in the chat below.
     # An editor with an explicit grant, so the grant can be taken away (a
@@ -63,7 +64,7 @@ def operator(agent):
     return user
 
 
-@pytest.fixture
+@built_once
 def runner(operator, agent):
     r = Runner.objects.create(name="laptop", kind=Runner.EMDASH, owner=operator,
                               last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
@@ -71,7 +72,7 @@ def runner(operator, agent):
     return r
 
 
-@pytest.fixture
+@built_once
 def chat(agent):
     """A teammate's own chat with the agent: its creator reads it, the box's owner does not."""
     carlos = User.objects.create_user("carlos", "carlos@dimagi.com", "pw")

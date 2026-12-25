@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import uuid
 
+import types
+
 import pytest
 from django.contrib.auth import get_user_model
 
@@ -23,6 +25,7 @@ from apps.mail.models import MailDomain, MailDomainShare, MailDraft, MailMessage
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import join as _member
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -33,7 +36,7 @@ def _user(email):
     return User.objects.create_user(username=email, email=email, password="x")
 
 
-@pytest.fixture
+@built_once
 def m():
     owner = _user("owner@dimagi.com")
     editor = _user("editor@dimagi.com")
@@ -68,9 +71,8 @@ def m():
     CapabilityGrant.objects.create(workspace=src, agent=agent, capability_name="box")
     AdmissionRule.objects.create(workspace=src, agent=agent, origin="slack", reason="agent-scoped")
     AdmissionRule.objects.create(workspace=src, origin="slack", reason="workspace-wide")
-    return type("M", (), dict(owner=owner, editor=editor, src_only=src_only, src=src, dst=dst,
-                              agent=agent, session=session, thread=thread, stuck=stuck,
-                              follows=follows))
+    return types.SimpleNamespace(owner=owner, editor=editor, src_only=src_only, src=src, dst=dst, agent=agent,
+                                 session=session, thread=thread, stuck=stuck, follows=follows)
 
 
 def _move(user, slug="mover", ws="dst", dry_run=False):

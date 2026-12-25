@@ -19,6 +19,7 @@ from apps.canopy_sessions.consumers import SessionConsumer
 from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionParticipant
 from apps.harness import session_sync
 from apps.harness.models import Runner, Turn
+from tests.fixtures.built_once import built_once
 from tests.fixtures.turn_context import make_world
 from tests.fixtures.accounts import logged_in as _client
 
@@ -60,7 +61,7 @@ def _world():
     return w
 
 
-@pytest.fixture
+@built_once
 def w(db):
     return _world()
 

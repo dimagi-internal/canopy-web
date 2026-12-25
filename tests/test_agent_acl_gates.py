@@ -25,13 +25,14 @@ from apps.agents.models import Agent, AgentTask
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 WS_SLUG = "acl-gate-ws"
 
 
-@pytest.fixture
+@built_once
 def acl(client):
     ws = a_workspace(WS_SLUG)  # named slug -> no access_request_domains (see testing.py)
     agent = Agent.objects.create(slug="aclbot", name="ACL Bot", workspace=ws, turn_mode="manual")
@@ -136,7 +137,7 @@ def _act(client, task, action, comment=""):
     )
 
 
-@pytest.fixture
+@built_once
 def task(acl):
     return AgentTask.objects.create(agent=acl["agent"], ext_id="T1", title="Task 1",
                                     ask_kind=AgentTask.ASK_REVIEW)

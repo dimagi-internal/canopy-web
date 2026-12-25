@@ -15,12 +15,13 @@ from apps.connections.models import Connection
 from apps.connections.providers.google import GoogleProvider
 from apps.connections.providers.salesforce import SalesforceProvider
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import FakeGoogle, FakeSF, sf_app, vault_key
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def c() -> Client:
     """Signed in as a member of `w`, which has a Salesforce app."""
     person = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")

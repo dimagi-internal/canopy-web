@@ -24,6 +24,7 @@ from apps.tokens.models import AgentStoredLoginUse, PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -35,12 +36,12 @@ def _fresh_cache():
     cache.clear()
 
 
-@pytest.fixture
+@built_once
 def owner():
     return User.objects.create_user("olive", "olive@dimagi.com", "pw")
 
 
-@pytest.fixture
+@built_once
 def agent(owner):
     ws = a_workspace()
     wsvc.ensure_member(ws, owner, WorkspaceMembership.OWNER)
@@ -48,7 +49,7 @@ def agent(owner):
     return Agent.objects.create(slug="echo", name="Echo", workspace=ws, owner=owner, user=login)
 
 
-@pytest.fixture
+@built_once
 def stored(agent):
     raw, tok = PersonalToken.create_for_user(user=agent.user, label="canopy-pat", ttl_days=0)
     return raw, tok

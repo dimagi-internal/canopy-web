@@ -19,6 +19,7 @@ from apps.harness.models import Runner
 from apps.push import services as push_services
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -29,7 +30,7 @@ MENU = {
 }
 
 
-@pytest.fixture()
+@built_once
 def fleet():
     """jj owns the workspace (so he is an ownerless agent's audience); sarvesh
     is an editor with his own laptop runner."""

@@ -19,6 +19,7 @@ from apps.agents.models import Agent, AgentProject
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import post_json as _post
 from tests.fixtures.http_calls import put_json as _put
 
@@ -27,7 +28,7 @@ pytestmark = pytest.mark.django_db
 URL = "/api/agent-runs/"
 
 
-@pytest.fixture
+@built_once
 def ws():
     return a_workspace("labs-ws", access_request_domains=[])
 
@@ -38,7 +39,7 @@ def _user(ws, role=WorkspaceMembership.EDITOR, username="alice"):
     return u
 
 
-@pytest.fixture
+@built_once
 def hal(ws):
     return Agent.objects.create(slug="hal", name="Hal", workspace=ws)
 
@@ -48,7 +49,7 @@ def ace(ws):
     return Agent.objects.create(slug="ace", name="ACE", workspace=ws)
 
 
-@pytest.fixture
+@built_once
 def sophie(hal):
     return AgentProject.objects.create(
         agent=hal, ext_id="P1", name="Sophie RUTF procurement", repo_slug="connect-labs",

@@ -10,12 +10,13 @@ from django.utils import timezone
 from apps.agents import skill_history
 from apps.agents.models import Agent, AgentGrant, SkillHistoryCommit, SkillHistorySync, SkillRevision
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
 
-@pytest.fixture
+@built_once
 def ws_and_users():
     owner = User.objects.create_user(username="o", email="o@dimagi.com", first_name="Olive", last_name="Owner")
     viewer = User.objects.create_user(username="v", email="v@dimagi.com")
@@ -34,7 +35,7 @@ def editor(ws_and_users):
     return u
 
 
-@pytest.fixture
+@built_once
 def agent(ws_and_users):
     ws, owner, _, _ = ws_and_users
     a = Agent.objects.create(slug="ace", name="ACE", workspace=ws, owner=owner, repo_url="https://github.com/o/ace")

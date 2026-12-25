@@ -10,12 +10,13 @@ from apps.agents import access, roles, turn_context
 from apps.agents.models import Agent, AgentAdmin, AgentGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M, G = WorkspaceMembership, AgentGrant
 
 
-@pytest.fixture()
+@built_once
 def w():
     mk = get_user_model().objects.create_user
     names = ("boss", "owner", "admin", "ed", "vw", "out", "rootadmin")

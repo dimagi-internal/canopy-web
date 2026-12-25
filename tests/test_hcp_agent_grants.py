@@ -30,6 +30,7 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import send_json as _json
 from tests.fixtures.people_brain import _agent
 from tests.fixtures.people_brain import chat_of as _session
@@ -37,7 +38,7 @@ from tests.fixtures.people_brain import chat_of as _session
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w(agent_memory_on):
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)
@@ -239,7 +240,7 @@ def test_a_revoked_grant_is_not_revived(w):
     assert PersonGrant.objects.filter(person=w["person"], status="active").count() == 0
 
 
-@pytest.fixture()
+@built_once
 def org(w):
     """Dimagi above two divisions — Connect (Lili's entry) and Strategy (Hal) —
     and Acme, another organisation, with its own agent. Lili also has a personal

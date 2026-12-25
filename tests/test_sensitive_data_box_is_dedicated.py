@@ -19,6 +19,7 @@ from apps.harness.models import Runner, RunnerAssignment, RunnerFlag, Turn
 from apps.harness.runner_requirements import is_sensitive_data_box
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -27,7 +28,7 @@ SENSITIVE_IFACE = {"capabilities": {"data": {
     "tools": ["Read", "Grep", "Glob", "mcp__*canopy-web__current_page"]}}}
 
 
-@pytest.fixture
+@built_once
 def w():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)

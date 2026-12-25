@@ -28,13 +28,14 @@ from apps.harness.models import Runner, RunnerAssignment, Turn
 from apps.harness.routing import ENVELOPE_VERSION, PROFILES_VERSION
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
 CAPS = {"sessions": True, "profiles": PROFILES_VERSION, "envelope": ENVELOPE_VERSION}
 
 
-@pytest.fixture
+@built_once
 def fleet():
     User = get_user_model()
     jj = User.objects.create_user(username="jj", email="jj@dimagi.com", first_name="Jonathan",

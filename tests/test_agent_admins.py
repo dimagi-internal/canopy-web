@@ -16,12 +16,13 @@ from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
 
 
-@pytest.fixture()
+@built_once
 def world():
     boss = User.objects.create_user("boss", "boss@dimagi.com", "pw")    # workspace owner
     op = User.objects.create_user("op", "op@dimagi.com", "pw")          # the agent's owner

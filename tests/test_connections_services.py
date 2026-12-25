@@ -26,6 +26,7 @@ from apps.connections.providers.base import TokenResponse
 from apps.events.models import Event
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.agents import eva_of_user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import (
     ID_URL,
     REDIRECT,
@@ -42,20 +43,20 @@ from tests.fixtures.connections import (
 
 pytestmark = pytest.mark.django_db
 
-user = pytest.fixture(jj_with_a_vault_key)
+user = built_once(jj_with_a_vault_key)
 
 
-@pytest.fixture
+@built_once
 def ws(user):
     w = Workspace.objects.create(slug="w", display_name="W", created_by=user)
     WorkspaceMembership.objects.create(workspace=w, user=user, role=WorkspaceMembership.EDITOR)
     return w
 
 
-eva = pytest.fixture(eva_of_user)
+eva = built_once(eva_of_user)
 
 
-@pytest.fixture
+@built_once
 def echo(ws, user):
     return Agent.objects.create(slug="echo", name="Echo", workspace=ws, owner=user)
 

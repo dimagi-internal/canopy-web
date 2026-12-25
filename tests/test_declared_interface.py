@@ -19,6 +19,7 @@ from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -51,7 +52,7 @@ def _read_mode_for_contacts(agent):
     allow(agent, role=roles.READ_ONLY, contact=True)
 
 
-@pytest.fixture()
+@built_once
 def w():
     op = User.objects.create_user("op", "op@dimagi.com", "pw")
     ed = User.objects.create_user("ed", "ed@dimagi.com", "pw")
@@ -329,7 +330,7 @@ def _beat(client, rid, **extra):
                        content_type="application/json")
 
 
-@pytest.fixture()
+@built_once
 def claimable(w):
     from apps.harness.models import RunnerAssignment
 

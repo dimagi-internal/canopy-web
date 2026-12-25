@@ -10,14 +10,15 @@ from django.test import Client
 from apps.events.models import Event
 from apps.workspaces.models import Workspace
 from tests.fixtures.accounts import dimagi_of_user, jj_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-user = pytest.fixture(jj_signs_up)
-workspace = pytest.fixture(dimagi_of_user)
+user = built_once(jj_signs_up)
+workspace = built_once(dimagi_of_user)
 
 
-@pytest.fixture()
+@built_once
 def client(user, workspace):
     c = Client()
     c.force_login(user)

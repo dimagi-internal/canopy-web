@@ -10,11 +10,12 @@ from django.utils import timezone
 
 from apps.attention.models import Alert, AlertEvent
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def ws():
     u = User.objects.create_user("owner", "owner@dimagi.com", "pw")
     return Workspace.objects.create(slug="acme", display_name="Acme", created_by=u)

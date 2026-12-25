@@ -11,23 +11,24 @@ from apps.storyboards import decisions as dsvc
 from apps.storyboards.models import Storyboard, StoryboardDecision
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import browser_of_owner
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def owner():
     return User.objects.create_user("jj", "jj@dimagi.com", "pw", first_name="Jonathan")
 
 
-@pytest.fixture()
+@built_once
 def ws(owner):
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)
     WorkspaceMembership.objects.create(workspace=ws, user=owner, role="owner")
     return ws
 
 
-@pytest.fixture()
+@built_once
 def board(ws):
     return Storyboard.objects.create(
         slug="supply", title="Connect Supply", workspace=ws, capability=Storyboard.CAP_COMMENT
@@ -374,7 +375,7 @@ def test_long_resolution_is_still_the_recommendation_and_columns_hold():
         dsvc.validate(r)
 
 
-member = pytest.fixture(browser_of_owner)
+member = built_once(browser_of_owner)
 
 
 def test_create_with_decisions_round_trips(ws, member):

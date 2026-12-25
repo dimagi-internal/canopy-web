@@ -20,6 +20,7 @@ from apps.events.models import Event
 from apps.tokens.models import PersonalToken
 from apps.workspace_apps.models import AppInstallation, AppTemplate
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import FakeSF, sealed_to_owner, sf_app
 from tests.fixtures.http_calls import error_of
@@ -45,7 +46,7 @@ def _view(world, title="Leads", connections=(DECL,)):
                                 data={"title": title, "code": CODE, "connections": list(connections)})
 
 
-@pytest.fixture
+@built_once
 def w(key):
     """jj's own Salesforce, canopy-web allowed to use it, and a view of theirs that declares a write."""
     world = TokensWorld()

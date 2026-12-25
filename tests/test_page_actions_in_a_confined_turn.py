@@ -24,6 +24,7 @@ from apps.mcp.page_tools import to_mcp_tool
 from apps.mcp.server import mcp
 from tests.access_helpers import declare, editors_run
 from tests.fixtures import site_gateway as sg
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -35,7 +36,7 @@ SHOW = {"name": "showQuery", "description": "Show a query in the page's canvas",
 host = pytest.fixture(sg.host_mcp)
 
 
-@pytest.fixture()
+@built_once
 def w():
     w = sg.world()
     page_actions.set_declared_actions(w["session"], [SHOW])

@@ -18,6 +18,7 @@ from apps.events.models import Activity
 from apps.pulse import areas, weeks
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.brain_world import aim
+from tests.fixtures.built_once import built_once
 
 User = get_user_model()
 
@@ -79,7 +80,7 @@ def test_a_tool_is_counted_in_its_family(tool, family):
 
 # ---- counted from the fact log -----------------------------------------------------------------------------------
 
-@pytest.fixture
+@built_once
 def world(db):
     registry.ensure_builtin()
     registry.ensure_learners()

@@ -14,6 +14,7 @@ from apps.agents import services
 from apps.agents.models import Agent, AgentProject, AgentTask, ProjectService, ProjectShare
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -28,7 +29,7 @@ def _member(ws, email, role):
     return u
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     dimagi = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

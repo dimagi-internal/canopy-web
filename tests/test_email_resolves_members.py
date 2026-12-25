@@ -20,6 +20,7 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -30,7 +31,7 @@ def _hdr(result: str, domain: str = "dimagi.com"):
              "value": f"mx.google.com; dkim=pass; spf=pass; dmarc={result} header.from={domain}"}]
 
 
-@pytest.fixture()
+@built_once
 def w():
     op = User.objects.create_user("op", "op@dimagi.com", "pw")
     sam = User.objects.create_user("sam", "sam@dimagi.com", "pw")

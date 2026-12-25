@@ -33,12 +33,13 @@ from apps.workspaces.models import WorkspaceMembership as M
 from apps.harness.testing import enrolled
 from tests.access_helpers import allow, declare, editors_run
 from tests.fixtures.accounts import user_at as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
 
-@pytest.fixture
+@built_once
 def world():
     jj = _user("jj@dimagi.com")
     root = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)

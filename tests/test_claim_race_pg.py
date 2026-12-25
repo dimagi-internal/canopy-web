@@ -38,6 +38,7 @@ from apps.harness.models import Runner, Turn, TurnEvent
 from apps.harness.schemas.turns import TurnFinishIn
 from apps.harness.testing import enrolled
 from tests.fixtures.accounts import canopy_of_owner
+from tests.fixtures.built_once import built_once
 
 pytestmark = [
     pytest.mark.skipif(connection.vendor != "postgresql", reason="row locks need PostgreSQL"),
@@ -75,12 +76,12 @@ def _race(fns, timeout=60):
     return results
 
 
-@pytest.fixture
+@built_once
 def owner():
     return get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
 
 
-workspace = pytest.fixture(canopy_of_owner)
+workspace = built_once(canopy_of_owner)
 
 
 def _runners(owner, n=RUNNERS):

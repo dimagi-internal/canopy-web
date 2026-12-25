@@ -16,6 +16,7 @@ from apps.workspaces import services
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
 from tests.fixtures.accounts import user_at as _user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import send_json as _json
 
 pytestmark = pytest.mark.django_db
@@ -25,7 +26,7 @@ OWNER, EDITOR, VIEWER = (
 )
 
 
-@pytest.fixture
+@built_once
 def tree():
     """dimagi (org) -> strategy (division) -> strat-team (team); plus an unrelated root."""
     org_owner = _user("ceo@dimagi.com")
@@ -235,7 +236,7 @@ def _agent_slugs(c, url):
     return sorted(a["slug"] for a in r.json()["items"])
 
 
-@pytest.fixture
+@built_once
 def labs_shape():
     """What labs actually looked like: an owner of `dimagi` (org) and `connect`
     (the division with the agents), and then — created LATER — new empty

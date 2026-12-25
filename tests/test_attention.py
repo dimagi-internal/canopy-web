@@ -17,11 +17,12 @@ from apps.agents.models import Agent, AgentTask
 from apps.attention import services
 from apps.canopy_sessions.models import Session
 from apps.workspaces.models import Workspace, WorkspaceAccessRequest, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def jj():
     u = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=u)

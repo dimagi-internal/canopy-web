@@ -17,11 +17,12 @@ from apps.agents import services
 from apps.agents.models import Agent, AgentTask
 from apps.realtime.snapshot import supervisor_snapshot
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def world():
     u = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     other = User.objects.create_user("andrea", "andrea@dimagi.com", "pw")

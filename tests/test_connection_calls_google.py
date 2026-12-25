@@ -24,6 +24,7 @@ from apps.connections.providers.google import GoogleProvider
 from apps.dynamic_views import services as view_services
 from apps.events.models import Event
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import _stored, sf_app
 from tests.fixtures.keys import software_server_key
@@ -240,8 +241,8 @@ def _hour(world, **over):
     return TemporaryAccess.objects.create(**fields)
 
 
-@pytest.fixture
-def g(key, db):
+@built_once
+def g(db, key):
     """jj's hour of Google for screens in workspace w, and a view of theirs declaring the Drive calls."""
     world = TokensWorld()
     world.gapp = sf_app(world.ws, provider="google", client_id="123.apps.googleusercontent.com")

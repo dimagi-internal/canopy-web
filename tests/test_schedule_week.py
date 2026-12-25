@@ -9,6 +9,7 @@ from apps.agents.models import Agent
 from apps.harness import schedule_services as ss
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -21,7 +22,7 @@ def _ws(slug, owner):
     return w
 
 
-@pytest.fixture()
+@built_once
 def setup():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     a = _ws("alpha", owner)

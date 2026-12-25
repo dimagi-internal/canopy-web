@@ -15,10 +15,11 @@ from apps.walkthroughs.models import Walkthrough
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import owner_of_dimagi
+from tests.fixtures.built_once import built_once
 
 RUN_ID = "demo-2026-07-22-001"
 
-owner = pytest.fixture(owner_of_dimagi)
+owner = built_once(owner_of_dimagi)
 
 
 def _ws():

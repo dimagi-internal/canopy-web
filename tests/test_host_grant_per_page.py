@@ -27,6 +27,7 @@ from apps.host_grants.host_grants import grant_for
 from apps.tokens.models import AppCredential, AppCredentialAgent, DelegatedToken, HostGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures import passkey_confirm
+from tests.fixtures.built_once import built_once
 from tests.fixtures.keys import ed25519_pem_pair as _keypair
 from tests.token_helpers import bearer_client as _as
 
@@ -38,7 +39,7 @@ RESOURCE = "https://host.test/mcp/"
 TOKEN_ENDPOINT = "https://host.test/o/token/"
 
 
-@pytest.fixture()
+@built_once
 def site():
     owner = User.objects.create_user("boss", "boss@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=owner)

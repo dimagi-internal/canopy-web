@@ -25,6 +25,7 @@ from apps.connections.providers.descript import (
     DescriptProvider,
 )
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import vault_key
 
 pytestmark = pytest.mark.django_db
@@ -80,7 +81,7 @@ def descript():
         yield fake
 
 
-@pytest.fixture
+@built_once
 def user():
     u = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     vault_key(u)

@@ -9,6 +9,8 @@ import datetime as dt
 import gzip
 import uuid
 
+from types import SimpleNamespace
+
 import pytest
 from django.contrib.auth.models import User
 from django.core.cache import cache
@@ -24,6 +26,7 @@ from apps.retention.models import RetentionRule, RetentionSweep
 from apps.retention.policy import Policy, Subject
 from apps.session_sharing.models import Session as SharedSession
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -34,7 +37,7 @@ def days_ago(n: float) -> dt.datetime:
     return NOW - dt.timedelta(days=n)
 
 
-@pytest.fixture
+@built_once
 def world():
     user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     dimagi = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=user)
@@ -43,7 +46,7 @@ def world():
     hal = Agent.objects.create(slug="hal", name="Hal", workspace=connect, owner=user)
     ace = Agent.objects.create(slug="ace", name="Ace", workspace=connect, owner=user)
     eva = Agent.objects.create(slug="eva", name="Eva", workspace=dimagi, owner=user)
-    return type("W", (), dict(user=user, dimagi=dimagi, connect=connect, hal=hal, ace=ace, eva=eva))
+    return SimpleNamespace(user=user, dimagi=dimagi, connect=connect, hal=hal, ace=ace, eva=eva)
 
 
 def rule(**kw) -> RetentionRule:

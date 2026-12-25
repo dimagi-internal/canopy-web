@@ -24,6 +24,7 @@ from apps.agents.models import Agent, AgentGrant, AgentAdmin, AgentSkill
 from apps.mcp.server import mcp
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M, G = WorkspaceMembership, AgentGrant
@@ -42,7 +43,7 @@ def as_user(user):
         auth_context_var.reset(tok)
 
 
-@pytest.fixture()
+@built_once
 def w():
     mk = get_user_model().objects.create_user
     names = ("owner", "boss", "adm", "line_ed", "line_rw", "line_ro", "ws_ed", "viewer", "out", "bot")

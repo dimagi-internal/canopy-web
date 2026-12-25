@@ -17,6 +17,7 @@ from apps.connections.calls import NotAllowed
 from apps.connections.models import TemporaryAccess
 from apps.connections.providers.google import GoogleProvider
 from apps.dynamic_views import services as view_services
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import sf_app
 
@@ -43,7 +44,7 @@ def _hour(world, **over):
         "expires_at": timezone.now() + timedelta(minutes=50), **over})
 
 
-@pytest.fixture
+@built_once
 def g(db):
     """jj, a workspace `w` with a Google app, and a view declaring a file's details but not its contents."""
     world = TokensWorld()
@@ -96,7 +97,7 @@ def test_details_declared_never_cover_contents():
         declarations.validate([_google([{"method": "GET", "path": "files/*/*"}])])
 
 
-@pytest.fixture
+@built_once
 def reader(g):
     view_services.update(g.view, data={"connections": [_google([LIST, CONTENT])]}, user=g.person)
     g.view.refresh_from_db()

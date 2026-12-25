@@ -18,12 +18,13 @@ from apps.harness.models import Runner, RunnerAdmin, RunnerFlag
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import stepped_up as _browser
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 ROLE = "arn:aws:iam::858923557655:role/canopy-cloud-runner-zdr-1-RunnerRole"
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     admin = User.objects.create_user("adm", "adm@dimagi.com", "pw")

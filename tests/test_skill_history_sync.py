@@ -25,6 +25,7 @@ from apps.agents import skill_history
 from apps.agents.models import Agent, SkillHistoryCommit, SkillHistorySync, SkillRevision
 from apps.github_connect.github_app import GitHubAuthError
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -78,12 +79,12 @@ def git_rewrite(tmp_path, repo, monkeypatch):
     return cfg
 
 
-@pytest.fixture
+@built_once
 def owner():
     return User.objects.create_user(username="own", email="own@dimagi.com")
 
 
-@pytest.fixture
+@built_once
 def agent(owner):
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)
     WorkspaceMembership.objects.create(workspace=ws, user=owner, role=WorkspaceMembership.OWNER)

@@ -20,6 +20,7 @@ from apps.harness import claim
 from apps.harness.models import Runner, RunnerAssignment, RunnerFlag, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import past_unclaimable_grace as _age
 from tests.fixtures.runners import workspace_owner_of as _creator
 from tests.fixtures.sensitive import reports_sensitive as _reports_sensitive
@@ -31,7 +32,7 @@ SENSITIVE_IFACE = {"data": {"sites": ["connect-labs"],
                              "data": "sensitive", "tools": ["Read"]}}
 
 
-@pytest.fixture
+@built_once
 def fleet():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

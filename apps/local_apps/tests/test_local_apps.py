@@ -26,6 +26,7 @@ from apps.workspace_apps import services as web_store
 from apps.workspace_apps.models import AppTemplate
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
@@ -73,7 +74,7 @@ def b64(data: bytes) -> str:
     return base64.b64encode(data).decode()
 
 
-@pytest.fixture()
+@built_once
 def world():
     root = User.objects.create_superuser("root", "root@dimagi.com", "pw")
     author = User.objects.create_user("author", "author@dimagi.com", "pw")

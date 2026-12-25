@@ -19,30 +19,31 @@ from django.test import Client
 from apps.agents.models import Agent
 from apps.plugins import services as plugin_services
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def member():
     return User.objects.create_user("pat", "pat@dimagi.com", "pw")
 
 
-@pytest.fixture()
+@built_once
 def workspace(member):
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=member)
     WorkspaceMembership.objects.create(user=member, workspace=ws, role=WorkspaceMembership.VIEWER)
     return ws
 
 
-@pytest.fixture()
+@built_once
 def client(member):
     c = Client()
     c.force_login(member)
     return c
 
 
-@pytest.fixture()
+@built_once
 def fleet(workspace):
     Agent.objects.create(slug="ace", name="ACE", workspace=workspace,
                          repo_url="git@github.com:dimagi-internal/ace.git")

@@ -33,6 +33,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
 from tests.mcp_apps_host import VIEW_HTML, VIEW_URI, FakeLabs
 from tests.fixtures.accounts import logged_in as client_for
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import post_json as post
 from tests.fixtures.site_gateway import through
 
@@ -82,7 +83,7 @@ def _tool_pair(session, *, call_id=CALL_ID, name="mcp__claude_ai_connect_labs__w
                                     [{"type": "text", "text": "Preview: coach worker 9"}]})
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jon", "jon@dimagi.com", "pw", first_name="Jon")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)

@@ -14,11 +14,12 @@ from django.utils import timezone
 
 from apps.harness import claim, routing
 from apps.harness.models import Runner, RunnerAssignment, Turn
+from tests.fixtures.built_once import built_once
 from tests.fixtures.small_worlds import jj_with_a_laptop_and_a_cloud_box
 
 pytestmark = pytest.mark.django_db
 
-fleet = pytest.fixture(jj_with_a_laptop_and_a_cloud_box)
+fleet = built_once(jj_with_a_laptop_and_a_cloud_box)
 
 
 def _turn(agent, origin, key, *, age_seconds=0):

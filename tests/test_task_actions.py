@@ -7,11 +7,12 @@ from apps.agents.models import AgentTask, AgentTaskAction
 from apps.harness.dispatch_marker import DISPATCH_MARKER, HUMAN_REPLY_OPEN
 from apps.harness.models import Turn
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.small_worlds import jj_connect_and_eva
 
 pytestmark = pytest.mark.django_db
 
-world = pytest.fixture(jj_connect_and_eva)
+world = built_once(jj_connect_and_eva)
 
 
 def _review(agent, **over):

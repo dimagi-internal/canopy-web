@@ -14,6 +14,7 @@ from apps.agents.models import Agent, VaultAttachment
 from apps.approvals import kinds, services
 from apps.approvals.models import ApprovalRequest
 from apps.passkeys.testing import grant_step_up
+from tests.fixtures.built_once import built_once
 from tests.fixtures.passkey_confirm import approve_approval
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_named as _user
@@ -23,7 +24,7 @@ pytestmark = pytest.mark.django_db
 J = "application/json"
 
 
-@pytest.fixture
+@built_once
 def w():
     class W:
         pass

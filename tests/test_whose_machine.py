@@ -20,6 +20,7 @@ from apps.canopy_sessions.participants import ensure_participant
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -28,7 +29,7 @@ def _user(name):
     return User.objects.create_user(name, f"{name}@dimagi.com", "pw", first_name=name.title())
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner, admin, member, laptop = (_user(n) for n in ("owner", "admin", "member", "laptop"))
     ws = Workspace.objects.create(slug="dimagi", display_name="D", created_by=owner)

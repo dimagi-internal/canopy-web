@@ -10,6 +10,7 @@ from apps.harness.models import Runner, RunnerAssignment
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.fixtures.accounts import user_at as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -22,7 +23,7 @@ def _get(user, slug):
     return c.get(f"/api/workspaces/{slug}/runner-topology")
 
 
-@pytest.fixture
+@built_once
 def tree():
     ceo, staff, outsider = _user("ceo@dimagi.com"), _user("staff@dimagi.com"), _user("x@dimagi.com")
     dimagi = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=ceo)

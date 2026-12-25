@@ -25,6 +25,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import get_with_bearer as _rest
 from tests.fixtures.mcp_calls import as_token
 
@@ -34,7 +35,7 @@ SECRET = "the words of someone else's turn"
 READS = ("read_turn_events", "read_turn_messages")
 
 
-@pytest.fixture
+@built_once
 def w():
     ws = a_workspace()
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")

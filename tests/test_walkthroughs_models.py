@@ -3,9 +3,10 @@ import pytest
 from django.contrib.auth import get_user_model
 
 from apps.walkthroughs.models import Walkthrough
+from tests.fixtures.built_once import built_once
 
 
-@pytest.fixture
+@built_once
 def owner(db):
     return get_user_model().objects.create_user(
         username="ace@dimagi.com",

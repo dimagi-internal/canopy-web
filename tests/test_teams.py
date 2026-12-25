@@ -13,6 +13,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace, WorkspaceInvite, WorkspaceMembership
 from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.personal_project_world import _client
 
 pytestmark = pytest.mark.django_db
@@ -20,7 +21,7 @@ J = "application/json"
 R = WorkspaceMembership
 
 
-@pytest.fixture()
+@built_once
 def org():
     boss, ed, other = _user("boss"), _user("ed"), _user("other")
     root = Workspace.objects.create(slug="org", display_name="Org", created_by=boss)

@@ -25,6 +25,7 @@ from apps.harness.models import Runner, RunnerAssignment, Turn, WorkspaceRunnerO
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -39,7 +40,7 @@ def stored(monkeypatch):
     return slugs
 
 
-@pytest.fixture
+@built_once
 def fleet():
     jj = _user("jj")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

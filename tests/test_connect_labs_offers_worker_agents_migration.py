@@ -12,6 +12,7 @@ from django.db import connection
 from apps.agents.models import Agent
 from apps.tokens.models import AppCredential, AppCredentialAgent
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -28,7 +29,7 @@ ENTRY = {"description": "Connect Workers over PersonalID", "entry": "/connect-he
          "sites": ["connect-messaging"], "ceiling": ["worker_profile"], "contact_scoped": True}
 
 
-@pytest.fixture()
+@built_once
 def world():
     user = get_user_model().objects.create_user("o", "o@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=user)

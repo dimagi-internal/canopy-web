@@ -23,11 +23,12 @@ from apps.contacts import services as contacts
 from apps.contacts.models import PersonAuditEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

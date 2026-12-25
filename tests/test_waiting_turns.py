@@ -16,11 +16,12 @@ from apps.agents.models import Agent
 from apps.harness import claim, waiting
 from apps.harness.models import FleetHold, Runner, RunnerAssignment, Turn, TurnEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def fleet():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)
@@ -131,9 +132,10 @@ def test_a_runner_that_is_asking_and_skipping_is_named_with_the_reason(fleet):
 
 def test_an_unchanged_explanation_is_not_repeated_until_it_is_old(fleet):
     turn = _queued(fleet["agent"], pinned=fleet["laptop"])
-    assert waiting.note_waiting_turns() == 1
-    assert waiting.note_waiting_turns() == 0
-    later = timezone.now() + waiting.REPEAT_EVERY + dt.timedelta(seconds=1)
+    now = timezone.now()   # one clock: the explanation says how many seconds ago the runner was heard
+    assert waiting.note_waiting_turns(now=now) == 1
+    assert waiting.note_waiting_turns(now=now) == 0
+    later = now + waiting.REPEAT_EVERY + dt.timedelta(seconds=1)
     assert waiting.note_waiting_turns(now=later) == 1
     assert len(_waiting(turn)) == 2
 

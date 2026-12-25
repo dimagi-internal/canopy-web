@@ -11,6 +11,7 @@ from apps.brain.models import BrainOutput
 from apps.canopy_sessions.models import Message, Session
 from tests.fixtures.accounts import logged_in as _as
 from tests.fixtures.brain_world import brain_world
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 NOW = timezone.now()
@@ -20,7 +21,7 @@ def _hours(n: int) -> dt.datetime:
     return NOW - dt.timedelta(hours=n)
 
 
-w = pytest.fixture(brain_world)
+w = built_once(brain_world)
 
 
 def _session(w, **hours_ago):

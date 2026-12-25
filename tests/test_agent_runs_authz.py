@@ -29,15 +29,16 @@ from tests.fixtures.accounts import (
     stranger_signs_up,
 )
 from tests.fixtures.agents import echo_in_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(owner_signs_up)
-workspace = pytest.fixture(canopy_of_owner)
-stranger = pytest.fixture(stranger_signs_up)
-agent = pytest.fixture(echo_in_workspace)
-owner_client = pytest.fixture(browser_of_owner)
-stranger_client = pytest.fixture(browser_of_stranger)
+owner = built_once(owner_signs_up)
+workspace = built_once(canopy_of_owner)
+stranger = built_once(stranger_signs_up)
+agent = built_once(echo_in_workspace)
+owner_client = built_once(browser_of_owner)
+stranger_client = built_once(browser_of_stranger)
 
 
 def _create_run(client, slug="echo", label="Run one"):

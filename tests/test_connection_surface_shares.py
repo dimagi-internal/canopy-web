@@ -22,6 +22,7 @@ from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspace_apps.models import AppInstallation, AppTemplate
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import FakeSF, sealed_to_owner, sf_app
 from tests.fixtures.http_calls import error_of
@@ -53,7 +54,7 @@ def eva_connection(world, account=None) -> Connection:
     return world.shared(conn, agents=[world.eva], canopy_web=server_key.thumbprint())
 
 
-@pytest.fixture
+@built_once
 def w(key):
     """Eva's Salesforce with canopy-web allowed, jj her admin; a project with a view that asks for it;
     and a member (`viewer`) who administers nothing, with the viewer role."""

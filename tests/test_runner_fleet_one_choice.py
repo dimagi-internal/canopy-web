@@ -22,6 +22,7 @@ from apps.agents.models import Agent
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness import fleets
 from apps.harness.models import Runner, RunnerFleet, RunnerLeave, Turn
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runner_fleets import ECDH, FLEETS, GROUP, ROLE
 from tests.fixtures.runner_invitations import _pat_client, make_org
 
@@ -30,10 +31,10 @@ pytestmark = [pytest.mark.django_db]
 I1, I2, I3 = "i-0728ee16060fbf524", "i-064104f5fb1d50fe9", "i-022d62f0457d97855"
 SESSIONS = "/api/canopy-sessions/"
 
-org = pytest.fixture(make_org)
+org = built_once(make_org)
 
 
-@pytest.fixture
+@built_once
 def fleet(org) -> RunnerFleet:
     body = {"name": "dimagi-fleet-1", "workspace": "connect", "role_arn": ROLE, "group_name": GROUP,
             "ecdh_public_jwk": ECDH, "min_members": 1, "max_members": 3, "member_turns": 2}
@@ -43,7 +44,7 @@ def fleet(org) -> RunnerFleet:
     return RunnerFleet.objects.get(name="dimagi-fleet-1")
 
 
-@pytest.fixture
+@built_once
 def agent(org):
     return Agent.objects.create(slug="echo", name="Echo", workspace=org["ws"], owner=org["user"])
 

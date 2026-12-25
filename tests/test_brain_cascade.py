@@ -17,11 +17,12 @@ from apps.brain.models import (
 )
 from apps.canopy_sessions.models import Session, SessionParticipant
 from tests.fixtures.brain_world import brain_world
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = brain_world()
     for u in (out["alice"], out["bob"]):

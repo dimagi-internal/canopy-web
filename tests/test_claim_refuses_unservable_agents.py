@@ -22,6 +22,7 @@ from apps.harness import claim
 from apps.harness.models import Runner, RunnerAssignment, Turn, WorkspaceRunnerOrder
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -31,7 +32,7 @@ def _runner(owner, name, ws, kind=Runner.CLOUD, caps=None):
     return online_runner(name, owner, kind=kind, host=name, workspace=ws, capabilities=caps or {})
 
 
-@pytest.fixture
+@built_once
 def fleet():
     jj, shayoni = _user("jj"), _user("shayoni")
     dimagi = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)

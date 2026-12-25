@@ -25,6 +25,7 @@ from apps.contacts.email_auth import grade_from_headers, grade_of
 from apps.contacts.models import Contact
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -37,7 +38,7 @@ PASS_ALL = (
 )
 
 
-@pytest.fixture
+@built_once
 def ws():
     return a_workspace("contacts-ws")
 

@@ -19,13 +19,14 @@ from apps.harness.models import Runner, RunnerAdmin, RunnerProjectRequest, Works
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 REPO = "https://github.com/marshellis/bailey"
 
 
-@pytest.fixture
+@built_once
 def setup():
     jj = _user("jj")
     ws = Workspace.objects.create(slug="marshellis", display_name="Marshellis", created_by=jj)

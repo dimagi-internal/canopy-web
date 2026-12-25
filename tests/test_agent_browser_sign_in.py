@@ -12,13 +12,14 @@ from django.test import Client, RequestFactory, override_settings
 from apps.agents.models import Agent
 from apps.common.auth_adapter import CustomSocialAccountAdapter
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 DOMAINS = "dimagi.com,dimagi-ai.com"
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="fleet", display_name="Fleet", created_by=owner)

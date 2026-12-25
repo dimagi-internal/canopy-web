@@ -14,13 +14,14 @@ from apps.agents.models import Agent
 from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import pat_token
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 SECRET = "op-style-value-not-a-real-token"
 
 
-@pytest.fixture
+@built_once
 def fleet():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

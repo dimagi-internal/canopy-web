@@ -24,6 +24,7 @@ from apps.harness import turn_mode as modes
 from apps.harness.models import Runner, RunnerAssignment, Turn, TurnModeRule
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.agent_helpers import admit_contacts
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -34,7 +35,7 @@ PASS_ALL = ("mx.google.com; dkim=pass header.i=@dimagi.com; spf=pass "
 VERIFIED = [{"name": "Authentication-Results", "value": PASS_ALL}]
 
 
-@pytest.fixture
+@built_once
 def fleet(client):
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

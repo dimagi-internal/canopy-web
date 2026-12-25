@@ -16,12 +16,13 @@ from apps.brain.schemas import BrainJudgmentIn, BrainRunContext
 from apps.events.models import Event
 from tests.fixtures.brain_findings import LINES, finding_world, start_run as _run, tied_chat as _chat
 from tests.fixtures.brain_world import member, user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
 
 
-@pytest.fixture()
+@built_once
 def w():
     return finding_world()
 

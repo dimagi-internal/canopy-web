@@ -13,13 +13,14 @@ from apps.agents.models import Agent
 from apps.canopy_sessions import access
 from apps.canopy_sessions.models import CoachingOptIn, CoachingRole, Session
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.session_world import coach_in_turn
 from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

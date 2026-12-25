@@ -12,6 +12,7 @@ from apps.mail import domains, ses
 from apps.mail.models import MailDomain, MailRoute
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -32,12 +33,12 @@ def _client_error(code="AccessDenied"):
     return ClientError({"Error": {"Code": code, "Message": "no"}}, "Op")
 
 
-@pytest.fixture()
+@built_once
 def owner():
     return User.objects.create_user("jj", "jjackson@dimagi.com", "pw")
 
 
-@pytest.fixture()
+@built_once
 def ws(owner):
     w = Workspace.objects.create(slug="marshellis", display_name="M", created_by=owner)
     WorkspaceMembership.objects.create(workspace=w, user=owner, role="owner")

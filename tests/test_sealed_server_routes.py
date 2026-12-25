@@ -30,6 +30,7 @@ from apps.canopy_sessions.models import (
 from apps.harness import sensitivity
 from apps.harness.models import Turn, TurnEvent
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.sensitive import (
     ASKED,
     REPLY,
@@ -49,7 +50,7 @@ from tests.fixtures.accounts import logged_in as _browser
 PHI = {"filters": {"patient": "Amina Okafor"}, "visible_ids": ["c-1"]}
 
 
-@pytest.fixture()
+@built_once
 def w(db):
     return world()
 

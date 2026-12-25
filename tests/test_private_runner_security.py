@@ -22,12 +22,13 @@ from apps.harness.models import PrivateRunner, Runner, RunnerAdmin, RunnerDevice
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import stepped_up as _browser
 from tests.token_helpers import pat_client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
 
-@pytest.fixture
+@built_once
 def world():
     jj = User.objects.create_user("jj", "jj@dimagi.com")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)

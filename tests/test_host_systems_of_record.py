@@ -19,6 +19,7 @@ from apps.contacts.models import Contact
 from apps.host_grants import contact_records, site_needs
 from apps.tokens.models import AppCredential
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -31,7 +32,7 @@ def _site(ws, owner, name="connect-messaging"):
     return app, key
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("op", "op@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)

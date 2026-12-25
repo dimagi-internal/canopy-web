@@ -17,6 +17,7 @@ from tests.fixtures.brain_findings import finding_world
 from tests.fixtures.brain_world import ago as _ago
 from tests.fixtures.brain_world import read_page
 from tests.fixtures.brain_world import start_target as _start
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -47,7 +48,7 @@ def _err(text="boom"):
     return (Message.TOOL_RESULT, text, {"tool_use_id": "t", "is_error": True})
 
 
-w = pytest.fixture(finding_world)
+w = built_once(finding_world)
 
 
 def _titles(page):

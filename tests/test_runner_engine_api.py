@@ -15,26 +15,27 @@ from apps.harness.models import Runner, RunnerAdmin
 from apps.tokens.models import PersonalToken
 from tests.fixtures.accounts import dimagi_with_two_editors, jj_signs_up
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(jj_signs_up)
+owner = built_once(jj_signs_up)
 
 
-@pytest.fixture()
+@built_once
 def admin():
     return User.objects.create_user("adm", "adm@dimagi.com", "pw")
 
 
-@pytest.fixture()
+@built_once
 def stranger():
     return User.objects.create_user("str", "str@dimagi.com", "pw")
 
 
-workspace = pytest.fixture(dimagi_with_two_editors)
+workspace = built_once(dimagi_with_two_editors)
 
 
-@pytest.fixture()
+@built_once
 def runner(owner, admin, workspace):
     r = Runner.objects.create(name="hal-mbp", kind=Runner.EMDASH, owner=owner, workspace=workspace)
     RunnerAdmin.objects.create(runner=r, user=admin, granted_by=owner)

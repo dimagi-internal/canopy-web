@@ -18,6 +18,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.access_helpers import editors_run
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -28,7 +29,7 @@ def _box(owner, name):
                                   capabilities={"sessions": True, "projects": ["canopy-web"]}))
 
 
-@pytest.fixture
+@built_once
 def team():
     alice, bob, carol = _user("alice"), _user("bob"), _user("carol")
     ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=alice)

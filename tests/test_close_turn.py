@@ -17,11 +17,12 @@ from apps.harness import services
 from apps.harness.claim import sweep_expired_leases
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def ctx():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=jj)

@@ -8,6 +8,8 @@ becomes theirs.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from django.contrib.auth.models import User
 
@@ -17,6 +19,7 @@ from apps.mail import auto_addresses, domains, ses
 from apps.mail.models import MailDomain, MailRoute
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -31,7 +34,7 @@ def _aws(settings, monkeypatch):
     monkeypatch.setattr(ses, "identity_status", lambda d: ses.IdentityStatus("SUCCESS", "SUCCESS", []))
 
 
-@pytest.fixture()
+@built_once
 def w():
     root = User.objects.create_superuser("root", "root@dimagi.com", "pw")
     jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
@@ -44,8 +47,8 @@ def w():
     ada = Agent.objects.create(slug="ada", name="Ada", workspace=dimagi, owner=jj)
     hal = Agent.objects.create(slug="hal", name="Hal", workspace=connect, owner=jj)
     zed = Agent.objects.create(slug="zed", name="Zed", workspace=acme, owner=jj)
-    return type("W", (), dict(root=root, jj=jj, dimagi=dimagi, connect=connect, acme=acme, d=d,
-                              ada=ada, hal=hal, zed=zed))
+    return SimpleNamespace(root=root, jj=jj, dimagi=dimagi, connect=connect, acme=acme, d=d,
+                              ada=ada, hal=hal, zed=zed)
 
 
 def _switch(w, on=True):

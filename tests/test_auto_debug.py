@@ -25,6 +25,7 @@ from apps.harness.models import FailureInvestigation, Runner, RunnerDrill, Turn,
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.workspaces.testing import a_member, a_user, a_workspace
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -44,7 +45,7 @@ def ada(ws):
     return Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=a_user())
 
 
-@pytest.fixture
+@built_once
 def runner():
     return Runner.objects.create(name="haldimagi-mbp-cdp", kind=Runner.EMDASH, owner=a_member())
 

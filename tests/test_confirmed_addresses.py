@@ -23,6 +23,7 @@ from apps.harness.models import Turn
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.people_brain import _agent, _member
 
 pytestmark = pytest.mark.django_db
@@ -30,7 +31,7 @@ SECOND = "gina@employer.org"
 URL = "/api/people/me/addresses/"
 
 
-@pytest.fixture()
+@built_once
 def home():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="family", display_name="Family", created_by=owner)

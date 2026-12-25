@@ -19,12 +19,13 @@ from apps.harness.models import Turn
 from apps.workspaces.models import Workspace
 from tests.fixtures.brain_world import agree, brain_world, member, user
 from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import put_json as put
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = brain_world()
     lead = Agent.objects.create(slug="eva", name="Eva", owner=out["owner"], workspace=out["ws"])

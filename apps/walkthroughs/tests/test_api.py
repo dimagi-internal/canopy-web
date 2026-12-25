@@ -28,6 +28,7 @@ from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.services import ensure_member
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.accounts import browser_of_owner
+from tests.fixtures.built_once import built_once
 from tests.fixtures.fake_drive import use_fake_drive
 
 User = get_user_model()
@@ -51,17 +52,17 @@ def _editor(email):
     return user
 
 
-@pytest.fixture
+@built_once
 def owner(db):
     return _editor("owner@dimagi.com")
 
 
-@pytest.fixture
+@built_once
 def other_user(db):
     return _editor("other@dimagi.com")
 
 
-auth_client = pytest.fixture(browser_of_owner)
+auth_client = built_once(browser_of_owner)
 
 
 def _file_part(name: str, content: bytes, content_type: str) -> SimpleUploadedFile:

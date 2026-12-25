@@ -23,13 +23,14 @@ from apps.events.models import Event
 from apps.harness import mail_anchor, session_sync
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 THREAD = "1a2b3c4d5e6f7a8b"
 
 
-@pytest.fixture
+@built_once
 def ctx():
     user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)

@@ -17,13 +17,14 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 T0 = timezone.now().replace(microsecond=0) - dt.timedelta(days=10)
 
 
-@pytest.fixture()
+@built_once
 def owner():
     user = User.objects.create_user("owner", "owner@example.org", "pw")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=user)

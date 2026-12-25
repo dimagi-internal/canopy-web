@@ -21,6 +21,7 @@ from apps.harness import runner_requirements as rr
 from apps.harness.models import Runner, RunnerFlag
 from apps.harness.schemas import HeartbeatIn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import runner_access_token as _key_token
 from tests.token_helpers import pat_token
 
@@ -29,7 +30,7 @@ pytestmark = pytest.mark.django_db
 BEAT = {"active_turn_ids": [], "data_mode": "sensitive_data", "data_mode_hash": "abc123"}
 
 
-@pytest.fixture
+@built_once
 def world():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

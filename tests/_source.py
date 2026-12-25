@@ -66,12 +66,16 @@ class Source:
 
 
 def iter_app_sources(dirs: Iterable[str] = ("apps", "config"), *, include_tests: bool = False,
-                     include_migrations: bool = False, exclude: Iterable[str] = ()) -> Iterator[Source]:
+                     include_migrations: bool = False, exclude: Iterable[str] = (),
+                     mentioning: Iterable[str] = ()) -> Iterator[Source]:
     """Every `.py` under `dirs` (repo-relative), sorted, once each.
 
     `exclude` holds repo-relative paths; one ending in `/` excludes that directory.
+    `mentioning` keeps only the files whose text holds one of those words: a guard about a call
+    to `send_from` need not parse the thousands of files that never write it. Give every name
+    the guard looks for.
     """
-    exclude = tuple(exclude)
+    exclude, mentioning = tuple(exclude), tuple(mentioning)
     seen: set[Path] = set()
     for d in dirs:
         for path in sorted((ROOT / d).rglob("*.py")):
@@ -85,4 +89,7 @@ def iter_app_sources(dirs: Iterable[str] = ("apps", "config"), *, include_tests:
                 continue
             if any(rel == e or (e.endswith("/") and rel.startswith(e)) for e in exclude):
                 continue
-            yield Source(path, rel)
+            src = Source(path, rel)
+            if mentioning and not any(word in src.text for word in mentioning):
+                continue
+            yield src

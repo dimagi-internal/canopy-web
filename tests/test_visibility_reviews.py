@@ -1,12 +1,12 @@
 """Tokenless review read; authenticated-only submit."""
-import pytest
 from django.test import Client, override_settings
 
 from apps.reviews.models import ReviewRequest
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.accounts import owner_who_is_an_editor
+from tests.fixtures.built_once import built_once
 
-owner = pytest.fixture(owner_who_is_an_editor)
+owner = built_once(owner_who_is_an_editor)
 
 
 def _review(owner, **kw):

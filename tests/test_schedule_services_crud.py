@@ -14,13 +14,14 @@ from apps.harness.models import AgentSchedule, Turn
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import jj_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(jj_signs_up)
+owner = built_once(jj_signs_up)
 
 
-@pytest.fixture()
+@built_once
 def ws(owner):
     w = Workspace.objects.create(
         slug="dimagi", display_name="Dimagi", created_by=owner, access_request_domains=[]
@@ -29,7 +30,7 @@ def ws(owner):
     return w
 
 
-@pytest.fixture()
+@built_once
 def agent(ws):
     return Agent.objects.create(slug="eva", name="Eva", workspace=ws)
 
@@ -210,7 +211,7 @@ def test_week_schedules_never_matches_on_a_null_workspace(agent):
 
 # ---- the pin covers the workspaces below it (gates.agent_for_read's rule) ----
 
-@pytest.fixture()
+@built_once
 def child(ws, owner):
     return Workspace.objects.create(
         slug="connect", display_name="Connect", parent=ws, created_by=owner, access_request_domains=[]

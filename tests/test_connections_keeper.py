@@ -36,6 +36,7 @@ from apps.harness.models import Runner, RunnerAccessToken
 from apps.mcp import api_tools
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connection_calls import _turn, reseal_body
 from tests.fixtures.connections import (
     REDIRECT,
@@ -69,7 +70,7 @@ class KeeperWorld(ShareWorld):
                            to=[("device", self.eva_box.ecdh_jkt, self.eva_box.ecdh_public_jwk)])
 
 
-@pytest.fixture
+@built_once
 def world():
     return KeeperWorld()
 

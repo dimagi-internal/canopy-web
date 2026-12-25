@@ -17,12 +17,13 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
 
 
-@pytest.fixture()
+@built_once
 def world():
     boss = User.objects.create_user("boss", "boss@dimagi.com", "pw")     # workspace owner
     op = User.objects.create_user("op", "op@dimagi.com", "pw")           # agent owner

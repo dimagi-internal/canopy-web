@@ -1,6 +1,8 @@
 """Key pairs for tests."""
 from __future__ import annotations
 
+import functools
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 
@@ -29,9 +31,15 @@ def p256_from_hex(scalar: str) -> ec.EllipticCurvePrivateKey:
     return ec.derive_private_key(int(scalar, 16), ec.SECP256R1())
 
 
+@functools.cache
+def _the_server_key():
+    return ec.generate_private_key(ec.SECP256R1())
+
+
 def software_server_key():
-    """Fixture body: canopy-web's connection key is a fresh software key while the test runs."""
-    key = ec.generate_private_key(ec.SECP256R1())
+    """Fixture body: canopy-web's connection key is a software key while the test runs. One key for the
+    process: a world a file's tests share (`@built_once`) holds what was sealed to it."""
+    key = _the_server_key()
     server_key.use_software_key_for_tests(key)
     yield key
     server_key.use_software_key_for_tests(None)

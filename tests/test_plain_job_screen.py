@@ -24,6 +24,7 @@ from apps.harness import services as harness
 from apps.harness.models import AgentSchedule, Runner, RunnerAssignment, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -31,7 +32,7 @@ M = WorkspaceMembership
 SLOT = dt.datetime(2026, 11, 4, 9, tzinfo=dt.UTC)
 
 
-@pytest.fixture()
+@built_once
 def w():
     boss = User.objects.create_user("boss", "boss@dimagi.com", "pw")
     ed = User.objects.create_user("ed", "ed@dimagi.com", "pw")

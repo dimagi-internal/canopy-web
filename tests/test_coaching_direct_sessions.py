@@ -27,6 +27,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
+from tests.fixtures.built_once import built_once
 from tests.fixtures.session_world import coach_in_turn
 from tests.fixtures.accounts import logged_in as _c
 
@@ -54,7 +55,7 @@ def _direct(agent, person, *, key=None, transcript=True, **extra):
     return turn
 
 
-@pytest.fixture
+@built_once
 def w():
     owner = _u("owner")
     ws = Workspace.objects.create(slug="acme", display_name="Acme", created_by=owner)

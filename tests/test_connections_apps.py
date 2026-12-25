@@ -27,6 +27,7 @@ from apps.connections.providers.salesforce import SalesforceProvider
 from apps.events.models import Event
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.agents import eva_of_user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import (
     REDIRECT,
     REVOKE_URL,
@@ -43,24 +44,24 @@ pytestmark = pytest.mark.django_db
 
 OPTIONS = {"login_url": "https://login.salesforce.com", "access_token_seconds": 1800}
 
-user = pytest.fixture(jj_with_a_vault_key)
+user = built_once(jj_with_a_vault_key)
 
 
-@pytest.fixture
+@built_once
 def ws(user):
     w = Workspace.objects.create(slug="w", display_name="W", created_by=user)
     WorkspaceMembership.objects.create(workspace=w, user=user, role=WorkspaceMembership.ADMIN)
     return w
 
 
-@pytest.fixture
+@built_once
 def ws2(user):
     w = Workspace.objects.create(slug="w2", display_name="W2", created_by=user)
     WorkspaceMembership.objects.create(workspace=w, user=user, role=WorkspaceMembership.EDITOR)
     return w
 
 
-eva = pytest.fixture(eva_of_user)
+eva = built_once(eva_of_user)
 
 
 def _configure(ws, by, **kw):

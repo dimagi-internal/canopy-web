@@ -16,6 +16,7 @@ from apps.common import crypto_registry as reg
 from apps.common import ecdh_es
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.conversation_rsa import CONV_RSA, PERSON_RSA, give_rsa, jwk, open_wrap, pkcs8, wrap_ec, wrap_rsa
 from tests.fixtures.sensitive import vault_key, world
 
@@ -27,7 +28,7 @@ def _jkt(user):
     return ecdh_es.jkt(UserVaultKeyset.objects.get(user=user).public_jwk)
 
 
-@pytest.fixture()
+@built_once
 def r():
     """A P-256 conversation the owner (with an RSA key) and `bo` (P-256 only) hold copies of."""
     w = world()

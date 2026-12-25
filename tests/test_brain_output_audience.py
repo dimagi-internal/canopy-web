@@ -12,11 +12,12 @@ from apps.canopy_sessions.models import CoachingRole
 from apps.harness import turn_asker
 from apps.workspaces.models import Workspace
 from tests.fixtures.brain_world import agree, brain_world, member, user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = brain_world()
     root = user("root")

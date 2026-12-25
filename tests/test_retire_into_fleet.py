@@ -30,6 +30,7 @@ from apps.harness.models import (
 )
 from apps.harness.testing import enrolled
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runner_fleets import GROUP, ROLE
 
 pytestmark = pytest.mark.django_db
@@ -99,7 +100,7 @@ class World:
                       .values_list("source", "actor", "rank", "strict", "enabled"))
 
 
-@pytest.fixture
+@built_once
 def w():
     return World()
 

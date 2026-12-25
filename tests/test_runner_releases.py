@@ -17,6 +17,7 @@ from apps.harness import device_keys, runner_auth
 from apps.harness import runner_releases as rel
 from apps.harness.models import Runner, RunnerDeviceKey
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -67,7 +68,7 @@ def s3(settings, monkeypatch):
     yield fake
 
 
-@pytest.fixture
+@built_once
 def person():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

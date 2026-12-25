@@ -18,6 +18,7 @@ from apps.listen import services
 from apps.listen.models import ListenSession
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client, user_named as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -36,12 +37,12 @@ def _runner(owner, name="jj-mbp", *, online=True, **kw):
         capabilities={}, **kw)
 
 
-@pytest.fixture
+@built_once
 def jj():
     return _user("jj")
 
 
-@pytest.fixture
+@built_once
 def laptop(jj):
     return _runner(jj)
 

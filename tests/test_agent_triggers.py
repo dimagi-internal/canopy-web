@@ -33,6 +33,7 @@ from apps.harness.models import AgentSchedule, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -56,7 +57,7 @@ def _dkim(domain):
                       f"spf=pass smtp.mailfrom=bounce.{domain}"}]
 
 
-@pytest.fixture()
+@built_once
 def w():
     boss = User.objects.create_user("boss", "boss@dimagi.com", "pw")
     op = User.objects.create_user("op", "op@dimagi.com", "pw")
@@ -78,7 +79,7 @@ def _mail_trigger(agent, by, *, pattern=r'^(ALARM|OK): "labs-', turn_mode="manua
         created_by=by, updated_by=by, **extra)
 
 
-@pytest.fixture()
+@built_once
 def alarms(w):
     """Set up by the agent's owner (an agent admin), as the migration records it."""
     return _mail_trigger(w["agent"], w["op"])

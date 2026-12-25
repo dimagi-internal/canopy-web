@@ -10,10 +10,11 @@ from apps.brain import emit, lineage, sources
 from apps.brain.models import BrainOutput, BrainRun, BrainRunArtifact, BrainRunRead, OutputLineage
 from apps.canopy_sessions.models import Session, SessionParticipant
 from tests.fixtures.brain_world import brain_world
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-w = pytest.fixture(brain_world)
+w = built_once(brain_world)
 
 
 def _run(w, n: int) -> tuple[BrainRun, list]:

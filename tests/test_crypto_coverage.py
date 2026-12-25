@@ -15,6 +15,7 @@ from apps.common import crypto_policy
 from apps.passkeys.models import UserVaultKeyset
 from apps.system import crypto_coverage
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -23,7 +24,7 @@ V1 = json.loads((ROOT / "docs/vault/zk-v1/zk_v1_vectors.json").read_text())
 V3 = json.loads((ROOT / "docs/vault/zk-v3/zk_v3_vectors.json").read_text())
 
 
-@pytest.fixture
+@built_once
 def vault():
     user = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=user)

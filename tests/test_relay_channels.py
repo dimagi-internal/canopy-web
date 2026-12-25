@@ -25,6 +25,7 @@ from apps.embedding import assertions
 from apps.harness.models import Turn
 from apps.tokens.models import AppCredential, ContactToken
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.contact_websocket import _world
 from tests.token_helpers import bearer_client as _client
 
@@ -40,7 +41,7 @@ def _one_rate_window(monkeypatch):
     monkeypatch.setattr(rate_limit, "time", types.SimpleNamespace(time=lambda: frozen))
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner, ws, app, priv = _world()
     return {"owner": owner, "ws": ws, "app": app, "priv": priv}

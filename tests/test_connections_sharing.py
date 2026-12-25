@@ -24,6 +24,7 @@ from apps.connections.models import Connection
 from apps.events.models import Event
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import stepped_up as client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import (
     FAKE_REFRESH,
     ShareWorld,
@@ -39,7 +40,7 @@ from tests.fixtures.vault_zk import ref as zk_ref
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def world():
     return ShareWorld()
 
@@ -249,7 +250,7 @@ def test_listed_connection_names_my_machines_and_waiting(world):
 # ---- who may vouch (contract §0.3, §0.5) ---------------------------------------------
 
 
-vouched = pytest.fixture(eva_endorsed_by_an_admin)
+vouched = built_once(eva_endorsed_by_an_admin)
 
 
 def _to(key):

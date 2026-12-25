@@ -15,12 +15,13 @@ from apps.agents.models import Agent, AgentAdmin, AgentGrant
 from apps.agents.standings import Standings
 from apps.contacts.models import Contact
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M, G = WorkspaceMembership, AgentGrant
 
 
-@pytest.fixture()
+@built_once
 def w():
     mk = get_user_model().objects.create_user
     names = ("owner", "boss", "adm", "line_ed", "line_rw", "line_ro", "ws_ed", "ws_ed2", "viewer", "out", "bot")

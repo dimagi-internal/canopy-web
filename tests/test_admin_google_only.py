@@ -9,12 +9,13 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 
 from tests.token_helpers import bearer_client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
 
-@pytest.fixture()
+@built_once
 def superuser():
     return User.objects.create_superuser("root", "root@dimagi.com", "a-real-password")
 

@@ -11,11 +11,12 @@ from apps.agents.models import Agent
 from apps.harness.models import AgentSchedule, Turn
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def client(default_workspace):
     """An OWNER of the agent's workspace — the legitimate CRUD caller.
 
@@ -32,12 +33,12 @@ def client(default_workspace):
     return c
 
 
-@pytest.fixture()
+@built_once
 def agent(default_workspace):
     return Agent.objects.create(slug="echo", name="Echo", workspace=default_workspace)
 
 
-@pytest.fixture()
+@built_once
 def viewer(default_workspace):
     """A member who may WATCH the fleet but not author for it."""
     user = User.objects.create_user("vee", "vee@dimagi.com", "pw")

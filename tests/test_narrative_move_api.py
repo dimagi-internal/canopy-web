@@ -15,6 +15,7 @@ from django.test import Client
 from apps.reviews.models import ReviewRequest
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import jj_signs_up
+from tests.fixtures.built_once import built_once
 from tests.fixtures.narrative_reviews import narrative_review as _review
 
 pytestmark = pytest.mark.django_db
@@ -26,10 +27,10 @@ def _post(client, body):
     return client.post(URL, json.dumps(body), content_type="application/json")
 
 
-owner = pytest.fixture(jj_signs_up)
+owner = built_once(jj_signs_up)
 
 
-@pytest.fixture()
+@built_once
 def both(owner):
     for slug, name in (("dimagi", "Dimagi"), ("connect", "Connect")):
         ws = Workspace.objects.create(slug=slug, display_name=name, created_by=owner)
@@ -44,7 +45,7 @@ def _split():
     _review("create-survey-solicitation", 12, "dimagi")
 
 
-@pytest.fixture()
+@built_once
 def client(both):
     c = Client()
     c.force_login(both)

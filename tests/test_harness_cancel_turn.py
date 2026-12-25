@@ -7,21 +7,22 @@ import pytest
 from apps.agents.models import Agent
 from apps.harness.models import Runner, Turn
 from tests.fixtures.accounts import owned_workspace as _ws, user_named as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def jj(db):
     return _user("jj")
 
 
-@pytest.fixture
+@built_once
 def canopy(db, jj):
     return _ws("canopy", jj)
 
 
-@pytest.fixture
+@built_once
 def cli(client, jj, canopy):
     client.force_login(jj)
     return client

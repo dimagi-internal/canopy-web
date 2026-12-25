@@ -34,6 +34,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -77,7 +78,7 @@ def agent(slug, ws, *, repo=None, ref="main", **kw) -> Agent:
         repo_ref=ref, **kw)
 
 
-@pytest.fixture
+@built_once
 def fleet():
     """Two organisations: dimagi (with its connect division) and family."""
     dimagi = a_workspace("dimagi")

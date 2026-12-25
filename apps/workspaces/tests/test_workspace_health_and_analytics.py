@@ -25,13 +25,14 @@ from apps.harness import services
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_at as _user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import get_as as _get
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
 
-@pytest.fixture
+@built_once
 def tree():
     ceo, staff, builder = _user("ceo@dimagi.com"), _user("staff@dimagi.com"), _user("b@dimagi.com")
     dimagi = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=ceo)

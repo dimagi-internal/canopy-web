@@ -27,13 +27,14 @@ from tests.token_helpers import pat_client
 
 from .access_helpers import editors_run
 from tests.fixtures.accounts import logged_in as _session
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 ADA = "ada@dimagi-ai.com"
 
 
-@pytest.fixture
+@built_once
 def fleet():
     jj = User.objects.create_user("jj", "jj@dimagi.com")          # workspace owner
     owner = User.objects.create_user("own", "own@dimagi.com")     # hal's owner

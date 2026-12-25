@@ -23,6 +23,7 @@ from apps.harness.models import Turn
 from apps.push import services as push
 from apps.push.models import NotificationPreference, PushSubscription
 from tests.fixtures.accounts import canopy_of_user
+from tests.fixtures.built_once import built_once
 
 # on_commit carries the every-completion push; it only fires outside the
 # per-test atomic wrapper.
@@ -35,7 +36,7 @@ def _vapid_configured(settings):
     settings.VAPID_SUBJECT = "mailto:test@example.com"
 
 
-@pytest.fixture()
+@built_once
 def user():
     u = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     PushSubscription.objects.create(
@@ -44,10 +45,10 @@ def user():
     return u
 
 
-workspace = pytest.fixture(canopy_of_user)
+workspace = built_once(canopy_of_user)
 
 
-@pytest.fixture()
+@built_once
 def session(workspace, user):
     return chat.create_session(
         workspace=workspace, created_by=user, project="canopy-web", title="Fix the login bug"

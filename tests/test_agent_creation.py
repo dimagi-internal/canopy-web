@@ -33,6 +33,7 @@ from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from apps.harness.testing import enrolled
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -104,12 +105,12 @@ class FakeGitHub:
         raise AssertionError(f"unexpected {method} {url}")
 
 
-@pytest.fixture
+@built_once
 def ws():
     return a_workspace("scouts")
 
 
-@pytest.fixture
+@built_once
 def editor(ws):
     user = a_member(ws, email="olive@dimagi.com", role=WorkspaceMembership.EDITOR)
     user.first_name, user.last_name = "Olive", "Owner"

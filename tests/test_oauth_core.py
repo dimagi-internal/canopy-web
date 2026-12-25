@@ -16,6 +16,7 @@ from apps.common import oauth_core
 from apps.common.oauth_core import OAuthError
 from apps.oauth_server.models import OAuthAuthorizationCode, OAuthClient
 from apps.tokens.models import hash_secret
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -71,7 +72,7 @@ def test_a_redirect_uri_not_named_at_authorization_is_not_required():
 # -- one-time redemption ---------------------------------------------------------------------
 
 
-@pytest.fixture()
+@built_once
 def code_row():
     user = get_user_model().objects.create_user("u", "u@dimagi.com", "pw")
     client = OAuthClient.objects.create(client_id="mcp_x", redirect_uris=["https://a.example/cb"])

@@ -10,16 +10,17 @@ from django.test import Client, override_settings
 
 from apps.session_sharing.models import Session
 from tests.fixtures.accounts import browser_of_owner
+from tests.fixtures.built_once import built_once
 
 User = get_user_model()
 
 
-@pytest.fixture
+@built_once
 def owner(db):
     return User.objects.create_user(username="owner@dimagi.com", email="owner@dimagi.com")
 
 
-@pytest.fixture
+@built_once
 def other(db):
     return User.objects.create_user(username="other@dimagi.com", email="other@dimagi.com")
 
@@ -35,7 +36,7 @@ def _teammates(*users):
         a_member(ws, email=u.email, role=WorkspaceMembership.EDITOR)
 
 
-auth_client = pytest.fixture(browser_of_owner)
+auth_client = built_once(browser_of_owner)
 
 
 def _transcript(session_id: str = "sess-1", *, secret: bool = False) -> bytes:

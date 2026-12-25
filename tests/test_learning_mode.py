@@ -26,6 +26,7 @@ from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.accounts import logged_in as _c
 from tests.fixtures.brain_project_leg import socket_connects as _socket
 from tests.fixtures.brain_world import member as _m
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -36,7 +37,7 @@ def _u(name):
     return u
 
 
-@pytest.fixture()
+@built_once
 def w():
     parent, kid, admin, sib, aa, bb, teacher = (_u(n) for n in ("parent", "kid", "admin", "sib", "aa", "bb", "teacher"))
     home = Workspace.objects.create(slug="home", display_name="Home", created_by=parent)

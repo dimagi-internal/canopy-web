@@ -11,11 +11,12 @@ from apps.canopy_sessions.models import Session
 from tests.fixtures.brain_aggregate import LINE, aggregate_world
 from tests.fixtures.brain_aggregate import emit_pattern as _emit
 from tests.fixtures.brain_world import member, user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def w():
     return aggregate_world()
 

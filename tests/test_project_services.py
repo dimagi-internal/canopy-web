@@ -3,18 +3,18 @@ and the MCP servers, skills and plugins it shares — listed on the project and,
 an MCP server, in the workspace's directory."""
 from __future__ import annotations
 
-import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 
 from apps.agents.models import Agent, AgentProject, ProjectService
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 J = "application/json"
 BASE = "/api/workspace-projects/dimagi/funders"
 
 
-@pytest.fixture()
+@built_once
 def w(db):
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

@@ -34,6 +34,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow
 from tests.token_helpers import bearer_client
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_token as _as_token, call_tool as _call, tool_names as _names
 
 pytestmark = pytest.mark.django_db
@@ -68,7 +69,7 @@ def _person(name, email):
     return u
 
 
-@pytest.fixture()
+@built_once
 def w():
     jon = _person("jon", "jon@marshellis.com")
     viewer = _person("viewer", "viewer@marshellis.com")

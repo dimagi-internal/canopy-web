@@ -27,6 +27,7 @@ from apps.harness import device_keys, fleet_charters, fleet_rsa, fleets
 from apps.harness.models import Runner, RunnerFleet, RunnerFleetTree
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runner_fleets import ECDH, FLEETS, GROUP, ROLE, assumed, fake_aws
 from tests.fixtures.runner_fleets import runner_jwk as _ec_jwk
 from tests.fixtures.runner_invitations import PAIR, PAIR_HTU, _pat_client, _proof, make_org
@@ -52,7 +53,7 @@ def rsa_keys():
 ECDH_M = _ec_jwk()
 
 aws = pytest.fixture(fake_aws)
-org = pytest.fixture(make_org)
+org = built_once(make_org)
 
 
 def _ask(org, **extra):

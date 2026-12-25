@@ -29,6 +29,7 @@ from apps.connections.providers.google import GoogleProvider
 from apps.connections.providers.salesforce import SalesforceProvider
 from apps.connections.wire import WireError
 from apps.passkeys.testing import grant_step_up
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connection_calls import TokensWorld, lease, machine_write, write_back
 from tests.fixtures.connections import (
     REDIRECT,
@@ -64,7 +65,7 @@ def kms_down():
     server_key._reset()
 
 
-@pytest.fixture
+@built_once
 def world():
     return ShareWorld()
 
@@ -448,7 +449,7 @@ def test_material_does_not_list_canopy_web_when_the_statement_omits_it(world, ke
 
 # ---- a machine writing back ------------------------------------------------------------
 
-@pytest.fixture
+@built_once
 def machines(key):
     w = TokensWorld()
     w.conn = w.shared(on_row(w), agents=[w.eva], canopy_web=server_key.thumbprint())
