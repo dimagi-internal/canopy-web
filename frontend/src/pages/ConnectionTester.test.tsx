@@ -26,7 +26,7 @@ const APP = { id: 7, name: 'connect-labs' } as HostSite
 const RESULT: ConnectionTest = {
   ok: false,
   checks: [
-    { name: 'jwks_reachable', label: 'JWKS URL answers', status: 'pass', detail: 'https://host.test/jwks.json' },
+    { name: 'jwks_reachable', label: 'Signing keys URL answers', status: 'pass', detail: 'https://host.test/jwks.json' },
     { name: 'client_accepted', label: 'Accepts canopy as its client', status: 'fail',
       detail: 'invalid_client: the host does not accept this client_id' },
     { name: 'host_grants', label: 'Acts as the visitor (host grants)', status: 'skip', detail: 'not configured' },

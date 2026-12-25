@@ -39,7 +39,7 @@ Beyond the six steps: [embedding-advanced.md](embedding-advanced.md) (5a-5e), [e
 
 | # | Step | Where it happens |
 | --- | --- | --- |
-| [1](#1-register-your-app-in-canopy) | Register the app: credential, frame origins, allowed agents | canopy admin |
+| [1](#1-register-your-app-in-canopy) | Register the site: its signing keys, Site URLs and the agents it may offer | a workspace owner in canopy |
 | [2](#2-keep-the-private-key-private) | Generate a signing key; the private half goes in your secret store | your infra |
 | [3](#3-add-one-backend-endpoint) | One backend endpoint that mints a per-user token | your repo |
 | [4](#4-add-the-script-tag) | The script tag and `canopy.init` | your repo |
@@ -57,24 +57,49 @@ agent's Read mode and host sites (what a visitor there may do). Without it the s
 
 ## 1. Register your app in canopy
 
-Canopy has to know your app exists, which origins may frame the widget, and
+Canopy has to know your app exists, which addresses may show the agent panel, and
 which agents it may offer. **All three fail closed**: "nothing happens" almost
 always means one of them is missing.
 
 Go to **Host sites** in your workspace, **`/w/<workspace>/settings/host-sites`**,
-as a workspace owner (`frontend/src/pages/HostSitesPage.tsx`). Type your site's
-address and click **Fill from the site**: canopy reads the site's signed
-`site.json` (origins, key location, sign-in issuer, MCP server), checks the
-signature against the keys the document names, and fills the form. You check the
+as a workspace owner (`frontend/src/pages/HostSitesPage.tsx`).
+
+**An agent can prepare this for an owner to sign.** It files the approval
+`workspace.host_site.connect` (`file_approval`) with the site's Name and Signing
+keys URL, and for a site that shows agents its Site URLs and the Agents it may
+offer; the owner reads it and signs with a passkey, and the site is connected. An
+agent asked to connect a site does that first, rather than telling a person what
+to type. The approval does not carry the Sign-in issuer or MCP server: an owner
+adds those on the site's card.
+
+To fill it in by hand, type your site's **Site address** and click **Fill from the
+site**: canopy reads the site's signed `site.json` (Signing keys URL, Site URLs,
+Sign-in issuer, MCP server), checks the signature against the keys the document names, and fills the form. You check the
 values and click **Connect**; nothing is saved until you do, because a site must
 never set its own trusted origins. Where canopy looks, and what it accepts:
 `apps/host_grants/api.py::discover_site` and `apps/host_grants/site_needs.py`.
 
-The fields are `ConnectIn` / `UpdateIn` in `apps/embedding/host_sites_api.py`.
+The fields, in the page's order. Tell a person the **label**: it is the word on
+their screen (`apps/embedding/site_fields.py`). The API field is for a call.
+
+| Label on the page | API field | Needed for |
+|---|---|---|
+| Name | `name` | every site |
+| Signing keys URL | `jwks_url` | every site, or a Public key |
+| Public key | `public_keys` | a site with no Signing keys URL |
+| Site URLs | `origins` | showing agents on the site |
+| Agents it may offer | `agents` | showing agents on the site |
+| Show the agent panel on canopy's own pages | `show_on_canopy_pages` | canopy's own pages only |
+| Sign-in issuer | `host_issuer` | agents using the site's tools as the visitor |
+| MCP server | `host_mcp_resource` | agents using the site's tools as the visitor |
+| Default agent | `default_agent` | optional, on the site's card once it is connected |
+| Reply webhook URL | `reply_webhook_url` | a site that relays messages, on its card |
+| Reply mode | `reply_mode` | a site that relays messages, on its card |
+
 What to get right, because each fails closed and silently:
 
 - **Name** is the `app` you pass to `canopy.init`; a mismatch 404s the frame.
-- **Site URLs** are the origins allowed to frame the widget. Include every
+- **Site URLs** are the addresses allowed to show the agent panel. Include every
   environment, including your local dev origin (for example
   `http://localhost:8000`). Empty means the frame 404s by design: an exempt page
   with no `frame-ancestors` would be frameable by any site. A wildcard, a path
@@ -83,7 +108,7 @@ What to get right, because each fails closed and silently:
 - **Agents it may offer**: none means the picker offers nothing. The site's
   default agent (`default_agent`) must be one of them; what outranks it is
   [§5c](embedding-advanced.md#5c-a-page-that-chooses-its-own-agent).
-- **Signing keys**: the PUBLIC half of a key pair your server signs visitor
+- **Signing keys URL**, or a pasted **Public key**: the PUBLIC half of a key pair your server signs visitor
   statements with ([§3](#3-add-one-backend-endpoint)); several may be pasted
   during a rotation. Missing means your site can vouch for nobody. There is no
   shared secret to copy: canopy holds nothing that could impersonate your site,
@@ -100,7 +125,7 @@ tick ([§11](embedding-reference.md#11-reference-canopy-embedding-its-own-pages)
 validation, `GET …/host-sites/discover?address=…` (MCP `discover_site`) reads the
 site's declared facts, and each change is recorded in the settings audit
 ([settings-audit.md](settings-audit.md)). Registering a site, and changing what
-it may sign (`public_keys`, `jwks_url`, `host_issuer`), need a person at a
+it may sign (Signing keys URL, Public key, Sign-in issuer), need a person at a
 browser who just confirmed with their passkey: a token (a PAT, an MCP call) is
 refused those and may change only the rest. There is no management command for
 any of it, because a command would skip the validation and the audit.
@@ -108,9 +133,9 @@ any of it, because a command would skip the validation and the audit.
 ### Serving more than one canopy workspace
 
 **Each workspace registers your site itself**, on its own host sites page: its
-own name for it, your JWKS URL, the URLs that may frame it, which of *its* agents
+own name for it, your Signing keys URL, its Site URLs, which of *its* agents
 it may offer. Nothing one workspace does reaches another's registration. Give
-every workspace the same JWKS URL and a key rotation needs no change in any of
+every workspace the same Signing keys URL and a key rotation needs no change in any of
 them.
 
 **Name the workspace.** A site's name is unique only *within* a workspace, so the
@@ -130,7 +155,7 @@ per workspace, and you mint a token for each: merging what two tenants know abou
 somebody would leak one's dealings into the other. Canopy records that the two
 are the same person (`contacts.models.Person`, keyed on your `sub` and on your
 keys via `AppCredential.signer`; two registrations are the same system exactly
-when they trust the same JWKS URL or pasted keys), but nothing reads across that
+when they trust the same Signing keys URL or pasted keys), but nothing reads across that
 link and neither tenant can see the other's record.
 
 ---
@@ -149,7 +174,7 @@ The **private** key goes in your secret store and stays on your server; whoever
 holds it can vouch for visitors to your site. Never send it to a browser. The
 public half is what canopy checks signatures against.
 
-**Publish a JWKS and give canopy its URL** rather than pasting a key:
+**Publish a JWKS and give canopy its address as the Signing keys URL** rather than pasting a key:
 
 ```json
 { "keys": [ { "kty": "OKP", "crv": "Ed25519", "x": "…", "use": "sig",
@@ -497,11 +522,11 @@ In a browser, on your page, signed in as an ordinary user:
 | Symptom | Cause |
 | --- | --- |
 | Blank panel; console shows a frame refused to load | your origin is not in the site's URLs |
-| Panel says "not configured correctly" | same cause: the shell rendered with no origins |
+| Panel says "not configured correctly" | same cause: the shell rendered with no Site URLs |
 | "No agent is available here yet" | the site offers no agent, or this user is not a member of that agent's workspace |
 | A token error in the panel | your endpoint 403'd, 500'd, or returned no `token` |
 | The mint 403s and no `X-CSRFToken` was sent | your CSRF cookie is renamed (`csrfCookieName`) or `HttpOnly` (`csrfToken`) ([§3](#3-add-one-backend-endpoint)) |
-| 404 on `/embed/chat` | app name mismatch, site revoked, or no frame origins (`apps/embedding/views_embed.py::_shell`) |
+| 404 on `/embed/chat` | app name mismatch, site revoked, or no Site URLs (`apps/embedding/views_embed.py::_shell`) |
 | 503 on `/embed/widget.js` | canopy's frontend is not built |
 | Agent replies but knows nothing about the page | no `setPageState` call, or it ran after the first message was sent |
 | Agent acts on rows the user cannot see | you sent rows instead of ids: send `visible_ids` + `backing_tool` |

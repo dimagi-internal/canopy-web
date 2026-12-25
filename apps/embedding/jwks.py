@@ -46,6 +46,8 @@ from urllib.parse import urlparse
 import requests
 from django.core.cache import cache
 
+from .site_fields import KEYS_URL
+
 #: How long a good fetch is reused. Short enough that a rotation is picked up
 #: on its own, long enough that canopy is not fetching per assertion.
 CACHE_SECONDS = 600
@@ -87,7 +89,7 @@ def _refuse_private(host: str) -> None:
             # usually a staging URL, not an attack.
             raise JwksError(
                 f"{host!r} resolves to {addr}, which is inside private address space; "
-                "a JWKS URL must be reachable from the public internet"
+                f"the {KEYS_URL} must be reachable from the public internet"
             )
 
 
@@ -98,9 +100,9 @@ def validate_url(url: str) -> str:
         return ""
     parsed = urlparse(value)
     if parsed.scheme != "https":
-        raise JwksError("a JWKS URL must be https — a key fetched in the clear is not a key")
+        raise JwksError(f"the {KEYS_URL} must be https — a key fetched in the clear is not a key")
     if not parsed.hostname:
-        raise JwksError("that JWKS URL has no host")
+        raise JwksError(f"the {KEYS_URL} has no host")
     _refuse_private(parsed.hostname)
     return value
 

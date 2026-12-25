@@ -50,7 +50,7 @@ A contact has no passkey, so never an act-as-you grant (`HostGrant`), and an age
 
 On a site with surfaces the subject statement goes to the MCP resource of the surface the conversation is held on, never the site's own (`surfaces.subject_resource`; [host-sites.md](host-sites.md) § Surfaces), and its `aud` is that resource.
 
-The subject mode is reachable only when every one of these holds (`host_gateway.resolve`), each pinned by a negative test in `tests/test_contact_scoped_site_tools.py`: the turn's initiator is a contact; the turn's own profile (`Turn.capability`) names the conversation's site with `contact_scoped: true`; the site is live and names its MCP resource (`host_mcp_resource`); the contact is the SITE's own (`Contact.app` is that site, `source` embed, an `external_id`), not blocked; and the runner meets the conversation's requirements. `sub` is the contact's `external_id`, read from the turn's initiator, never from the tool's arguments. Anything else takes the grant path, which refuses a contact.
+The subject mode is reachable only when every one of these holds (`host_gateway.resolve`), each pinned by a negative test in `tests/test_contact_scoped_site_tools.py`: the turn's initiator is a contact; the turn's own profile (`Turn.capability`) names the conversation's site with `contact_scoped: true`; the site is live and names its MCP server (`host_mcp_resource`); the contact is the SITE's own (`Contact.app` is that site, `source` embed, an `external_id`), not blocked; and the runner meets the conversation's requirements. `sub` is the contact's `external_id`, read from the turn's initiator, never from the tool's arguments. Anything else takes the grant path, which refuses a contact.
 
 ## The agent sees who the person is at the host
 

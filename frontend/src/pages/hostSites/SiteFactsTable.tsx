@@ -1,13 +1,14 @@
 import { useState, type JSX } from 'react'
-import { Button, Input } from 'canopy-ui/ui'
+import { Button, Field, Input } from 'canopy-ui/ui'
 import { discoverSite, type HostSite, type SiteDiscovery, type SiteFacts } from '@/api/hostSites'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { SITE_FIELDS, siteRefusal } from '@/pages/hostSites/fields'
 
 const FACT_ROWS: { key: keyof SiteFacts; label: string }[] = [
-  { key: 'origins', label: 'Site URLs' },
-  { key: 'jwks_url', label: 'Signing keys URL' },
-  { key: 'issuer', label: 'Sign-in issuer' },
-  { key: 'mcp_resource', label: 'MCP server' },
+  { key: 'jwks_url', label: SITE_FIELDS.jwks_url },
+  { key: 'origins', label: SITE_FIELDS.origins },
+  { key: 'issuer', label: SITE_FIELDS.host_issuer },
+  { key: 'mcp_resource', label: SITE_FIELDS.host_mcp_resource },
 ]
 
 function factText(facts: SiteFacts, key: keyof SiteFacts): string {
@@ -110,7 +111,7 @@ export function FillFromSite({
       setFound(await discoverSite(slug, { appId: app.id }))
     } catch (e) {
       setFound(null)
-      setError(e instanceof Error ? e.message : "Could not read the site's own documents.")
+      setError(siteRefusal(e instanceof Error ? e.message : "Could not read the site's own documents.").text)
     } finally {
       setReading(false)
     }
@@ -119,13 +120,13 @@ export function FillFromSite({
   const changes = found?.changes ?? []
   return (
     <div className="space-y-2 border-t border-border pt-2">
-      <div className="flex items-center gap-3">
-        <Button size="sm" variant="outline" disabled={reading || busy} onClick={() => void onRead()}>
+      <div className="flex flex-col items-start gap-x-3 gap-y-1.5 sm:flex-row sm:items-center">
+        <Button size="sm" variant="outline" className="shrink-0" disabled={reading || busy} onClick={() => void onRead()}>
           {reading ? 'Reading…' : "Fill from the site's own documents"}
         </Button>
         <span className="text-xs text-muted-foreground">
-          Reads the URLs, keys, issuer and MCP server the site publishes in its signed site.json. Nothing
-          changes until you save.
+          Reads the {FACT_ROWS.slice(0, -1).map((f) => f.label).join(', ')} and {FACT_ROWS[FACT_ROWS.length - 1].label} the
+          site publishes about itself. You see what would change before you save it.
         </span>
       </div>
       {error && <p className="text-xs text-destructive">{error}</p>}
@@ -178,6 +179,7 @@ export function SiteAddressFill({
   const [error, setError] = useState<string | null>(null)
 
   async function onRead() {
+    if (!address.trim()) return setError("Type the site's address first.")
     setReading(true)
     setError(null)
     setNote(null)
@@ -186,38 +188,44 @@ export function SiteAddressFill({
       onFill(found)
       setNote(`${discoverySource(found)} Check the values below, then Connect.`)
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not read the site's own documents.")
+      setError(siteRefusal(e instanceof Error ? e.message : "Could not read the site's own documents.").text)
     } finally {
       setReading(false)
     }
   }
 
   return (
-    <div className="space-y-1">
-      <span className="text-xs text-foreground-secondary">Site address</span>
-      <div className="flex gap-2">
-        <Input
-          value={address}
-          onChange={(e) => setAddress(e.target.value)}
-          placeholder="https://labs.connect.dimagi.com"
-          aria-label="Site address"
-        />
+    <div className="space-y-1.5">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+        <Field
+          label="Site address"
+          className="flex-1"
+          hint="The quick way: canopy reads the values below from the site, if the site publishes them. Or type them in."
+          error={error}
+        >
+          <Input
+            type="url"
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            // Enter here reads the site; it must not press the form's Connect.
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              e.preventDefault()
+              if (!reading) void onRead()
+            }}
+          />
+        </Field>
         <Button
           type="button"
-          size="sm"
           variant="outline"
-          disabled={reading || !address.trim()}
+          className="shrink-0 self-start sm:mt-[1.625rem]"
+          disabled={reading}
           onClick={() => void onRead()}
         >
           {reading ? 'Reading…' : 'Fill from the site'}
         </Button>
       </div>
-      <span className="block text-xs text-muted-foreground">
-        A site on dimagi-canopy 0.16+ publishes its URLs, keys, issuer and MCP server; canopy fills them in
-        for you to check.
-      </span>
-      {note && <p className="text-xs text-muted-foreground">{note}</p>}
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      <p role="status" className="text-xs text-muted-foreground empty:hidden">{note}</p>
     </div>
   )
 }

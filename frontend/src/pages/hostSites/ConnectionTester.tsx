@@ -3,6 +3,7 @@ import { Button } from 'canopy-ui/ui'
 import { testHostSite, type HostSite, type ConnectionCheck, type ConnectionTest } from '@/api/hostSites'
 import { toneClasses } from 'canopy-ui/lib'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { SITE_FIELDS } from '@/pages/hostSites/fields'
 
 export const STATUS_STYLE: Record<ConnectionCheck['status'], string> = {
   pass: toneClasses('success'),
@@ -112,13 +113,13 @@ export function ConnectionTester({ slug, app }: { slug: string; app: HostSite })
 
   return (
     <div className="space-y-2 border-t border-border pt-2">
-      <div className="flex items-center gap-3">
-        <Button size="sm" variant="outline" disabled={running} onClick={() => void onTest()}>
+      <div className="flex flex-col items-start gap-x-3 gap-y-1.5 sm:flex-row sm:items-center">
+        <Button size="sm" variant="outline" className="shrink-0" disabled={running} onClick={() => void onTest()}>
           {running ? 'Testing…' : 'Test connection'}
         </Button>
         <span className="text-xs text-muted-foreground">
-          Reads its keys and discovery documents, asks whether it accepts canopy, then runs the live
-          probe — from canopy&apos;s server.
+          Checks the {SITE_FIELDS.jwks_url} or {SITE_FIELDS.public_keys}, then the {SITE_FIELDS.host_issuer} and{' '}
+          {SITE_FIELDS.host_mcp_resource} if it has them, and says what fails.
         </span>
       </div>
       {error && <p className="text-xs text-destructive">{error}</p>}

@@ -1,41 +1,50 @@
-import { useState, type JSX } from 'react'
-import { Button, Chip } from 'canopy-ui/ui'
-import { type AgentOut } from '@/api/agents'
+import { useId, useState, type JSX } from 'react'
+import { Button, Chip, Field, Input } from 'canopy-ui/ui'
 import { runnerFlagLabel } from '@/components/chat/runnerEligibility'
 import { type HostSite } from '@/api/hostSites'
+import { SITE_FIELDS } from '@/pages/hostSites/fields'
 
+/** The agents a site's panel may offer. Without `onChange` it only says which. */
 export function AgentPicker({
   agents,
   selected,
+  hint,
   onChange,
 }: {
-  agents: AgentOut[]
+  agents: readonly { slug: string; name: string }[]
   selected: string[]
-  onChange: (slugs: string[]) => void
+  hint?: string
+  onChange?: (slugs: string[]) => void
 }): JSX.Element {
-  if (agents.length === 0) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        This workspace has no agents yet, so there is nothing to offer.
-      </p>
-    )
-  }
+  const id = useId()
+  // Two agents may share a name; their slug tells them apart.
+  const label = (a: { slug: string; name: string }) =>
+    agents.some((b) => b.name === a.name && b.slug !== a.slug) ? `${a.name} (${a.slug})` : a.name
   return (
-    <div className="flex flex-wrap gap-2">
-      {agents.map((a) => {
-        const on = selected.includes(a.slug)
-        return (
-          <Chip
-            key={a.slug}
-            pressed={on}
-            onPressedChange={() =>
-              onChange(on ? selected.filter((s) => s !== a.slug) : [...selected, a.slug])
-            }
-          >
-            {a.name}
-          </Chip>
-        )
-      })}
+    <div role="group" aria-labelledby={id} className="space-y-1.5">
+      <p id={id} className="text-[13px] font-medium text-foreground">{SITE_FIELDS.agents}</p>
+      {!onChange ? (
+        <p className="text-[13px] text-muted-foreground">
+          {agents.filter((a) => selected.includes(a.slug)).map(label).join(', ') || 'None'}
+        </p>
+      ) : agents.length === 0 ? (
+        <p className="text-[12px] text-muted-foreground">
+          This workspace has no agents yet. Connect the site now and choose its agents later, on its card.
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {agents.map((a) => (
+            <Chip
+              key={a.slug}
+              pressed={selected.includes(a.slug)}
+              onPressedChange={(on) => onChange(on ? [...selected, a.slug] : selected.filter((s) => s !== a.slug))}
+            >
+              {label(a)}
+            </Chip>
+          ))}
+        </div>
+      )}
+      {onChange && hint && <p className="text-[12px] text-muted-foreground">{hint}</p>}
     </div>
   )
 }
@@ -55,23 +64,20 @@ export function DefaultAgentPicker({
   onChange: (agent: string) => void
 }): JSX.Element {
   return (
-    <label className="flex items-center gap-2 text-xs text-foreground-secondary">
-      Opens on
-      <select
-        aria-label="Default agent"
-        value={app.default_agent ?? ''}
-        disabled={busy}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        <option value="">No default (the visitor picks)</option>
+    <Field
+      label={SITE_FIELDS.default_agent}
+      hint="The panel opens on this one, unless the page or the visitor chose another."
+      className="items-start"
+    >
+      <select value={app.default_agent ?? ''} disabled={busy} onChange={(e) => onChange(e.target.value)}>
+        <option value="">None (the visitor picks)</option>
         {app.agents.map((a) => (
           <option key={a.slug} value={a.slug}>
             {a.name}
           </option>
         ))}
       </select>
-      <span className="text-muted-foreground">unless the page or the visitor chose another</span>
-    </label>
+    </Field>
   )
 }
 
@@ -86,32 +92,30 @@ export function HostGrantFields({
   resource,
   onIssuer,
   onResource,
+  errors = {},
 }: {
   issuer: string
   resource: string
   onIssuer: (v: string) => void
   onResource: (v: string) => void
+  errors?: { host_issuer?: string; host_mcp_resource?: string }
 }): JSX.Element {
   return (
-    <div className="grid gap-2 sm:grid-cols-2">
-      <label className="block space-y-1">
-        <span className="text-xs text-foreground-secondary">Sign-in issuer (optional)</span>
-        <input
-          value={issuer}
-          onChange={(e) => onIssuer(e.target.value)}
-          placeholder="https://labs.connect.dimagi.com"
-          className="w-full font-mono"
-        />
-      </label>
-      <label className="block space-y-1">
-        <span className="text-xs text-foreground-secondary">MCP server (optional)</span>
-        <input
-          value={resource}
-          onChange={(e) => onResource(e.target.value)}
-          placeholder="https://labs.connect.dimagi.com/mcp/"
-          className="w-full font-mono"
-        />
-      </label>
+    <div className="grid gap-4 sm:grid-cols-2">
+      <Field
+        label={SITE_FIELDS.host_issuer}
+        hint="The address of the site's sign-in server, such as https://www.example.org."
+        error={errors.host_issuer}
+      >
+        <Input type="url" value={issuer} className="font-mono" onChange={(e) => onIssuer(e.target.value)} />
+      </Field>
+      <Field
+        label={SITE_FIELDS.host_mcp_resource}
+        hint="The address of the site's tools, such as https://www.example.org/mcp/."
+        error={errors.host_mcp_resource}
+      >
+        <Input type="url" value={resource} className="font-mono" onChange={(e) => onResource(e.target.value)} />
+      </Field>
     </div>
   )
 }
@@ -141,7 +145,7 @@ export function HostGrantEditor({
   const [resource, setResource] = useState(app.host_mcp_resource)
   const dirty = issuer.trim() !== app.host_issuer || resource.trim() !== app.host_mcp_resource
   return (
-    <div className="space-y-2 border-t border-border pt-2">
+    <div className="space-y-2">
       <p className="text-xs text-muted-foreground">
         {app.issues_host_grants
           ? 'The agent can use this site\'s tools as the visitor, when the site grants it.'
@@ -185,34 +189,23 @@ export function ReplyPushEditor({
       <p className="text-xs text-muted-foreground">
         {savedUrl
           ? `Set by ${app.reply_webhook_set_by || 'a person'}: canopy pushes the agent's replies in this site's relayed conversations to it, over any webhook the site declares.`
-          : "No webhook set here. canopy uses the one the site declares in its site.json, when it is on one of the site's origins; without one, a relay has to poll for replies."}
+          : 'For a site that carries messages between people and an agent. Leave it empty to use the address the site publishes itself.'}
       </p>
-      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-        <label className="block space-y-1">
-          <span className="text-xs text-foreground-secondary">Reply webhook URL (optional)</span>
-          <input
-            aria-label="Reply webhook URL"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://labs.connect.dimagi.com/messaging/canopy/replies/"
-            className="w-full font-mono"
-          />
-        </label>
-        <label className="block space-y-1">
-          <span className="text-xs text-foreground-secondary">Reply mode</span>
-          <select
-            aria-label="Reply mode"
-            value={mode}
-            onChange={(e) => setMode(e.target.value === 'stream' ? 'stream' : 'final')}
-          >
+      <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
+        <Field
+          label={SITE_FIELDS.reply_webhook_url}
+          optional
+          hint="A public https address on the site. Changing it asks for your passkey."
+        >
+          <Input type="url" value={url} className="font-mono" onChange={(e) => setUrl(e.target.value)} />
+        </Field>
+        <Field label={SITE_FIELDS.reply_mode} className="items-start">
+          <select value={mode} onChange={(e) => setMode(e.target.value === 'stream' ? 'stream' : 'final')}>
             <option value="final">final: one post when a run ends</option>
             <option value="stream">stream: each reply as it lands</option>
           </select>
-        </label>
+        </Field>
       </div>
-      <span className="block text-xs text-muted-foreground">
-        Public https, the URL the site verifies replies against. Changing it asks for your passkey.
-      </span>
       {dirty && (
         <Button size="sm" disabled={busy} onClick={() => onSave(url.trim(), mode)}>
           Save

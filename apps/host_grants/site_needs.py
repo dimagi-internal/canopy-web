@@ -31,6 +31,7 @@ from django.core.cache import cache
 
 from apps.embedding import assertions
 from apps.embedding import jwks as jwks_mod
+from apps.embedding.site_fields import KEYS_URL
 from apps.mcp_apps_host.mcp_apps_views import site_app
 
 from . import self_host
@@ -308,7 +309,7 @@ def discover(address: str = "", *, app=None) -> Discovery:
             "bad_signature", f"the document at {url} is not signed by "
             + ("the keys canopy has registered for this site or " if registered is False else "")
             + "the keys it names" + (f" ({unverified.site.jwks_url})" if unverified.site.jwks_url
-                                     else " — it names no jwks_url"))
+                                     else f" — it names no {KEYS_URL} (jwks_url)"))
     return Discovery(url=url, name=name, facts=unverified.site,
                      signed_by="registered_keys" if registered else "published_keys",
                      registered_keys_verify=registered, tried=tuple(tried))

@@ -287,7 +287,7 @@ def _shell(request: HttpRequest, view: dict, *, workspace: str | None = None) ->
         # The pairing is unconditional: no policy, no page. An XFO-exempt shell
         # with an empty frame-ancestors list is frameable by everyone, so this
         # is the one branch that must never fall through to a response.
-        raise Http404("this app has no registered frame origins")
+        raise Http404("this site has no Site URLs")
 
     js, css = _embed_assets()
     prefix = get_script_prefix().rstrip("/")

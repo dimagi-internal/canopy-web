@@ -29,6 +29,7 @@ from urllib.parse import urlparse
 import requests
 
 from apps.embedding import jwks as _jwks
+from apps.embedding.site_fields import KEYS_URL
 
 TIMEOUT_SECONDS = 5
 MAX_BYTES = 256 * 1024
@@ -43,7 +44,7 @@ def refuse_private(host: str) -> None:
     try:
         _jwks._refuse_private(host)
     except _jwks.JwksError as exc:
-        raise OutboundError(str(exc).replace("a JWKS URL", "this URL")) from exc
+        raise OutboundError(str(exc).replace(f"the {KEYS_URL}", "this URL")) from exc
 
 
 def check_url(url: str, *, what: str = "URL") -> str:

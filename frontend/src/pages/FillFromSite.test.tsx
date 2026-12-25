@@ -78,7 +78,7 @@ describe("Fill from the site's own documents", () => {
     const onSave = vi.fn()
     render(<FillFromSite slug="connect" app={{ id: 7 }} busy={false} onSave={onSave} />)
     fireEvent.click(screen.getByRole('button', { name: "Fill from the site's own documents" }))
-    await waitFor(() => expect(screen.getByText(/no_facts/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('upgrade the site to dimagi-canopy 0.16')).toBeTruthy())
     expect(screen.queryByRole('table')).toBeNull()
     expect(onSave).not.toHaveBeenCalled()
   })
