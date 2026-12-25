@@ -155,6 +155,8 @@ FIRST_PARTY_APPS = [app for app in INSTALLED_APPS if app.startswith("apps.")]
 MIDDLEWARE = [
     # First, so its clock covers every other middleware too.
     "apps.common.request_timing.SlowRequestLogMiddleware",
+    # Outside everything that writes an answer, inside the clock (see module).
+    "apps.common.compression.JsonGzipMiddleware",
     # Before anything that builds a URL: a request on the OLD address
     # (labs.connect.dimagi.com/canopy) is redirected or gets its prefix back.
     "apps.common.legacy_prefix.LegacyPrefixMiddleware",
