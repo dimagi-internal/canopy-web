@@ -274,6 +274,9 @@ class Client:
         # Delivers a follow-up into a running chat turn.
         from .chat_bridge import MIDTURN_VERSION
         body["midturn"] = MIDTURN_VERSION
+        # Says whether a session could be packed whole while its run goes on (`transfer.check`).
+        from .handoff import PACK_CHECK_VERSION
+        body["pack_check"] = PACK_CHECK_VERSION
         # Makes a stored agent's checkout its emdash project, so it may be handed the
         # agent's confined turns (`stored_agents.ensure_emdash_project`).
         from .stored_agents import STORED_PROJECTS_VERSION
@@ -505,6 +508,10 @@ class Client:
         _, payload = self._call("POST", f"/runners/{runner_id}/handoffs/{handoff_id}/captured",
                                 {"ok": ok, "manifest": manifest, "error": error[:1000]})
         return payload or {}
+
+    def post_pack_check(self, runner_id: str, session_id: str, why: str) -> None:
+        self._call("POST", f"/runners/{runner_id}/pack-checks",
+                   {"session_id": session_id, "ok": not why, "why": why[:300]})
 
     def post_handoff_close(self, runner_id: str, handoff_id: str, *, ok: bool,
                            error: str = "") -> None:

@@ -22,6 +22,7 @@ const report = (over = {}) => ({
   close: { closed: 2, pending: 1, failed: 0, kept: 1, none: 0 },
   time_to_settle: { count: 4, median_seconds: 30, p90_seconds: 60 },
   time_to_restore: { count: 2, median_seconds: 90, p90_seconds: 120 },
+  stopped: { total: 1, whole: 1, whole_in_a_row: 1, trusted_after: 50 },
   problem_total: 2, problem_counts: {},
   problems: [{
     handoff_id: 'h1', session_id: 's1234567890', workspace: 'w1', session_title: 'Export audit',

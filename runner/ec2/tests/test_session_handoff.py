@@ -429,3 +429,37 @@ def test_a_dispatched_turns_own_folder_is_what_moves(cloud_runner, box):
     cloud_runner._drain_handoffs("r1")
     said = _captured(box)
     assert said["ok"] is True and said["manifest"]["branch"] == "wip"
+
+
+# ---- asked, while a run goes on, whether it could be packed ----
+
+def _checks(box) -> list:
+    return [b for _, p, b in box.calls if p.endswith("/pack-checks")]
+
+
+def test_a_check_answers_without_sending_or_closing_anything(cloud_runner, box):
+    wt = _worktree(box, cloud_runner._session_workdir("chat-live"))
+    _dirty(wt)
+    before = handoff.status_entries(wt)
+    box.due = [{"id": "chat-live", "session_id": "chat-live", "session_key": "sid", "check": True}]
+    cloud_runner._drain_handoffs("r1")
+    assert _checks(box) == [{"session_id": "chat-live", "ok": True, "why": ""}]
+    assert handoff.status_entries(wt) == before
+    assert not [p for _, p, _ in box.calls if "/archive" in p or "/captured" in p or "/close" in p]
+
+
+def test_a_check_that_cannot_be_done_as_the_agents_own_user_is_a_no(cloud_runner, box, own_user, monkeypatch):
+    box.due = [{"id": HID, "session_id": "chat-own", "session_key": SID, "project": "echo", "check": True}]
+    cloud_runner._drain_handoffs("r1")
+    assert [c["ok"] for c in _checks(box)] == [True], own_user.said
+    monkeypatch.setattr(cloud_runner, "_turn_broker", lambda *a, **f: (_ for _ in ()).throw(OSError("away")))
+    cloud_runner._drain_handoffs("r1")
+    assert _checks(box)[-1]["ok"] is False and "away" in _checks(box)[-1]["why"]
+
+
+def test_the_scratch_files_of_a_turn_whose_folder_is_gone_travel(cloud_runner, box, own_user):
+    shutil.rmtree(own_user.clone)
+    (own_user.scratch / "notes.md").write_text("found it\n")
+    cloud_runner._drain_handoffs("r1")
+    said = _captured(box)
+    assert said["ok"] is True and list(said["manifest"]["scratch"]["files"]) == [f"{SID}/notes.md"]

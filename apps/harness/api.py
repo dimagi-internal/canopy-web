@@ -307,7 +307,7 @@ JOB_CAPABILITIES = ("jobs", "definition_checks")
 #: Capabilities a box REPORTS on heartbeat and never declares at pairing.
 # `jobs` and `definition_checks` are the box's own word on the plain jobs it can run; only its own credential may say it
 # (`api_runners_fleet.update_runner_capabilities`), so a pairing person cannot declare it.
-REPORTED_CAPABILITIES = ("profiles", "envelope", "midturn", "isolated", "stored_projects", "sync", "data_mode",
+REPORTED_CAPABILITIES = ("profiles", "envelope", "midturn", "isolated", "stored_projects", "sync", "pack_check", "data_mode",
                          "data_mode_hash",
                          "claude_model", *JOB_CAPABILITIES)
 

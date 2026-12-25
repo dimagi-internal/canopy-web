@@ -113,6 +113,7 @@ def heartbeat(runner: Runner, payload: HeartbeatIn, *, device_key: bool = False)
         profiles=payload.profiles,
         envelope=payload.envelope,
         midturn=payload.midturn,
+        pack_check=payload.pack_check,
         isolated=payload.isolated,
         stored_projects=payload.stored_projects,
         sync=payload.sync,

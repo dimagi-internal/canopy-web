@@ -1,0 +1,161 @@
+"""A move carries the loose files of the session's scratch folder, names what stays, and can say
+beforehand whether the session could be packed whole (handoff.py `scratch_files`, `check`).
+
+Real git and real files, as in test_handoff_clones.py."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from canopy_runner import clones, handoff
+from tests.test_handoff import clone, git, origin, target_worktree  # noqa: F401 — `origin` is a fixture
+
+SID = "8ed3e73c-c41e-4115-80d9-81b0866e8851"
+
+
+@pytest.fixture
+def tmp_root(tmp_path, monkeypatch):
+    root = tmp_path / "tmp"
+    root.mkdir()
+    monkeypatch.setattr(clones.tempfile, "gettempdir", lambda: str(root))
+    # The CLI's name repeats the whole path: under pytest's own, too long for Windows.
+    monkeypatch.setattr(clones, "scratch_name", lambda folder: Path("claude", Path(folder).name))
+    return root
+
+
+@pytest.fixture
+def session(origin, tmp_path, tmp_root):  # noqa: F811
+    """A session's clean worktree and its scratch folder."""
+    wt = target_worktree(origin, tmp_path, "sess")
+    return wt, scratch_of(tmp_root, wt)
+
+
+def scratch_of(tmp_root, wt, sid=SID):
+    pad = tmp_root / clones.scratch_name(wt) / sid / "scratchpad"
+    pad.mkdir(parents=True)
+    return pad
+
+
+def move(wt, origin, tmp_path, name="target", **kw):  # noqa: F811
+    archive, m = handoff.capture(wt, **kw)
+    target = target_worktree(origin, tmp_path, name)
+    return m, target, handoff.restore(target, archive, clone_url=lambda repo: str(origin))
+
+
+def test_scratch_files_travel_and_what_stays_is_named(session, origin, tmp_path, monkeypatch):  # noqa: F811
+    wt, pad = session
+    (pad / "data").mkdir()
+    (pad / "data" / "rows.json").write_text("[1]")
+    (pad / "run.sh").write_text("true\n")
+    (pad / "run.sh").chmod(0o755)
+    (pad / ".env").write_text("K=v")
+    (pad / "node_modules").mkdir()
+    (pad / "node_modules" / "x.js").write_text("x")
+    (pad / "link").symlink_to("/etc/passwd")
+    monkeypatch.setattr(handoff, "MAX_FILE_BYTES", 1000)
+    (pad / "big.bin").write_bytes(os.urandom(1001))
+
+    m, target, report = move(wt, origin, tmp_path)
+    assert set(m["scratch"]["files"]) == {f"{SID}/data/rows.json", f"{SID}/run.sh"}
+    why = {x["path"]: x["why"] for x in m["scratch"]["left"]}
+    assert set(why) == {f"{SID}/.env", f"{SID}/node_modules/", f"{SID}/big.bin"} and m["scratch"]["left_count"] == 3
+    back = target / handoff.SCRATCH_DIR / SID
+    assert (back / "data" / "rows.json").read_text() == "[1]" and os.access(back / "run.sh", os.X_OK)
+    # Working files: one that stayed is said, and the work itself still counts as restored.
+    assert report["ok"] is True and report["scratch"]["files"] == 2 and report["scratch"]["left_count"] == 3
+    assert handoff.status_entries(target) == []
+    assert "2 scratch file(s), 3 left behind" in handoff.summary(report)
+
+
+def test_the_next_move_takes_them_on_and_the_newer_of_two_wins(session, origin, tmp_path, tmp_root):  # noqa: F811
+    wt, pad = session
+    for name in ("kept", "changed"):
+        (pad / name).write_text("first")
+        os.utime(pad / name, (1_700_000_000, 1_700_000_000))
+    _, there, _ = move(wt, origin, tmp_path)
+    (scratch_of(tmp_root, there) / "changed").write_text("second")
+    _, last, report = move(there, origin, tmp_path, "target2")
+    back = last / handoff.SCRATCH_DIR / SID
+    assert report["ok"] and [(back / n).read_text() for n in ("kept", "changed")] == ["first", "second"]
+
+
+def test_a_clone_with_no_commit_yet_travels_as_loose_files(session, origin, tmp_path):  # noqa: F811
+    wt, pad = session
+    git(tmp_path, "init", "-q", str(pad / "base"))
+    (pad / "base" / "draft.py").write_text("x = 1\n")
+    pushed = clone(origin, pad / "repo")
+    m, target, report = move(wt, origin, tmp_path)
+    assert report["ok"] is True and m["clones_left"] == []
+    assert list(m["scratch"]["files"]) == [f"{SID}/base/draft.py"], f"not the files of {pushed}"
+    assert (target / handoff.SCRATCH_DIR / SID / "base" / "draft.py").read_text() == "x = 1\n"
+
+
+def test_scratch_files_give_way_to_the_work_and_the_conversation(session, origin, tmp_path):  # noqa: F811
+    wt, pad = session
+    (wt / "work.bin").write_bytes(os.urandom(200_000))
+    log = tmp_path / "log.jsonl"
+    log.write_text('{"a": 1}\n')
+    (pad / "small.bin").write_bytes(os.urandom(10_000))
+    (pad / "large.bin").write_bytes(os.urandom(300_000))
+    cap = 400_000
+    m, target, report = move(wt, origin, tmp_path, transcript=log, max_bytes=cap)
+    assert m["bytes"] <= cap and m["transcript"] and report["ok"] is True
+    assert list(m["scratch"]["files"]) == [f"{SID}/small.bin"]
+    assert [x["path"] for x in m["scratch"]["left"]] == [f"{SID}/large.bin"]
+    assert (target / "work.bin").stat().st_size == 200_000
+    m, _, report = move(wt, origin, tmp_path, "target2", max_bytes=210_000)
+    assert m["bytes"] <= 210_000 and m["scratch"]["files"] == {} and m["scratch"]["left_count"] == 2 and report["ok"]
+
+
+def test_a_scratch_file_that_came_back_different_is_a_mismatch(session, origin, tmp_path):  # noqa: F811
+    wt, pad = session
+    (pad / "a").write_text("one")
+    archive, _ = handoff.capture(wt)
+    target = target_worktree(origin, tmp_path)
+    (target / handoff.SCRATCH_DIR / SID).mkdir(parents=True)
+    (target / handoff.SCRATCH_DIR / SID / "a").write_text("somebody's")
+    report = handoff.restore(target, archive)
+    assert report["ok"] is False and (target / handoff.SCRATCH_DIR / SID / "a").read_text() == "somebody's"
+
+
+def test_a_plain_folders_scratch_travels_once(tmp_path, tmp_root):
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    assert handoff.nothing_to_lose(folder, None)
+    (scratch_of(tmp_root, folder) / "notes.md").write_text("n")
+    assert not handoff.nothing_to_lose(folder, None)
+    archive, _ = handoff.capture(folder)
+    there = tmp_path / "there"
+    assert handoff.restore(there, archive)["ok"] is True
+    _, m = handoff.capture(there)
+    assert m["files"] == {} and list(m["scratch"]["files"]) == [f"{SID}/notes.md"]
+
+
+def test_check_says_whether_a_session_could_be_packed_whole(session, origin, tmp_path, monkeypatch):  # noqa: F811
+    wt, pad = session
+    (pad / "huge").write_text("a scratch file never holds a move")
+    assert handoff.check(wt, None) == ""
+    c = clone(origin, pad / "repo")
+    (c / "app.py").write_text("changed\n")
+    git(c, "stash")
+    assert "1 git clone(s)" in handoff.check(wt, None) and str(pad) not in handoff.check(wt, None)
+    git(c, "stash", "drop")
+    (wt / "new.bin").write_bytes(os.urandom(50_000))
+    monkeypatch.setattr(handoff.capture, "__kwdefaults__", {**handoff.capture.__kwdefaults__, "max_bytes": 20_000})
+    assert "over the" in handoff.check(wt, None)
+
+
+def test_check_tries_again_when_a_file_changed_under_it(session, monkeypatch):
+    wt, _ = session
+    calls = []
+
+    def flaky(*a, **kw):
+        calls.append(1)
+        if len(calls) < 3:
+            raise FileNotFoundError("gone")
+        return b"", {}
+
+    monkeypatch.setattr(handoff, "capture", flaky)
+    assert handoff.check(wt, None) == "" and len(calls) == 3

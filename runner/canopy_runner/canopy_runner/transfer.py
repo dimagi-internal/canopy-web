@@ -56,6 +56,8 @@ def drain(cfg, client) -> None:
                 capture(cfg, client, item)
             elif item.get("close"):
                 close(cfg, client, item)
+            elif item.get("check"):
+                check(cfg, client, item)
         except Exception:  # noqa: BLE001 — one session must not stop the rest
             logger.warning("handoff %s failed; retried next tick", item.get("id"), exc_info=True)
 
@@ -79,6 +81,15 @@ def capture(cfg, client, item: dict) -> None:
     client.post_handoff_captured(cfg.runner_id, hid, ok=True, manifest=manifest)
     logger.info("handoff %s: packed %s (%s, %d bytes)", hid, key, manifest.get("branch")
                 or "detached", len(archive))
+
+
+def check(cfg, client, item: dict) -> None:
+    """Say whether a session whose run goes on could be packed whole now."""
+    key, project = item.get("session_key") or "", item.get("project") or ""
+    wt = source_worktree(cfg, key, project)
+    why = (f"no worktree for {key!r} on this box" if wt is None or not wt.is_dir()
+           else handoff.check(wt, _source_transcript(cfg, key, project)))
+    client.post_pack_check(cfg.runner_id, item["session_id"], why)
 
 
 def close(cfg, client, item: dict) -> None:

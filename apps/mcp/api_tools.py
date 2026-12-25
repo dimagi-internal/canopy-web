@@ -281,6 +281,7 @@ EXCLUDED: dict[str, str] = {
     "act_app_job_record": _RUNNER,
     # Needs the machine's signature on the request itself, which a tool call cannot carry,
     # and answers with a login.
+    "post_pack_check": "a runner's own word that a session's files can be moved: only its code can look",
     "create_machine_login": "needs a device proof signed for this URL and returns a login; the canopy CLI calls it",
 }
 

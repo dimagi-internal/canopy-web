@@ -59,10 +59,24 @@ def is_checkout(path: Path) -> bool:
 
 def _scratch(folder: Path) -> list[Path]:
     """The Claude CLI's scratch folders for a session of `folder`: named after its path."""
-    encoded = re.sub(r"[^A-Za-z0-9]", "-", str(folder))
     roots = {Path(tempfile.gettempdir()), Path("/tmp")}
-    name = f"claude-{os.getuid()}" if hasattr(os, "getuid") else "claude"
-    return [p for r in roots if (p := r / name / encoded).is_dir()]
+    return [p for r in roots if (p := r / scratch_name(folder)).is_dir()]
+
+
+def scratch_name(folder: Path) -> Path:
+    """Where they are, under the temporary folder."""
+    user = f"claude-{os.getuid()}" if hasattr(os, "getuid") else "claude"
+    return Path(user) / re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(folder))
+
+
+def scratchpads(folder: Path) -> list[tuple[str, Path]]:
+    """(Claude session id, its `scratchpad`) of each session of `folder` that has one."""
+    out = []
+    for root in _scratch(Path(os.path.realpath(folder))):
+        for p in sorted(root.glob("*/scratchpad")):
+            if p.is_dir() and not p.is_symlink() and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", p.parent.name):
+                out.append((p.parent.name, p))
+    return out
 
 
 def _inside(root: Path) -> set[Path]:

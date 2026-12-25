@@ -32,6 +32,9 @@ class FakeClient:
     def post_handoff_captured(self, runner_id, hid, *, ok, manifest=None, error=""):
         self.calls.append(("captured", hid, ok, manifest, error))
 
+    def post_pack_check(self, runner_id, session_id, why):
+        self.calls.append(("check", session_id, why))
+
     def post_handoff_close(self, runner_id, hid, *, ok, error=""):
         self.calls.append(("close", hid, ok, error))
 
@@ -85,6 +88,18 @@ def test_a_task_with_no_worktree_says_so(cfg, monkeypatch):
     transfer.drain(cfg, client)
     (_, _, ok, _, error), = client.calls
     assert not ok and "no worktree for 'gone'" in error
+
+
+def test_a_check_answers_and_moves_nothing(repo, cfg, monkeypatch):
+    due = [{"id": "s1", "session_id": "s1", "session_key": "export-audit", "project": "canopy-web", "check": True}]
+    monkeypatch.setattr(transfer, "_source_transcript", lambda *a: None)
+    monkeypatch.setattr(transfer, "source_worktree", lambda c, key, project: repo.src)
+    client = FakeClient(due=due)
+    transfer.drain(cfg, client)
+    monkeypatch.setattr(transfer, "source_worktree", lambda c, key, project: None)
+    transfer.drain(cfg, client)
+    (_, sid, yes), (_, _, no) = client.calls
+    assert (sid, yes) == ("s1", "") and "no worktree" in no
 
 
 def test_the_source_closes_the_task_through_the_reliable_close_path(cfg, monkeypatch):

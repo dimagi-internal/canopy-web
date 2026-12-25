@@ -1126,6 +1126,9 @@ class HeartbeatIn(Schema):
     # turn (`Turn.rides_turn`). Absent (older code) means 0:
     # it is never handed one, because it would bridge the same reply twice.
     midturn: int = 0
+    # 1 = this runner's code says whether a session could be packed whole while its run goes on
+    # (`canopy_sessions/pack_checks.py`). Absent (older code) means 0: it is not asked.
+    pack_check: int = 0
     # 1 = this runner's code keeps nothing of an `isolated` turn (`ClaimedTurnOut.isolated`, a learning run's)
     # for later turns: Claude Code's auto memory is off for it. Absent (older code) means 0: never handed one.
     isolated: int = 0

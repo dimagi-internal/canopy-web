@@ -21,7 +21,7 @@ from apps.agents.gates import agent_for_read
 from apps.agents.holding import runner_may_hold_agent
 from apps.agents.models import Agent, AgentGoogleMint
 from apps.api.route_gates import gate
-from apps.canopy_sessions import control, handoff
+from apps.canopy_sessions import control, handoff, pack_checks
 from apps.canopy_sessions import services as chat_services
 from apps.canopy_sessions.coaching import full_upload_session_ids
 from apps.canopy_sessions.models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff
@@ -55,6 +55,8 @@ from .schemas import (
     HandoffAckOut,
     HandoffCapturedIn,
     HandoffCloseIn,
+    PackCheckIn,
+    PackCheckOut,
     HandoffPartIn,
     HandoffPartOut,
     HandoffRestoredIn,
@@ -506,7 +508,17 @@ def list_handoffs_due(request: HttpRequest, runner_id: uuid.UUID):
     """What this runner owes as the SOURCE of a transfer: worktrees to pack and
     tasks to close. Drained on the poll tick above the pause gate, like closes —
     a box parked because its account is out of tokens still hands its work over."""
-    return {"handoffs": handoff.due_for(runner_or_404(request, runner_id))}
+    runner = runner_or_404(request, runner_id)
+    return {"handoffs": handoff.due_for(runner) + pack_checks.due(runner)}
+
+
+@router.post("/runners/{runner_id}/pack-checks", response=PackCheckOut)
+@gate("runner", kind="runner-protocol")  # only a session this runner, leaving, was asked about
+def post_pack_check(request: HttpRequest, runner_id: uuid.UUID, payload: PackCheckIn):
+    """The answer to a `check` in `/handoffs`: could this session's files be packed whole now?
+    Its run is stopped, to move it off a machine that is leaving, only once they could."""
+    return {"recorded": pack_checks.record(runner_or_404(request, runner_id), str(payload.session_id),
+                                           ok=payload.ok, why=payload.why)}
 
 
 @router.post("/runners/{runner_id}/handoffs/{handoff_id}/archive", response=HandoffPartOut)
@@ -850,7 +862,7 @@ def sync_for(runner) -> dict:
         **menu_answers_for(runner),
         **closes_for(runner),
         **backfills_for(runner),
-        "handoffs": handoff.due_for(runner),
+        "handoffs": handoff.due_for(runner) + pack_checks.due(runner),
         **streams_for(runner),
         "cancel_turn_ids": harness_services.cancel_requested_turn_ids(runner, [str(t) for t in executing]),
         "add_projects": [{"id": r.pk, "name": r.name, "repo_url": r.repo_url,

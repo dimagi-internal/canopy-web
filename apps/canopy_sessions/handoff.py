@@ -57,6 +57,9 @@ logger = logging.getLogger(__name__)
 
 #: How long a transfer waits for the source to pack before going without.
 CAPTURE_WAIT = dt.timedelta(minutes=3)
+#: And when nobody is waiting for it: a quiet move, or a run stopped to be moved, whose files
+#: matter more than minutes. While the source still answers.
+PATIENT_WAIT = dt.timedelta(minutes=15)
 #: How long canopy-web holds a snapshot nobody has restored. Longer than a quiet chat stays
 #: open (`SESSION_QUIET_CLOSE_AFTER`, 72 h), so one written in just after it closed has its files.
 ARCHIVE_KEEP = dt.timedelta(days=7)
@@ -72,6 +75,8 @@ MAX_ARCHIVE_BYTES = 24 * 1024 * 1024
 MAX_PARTS = 32
 #: Where the runner restores the session's clones (`canopy_runner.handoff.CLONES_DIR`).
 CLONES_DIR = ".canopy-clones"
+#: And its scratch files (`canopy_runner.handoff.SCRATCH_DIR`).
+SCRATCH_DIR = ".canopy-scratch"
 
 #: The agent's first command on the target: wait for the runner's restore report.
 WAIT_COMMAND = (
@@ -253,7 +258,26 @@ def _names(paths, limit: int = 12) -> str:
 
 def describe_work(manifest: dict) -> str:
     """What the snapshot holds, in sentences — the target agent reads this."""
-    return "\n".join([_describe_folder(manifest), *_describe_clones(manifest)])
+    return "\n".join([_describe_folder(manifest), *_describe_clones(manifest), *_describe_scratch(manifest)])
+
+
+def _describe_scratch(manifest: dict) -> list[str]:
+    """The session's scratch files: which came, which did not and why. None from a runner too old to look."""
+    scratch = manifest.get("scratch")
+    if not scratch:
+        return []
+    files, left = sorted(scratch.get("files") or {}), scratch.get("left") or []
+    lines = []
+    if files:
+        lines.append(f"- {len(files)} file(s) of your scratch folder, now under `{SCRATCH_DIR}/` in your folder "
+                     f"(your new scratch folder starts empty): {_names(files)}.")
+    if left:
+        more = int(scratch.get("left_count") or len(left)) - 12
+        lines.append("- **Scratch files that did NOT come:** "
+                     + "; ".join(f"`{x.get('path')}` ({x.get('why')})" for x in left[:12])
+                     + (f"; and {more} more" if more > 0 else "") + ". Make again what you still need.")
+    lines.append("- Anything you wrote elsewhere under `/tmp` did not come.")
+    return lines
 
 
 def _describe_clones(manifest: dict) -> list[str]:
@@ -562,7 +586,7 @@ def settle(h: SessionHandoff) -> SessionHandoff:
             h.capture_status = SessionHandoff.TIMED_OUT
             h.capture_note = (f"{h.source_runner.name if h.source_runner else 'the source'} "
                               f"did not hand over its work within "
-                              f"{int(CAPTURE_WAIT.total_seconds() // 60)} minutes")
+                              f"{min(PATIENT_WAIT, max(CAPTURE_WAIT, timezone.now() - h.created_at)) // dt.timedelta(minutes=1)} minutes")
         if h.quiet and not Turn.objects.filter(chat_session=session, status=Turn.QUEUED).exists():
             return _park(h, session, binding)
         return _launch(h, session, binding)
@@ -688,7 +712,10 @@ def wake(session_id) -> SessionHandoff | None:
         if h is None:
             return None
         was_parked, h.quiet = h.parked, False
-        h.save(update_fields=["quiet"])
+        if not was_parked and h.deadline is not None:
+            # Someone waits for it now: the source has as long as for any move they ask for.
+            h.deadline = timezone.now() + CAPTURE_WAIT
+        h.save(update_fields=["quiet", "deadline"])
         target = h.target_runner
         # Retired for good, or no longer where the session is: the message goes where its
         # routing sends it. (A fleet moves the chat off its retired machine: `fleets.fail_over`.)
@@ -761,7 +788,11 @@ def settle_overdue(now=None) -> int:
     answer in time, and drop archives past `ARCHIVE_KEEP`."""
     now = now or timezone.now()
     n = 0
-    for h in SessionHandoff.objects.filter(settled_at__isnull=True, deadline__lte=now):
+    for h in (SessionHandoff.objects.filter(settled_at__isnull=True, deadline__lte=now)
+              .select_related("source_runner")):
+        if ((h.quiet or h.carry_on) and h.capture_status == SessionHandoff.PENDING and now - h.created_at < PATIENT_WAIT
+                and h.source_runner is not None and h.source_runner.is_reachable):
+            continue
         try:
             settle(h)
             n += 1
@@ -910,10 +941,10 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
         late = h.settled_at is not None
         if not ok and nothing:
             source = h.source_runner.name if h.source_runner else "the source"
-            if not late:
-                h.capture_status = SessionHandoff.NOTHING
-                h.capture_note = (f"{source} had no worktree for this session, so there was no "
-                                  "unsaved work to carry")[:500]
+            # Said late too: that move went without its work, and lost none.
+            h.capture_status = SessionHandoff.NOTHING
+            h.capture_note = (f"{source} had no worktree for this session, so there was no "
+                              "unsaved work to carry")[:500]
             if h.close_status == SessionHandoff.PENDING:
                 h.close_status, h.close_error, h.closed_at = SessionHandoff.CLOSED, "", now
         elif ok:
@@ -974,6 +1005,9 @@ def record_restore(h: SessionHandoff, report: dict) -> SessionHandoff:
         # A runner from before clones were carried does not know they are in there.
         report = {**report, "ok": False, "mismatch": [*(report.get("mismatch") or []), {
             "what": "clones", "why": "this machine's runner is too old to restore the session's clones"}]}
+    if (report.get("ok") and ((h.manifest or {}).get("scratch") or {}).get("files") and "scratch" not in report):
+        report = {**report, "ok": False, "mismatch": [*(report.get("mismatch") or []), {
+            "what": "scratch files", "why": "this machine's runner is too old to restore them"}]}
     ok = bool(report.get("ok"))
     if ok:
         status = SessionHandoff.RESTORED

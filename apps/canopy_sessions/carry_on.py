@@ -14,6 +14,7 @@ so it carries the trigger (whose posture it keeps) and never the `schedule_id`.
 from __future__ import annotations
 
 from apps.agents import turn_context
+from apps.common import redact
 from apps.harness import initiator as who
 from apps.harness import services as harness_services
 from apps.harness import triggers
@@ -40,6 +41,14 @@ BRIEF = (
 CUT_OFF_BRIEF = (
     "Automatic message from canopy: your last run was cut off part way by a fault, and nobody "
     "asked for it to stop. Carry on with it and finish it.\n\n" + CHECK_FIRST)
+#: The CLI writes a step cut off by a stop as if a person had refused it (`REFUSED`): said here, or
+#: the agent takes the move for a no.
+NOT_A_REFUSAL = (
+    "If the conversation says the user did not want to proceed with the last step, or interrupted "
+    "it, that was this stop. No person refused anything.")
+REFUSED = "doesn't want to proceed with this tool use"
+#: How much of what was under way is named, and of each.
+MAX_UNDER_WAY, MAX_STEP = 12, 200
 MOVED = "move to this machine"
 STAYED = "move, and then it did not move: you are still on the same machine"
 
@@ -79,7 +88,46 @@ def brief(*, source: str, turn: Turn | None, question: str | None, moved: bool =
     `question` again, or carry on with what `turn` was doing."""
     if question is not None:
         return ASK_BRIEF.format(source=source) + (f"\n\nThe question:\n\n{question}" if question else "")
-    return _with_request(BRIEF.format(source=source, moved=MOVED if moved else STAYED), turn)
+    text = BRIEF.format(source=source, moved=MOVED if moved else STAYED) + "\n\n" + NOT_A_REFUSAL
+    if going := under_way(turn):
+        text += ("\n\nThis was under way when it stopped, and none of it goes on by itself. What you "
+                 "started in the background may have ended before; check, and start again only what is "
+                 "still needed:\n\n" + "\n".join(f"- {x}" for x in going))
+    return _with_request(text, turn)
+
+
+def under_way(turn: Turn | None) -> list[str]:
+    """What stopped with `turn`: the steps cut off part way, what it had started in the
+    background, and the subagents still working."""
+    if turn is None:
+        return []
+    steps, ends = {}, {}
+    for kind, p in (turn.events.filter(kind__in=("tool_start", "tool_end")).order_by("seq")
+                    .values_list("kind", "payload")):
+        p = p or {}
+        if kind == "tool_start":
+            steps[p.get("id")] = p
+        else:
+            ends[p.get("tool_use_id")] = bool(p.get("is_error")) and REFUSED in str(p.get("content"))
+    out, named = [], set()
+    for a in RunnerBinding.objects.filter(session_id=turn.canopy_session_id or turn.chat_session_id).values_list(
+            "subagents", flat=True).first() or []:
+        if isinstance(a, dict) and a.get("state") == "running":
+            named.add(a.get("tool_use_id"))
+            out.append(f"a subagent: {_line(a.get('description') or a.get('agent_type') or 'no description')}")
+    for sid, p in steps.items():
+        given = p.get("input") if isinstance(p.get("input"), dict) else {}
+        background = bool(given.get("run_in_background")) or p.get("name") == "Monitor"
+        if sid in named or not (background or ends.get(sid, True)):
+            continue
+        what = given.get("description") or given.get("command") or given.get("file_path") or ""
+        out.append(("in the background, " if background else "the step ") + str(p.get("name") or "a tool")
+                   + (f": {_line(what)}" if what else ""))
+    return out[-MAX_UNDER_WAY:]
+
+
+def _line(text) -> str:
+    return redact.redact_text(" ".join(str(text).split()))[0][:MAX_STEP]
 
 
 def _with_request(text: str, turn: Turn | None) -> str:

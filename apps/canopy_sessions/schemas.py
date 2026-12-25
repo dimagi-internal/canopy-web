@@ -204,6 +204,17 @@ class HandoffProblemOut(Schema):
     reason: str = ""
 
 
+class StoppedMovesOut(Schema):
+    """Moves of runs that were stopped part way, and how many lost nothing: every file, scratch files
+    too, or none to bring."""
+    total: int
+    whole: int
+    #: Of the newest, with none in between that lost something.
+    whole_in_a_row: int
+    #: How many in a row it takes to stop runs only to free a machine.
+    trusted_after: int
+
+
 class HandoffReportOut(Schema):
     """How transfers went over a window, across the sessions the caller may read.
 
@@ -224,6 +235,7 @@ class HandoffReportOut(Schema):
     close: dict[str, int]
     time_to_settle: HandoffLatencyOut
     time_to_restore: HandoffLatencyOut
+    stopped: StoppedMovesOut
     problem_total: int
     problem_counts: dict[str, int]
     problems: list[HandoffProblemOut]
