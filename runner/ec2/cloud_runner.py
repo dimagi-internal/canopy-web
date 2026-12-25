@@ -4618,7 +4618,7 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
         install_shared_env(wide, run=run)
     if str(wide.get("RUNNER_TURN_USERS") or "").strip():
         # The box checks itself (turn_broker.py --self-check-due, a no-op unless due) and its
-        # runners report what it found (`_turn_users_check`).
+        # runners report what it found (`_box_feature_checks`).
         run(["systemctl", "start", "--no-block", "canopy-turn-self-check.service"], capture_output=True)
     for runner in restart:
         _log(f"egress-sync: {runner['id']} {'locked' if applied[runner['id']] else 'unlocked'}, "
@@ -5394,6 +5394,53 @@ def heal_box(*, run=subprocess.run, now: float | None = None, boot_age: float | 
 JOB_BROKER_DIR = RUNNER_HOME / "job-broker"
 
 
+def _bundle(run, needs: tuple, may: tuple = ()) -> dict[str, str] | None:
+    """{name: text} of the runner/ec2 files a root daemon is made of, all from ONE of this box's
+    refs (`_broker_refs`): every one in `needs`, and those of `may` that ref has. None when no ref
+    has them all."""
+    for ref in _broker_refs(run):
+        got = {n: _git_root("show", f"{ref}:runner/ec2/{n}", run=run) for n in needs}
+        if all(r.returncode == 0 and r.stdout.strip() for r in got.values()):
+            got.update({n: _git_root("show", f"{ref}:runner/ec2/{n}", run=run) for n in may})
+            for name in (n for n in may if got[n].returncode != 0 or not got[n].stdout.strip()):
+                _log(f"{needs[0]}: {ref} has no {name}")
+                del got[name]
+            return {n: r.stdout for n, r in got.items()}
+    return None
+
+
+def _install_bundle(where: pathlib.Path, files: dict[str, str] | None, run) -> bool:
+    """ROOT: write a daemon's files into its own folder, then run the first one's `--install`."""
+    if not files:
+        return False
+    where.mkdir(mode=0o755, exist_ok=True)
+    for name, text in files.items():
+        (where / name).write_text(text)
+        os.chmod(where / name, 0o755)
+    res = run(["/usr/bin/python3", str(where / next(iter(files))), "--install"],
+              capture_output=True, text=True, timeout=120)
+    return res.returncode == 0
+
+
+def bundle_code(files: dict[str, str]) -> str:
+    """The name of a daemon's code, which its unit carries: all of its files, in order."""
+    return hashlib.sha256("".join(files.values()).encode()).hexdigest()[:16]
+
+
+def _bundle_stale(unit: str, files, run) -> bool:
+    """Is the daemon RUNNING here other than the one at this box's code? Its unit names the code it
+    was started from, so a helper that changed alone, or a copy written and never restarted, counts.
+    Root's setup installs it, and that setup waits for EVERY runner of a box to be idle
+    (`update_runner.sh`), while a busy runner takes new code by handoff: the daemon stayed on old
+    code under new runners. False when it is not installed or nothing can be read."""
+    try:
+        said = (SYSTEMD_DIR / unit).read_text()
+        want = files(run)
+    except Exception:  # noqa: BLE001 — unknown: leave it as it is
+        return False
+    return want is not None and said.splitlines()[:1] != [f"# code {bundle_code(want)}"]
+
+
 def install_job_broker(*, run=subprocess.run) -> bool:
     """ROOT: `runner/ec2/job_broker.py` at this runner's sha into JOB_BROKER_DIR, then
     `job_broker.py --install` (its own unit). `job_self_check.sh` goes beside it from the same
@@ -5402,21 +5449,7 @@ def install_job_broker(*, run=subprocess.run) -> bool:
     try:
         if not (pathlib.Path(CANOPY_WEB_REPO_DIR) / ".git").is_dir():
             return False
-        for ref in _broker_refs(run):
-            got = _git_root("show", f"{ref}:runner/ec2/job_broker.py", run=run)
-            if got.returncode == 0 and got.stdout.strip():
-                JOB_BROKER_DIR.mkdir(mode=0o755, exist_ok=True)
-                (JOB_BROKER_DIR / "job_broker.py").write_text(got.stdout)
-                os.chmod(JOB_BROKER_DIR / "job_broker.py", 0o755)
-                check = _git_root("show", f"{ref}:runner/ec2/job_self_check.sh", run=run)
-                if check.returncode == 0 and check.stdout.strip():
-                    (JOB_BROKER_DIR / "job_self_check.sh").write_text(check.stdout)
-                    os.chmod(JOB_BROKER_DIR / "job_self_check.sh", 0o755)
-                else:
-                    _log(f"job broker: {ref} has no job_self_check.sh")
-                res = run(["/usr/bin/python3", str(JOB_BROKER_DIR / "job_broker.py"), "--install"],
-                          capture_output=True, text=True, timeout=120)
-                return res.returncode == 0
+        return _install_bundle(JOB_BROKER_DIR, _bundle(run, ("job_broker.py",), ("job_self_check.sh",)), run)
     except Exception as exc:  # noqa: BLE001 — never block a box's setup on the broker
         _log(f"job broker: not installed ({exc})")
     return False
@@ -5426,8 +5459,14 @@ def install_job_broker(*, run=subprocess.run) -> bool:
 TURN_BROKER_DIR = RUNNER_HOME / "turn-broker"
 
 
+def _turn_broker_files(run) -> dict[str, str] | None:
+    """The broker, what it reads the box's shared toolchain with, and what it trims a turn user's
+    caches with (`turn_broker.BUNDLE`)."""
+    return _bundle(run, ("turn_broker.py", "shared_env.py", "prune_caches.py"))
+
+
 def install_turn_broker(box: dict, *, run=subprocess.run) -> bool:
-    """ROOT: `runner/ec2/turn_broker.py` at this runner's sha into TURN_BROKER_DIR, then its
+    """ROOT: the turn broker's files at this runner's sha into TURN_BROKER_DIR, then its
     `--install`, only on a box whose env turns it on (RUNNER_TURN_USERS=1). Off, its unit is
     stopped. Never raises: a box without it runs every turn as its runner, as before."""
     try:
@@ -5436,45 +5475,15 @@ def install_turn_broker(box: dict, *, run=subprocess.run) -> bool:
             return False
         if not (pathlib.Path(CANOPY_WEB_REPO_DIR) / ".git").is_dir():
             return False
-        for ref in _broker_refs(run):
-            got = _git_root("show", f"{ref}:runner/ec2/turn_broker.py", run=run)
-            if got.returncode == 0 and got.stdout.strip():
-                TURN_BROKER_DIR.mkdir(mode=0o755, exist_ok=True)
-                (TURN_BROKER_DIR / "turn_broker.py").write_text(got.stdout)
-                os.chmod(TURN_BROKER_DIR / "turn_broker.py", 0o755)
-                # What it reads the box's shared toolchain with, and trims a turn user's caches
-                # with, from the same sha (or none).
-                for name in ("shared_env.py", "prune_caches.py"):
-                    part = _git_root("show", f"{ref}:runner/ec2/{name}", run=run)
-                    if part.returncode == 0 and part.stdout.strip():
-                        (TURN_BROKER_DIR / name).write_text(part.stdout)
-                        os.chmod(TURN_BROKER_DIR / name, 0o644)
-                res = run(["/usr/bin/python3", str(TURN_BROKER_DIR / "turn_broker.py"), "--install"],
-                          capture_output=True, text=True, timeout=120)
-                return res.returncode == 0
+        return _install_bundle(TURN_BROKER_DIR, _turn_broker_files(run), run)
     except Exception as exc:  # noqa: BLE001 — never block a box's setup on the broker
         _log(f"turn broker: not installed ({exc})")
     return False
 
 
 def turn_broker_stale(*, run=subprocess.run) -> bool:
-    """Is the installed turn broker other than the one at this box's code (`_broker_refs`)?
-    Root's setup installs it, and on a box of several runners that setup waits for EVERY runner
-    to be idle (`update_runner.sh`), while a busy runner takes new code by handoff: the broker,
-    and the self check it runs, stayed on old code under new runners. False when it is not
-    installed (`install_turn_broker` decides that) or nothing can be read."""
-    try:
-        have = (TURN_BROKER_DIR / "turn_broker.py").read_text()
-    except OSError:
-        return False
-    try:
-        for ref in _broker_refs(run):
-            got = _git_root("show", f"{ref}:runner/ec2/turn_broker.py", run=run)
-            if got.returncode == 0 and got.stdout.strip():
-                return got.stdout != have
-    except Exception:  # noqa: BLE001 — unknown: leave it as it is
-        pass
-    return False
+    """Is the turn broker running here other than this box's code (`_bundle_stale`)?"""
+    return _bundle_stale("canopy-turn-broker.service", _turn_broker_files, run)
 
 
 #: The box's shared toolchain (`shared_env.py`): one root-owned, read-only copy of the
@@ -5589,6 +5598,10 @@ def install_shared_env(box: dict, *, run=subprocess.run) -> bool:
 AWS_BROKER_DIR = RUNNER_HOME / "aws-broker"
 
 
+def _aws_broker_files(run) -> dict[str, str] | None:
+    return _bundle(run, ("aws_broker.py", "kms_broker.py"))
+
+
 def install_aws_broker(*, run=subprocess.run) -> bool:
     """ROOT: `runner/ec2/aws_broker.py` (+ the kms_broker.py it imports) at this
     runner's sha into AWS_BROKER_DIR, then `aws_broker.py --install` (its own unit).
@@ -5599,40 +5612,16 @@ def install_aws_broker(*, run=subprocess.run) -> bool:
         repo = pathlib.Path(CANOPY_WEB_REPO_DIR)
         if not (repo / ".git").is_dir():
             return False
-        for ref in _broker_refs(run):
-            files = {n: _git_root("show", f"{ref}:runner/ec2/{n}", run=run)
-                     for n in ("aws_broker.py", "kms_broker.py")}
-            if all(r.returncode == 0 and r.stdout.strip() for r in files.values()):
-                AWS_BROKER_DIR.mkdir(mode=0o755, exist_ok=True)
-                for n, r in files.items():
-                    (AWS_BROKER_DIR / n).write_text(r.stdout)
-                    os.chmod(AWS_BROKER_DIR / n, 0o755)
-                res = run(["/usr/bin/python3", str(AWS_BROKER_DIR / "aws_broker.py"), "--install"],
-                          capture_output=True, text=True, timeout=120)
-                return res.returncode == 0
+        return _install_bundle(AWS_BROKER_DIR, _aws_broker_files(run), run)
     except Exception as exc:  # noqa: BLE001 — never block a box's setup on the broker
         _log(f"aws broker: not installed ({exc})")
     return False
 
 
 def aws_broker_stale(*, run=subprocess.run) -> bool:
-    """Is the AWS broker RUNNING here other than the one at this box's code (`_broker_refs`)? Its
-    unit names the code it was started from (`aws_broker.install`), so a copy written but never
-    restarted counts as old too. For the reason in `turn_broker_stale`: root's setup waits for a
-    box with every runner idle. False when it is not installed or nothing can be read."""
-    try:
-        unit = (SYSTEMD_DIR / "canopy-aws-broker.service").read_text()
-    except OSError:
-        return False
-    try:
-        for ref in _broker_refs(run):
-            files = [_git_root("show", f"{ref}:runner/ec2/{n}", run=run) for n in ("aws_broker.py", "kms_broker.py")]
-            if all(r.returncode == 0 and r.stdout.strip() for r in files):
-                code = hashlib.sha256("".join(r.stdout for r in files).encode()).hexdigest()[:16]
-                return unit.splitlines()[:1] != [f"# code {code}"]
-    except Exception:  # noqa: BLE001 — unknown: leave it as it is
-        pass
-    return False
+    """Is the AWS broker running here other than this box's code (`_bundle_stale`)?"""
+    return _bundle_stale("canopy-aws-broker.service", _aws_broker_files, run)
+
 
 #: sysstat's switches. Ubuntu ships the package with collection OFF and 7 days kept, so
 #: a box's memory, disk and load over time were nowhere: CloudWatch has CPU and network
@@ -9146,7 +9135,9 @@ def _stream_claude(proc, turn_id: str, emit, stderr_path: pathlib.Path, stderr_f
     elif proc.returncode != 0 and not final_text:
         ok = False
         try:
-            tail = stderr_path.read_text(errors="replace")
+            # A relayed turn's is in a folder the turn can write to.
+            tail = proc.attempt.tail("stderr.log") if isinstance(proc, RelayProc) else stderr_path.read_text(
+                errors="replace")
         except OSError:
             tail = ""
         final_text = tail[-500:]
@@ -16693,31 +16684,20 @@ def _capture_as_turn_user(hc, item: dict, wt: pathlib.Path, log: pathlib.Path | 
         if reply.get("attempt") != str(out):
             raise OSError("the turn broker put it somewhere else")
         until = time.monotonic() + HANDOFF_PACK_SECONDS
-        while "code" not in _read_json(out / "exit.json"):
+        while _Attempt(out).exit_code() is None:
             if time.monotonic() > until:
                 raise OSError("it took too long")
             time.sleep(0.2)
-        answer = json.loads(_read_turn_users(base, out / "pack.json"))
+        answer = json.loads(_read_own(out / "pack.json", _Attempt(out).uid()))
         if answer.get("error"):
             raise hc.SnapshotError(str(answer["error"]))
-        return _read_turn_users(base, out / "pack.tar.gz"), answer["manifest"]
+        return _read_own(out / "pack.tar.gz", _Attempt(out).uid()), answer["manifest"]
     except (OSError, ValueError, KeyError) as exc:
         raise hc.SnapshotError(f"could not look at this session's files as {slug}'s own user, so work in them may "
                                f"be left behind ({str(exc)[:300]})") from exc
     finally:
         with contextlib.suppress(OSError):
             _turn_broker("clear", turn=hid)
-
-
-def _read_turn_users(base: pathlib.Path, path: pathlib.Path) -> bytes:
-    """A file a turn user left in its turn's folder `base` (root's to name, that user's to fill): its
-    own plain file only, never a link to one of the runner's."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with open(fd, "rb") as fh:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.lstat(base).st_uid:
-            raise OSError(f"{path.name} is not the turn's own file")
-        return fh.read()
 
 
 def _capture_handoff(runner_id: str, hc, item: dict) -> None:
@@ -18020,6 +18000,106 @@ def _pid_alive(pid) -> bool:
         return True
 
 
+def _read_own(path: pathlib.Path, uid: int, *, start: int = 0, limit: int = -1) -> bytes:
+    """`path`'s bytes, when it is itself a plain file of `uid`'s."""
+    with _open_own(path, uid) as fh:
+        fh.seek(start)
+        return fh.read(limit)
+
+
+def _open_own(path: pathlib.Path, uid: int):
+    """Open a file in a folder a turn can write to: only the plain file `uid` made there, never
+    what a link names (one of this runner's files) or a pipe this process would wait on."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != uid:
+            raise OSError(f"{pathlib.Path(path).name} is not the turn's own file")
+        return open(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _as_int(value, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+class _Attempt:
+    """One attempt's folder, as the runner reads it.
+
+    A turn run as its agent's own user owns its attempt, so what is in it is that turn's word: it
+    can leave a link to one of the runner's files, or state that names another process. So a read
+    opens only the attempt's own plain file, and whose attempt it is comes from WHERE it is (under
+    root's TURN_USERS_ROOT), never from a file in it."""
+
+    def __init__(self, dir_: pathlib.Path):
+        self.dir = pathlib.Path(dir_)
+        self.turn_user = os.path.normpath(self.dir).startswith(os.path.normpath(TURN_USERS_ROOT) + os.sep)
+        self.turn_id = self.dir.parent.name
+
+    def uid(self) -> int:
+        """Whose attempt this is. Asked each time: a folder is only as good as it is now."""
+        return os.lstat(self.dir).st_uid
+
+    def open(self, name: str):
+        return _open_own(self.dir / name, self.uid())
+
+    def json(self, name: str) -> dict:
+        try:
+            doc = json.loads(_read_own(self.dir / name, self.uid()))
+        except (OSError, ValueError, RecursionError):
+            return {}
+        return doc if isinstance(doc, dict) else {}
+
+    def tail(self, name: str, size: int = 500) -> str:
+        try:
+            with self.open(name) as fh:
+                fh.seek(max(0, os.fstat(fh.fileno()).st_size - 4 * size))
+                return fh.read().decode("utf-8", errors="replace")[-size:]
+        except OSError:
+            return ""
+
+    def exit_code(self) -> int | None:
+        """The CLI's exit status, once its relay has recorded it."""
+        done = self.json("exit.json")
+        return _as_int(done["code"], 255) if "code" in done else None
+
+    def relay_alive(self, pid) -> bool:
+        """Is `pid` this attempt's relay, run by the attempt's own user?"""
+        if not _is_relay(pid, self.dir):
+            return False
+        try:
+            return not self.turn_user or os.stat(f"/proc/{int(pid)}").st_uid == self.uid()
+        except OSError:
+            return False
+
+    def _progress_file(self) -> pathlib.Path:
+        """The runner's own note, so never in a folder a turn can write to: it would be written
+        through whatever link the turn left at its name."""
+        if self.turn_user:
+            return TURN_STATE_ROOT / self.turn_id / f"progress-{self.dir.name}.json"
+        return self.dir / "progress.json"
+
+    def write_progress(self, progress: dict) -> None:
+        try:
+            _write_json_atomic(self._progress_file(), progress)
+        except OSError:
+            pass
+
+    def progress(self) -> dict:
+        """How far through this attempt's stream the turn has emitted and shipped."""
+        if (found := _read_json(self._progress_file())) or not self.turn_user:
+            return found
+        try:   # left in the attempt by a daemon from before it had a place of its own
+            return json.loads(_read_own(self.dir / "progress.json", os.getuid()))
+        except (OSError, ValueError):
+            return {}
+
+
 def _is_relay(pid, attempt: pathlib.Path) -> bool:
     """Is `pid` still the relay for this attempt (not a recycled pid)?"""
     if not _pid_alive(pid):
@@ -18047,14 +18127,13 @@ class _WireReader:
         self._closed = True
 
     def __iter__(self):
-        path = self._proc.dir / "wire.log"
         fh = None
         partial = b""
         try:
             while not self._closed:
                 if fh is None:
                     try:
-                        fh = open(path, "rb")
+                        fh = self._proc.attempt.open("wire.log")
                         fh.seek(self.offset)
                     except OSError:
                         fh = None
@@ -18094,15 +18173,15 @@ class _WireReader:
 class _FileFollower:
     """A relay's stderr file, followed until its CLI has exited (ACP's stderr drain)."""
 
-    def __init__(self, proc: RelayProc, path: pathlib.Path):
+    def __init__(self, proc: RelayProc, name: str):
         self._proc = proc
-        self._path = path
+        self._name = name
 
     def __iter__(self):
         offset = 0
         while True:
             try:
-                with open(self._path, "rb") as fh:
+                with self._proc.attempt.open(self._name) as fh:
                     fh.seek(offset)
                     data = fh.read()
             except OSError:
@@ -18120,6 +18199,12 @@ class _FileFollower:
 
     def close(self) -> None:
         pass
+
+
+def _peer_uid(sock) -> int:
+    """Whose process is at the other end, from the kernel."""
+    creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    return struct.unpack("3i", creds)[1]
 
 
 class _RelayStdin:
@@ -18148,6 +18233,9 @@ class _RelayStdin:
             s = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
             try:
                 s.connect(path)
+                if self._proc.turn_user and _peer_uid(s) != self._proc.attempt.uid():
+                    # What the runner says to its turn goes to no other socket on this box.
+                    raise OSError("in.sock is not the turn's own")
                 self._sock = s
                 return s
             except OSError:
@@ -18348,7 +18436,7 @@ def _turn_user_tally(now: float | None = None) -> str:
 
 
 def _home_sweeps_note() -> str:
-    """What the turn broker's sweeps of the agents' own homes last did (`turn_broker.sweep_homes`)."""
+    """What the turn broker's sweeps of the agents' own homes last did (`turn_broker.sweep_home`)."""
     try:
         doc = json.loads((pathlib.Path(TURN_USERS_ROOT) / (RUNNER_INSTANCE or "default") / "sweeps.json").read_text())
         rows = {str(slug): (int(r["freed"]), int(r["kept"]), str(r.get("error") or "")) for slug, r in doc.items()}
@@ -18413,19 +18501,21 @@ class RelayProc:
     the words that say so. Made by `spawn` (a new attempt) or `attach` (adopted)."""
 
     def __init__(self, dir_: pathlib.Path, info: dict, *, host=None, stdin: bool = False,
-                 start: int = 0, turn_user: bool = False):
-        self.dir = dir_
-        #: Run as the agent's own user: signals go through the turn broker.
-        self.turn_user = turn_user
-        self.pid = int(info.get("child_pid") or 0)
-        self.host_pid = int(info.get("host_pid") or 0)
+                 start: int = 0):
+        self.attempt = _Attempt(dir_)
+        self.dir = self.attempt.dir
+        #: Run as the agent's own user: its processes are signalled through the turn broker alone,
+        #: which goes by the attempt's unit. The pids below are then the turn's word.
+        self.turn_user = self.attempt.turn_user
+        self.pid = _as_int(info.get("child_pid"))
+        self.host_pid = _as_int(info.get("host_pid"))
         self._host = host
         self.returncode = None
         self.lost = ""
         self.stderr_path = dir_ / "stderr.log"
         self.stdout = _WireReader(self, b"o", start=start)
         self.stdin = _RelayStdin(self) if stdin else None
-        self.stderr = _FileFollower(self, self.stderr_path)
+        self.stderr = _FileFollower(self, "stderr.log")
 
     # -- lifecycle -----------------------------------------------------------------
 
@@ -18461,7 +18551,7 @@ class RelayProc:
                                        executor=executor, turn_user=True)
                     _note_turn_user(turn_id, _TURN_USER_RUNS, slug)
                     _watch_turn_memory(turn_id, int(info.get("host_pid") or 0))
-                    return cls(attempt, info, stdin=stdin, turn_user=True)
+                    return cls(attempt, info, stdin=stdin)
         TURN_STATE_ROOT.mkdir(parents=True, exist_ok=True)
         os.chmod(TURN_STATE_ROOT, 0o700)
         base.mkdir(mode=0o700, exist_ok=True)
@@ -18489,15 +18579,15 @@ class RelayProc:
     @staticmethod
     def _wait_started(attempt: pathlib.Path, host) -> dict:
         deadline = time.monotonic() + RELAY_START_TIMEOUT
+        files = _Attempt(attempt)
         while True:
-            info = _read_json(attempt / "host.json")
-            if info and info.get("child_pid"):
+            info = files.json("host.json")
+            if info.get("child_pid"):
                 return info
-            done = "code" in _read_json(attempt / "exit.json")
+            done = files.exit_code() is not None
             if (host is not None and host.poll() is not None) or done or time.monotonic() > deadline:
                 # A turn user's relay has no host.log (systemd has its output): its stderr.log.
-                log = next((attempt / n for n in ("host.log", "stderr.log") if (attempt / n).exists()), None)
-                why = log.read_text(errors="replace")[-500:] if log else ""
+                why = files.tail("host.log") or files.tail("stderr.log")
                 if host is not None:
                     try:
                         host.kill()
@@ -18508,24 +18598,19 @@ class RelayProc:
 
     @classmethod
     def attach(cls, attempt: pathlib.Path) -> RelayProc:
-        info = _read_json(attempt / "host.json") or {}
-        spec = _read_json(attempt / "spawn.json") or {}
-        return cls(attempt, info, stdin=bool(spec.get("stdin")), turn_user=bool(spec.get("turn_user")))
+        files = _Attempt(attempt)
+        return cls(attempt, files.json("host.json"), stdin=bool(files.json("spawn.json").get("stdin")))
 
     def poll(self):
         if self.returncode is not None:
             return self.returncode
         if self._host is not None:
             self._host.poll()  # reap our own relay once it is done
-        done = _read_json(self.dir / "exit.json")
-        if done is not None and "code" in done:
-            self.returncode = int(done["code"])
-            return self.returncode
-        if not _is_relay(self.host_pid, self.dir):
+        self.returncode = self.attempt.exit_code()
+        if self.returncode is None and not self.attempt.relay_alive(self.host_pid):
             # One more look: the relay writes its exit status just before it exits.
-            done = _read_json(self.dir / "exit.json")
-            if done is not None and "code" in done:
-                self.returncode = int(done["code"])
+            self.returncode = self.attempt.exit_code()
+            if self.returncode is not None:
                 return self.returncode
             alive = _pid_alive(self.pid)
             self.lost = (f"[runner] the turn's process (pid {self.pid}) "
@@ -18534,10 +18619,7 @@ class RelayProc:
                          "killed with the runner (an OOM kill, a reboot, or a stop of "
                          "the runner unit)")
             if alive:
-                try:
-                    os.kill(self.pid, signal.SIGKILL)
-                except OSError:
-                    pass
+                self._signal(signal.SIGKILL)
             self.returncode = 255
         return self.returncode
 
@@ -18551,20 +18633,22 @@ class RelayProc:
 
     def send_signal(self, sig) -> None:
         if self.poll() is None and self.pid:
-            if self.turn_user:
-                # Another user's process: only the broker may signal it. TERM goes to the relay,
-                # which passes it on; anything stronger stops the whole attempt.
-                name = "TERM" if sig == signal.SIGTERM else "KILL"
-                n = self.dir.name.partition("-")[2]
-                try:
-                    _turn_broker("signal", turn=self.dir.parent.name, attempt=int(n), sig=name)
-                except (OSError, ValueError) as exc:
-                    _log(f"turn {self.dir.parent.name[:8]}: could not signal its relay: {exc}")
-                return
+            self._signal(sig)
+
+    def _signal(self, sig) -> None:
+        if not self.turn_user:
             try:
                 os.kill(self.pid, sig)
             except ProcessLookupError:
                 pass
+            return
+        # Another user's process: only the broker may signal it, by its unit. TERM goes to the
+        # relay, which passes it on; anything stronger stops the whole attempt.
+        name = "TERM" if sig == signal.SIGTERM else "KILL"
+        try:
+            _turn_broker("signal", turn=self.attempt.turn_id, attempt=int(self.dir.name.partition("-")[2]), sig=name)
+        except (OSError, ValueError) as exc:
+            _log(f"turn {self.attempt.turn_id[:8]}: could not signal its relay: {exc}")
 
     def terminate(self) -> None:
         self.send_signal(signal.SIGTERM)
@@ -18574,10 +18658,7 @@ class RelayProc:
 
     def record_progress(self, progress: dict) -> None:
         """How far through this attempt's stream the turn has emitted and shipped."""
-        try:
-            _write_json_atomic(self.dir / "progress.json", progress)
-        except OSError:
-            pass
+        self.attempt.write_progress(progress)
 
 
 def _relay_turn_id() -> str:
@@ -18989,7 +19070,7 @@ def _wire_scan(attempt: pathlib.Path) -> dict:
            "answered": set(), "size": 0, "init": {}}
     init_id = None
     try:
-        data = (attempt / "wire.log").read_bytes()
+        data = _read_own(attempt / "wire.log", _Attempt(attempt).uid())
     except OSError:
         return out
     offset = 0
@@ -19097,8 +19178,9 @@ def _adopt_one(runner_id: str, d: pathlib.Path, summary: dict) -> None:
         _adopted_cleanup(turn_id, state)
         summary["reported"].append(f"{turn_id[:8]} (setup)")
         return
-    info = _read_json(attempt / "host.json") or {}
-    exited = (attempt / "exit.json").exists()
+    files = _Attempt(attempt)
+    info = files.json("host.json")
+    exited = files.exit_code() is not None
     if state.get("executor") == "acp" and _wire_scan(attempt)["prompt_id"] is None:
         # An ACP adapter the last daemon started but never sent `session/prompt`: the
         # relay logs every stdin line BEFORE it forwards it (`wire_write(b"i", ...)`), so
@@ -19121,7 +19203,7 @@ def _adopt_one(runner_id: str, d: pathlib.Path, summary: dict) -> None:
         _adopted_cleanup(turn_id, state)
         summary["reported"].append(f"{turn_id[:8]} (never prompted)")
         return
-    if not exited and not _is_relay(info.get("host_pid"), attempt):
+    if not exited and not files.relay_alive(info.get("host_pid")):
         proc = RelayProc.attach(attempt)
         proc.poll()
         note = proc.lost or "[runner] the turn's process was gone when the runner restarted"
@@ -19273,7 +19355,7 @@ def _adopt_turn(runner_id: str, turn_id: str, state: dict) -> None:
                 _register_cli_proc(turn_id, proc)
                 ok, text, cli_session_id, _n, _err = _stream_claude(
                     proc, turn_id, emit, proc.stderr_path,
-                    progress=_read_json(attempt / "progress.json") or {})
+                    progress=proc.attempt.progress())
         except Exception as exc:  # noqa: BLE001
             ok, text, cli_session_id = False, f"runner error while adopting the turn: {exc}", ""
         finally:
@@ -19312,7 +19394,7 @@ def _adopt_acp(turn_id: str, proc: RelayProc, emit, cwd, state) -> tuple[bool, s
     scan = _wire_scan(proc.dir)
     if scan["prompt_id"] is None:
         raise RuntimeError("the adapter was never prompted (no session/prompt in its log)")
-    progress = _read_json(proc.dir / "progress.json") or {}
+    progress = proc.attempt.progress()
     session_id = scan["session_id"] or state.get("cli_session_id") or ""
     workdir = cwd if cwd is not None else pathlib.Path(WORK_DIR) / turn_id[:8]
     started = float(state.get("started_at") or time.time())
@@ -19409,7 +19491,8 @@ def _running_turns() -> set[str]:
             attempt = _state_attempt(d, state)
             if attempt is None or state.get("reported"):
                 continue
-            if _is_relay((_read_json(attempt / "host.json") or {}).get("host_pid"), attempt):
+            files = _Attempt(attempt)
+            if files.relay_alive(files.json("host.json").get("host_pid")):
                 ids.add(d.name)
     return ids
 

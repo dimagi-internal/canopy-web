@@ -223,16 +223,24 @@ def test_aws_broker_stale_reads_the_code_the_running_unit_was_started_from(cloud
     assert cloud_runner.aws_broker_stale() is False                     # unreadable: leave it
 
 
-def test_turn_broker_stale_compares_the_installed_copy_with_this_boxs_code(cloud_runner, monkeypatch, tmp_path):
-    monkeypatch.setattr(cloud_runner, "TURN_BROKER_DIR", tmp_path)
+@pytest.mark.parametrize("changed", ["turn_broker.py", "shared_env.py", "prune_caches.py"])
+def test_turn_broker_stale_covers_every_file_it_is_made_of(cloud_runner, tb, monkeypatch, tmp_path, changed):
+    """The unit `turn_broker.py --install` really writes is what this reads: a helper that changed
+    alone left the old one running."""
+    src = pathlib.Path(cloud_runner.__file__).resolve().parent
+    monkeypatch.setattr(cloud_runner, "SYSTEMD_DIR", tmp_path)
     monkeypatch.setattr(cloud_runner, "_broker_refs", lambda run: ["abc"])
-    monkeypatch.setattr(cloud_runner, "_git_root",
-                        lambda *a, run=None: subprocess.CompletedProcess(a, 0, "new bytes\n", ""))
+    newer: set = set()
+    monkeypatch.setattr(cloud_runner, "_git_root", lambda _show, what, run=None: subprocess.CompletedProcess(
+        [], 0, (src / what.rsplit("/", 1)[-1]).read_text()
+        + ("# newer\n" if what.rsplit("/", 1)[-1] in newer else ""), ""))
+    assert tuple(cloud_runner._turn_broker_files(None)) == tb.BUNDLE
     assert cloud_runner.turn_broker_stale() is False                         # not installed: not ours to say
-    (tmp_path / "turn_broker.py").write_text("old bytes\n")
-    assert cloud_runner.turn_broker_stale() is True
-    (tmp_path / "turn_broker.py").write_text("new bytes\n")
+    monkeypatch.setattr(tb, "ensure_acl_tools", lambda **kw: True)
+    tb.install(run=lambda *a, **k: None, unit_path=tmp_path / "canopy-turn-broker.service")
     assert cloud_runner.turn_broker_stale() is False
+    newer.add(changed)
+    assert cloud_runner.turn_broker_stale() is True
     monkeypatch.setattr(cloud_runner, "_git_root", lambda *a, run=None: subprocess.CompletedProcess(a, 128, "", "x"))
     assert cloud_runner.turn_broker_stale() is False                         # unreadable: leave it
 

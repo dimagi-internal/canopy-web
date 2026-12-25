@@ -225,6 +225,11 @@ removes before it starts anything. The runner reads the turn's folders through a
 with `RUNNER_TURN_USERS=1` (`cloud_runner.TURN_USERS`), and `--setup-runners` installs it only on a box whose
 env says so. A spawn the broker refuses runs the turn as the runner's child.
 
+What a turn leaves in its own attempt is that turn's word. The runner opens only the attempt's own plain file, never
+a link (`cloud_runner._Attempt`), takes whose attempt it is from where it is, stops it only through the broker, and
+keeps its own notes elsewhere. The broker and its helpers are one bundle (`turn_broker.BUNDLE`): the unit names all of
+its code, and a box replaces it when any file differs (`cloud_runner.turn_broker_stale`).
+
 A turn user sees a **mirror** of its runner's home (`turn_broker.mirror_binds`): its own writable home mounted at
 the runner's home path, and in it only what is that agent's or that turn's, at the runner's own paths, so a
 worktree's gitdir and a transcript's cwd read the same to both.
@@ -257,6 +262,7 @@ worktree's gitdir and a transcript's cwd read the same to both.
   confined or sensitive-data turn, or one whose Claude login is a folder of the runner's, stays the runner's.
   Any refusal relays the turn as the runner, exactly as with it off, and shows in the `turn_users` check,
   which also counts, per agent, the last day's turns that did run as their own user and those left to the runner by design.
+  A turn with no plugins to give it is refused (`plugin_share`): canopy's gating guard is one of them.
 
 Before turning it on for a box, `turn_broker.py --self-check <runner>` there must print no FAIL; the order is
 [`docs/runbooks/turn-users-rollout.md`](../runbooks/turn-users-rollout.md).

@@ -149,6 +149,14 @@ completes it with a government ID.
 | `AZURE_CLIENT_ID` | The client ID of an **Entra app registration** for CI. Give it the **Trusted Signing Certificate Profile Signer** role on the certificate profile (or the account). |
 | `AZURE_CLIENT_SECRET` | A client secret of that app registration. It expires, so put the rotation in the calendar. |
 
+The fast way, from [Azure Cloud Shell](https://shell.azure.com) (Bash), as Owner of the
+subscription: `runner/packaging/windows/setup_azure_signing.sh prepare`, then the identity
+check in the portal page it links to, then `setup_azure_signing.sh finish <identity validation ID>`,
+which sets all six secrets. Run `finish` again within a year to renew the client secret.
+
+A signed installer can still get a SmartScreen warning, now with Dimagi's name on it, until
+enough people have downloaded it.
+
 CI signs the executables inside the payload first (`exe`, `dll`, `pyd`, `node`),
 because SmartScreen and Defender judge `python.exe` and `node.exe` when they run.
 It then signs the installer, and records `signed: true` only when Windows reports
