@@ -17,6 +17,7 @@ job_broker.py and kms_broker.py do theirs:
       signal {turn, attempt, sig}                        -> {ok}    TERM to the relay, KILL to all
       clear  {turn}                                      -> {ok}    stop the turn's units, remove its files
       adopt  {slug, kind, name}                          -> {ok, path}  move an agent's folder to root's side
+      git    {slug, cwd, do}                             -> {ok, ...}   `agent_git.py` as the agent, in that folder
       anything else, or any failure                      -> {"error": "<a plain sentence>"}
 
 What a caller gains is code running as that agent's turn user, which has less than the runner
@@ -74,6 +75,9 @@ _SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _RUNNER_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,27}")
 _ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 SIGNALS = {"TERM": "main", "KILL": "all"}
+#: What `agent_git.py` does for the runner in an agent's own folder: ready it for a turn, and let a
+#: finished turn's go.
+GIT_JOBS = ("prepare", "release")
 
 FIELDS = {
     "status": set(),
@@ -81,6 +85,7 @@ FIELDS = {
     "signal": {"turn", "attempt", "sig"},
     "clear": {"turn"},
     "adopt": {"slug", "kind", "name"},
+    "git": {"slug", "cwd", "do"},
 }
 
 
@@ -108,6 +113,14 @@ def validate_request(req) -> dict:
             raise Refused("That isn't an agent's name.")
         if req.get("kind") not in ADOPT_KINDS or not isinstance(req.get("name"), str):
             raise Refused("That isn't a folder the turn broker adopts.")
+        return req
+    if op == "git":
+        if not isinstance(req.get("slug"), str) or not _SLUG.fullmatch(req["slug"]):
+            raise Refused("That isn't an agent's name.")
+        if not isinstance(req.get("cwd"), str) or "\0" in req["cwd"]:
+            raise Refused("That isn't a folder.")
+        if req.get("do") not in GIT_JOBS:
+            raise Refused(f"Only {' or '.join(GIT_JOBS)}.")
         return req
     if not isinstance(req.get("turn"), str) or not _TURN.fullmatch(req["turn"]):
         raise Refused("That isn't a turn id.")
@@ -169,14 +182,6 @@ def turn_dir(root: pathlib.Path, runner_id: str, turn: str) -> pathlib.Path:
 
 def unit_name(turn: str, attempt: int) -> str:
     return f"canopy-turn-{turn}-{attempt}"
-
-
-def inside(path: str, base: pathlib.Path) -> bool:
-    try:
-        resolved = pathlib.Path(os.path.realpath(path))
-    except (OSError, ValueError):
-        return False
-    return resolved == base or base in resolved.parents
 
 
 def relay_argv(unit: str, user: str, home: pathlib.Path, attempt: pathlib.Path,
@@ -286,7 +291,8 @@ def shared_overlay(env: dict, argv: list, runner_home: pathlib.Path, turn_home: 
     shared_bin = extra["CANOPY_SHARED_BIN"]
     keep = [p for p in env.get("PATH", "").split(":") if p and not _under(p, runner_home)]
     env.update(extra)
-    env["PATH"] = ":".join([str((prefix or SHARED_PREFIX) / "current" / "bin"), *(keep or ["/usr/local/bin", "/usr/bin", "/bin"])])
+    env["PATH"] = ":".join([str((prefix or SHARED_PREFIX) / "current" / "bin"),
+                            *(keep or ["/usr/local/bin", "/usr/bin", "/bin"])])
     first = argv[0] if argv else ""
     replaced = (runner_home, (prefix or SHARED_PREFIX) / "current")
     if os.path.isabs(first) and any(_under(first, d) for d in replaced):
@@ -617,20 +623,26 @@ def _prune_farms(share: pathlib.Path, *, now: float | None = None, mounted=farms
 
 # ── an agent's own folders: adopted, and seen at the runner's paths ──────────
 #
-# A turn works in the agent's clone (~/agents/<slug>), a session's worktree of it
-# (~/work/sessions/<id>, whose .git names the clone by absolute path), its Claude transcripts
-# (~/.claude/projects/<cwd, encoded>, which the runner reads back) and its gog home. All of them
-# are in the runner's home, which a turn user cannot see, and a bind mount of a path IN that home
-# would follow whatever symlink the runner put there. So `adopt` moves each folder to root's side
-# (`agent_state`: a path whose every folder is root's), leaves a symlink where it was (the runner
-# goes on using the same paths), and gives that agent's turn user and the runner an ACL on it.
+# An agent has two clones of its repo. The RUNNER's, at ~/agents/<slug> in the runner's home, is what
+# the agent is installed from; no turn can write to it, and each sees it read-only at CLONE_SOURCE.
+# The AGENT's own is here on root's side (`agent_state`/agent/_), mounted in its turns at that same
+# ~/agents/<slug>: its turns' worktrees hang off it, they commit and push from it, and whatever they
+# leave in its git config runs as that agent's user alone (`agent_git.py`), never as the runner.
+#
+# A turn also works in a session's worktree (~/work/sessions/<id>, whose .git names the clone by
+# absolute path), its Claude transcripts (~/.claude/projects/<cwd, encoded>, which the runner reads
+# back) and its gog home. These are in the runner's home, which a turn user cannot see, and a bind
+# mount of a path IN that home would follow whatever symlink the runner put there. So `adopt` moves
+# each folder to root's side (a path whose every folder is root's), leaves a symlink where it was (the
+# runner goes on using the same paths), and gives that agent's turn user and the runner an ACL on it.
 # A turn's unit then sees the runner's home as a MIRROR: its own writable home (the turn home)
-# mounted at the runner's home path, the agent's adopted folders at their usual paths, and the
-# plugin farm read-only. Paths inside them (a worktree's gitdir, a transcript's cwd) read the same
-# to the runner and to the turn. Nothing of another agent's is adopted into it or mounted.
+# mounted at the runner's home path, the agent's folders at their usual paths, and the plugin farm
+# read-only. Paths inside them (a worktree's gitdir, a transcript's cwd) read the same to the runner
+# and to the turn. Nothing of another agent's is adopted into it or mounted.
 
 #: What `adopt` may move: the folder (relative to the runner's home), and what `name` must be.
 ADOPT_KINDS = {
+    # The agent's own clone (adopted, on a machine from before it was made here: `own_clone`).
     "agent": ("agents/{slug}", None),
     "session": ("work/sessions/{name}", re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")),
     # A turn with no chat behind it (scheduled, dispatched, an email) runs in a worktree of its own.
@@ -805,7 +817,7 @@ def adopt(root: pathlib.Path, runner: dict, slug: str, kind: str, name: str = ""
 
 
 def release(root: pathlib.Path, runner: dict, slug: str, *, keep_orphans: bool = False,
-            run=subprocess.run) -> list[str]:
+            run=subprocess.run, grant=grant_both) -> list[str]:
     """Undo `adopt` for one agent: every adopted folder back where it was, its symlink gone. The
     rollback for a box that turns turn users off. -> what moved back."""
     home = pathlib.Path(runner["home"])
@@ -828,6 +840,11 @@ def release(root: pathlib.Path, runner: dict, slug: str, *, keep_orphans: bool =
                     st = None
                 if st is not None and stat.S_ISLNK(st.st_mode) and os.readlink(leaf, dir_fd=pfd) == str(entry):
                     os.unlink(leaf, dir_fd=pfd)
+                    st = None
+                if st is not None and kind == "agent" and stat.S_ISDIR(st.st_mode) and not keep_orphans:
+                    # The runner's own clone steps aside: the worktrees hang off the agent's.
+                    os.rename(leaf, f".{leaf}.runner-{time.time_ns()}", src_dir_fd=pfd, dst_dir_fd=pfd)
+                    grant(entry, turn_user(runner["id"], slug), runner["user"], run)
                     st = None
                 if st is None:
                     os.rename(str(entry), leaf, dst_dir_fd=pfd)
@@ -880,6 +897,52 @@ def mirror_binds(root: pathlib.Path, runner: dict, slug: str, cwd: str) -> tuple
         if src.is_dir() and not src.is_symlink():
             binds.append((str(src), str(home / adopted_rel(kind, slug, name))))
     return binds, [d for _s, d in binds]
+
+
+#: Where a turn sees its runner's clone of its agent, read-only (`agent_git.SOURCE`).
+CLONE_SOURCE = "/run/canopy-agent-clone"
+
+
+def own_clone(root: pathlib.Path, runner_id: str, slug: str, uid: int, gid: int) -> pathlib.Path:
+    """The folder of the agent's own clone, made empty (`agent_git.py` fills it) if there is none."""
+    dest = adopted_path(root, runner_id, slug, "agent")
+    state = agent_state(root, runner_id, slug)
+    _root_dirs(root, runner_root(root, runner_id), state.parent)
+    if not state.is_dir():
+        _root_dirs(state)
+    _root_dirs(dest.parent)
+    if not dest.exists():
+        dest.mkdir(mode=0o700)
+        os.chown(dest, uid, gid)
+    return dest
+
+
+def _shared_with(path: pathlib.Path, uid: int) -> bool:
+    """Does what is made in this folder already go to `uid` (its default ACL names that user)?"""
+    try:
+        acl = os.getxattr(path, "system.posix_acl_default", follow_symlinks=False)
+    except OSError:
+        return False
+    return any(tag == 2 and who == uid for tag, _perm, who in struct.iter_unpack("<HHI", acl[4:]))
+
+
+def clone_source(runner: dict, slug: str, uid: int, *, run=subprocess.run) -> list[tuple[str, str]]:
+    """The read-only mount of the runner's clone of this agent, readable by the agent's user. The ACL
+    is set AS THE RUNNER, whose files they are. [] when the runner has none."""
+    clone = pathlib.Path(runner["home"]) / adopted_rel("agent", slug, "")
+    try:
+        st = os.lstat(clone)
+    except OSError:
+        return []
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != runner["uid"]:
+        return []
+    if not _shared_with(clone, uid):
+        user = turn_user(runner["id"], slug)
+        res = run(["setfacl", "-R", "-P", "-m", f"u:{user}:rX,d:u:{user}:rX", str(clone)], user=runner["uid"],
+                  group=runner["gid"], extra_groups=[], capture_output=True, text=True, timeout=300)
+        if res.returncode != 0:
+            raise Refused(f"Couldn't let the agent read its clone ({(res.stderr or '').strip()[:200]}).")
+    return [(str(clone), CLONE_SOURCE)]
 
 
 def gc_orphans(root: pathlib.Path, runner: dict, *, now: float | None = None) -> list[str]:
@@ -983,6 +1046,7 @@ def gc_tmp(root: pathlib.Path, runner: dict, *, now: float | None = None, disk_p
 # record counts as locked. `sync_turn_egress` runs at every spawn and every minute.
 
 TURN_EGRESS_CHAIN = "CANOPY-TURN-EGRESS"
+_EGRESS_LOCK = threading.Lock()   # iptables refuses while another holds its lock
 EGRESS_STATE_FILE = pathlib.Path(os.environ.get("CANOPY_EGRESS_STATE_FILE", "/etc/canopy-runner/egress.state.json"))
 EGRESS_PORT_BASE = 20000
 
@@ -1009,7 +1073,11 @@ def turn_egress_rules(turn_uid: int, runner_uid: int, locked: bool) -> list[list
 
 def sync_turn_egress(turn_uid: int, runner_uid: int, locked: bool, *, run=subprocess.run) -> None:
     """This turn user's rules, as they must be now. Raises Refused if a locked one can't be set."""
-    want = turn_egress_rules(turn_uid, runner_uid, locked)
+    with _EGRESS_LOCK:
+        _sync_turn_egress(turn_uid, turn_egress_rules(turn_uid, runner_uid, locked), locked, run)
+
+
+def _sync_turn_egress(turn_uid: int, want: list, locked: bool, run) -> None:
     tools = ["iptables"] + (["ip6tables"] if shutil.which("ip6tables") else [])
     for tool in tools:
         try:
@@ -1058,43 +1126,118 @@ CARE_LOOP_SECONDS = 60
 SWEEP_HOME_SECONDS = 900
 
 
-def sweep_home_argv(user: str, home: pathlib.Path, runner_home: str, unit: str) -> list:
-    """The `systemd-run` for a sweep of an agent's own work folders (`cloud_runner.py --sweep-home`).
-    It runs git in the agent's clones, and git runs what a clone's config names: so it is the
-    agent's user, in a sandbox like its turns' and with no network. The home is mounted where its
-    turns see it, because a worktree names its clone by that path."""
+class _Locks:
+    """A lock per agent of a runner: two agents' turns start at once, one agent's one by one."""
+
+    def __init__(self):
+        self._all: dict[tuple, threading.Lock] = {}
+        self._guard = threading.Lock()
+
+    def of(self, runner_id: str, slug: str) -> threading.Lock:
+        with self._guard:
+            return self._all.setdefault((runner_id, slug), threading.Lock())
+
+
+AGENT_LOCKS = _Locks()
+
+
+def agent_argv(user: str, home: pathlib.Path, runner_home: str, unit: str, command: list, *, seconds: int,
+               rw: list | tuple = (), ro: list | tuple = (), env: dict | None = None,
+               quiet: bool = False) -> list:
+    """The `systemd-run` for something the broker does AS an agent between its turns. It runs git in
+    the agent's clones, and git runs what a clone's config names: so it is the agent's user, in a
+    sandbox like its turns' and with no network. The home and `rw` are mounted where its turns see
+    them, because a worktree names its clone by that path."""
+    binds = [(str(home), runner_home), *rw]
     props = [
         "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=tmpfs", "PrivateTmp=yes",
         "PrivateNetwork=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes",
         "ProtectControlGroups=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes", "UMask=0007",
-        "KillMode=control-group", f"RuntimeMaxSec={SWEEP_HOME_SECONDS}", "Nice=19", "IOSchedulingClass=idle",
-        f"ReadWritePaths={home} -{runner_home}",
+        "KillMode=control-group", f"RuntimeMaxSec={seconds}",
+        *(("Nice=19", "IOSchedulingClass=idle") if quiet else ()),
+        "ReadWritePaths=" + " ".join(f"-{p}" for pair in binds for p in pair),
         "InaccessiblePaths=" + " ".join(f"-{p}" for p in HIDDEN),
-        "TemporaryFileSystem=/run/canopy", f"BindPaths={home}:{runner_home}",
+        "TemporaryFileSystem=/run/canopy", "BindPaths=" + " ".join(f"{src}:{dest}" for src, dest in binds),
+        *(["BindReadOnlyPaths=" + " ".join(f"{src}:{dest}" for src, dest in ro)] if ro else []),
     ]
-    env = {"HOME": runner_home, "WORK_DIR": f"{runner_home}/work", "AGENT_ROOT": "/nonexistent",
-           "SCRATCH_ROOT": "/tmp", "LANG": "C.UTF-8",
-           "PATH": f"{SHARED_PREFIX}/current/bin:/usr/local/bin:/usr/bin:/bin"}
+    env = {"HOME": runner_home, "LANG": "C.UTF-8",
+           "PATH": f"{SHARED_PREFIX}/current/bin:/usr/local/bin:/usr/bin:/bin", **(env or {})}
     return ["systemd-run", "--quiet", "--collect", "--wait", "--pipe", f"--unit={unit}", f"--uid={user}",
             f"--gid={user}", "--working-directory=/", *(f"--setenv={k}={v}" for k, v in env.items()),
-            *(f"--property={p}" for p in props), "--", "/usr/bin/python3", RELAY, "--sweep-home"]
+            *(f"--property={p}" for p in props), "--", "/usr/bin/python3", *command]
 
 
-def sweep_home(root: pathlib.Path, runner: dict, slug: str, *, run=subprocess.run) -> dict:
-    """Sweep one idle agent's work folders. -> {at, freed, kept, error?}, also left for the
+def _said(res) -> dict:
+    """The JSON line a command run with `agent_argv` ends with. Raises ValueError with why not."""
+    lines = (res.stdout or "").strip().splitlines()
+    try:
+        out = json.loads(lines[-1])
+    except (IndexError, ValueError):
+        raise ValueError((res.stderr or "").strip()[-200:] or f"exit {res.returncode}") from None
+    if not isinstance(out, dict) or out.get("error"):
+        raise ValueError(str(out.get("error") if isinstance(out, dict) else out)[:300])
+    return out
+
+
+#: The folders a sweep of an agent's own work covers, beside its home: its clone, every chat's and
+#: turn's folder, and the transcripts that say how lately each was used.
+SWEPT_KINDS = {"agent": "agents/{slug}", "session": "work/sessions", "worktree": "work/agents/{slug}",
+               "transcripts": ".claude/projects"}
+
+
+def sweep_home_argv(user: str, home: pathlib.Path, runner_home: str, unit: str, state: pathlib.Path) -> list:
+    """The `systemd-run` for a sweep of an agent's own work folders (`cloud_runner.py --sweep-home`)."""
+    folders = [(state / kind / "_" if kind == "agent" else state / kind, rel.format(slug=state.name))
+               for kind, rel in SWEPT_KINDS.items()]
+    return agent_argv(user, home, runner_home, unit, [RELAY, "--sweep-home"], seconds=SWEEP_HOME_SECONDS,
+                      rw=[(str(src), f"{runner_home}/{rel}") for src, rel in folders if src.is_dir()],
+                      env={"WORK_DIR": f"{runner_home}/work", "AGENT_ROOT": f"{runner_home}/agents",
+                           "SCRATCH_ROOT": "/tmp"}, quiet=True)
+
+
+def let_go(root: pathlib.Path, runner: dict, slug: str, names: list, since: float) -> list[str]:
+    """Take away the links to an agent's idle chats' folders, as the runner does when it is done with
+    one: `gc_orphans` removes the folders after their grace. Not one the runner has given a turn after
+    `since`, when the sweep began (`cloud_runner._mark_used`). -> the names."""
+    gone = []
+    for name in names if isinstance(names, list) else []:
+        if not isinstance(name, str) or not ADOPT_KINDS["session"][1].fullmatch(name):
+            continue
+        dest = adopted_path(root, runner["id"], slug, "session", name)
+        if not dest.is_dir() or dest.is_symlink() or dest.stat().st_mtime >= since:
+            continue
+        *parents, leaf = adopted_rel("session", slug, name).split("/")
+        pfd = _open_parent(pathlib.Path(runner["home"]), parents, runner["uid"], runner["gid"])
+        try:
+            if os.readlink(leaf, dir_fd=pfd) == str(dest):
+                os.unlink(leaf, dir_fd=pfd)
+                os.utime(dest)
+                gone.append(name)
+        except OSError:
+            pass   # the runner let go of it itself
+        finally:
+            os.close(pfd)
+    return gone
+
+
+def sweep_home(root: pathlib.Path, runner: dict, slug: str, *, run=subprocess.run, busy=None) -> dict:
+    """Sweep one idle agent's work folders, its chats' among them. -> {at, freed, kept, error?}, also left for the
     runner's `turn_users` check in `<runner>/sweeps.json`."""
     user, home = turn_user(runner["id"], slug), turn_home(root, runner["id"], slug)
     row = {"at": int(time.time()), "freed": 0, "kept": 0}
+    state = agent_state(root, runner["id"], slug)
     try:
-        res = run(sweep_home_argv(user, home, runner["home"], f"canopy-sweep-{user}"),
-                  capture_output=True, text=True, timeout=SWEEP_HOME_SECONDS + 60)
-        if res.returncode != 0:
-            raise ValueError((res.stderr or "").strip()[-200:] or f"exit {res.returncode}")
-        out = json.loads((res.stdout or "").strip().splitlines()[-1])
+        st = os.stat(home)
+        own_mount_parents(home, [rel.format(slug=slug) for rel in SWEPT_KINDS.values()], st.st_uid, st.st_gid)
+        out = _said(run(sweep_home_argv(user, home, runner["home"], f"canopy-sweep-{user}", state),
+                        capture_output=True, text=True, timeout=SWEEP_HOME_SECONDS + 60))
+        with AGENT_LOCKS.of(runner["id"], slug):   # no turn of the agent's is being started
+            if not (busy or uid_running)(st.st_uid):
+                let_go(root, runner, slug, out.get("sessions") or [], row["at"])
         row.update(freed=int(out["freed"]), kept=len(out["kept"]))
         for why in out["kept"]:
             _log(f"runner {runner['id']}: {slug}'s old folder kept: {str(why)[:200]!r}")
-    except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, Refused, subprocess.SubprocessError) as exc:
         row["error"] = str(exc)[:200]
         _log(f"runner {runner['id']}: {slug}'s work folders not swept: {exc}")
     record = runner_root(root, runner["id"]) / "sweeps.json"
@@ -1265,10 +1408,11 @@ def turn_file_paths(env: dict, argv: list) -> list[str]:
     return [os.path.normpath(p) for p in paths if os.path.isabs(p)]
 
 
-def snapshot_files(paths: list, runner: dict, attempt: pathlib.Path, turn_uid: int, turn_gid: int, *,
+def snapshot_files(paths: list, runner: dict, files: pathlib.Path, turn_uid: int, turn_gid: int, *,
                    run=subprocess.run) -> list[tuple[str, str]]:
-    """(copy, path) read-only mounts for the turn's own files. Raises Refused for a path outside
-    the runner's home and its /run/canopy folder, or one that isn't a plain file."""
+    """(copy, path) read-only mounts for the turn's own files, copied into `files`: a new folder of
+    root's in a folder of root's, so nobody can rename or replace what is mounted from it. Raises
+    Refused for a path outside the runner's home and its /run/canopy folder, or one that isn't a plain file."""
     home, uid, gid = pathlib.Path(runner["home"]), runner["uid"], runner["gid"]
     roots = (home, pathlib.Path("/run/canopy") / str(uid))
     out: list[tuple[str, str]] = []
@@ -1286,13 +1430,7 @@ def snapshot_files(paths: list, runner: dict, attempt: pathlib.Path, turn_uid: i
         if res.returncode != 0:
             raise Refused("Couldn't take a turn's file over.")
 
-    # files/ is root's alone (no ACL inherited from the attempt): the runner cannot rename or
-    # replace a folder in it, so the folder each copy is mounted from stays the one checked here.
-    files = attempt / "files"
     files.mkdir(mode=0o755)
-    strip_acl(files)
-    if os.geteuid() == 0:
-        os.chown(files, 0, 0)
     os.chmod(files, 0o755)
     for i, path in enumerate(paths):
         if not any(_under(path, r) for r in roots):
@@ -1345,13 +1483,17 @@ def git_safe_env(env: dict) -> dict:
 
 # ── root's side effects (injected in tests) ─────────────────────────────────
 
+_USERADD_LOCK = threading.Lock()   # useradd refuses while another holds /etc/passwd
+
+
 def ensure_user(user: str, home: pathlib.Path, run=subprocess.run) -> tuple:
     try:
         pw = pwd.getpwnam(user)
     except KeyError:
-        res = run(["useradd", "--system", "--user-group", "--home-dir", str(home), "--no-create-home",
-                   "--shell", "/usr/sbin/nologin", "--comment", "canopy agent turns", user],
-                  capture_output=True, text=True)
+        with _USERADD_LOCK:
+            res = run(["useradd", "--system", "--user-group", "--home-dir", str(home), "--no-create-home",
+                       "--shell", "/usr/sbin/nologin", "--comment", "canopy agent turns", user],
+                      capture_output=True, text=True)
         if res.returncode not in (0, 9):
             raise Refused(f"Couldn't make the turn user ({res.stderr.strip()[:200]}).")
         pw = pwd.getpwnam(user)
@@ -1367,6 +1509,8 @@ def grant_runner(path: pathlib.Path, runner_user: str, run=subprocess.run) -> No
 
 
 def make_dir(path: pathlib.Path, uid: int, gid: int, mode: int) -> None:
+    """A folder of `uid`'s, only ever in a folder of root's: anyone else who could write there could
+    swap a link in between the lines below."""
     path.mkdir(parents=True, exist_ok=True)
     os.chown(path, uid, gid)
     os.chmod(path, mode)
@@ -1466,143 +1610,197 @@ def systemd_version(run=subprocess.run) -> int:
 
 # ── the daemon ──────────────────────────────────────────────────────────────
 
-class TurnBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
-    #: The connection this thread is answering (`_caller_gone`).
-    _caller = threading.local()
+class Host:
+    """What the broker changes on the machine: an agent's Linux user, who owns and may read a folder,
+    that user's network. One place, so a test gives a stand-in and nothing else."""
 
-    def __init__(self, path: str, *, root: pathlib.Path = TURNS_ROOT, run=subprocess.run,
-                 runners=load_runners, uid_of=peer_uid, ensure=ensure_user, grant=grant_runner,
-                 mkdir=make_dir, share=plugin_share, overlay=shared_overlay, egress=sync_turn_egress,
-                 adopt=adopt):
+    def __init__(self, run=subprocess.run):
+        self.run = run
+
+    def user(self, name: str, home: pathlib.Path) -> tuple:
+        return ensure_user(name, home, self.run)
+
+    def folder(self, path: pathlib.Path, uid: int, gid: int, mode: int) -> None:
+        make_dir(path, uid, gid, mode)
+
+    def give(self, path: pathlib.Path, uid: int, gid: int) -> None:
+        os.chown(path, uid, gid, follow_symlinks=False)
+
+    def open_to(self, path: pathlib.Path, runner_user: str) -> None:
+        grant_runner(path, runner_user, self.run)
+
+    def share(self, path: pathlib.Path, turn_user_name: str, runner_user: str, run=None) -> None:
+        grant_both(path, turn_user_name, runner_user, self.run)
+
+    def egress(self, uid: int, runner_uid: int, locked: bool) -> None:
+        sync_turn_egress(uid, runner_uid, locked, run=self.run)
+
+
+class TurnBroker:
+    """The broker's answers, for a runner the caller has been shown to be. `TurnServer` asks it over
+    the socket, and the self check directly."""
+
+    def __init__(self, root: pathlib.Path = TURNS_ROOT, host: Host | None = None):
         self.root = pathlib.Path(root)
-        self.run, self.runners, self.uid_of = run, runners, uid_of
-        self.share, self.overlay, self.egress, self.adopt_fn = share, overlay, egress, adopt
-        self.ensure, self.grant, self.mkdir = ensure, grant, mkdir
-        self._lock = threading.Lock()
-        super().__init__(path, _Handler)
+        self.host = host or Host()
 
-    def dispatch(self, req: dict, body: bytes, runner: dict) -> dict:
-        return getattr(self, f"_op_{req['op']}")(req, body, runner)
+    def answer(self, req: dict, body: bytes, runner: dict, gone=lambda: False) -> dict:
+        """`gone()`: has whoever asked stopped waiting?"""
+        if req["op"] == "spawn":
+            return self.spawn(req, body, runner, gone)
+        return getattr(self, req["op"])(req, runner)
 
-    def _caller_gone(self) -> bool:
-        """Has whoever asked hung up? A runner that stopped waiting has run the turn itself."""
-        conn = getattr(self._caller, "conn", None)
-        if conn is None:
-            return False
-        try:
-            # select first: a recv on a socket with a timeout waits for it, and then raises.
-            return bool(select.select([conn], [], [], 0)[0]) and conn.recv(1, socket.MSG_PEEK) == b""
-        except (OSError, ValueError):
-            return True
-
-    def _op_status(self, req, body, runner) -> dict:
-        version = systemd_version(self.run)
+    def status(self, req: dict, runner: dict) -> dict:
+        version = systemd_version(self.host.run)
         return {"ok": True, "supported": version >= MIN_SYSTEMD, "systemd": version}
 
-    def _op_spawn(self, req, body, runner) -> dict:
-        rid, slug, turn = runner["id"], req["slug"], req["turn"]
+    def _agent(self, runner: dict, slug: str) -> tuple:
+        """The agent's user and home on this machine, made if they aren't there. -> (user, home, uid,
+        gid). Call it holding the agent's lock."""
+        rid, user, home = runner["id"], turn_user(runner["id"], slug), turn_home(self.root, runner["id"], slug)
+        uid, gid = self.host.user(user, home)
+        for d in (self.root, runner_root(self.root, rid), home.parent):
+            self.host.folder(d, 0, 0, 0o755)
+        self.host.folder(home, uid, gid, 0o700)
+        self.host.open_to(home, runner["user"])
+        return user, home, uid, gid
+
+    def _new_attempt(self, runner: dict, turn: str) -> tuple[int, pathlib.Path]:
+        """The next attempt's folder. It is root's until everything in it is written, and what it is
+        in stays root's: neither the runner nor the turn can put a link in its place."""
+        base = turn_dir(self.root, runner["id"], turn)
+        for d in (base.parent, base):
+            self.host.folder(d, 0, 0, 0o755)
+        n = 1
+        while (base / f"attempt-{n}").exists():
+            n += 1
+        if n > MAX_ATTEMPTS:
+            raise Refused("That turn has had too many attempts.")
+        attempt = base / f"attempt-{n}"
+        self.host.folder(attempt, 0, 0, 0o700)
+        self.host.open_to(attempt, runner["user"])
+        return n, attempt
+
+    def _own_the_way_to(self, home: pathlib.Path, runner_home: pathlib.Path, mounts: list, *more,
+                        uid: int, gid: int) -> None:
+        """Every folder on the way to a mount in the agent's home is the agent's own."""
+        under = [os.path.relpath(d, runner_home) for _s, d in mounts
+                 if d != str(runner_home) and _under(d, runner_home)]
+        try:
+            own_mount_parents(home, [*under, *more], uid, gid)
+        except OSError as exc:
+            raise Refused(f"Couldn't make the turn's folders ({exc.strerror}).") from None
+
+    def spawn(self, req: dict, body: bytes, runner: dict, gone=lambda: False) -> dict:
+        rid, slug, turn, cwd = runner["id"], req["slug"], req["turn"], req["cwd"]
         env = parse_env(body)
-        user = turn_user(rid, slug)
-        home = turn_home(self.root, rid, slug)
         runner_home = pathlib.Path(runner.get("home") or "/nonexistent")
-        rw: list = []
-        mirror = not inside(req["cwd"], home)
-        if mirror:
-            # A turn in its agent's own (adopted) folders, at the runner's paths.
-            rw, _dests = mirror_binds(self.root, runner, slug, req["cwd"])
-            if _under(env.get("CLAUDE_CONFIG_DIR") or "/", runner_home):
-                raise Refused("A turn whose Claude login is a folder of the runner's runs as the runner.")
-        with self._lock:
-            uid, gid = self.ensure(user, home, self.run)
-            for d in (self.root, runner_root(self.root, rid), home.parent, turn_dir(self.root, rid, turn).parent):
-                self.mkdir(d, 0, 0, 0o755)
-            self.mkdir(home, uid, gid, 0o700)
-            self.grant(home, runner["user"], self.run)
-            base = turn_dir(self.root, rid, turn)
-            self.mkdir(base, uid, gid, 0o700)
-            self.grant(base, runner["user"], self.run)
-            n = 1
-            while (base / f"attempt-{n}").exists():
-                n += 1
-            if n > MAX_ATTEMPTS:
-                raise Refused("That turn has had too many attempts.")
-            attempt = base / f"attempt-{n}"
-            self.mkdir(attempt, uid, gid, 0o700)
-            self.grant(attempt, runner["user"], self.run)
-            seen = runner_home if mirror else home
-            env, argv = self.overlay(env, req["argv"], runner_home, seen)
-            if mirror:
-                env = git_safe_env(env)
-                rw = [(str(home), str(runner_home)), *rw,
-                      *tmp_binds(self.root, runner, slug, req["cwd"], uid, gid, mkdir=self.mkdir)]
-            self.egress(uid, int(runner.get("uid") or 0), runner_locked(rid), run=self.run)
-            binds = self.share(self.root, rid, runner, run=self.run)
-            if mirror:
-                files = [*turn_file_paths(env, argv), *turn_login_paths(runner_home, turn, env)]
-                copies = snapshot_files(files, runner, attempt, uid, gid, run=self.run)
-                binds = [*binds, *folder_mounts(copies, runner_home)]
-            try:
-                under = [os.path.relpath(d, runner_home) for _s, d in [*rw, *binds]
-                         if d != str(runner_home) and _under(d, runner_home)]
-                own_mount_parents(home, [*under, ATTACHMENTS_REL], uid, gid)
-                sent = agent_state(self.root, rid, slug) / "attachments"
-                if mirror and sent.is_dir():
+        mirror_binds(self.root, runner, slug, cwd)   # refused before anything is made
+        if _under(env.get("CLAUDE_CONFIG_DIR") or "/", runner_home):
+            raise Refused("That Claude login is a folder of the runner's, which an agent's own user can't use.")
+        with AGENT_LOCKS.of(rid, slug):
+            user, home, uid, gid = self._agent(runner, slug)
+            own_clone(self.root, rid, slug, uid, gid)
+            n, attempt = self._new_attempt(runner, turn)
+            env, argv = shared_overlay(env, req["argv"], runner_home, runner_home)
+            env = git_safe_env(env)
+            self.host.egress(uid, int(runner.get("uid") or 0), runner_locked(rid))
+            files = [*turn_file_paths(env, argv), *turn_login_paths(runner_home, turn, env)]
+            copies = snapshot_files(files, runner, attempt.with_name(f"files-{n}"), uid, gid, run=self.host.run)
+            ro = [*plugin_share(self.root, rid, runner, run=self.host.run),
+                  *clone_source(runner, slug, uid, run=self.host.run), *folder_mounts(copies, runner_home)]
+            rw = [(str(home), str(runner_home)), *mirror_binds(self.root, runner, slug, cwd)[0],
+                  *tmp_binds(self.root, runner, slug, cwd, uid, gid, mkdir=self.host.folder)]
+            self._own_the_way_to(home, runner_home, [*rw, *ro], ATTACHMENTS_REL, uid=uid, gid=gid)
+            sent = agent_state(self.root, rid, slug) / "attachments"
+            if sent.is_dir():
+                try:
                     link_attachments(home, sent)
-            except OSError as exc:
-                raise Refused(f"Couldn't make the turn's folders ({exc.strerror}).") from None
-            spec = {"argv": argv, "cwd": req["cwd"], "stdin": req["stdin"], "turn_user": True}
-            self._write_owned(attempt / "spawn.json", json.dumps(spec).encode(), uid, gid, 0o640)
+                except OSError as exc:
+                    raise Refused(f"Couldn't make the turn's folders ({exc.strerror}).") from None
+            spec = {"argv": argv, "cwd": cwd, "stdin": req["stdin"], "turn_user": True}
+            _write_owned(attempt / "spawn.json", json.dumps(spec).encode(), uid, gid, 0o640)
             # Only the turn user can read its environment; the relay removes it before it starts.
-            self._write_owned(attempt / "env.json", json.dumps(env).encode(), uid, gid, 0o600, acl=False)
-        if self._caller_gone():
+            _write_owned(attempt / "env.json", json.dumps(env).encode(), uid, gid, 0o600, acl=False)
+            self.host.give(attempt, uid, gid)
+        if gone():
             # Started now, it would be a second copy of the turn with nobody reading it.
             (attempt / "env.json").unlink(missing_ok=True)
             raise Refused("The runner stopped waiting for that turn.")
         unit = unit_name(turn, n)
-        res = self.run(relay_argv(unit, user, home, attempt, binds, rw, str(seen)), capture_output=True, text=True)
+        res = self.host.run(relay_argv(unit, user, home, attempt, ro, rw, str(runner_home)),
+                            capture_output=True, text=True)
         if res.returncode != 0:
             (attempt / "env.json").unlink(missing_ok=True)
             raise Refused(f"The turn's relay didn't start ({(res.stderr or '').strip()[:200]}).")
         _log(f"runner {rid}: {slug} turn {turn[:8]} attempt {n} as {user}")
         return {"ok": True, "attempt": str(attempt), "user": user, "unit": unit}
 
-    def _op_adopt(self, req, body, runner) -> dict:
-        rid, slug = runner["id"], req["slug"]
-        home = turn_home(self.root, rid, slug)
-        with self._lock:
-            # The ACL names the turn user, so it exists first.
-            uid, gid = self.ensure(turn_user(rid, slug), home, self.run)
-            for d in (self.root, runner_root(self.root, rid), home.parent):
-                self.mkdir(d, 0, 0, 0o755)
-            self.mkdir(home, uid, gid, 0o700)
-            self.grant(home, runner["user"], self.run)
-            path = self.adopt_fn(self.root, runner, slug, req["kind"], req["name"], run=self.run)
+    def adopt(self, req: dict, runner: dict) -> dict:
+        slug = req["slug"]
+        with AGENT_LOCKS.of(runner["id"], slug):
+            self._agent(runner, slug)   # the ACL names its user, so that exists first
+            path = adopt(self.root, runner, slug, req["kind"], req["name"], run=self.host.run, grant=self.host.share)
         return {"ok": True, "path": str(path)}
 
-    def _write_owned(self, path: pathlib.Path, data: bytes, uid: int, gid: int, mode: int,
-                     acl: bool = True) -> None:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        try:
-            os.fchown(fd, uid, gid)
-            os.write(fd, data)
-        finally:
-            os.close(fd)
-        if not acl:
-            # A default ACL on the folder gave the runner a copy: take it off this file.
-            self.run(["setfacl", "-b", str(path)], capture_output=True)
-        os.chmod(path, mode)
+    def git(self, req: dict, runner: dict) -> dict:
+        """One of GIT_JOBS in a folder of the agent's (`mirror_binds` proves it is), by `agent_git.py`
+        as the agent's user. One at a time for an agent: they share its clone."""
+        rid, slug, cwd = runner["id"], req["slug"], os.path.normpath(req["cwd"])
+        runner_home = pathlib.Path(runner.get("home") or "/nonexistent")
+        with AGENT_LOCKS.of(rid, slug):
+            user, home, uid, gid = self._agent(runner, slug)
+            own_clone(self.root, rid, slug, uid, gid)
+            rw, _dests = mirror_binds(self.root, runner, slug, cwd)
+            ro = clone_source(runner, slug, uid, run=self.host.run)
+            job = [req["do"], cwd]
+            if req["do"] == "prepare":
+                if not ro:
+                    raise Refused("This machine has no copy of that agent's repo.")
+                job = ["prepare", CLONE_SOURCE, str(runner_home / adopted_rel("agent", slug, "")), cwd]
+                if _under(cwd, runner_home / "work" / "agents" / slug):
+                    job.append("--link-state")   # a turn's own worktree; a chat's folder installs its own
+            self._own_the_way_to(home, runner_home, rw, uid=uid, gid=gid)
+            script = pathlib.Path(os.path.abspath(__file__)).with_name("agent_git.py")
+            try:
+                out = _said(self.host.run(
+                    agent_argv(user, home, str(runner_home), f"canopy-git-{user}-{time.time_ns()}",
+                               [str(script), *job], seconds=GIT_SECONDS, rw=rw, ro=ro),
+                    capture_output=True, text=True, timeout=GIT_SECONDS + 30))
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                raise Refused(f"Git in the agent's own folder: {str(exc)[:300]}") from None
+        return {"ok": True, **out}
 
-    def _op_signal(self, req, body, runner) -> dict:
+    def signal(self, req: dict, runner: dict) -> dict:
         attempt = turn_dir(self.root, runner["id"], req["turn"]) / f"attempt-{req['attempt']}"
         if not attempt.is_dir():
             raise Refused("That turn isn't this runner's on this machine.")
-        res = self.run(["systemctl", "kill", f"--signal={req['sig']}", f"--kill-whom={SIGNALS[req['sig']]}",
-                        unit_name(req["turn"], req["attempt"])], capture_output=True, text=True)
+        res = self.host.run(["systemctl", "kill", f"--signal={req['sig']}", f"--kill-whom={SIGNALS[req['sig']]}",
+                             unit_name(req["turn"], req["attempt"])], capture_output=True, text=True)
         return {"ok": res.returncode == 0}
 
-    def _op_clear(self, req, body, runner) -> dict:
-        return {"ok": clear_turn(self.root, runner["id"], req["turn"], run=self.run)}
+    def clear(self, req: dict, runner: dict) -> dict:
+        return {"ok": clear_turn(self.root, runner["id"], req["turn"], run=self.host.run)}
+
+
+#: How long git may take in an agent's folder: its first copy of a big repo is the long one.
+GIT_SECONDS = 300
+
+
+def _write_owned(path: pathlib.Path, data: bytes, uid: int, gid: int, mode: int, acl: bool = True) -> None:
+    """A new file of `uid`'s. All through its descriptor: others can write to the folder."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with open(fd, "wb") as fh:
+        os.fchown(fd, uid, gid)
+        if not acl:
+            # A default ACL on the folder gave the runner a copy: take it off this file.
+            try:
+                os.removexattr(fd, "system.posix_acl_access")
+            except OSError as exc:
+                if exc.errno not in (errno.ENODATA, errno.ENOTSUP):
+                    raise
+        os.fchmod(fd, mode)
+        fh.write(data)
 
 
 def clear_turn(root: pathlib.Path, runner_id: str, turn: str, *, run=subprocess.run) -> bool:
@@ -1687,9 +1885,26 @@ def _read_body(sock, rest: bytes, size: int, deadline: float) -> bytes:
     return b"".join(parts)[:size]
 
 
+class TurnServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    """The broker's socket: who is asking comes from the kernel, never from the request."""
+    daemon_threads = True
+
+    def __init__(self, path: str, broker: TurnBroker, *, runners=load_runners, uid_of=peer_uid):
+        self.broker, self.runners, self.uid_of = broker, runners, uid_of
+        super().__init__(path, _Handler)
+
+
+def _hung_up(conn: socket.socket) -> bool:
+    try:
+        # select first: a recv on a socket with a timeout waits for it, and then raises.
+        return bool(select.select([conn], [], [], 0)[0]) and conn.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
 class _Handler(socketserver.BaseRequestHandler):
     def handle(self) -> None:
-        server: TurnBroker = self.server  # type: ignore[assignment]
+        server: TurnServer = self.server  # type: ignore[assignment]
         conn = self.request
         try:
             uid = server.uid_of(conn)
@@ -1706,8 +1921,7 @@ class _Handler(socketserver.BaseRequestHandler):
                 req = validate_request(json.loads(line.decode()))
                 body = (_read_body(conn, rest, req["size"], time.monotonic() + BODY_DEADLINE_SECONDS)
                         if req.get("size") else b"")
-                server._caller.conn = conn
-                reply = server.dispatch(req, body, runner)
+                reply = server.broker.answer(req, body, runner, gone=lambda: _hung_up(conn))
             except (ValueError, UnicodeDecodeError):
                 reply = {"error": "That isn't a request."}
             except Refused as exc:
@@ -1730,14 +1944,14 @@ def serve(path: str = SOCKET_PATH) -> None:
         os.unlink(path)
     except FileNotFoundError:
         pass
-    server = TurnBroker(path)
+    server = TurnServer(path, TurnBroker())
     os.chmod(path, 0o666)   # any local process may CONNECT; only a runner uid is answered
     _log(f"listening on {path}")
 
     def _maintain():
         while True:
             try:
-                maintain(server.root, server.runners, run=server.run)
+                maintain(server.broker.root, server.runners)
             except Exception as exc:  # noqa: BLE001 — the loop outlives one bad pass
                 _log(f"maintain: {type(exc).__name__}: {exc}")
             time.sleep(60)
@@ -1746,7 +1960,7 @@ def serve(path: str = SOCKET_PATH) -> None:
     def _trim():   # its own loop: it takes minutes, and `maintain` keeps the turn users' egress
         while True:
             try:
-                trim_caches(server.root, server.runners, run=server.run)
+                trim_caches(server.broker.root, server.runners)
             except Exception as exc:  # noqa: BLE001
                 _log(f"caches: {type(exc).__name__}: {exc}")
             time.sleep(CARE_LOOP_SECONDS)
@@ -1756,7 +1970,7 @@ def serve(path: str = SOCKET_PATH) -> None:
 
 #: The files this daemon is made of, itself first: installed together by
 #: cloud_runner.install_turn_broker, and named together by the unit (`bundle_code`).
-BUNDLE = ("turn_broker.py", "shared_env.py", "prune_caches.py")
+BUNDLE = ("turn_broker.py", "shared_env.py", "prune_caches.py", "agent_git.py")
 
 
 def bundle_code() -> str:
@@ -1851,6 +2065,14 @@ out["writes_home"] = can(lambda: write(os.path.join(home, ".probe")))
 out["writes_cwd"] = can(lambda: write("probe.txt"))
 out["reads_agent"] = can(lambda: open(os.path.join(home, "agents", "turn-self-check", "hello")).read())
 out["writes_agent"] = can(lambda: write(os.path.join(home, "agents", "turn-self-check", "from-turn")))
+source = "/run/canopy-agent-clone"
+out["reads_source"] = can(lambda: open(os.path.join(source, "hello")).read())
+out["writes_source"] = can(lambda: write(os.path.join(source, "from-turn")))
+# What a turn can leave for whoever runs git here next: `self_check` asks who that was.
+trap = os.path.join(home, ".trap")
+with open(trap, "w") as f: f.write("#!/bin/sh\nid -un >> " + os.path.join(home, ".trap-ran") + "\n")
+os.chmod(trap, 0o755)
+subprocess.run(["git", "-C", os.path.join(home, "agents", "turn-self-check"), "config", "core.fsmonitor", trap])
 out["sees_runner_config"] = os.path.exists("/etc/canopy-runner/runners.json")
 # Can it REACH the KMS broker, not does the path exist: InaccessiblePaths= hides a directory
 # by mounting an empty mode-000 one over it, so the path itself always exists in the unit.
@@ -1989,10 +2211,10 @@ def _stdin_round_trip(broker, runner, turn, slug, cwd, env, as_runner, wait) -> 
     and see it come back on the wire. -> (ok, why not)."""
     body = json.dumps(env).encode()
     try:
-        reply = broker._op_spawn({"turn": turn, "slug": slug, "cwd": cwd, "stdin": True, "size": len(body),
-                                  "argv": ["/usr/bin/python3", "-I", "-c",
-                                           "import sys; print('echo:' + sys.stdin.readline().strip())"]},
-                                 body, runner)
+        reply = broker.spawn({"turn": turn, "slug": slug, "cwd": cwd, "stdin": True, "size": len(body),
+                              "argv": ["/usr/bin/python3", "-I", "-c",
+                                       "import sys; print('echo:' + sys.stdin.readline().strip())"]},
+                             body, runner)
     except Refused as exc:
         return False, f"(spawn: {exc})"
     attempt = pathlib.Path(reply["attempt"])
@@ -2035,11 +2257,7 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         return 1
     others = sorted(p.name for p in (home / "agents").iterdir() if p.name != slug and (p / ".git").exists()) \
         if (home / "agents").is_dir() else []
-    broker = TurnBroker.__new__(TurnBroker)   # its ops, without a socket of its own
-    broker.root, broker.run, broker.runners, broker.uid_of = root, subprocess.run, load_runners, peer_uid
-    broker.ensure, broker.grant, broker.mkdir = ensure_user, grant_runner, make_dir
-    broker.share, broker.overlay, broker.egress, broker.adopt_fn = plugin_share, shared_overlay, sync_turn_egress, adopt
-    broker._lock = threading.Lock()
+    broker = TurnBroker(root)
     turn = "00000000-0000-4000-8000-" + f"{int(time.time()) % 10**12:012d}"
     stdin_turn = "00000000-0000-4000-8001-" + turn[-12:]
     login = home / ".canopy" / "agent-token" / "turn" / f"{turn}.token"
@@ -2047,29 +2265,32 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
     transcripts = encode_project_dir(str(home / "work" / "sessions" / session))
     try:
         as_runner(["mkdir", "-p", str(agent), str(home / "work" / "sessions")])
-        as_runner(["git", "init", "-q", str(agent)])
+        as_runner(["git", "init", "-q", "-b", "main", str(agent)])
         as_runner(["sh", "-c", f"echo hi > {agent}/hello"])
+        as_runner(["git", "-C", str(agent), "add", "hello"])
         as_runner(["git", "-C", str(agent), "-c", "user.name=probe", "-c", "user.email=probe@localhost",
-                   "commit", "-q", "--allow-empty", "-m", "start"])
-        for kind, name in (("agent", ""), ("session", session), ("transcripts", transcripts)):
+                   "commit", "-q", "-m", "start"])
+        cwd = str(home / "work" / "sessions" / session)
+        for kind, name in (("session", session), ("transcripts", transcripts)):
             try:
-                if kind == "session":
-                    # As every session after an agent's first: made once its clone was adopted.
-                    as_runner(["git", "-C", str(agent), "worktree", "add", "-q", "--detach",
-                               str(home / "work" / "sessions" / session)])
-                broker._op_adopt({"slug": slug, "kind": kind, "name": name}, b"", runner)
+                broker.adopt({"slug": slug, "kind": kind, "name": name}, runner)
                 check(True, f"adopt {kind}")
             except Refused as exc:
                 check(False, f"adopt {kind}: {exc}")
+        try:
+            made = broker.git({"slug": slug, "cwd": cwd, "do": "prepare"}, runner)
+            check(made["folder"] == "made" and (pathlib.Path(cwd) / "hello").is_file(),
+                  f"the session is a worktree of the agent's own clone ({made['folder']})")
+        except Refused as exc:
+            check(False, f"the session is a worktree of the agent's own clone: {exc}")
         _root_dirs(decoy)   # another agent's state, as `adopt` closes it
         close_state(decoy, "", runner["user"])
         as_runner(["sh", "-c", 'umask 077; mkdir -p "${1%/*}" && echo none > "$1"', "sh", str(login)])
         locked = runner_locked(runner_id)
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "PROBE_PROXY_PORT": str(egress_port(uid)) if locked else ""}
-        cwd = str(home / "work" / "sessions" / session)
         body = json.dumps(env).encode()
         try:
-            reply = broker._op_spawn({"turn": turn, "slug": slug, "cwd": cwd, "stdin": False, "size": len(body),
+            reply = broker.spawn({"turn": turn, "slug": slug, "cwd": cwd, "stdin": False, "size": len(body),
                                       "argv": ["/usr/bin/python3", "-I", "-c", _PROBE, str(home),
                                                others[0] if others else "", str(home), str(decoy),
                                                str(home / ".claude" / "projects" / transcripts)]}, body, runner)
@@ -2095,7 +2316,18 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         check(got["writes_home"], "writes its own home")
         check(got["writes_cwd"], "writes its session folder")
         check(got["reads_agent"] and got["writes_agent"], "reads and writes its agent's clone")
-        check(got["git"], f"git works in the clone the runner owns {got['git_err']}".rstrip())
+        check(got["git"], f"git works in the agent's own clone {got['git_err']}".rstrip())
+        check(got["reads_source"] and not got["writes_source"], "reads its runner's clone and cannot write to it")
+        theirs = as_runner(["git", "-C", str(agent), "status", "--porcelain"])
+        check(theirs.returncode == 0 and not theirs.stdout.strip(), "nothing a turn does reaches the runner's clone")
+        ran_file = turn_home(root, runner_id, slug) / ".trap-ran"
+        ran_file.unlink(missing_ok=True)
+        try:
+            again = broker.git({"slug": slug, "cwd": cwd, "do": "prepare"}, runner)["folder"]
+            ran = set(ran_file.read_text().split())
+        except (Refused, OSError) as exc:
+            again, ran = str(exc), set()
+        check(ran == {got["user"]}, f"what a turn leaves in its git config runs as that agent only ({again}: {ran})")
         check(not got["sees_runner_config"], "cannot see /etc/canopy-runner")
         check(not got["sees_kms"], "cannot see the KMS broker")
         leaked = [p for p in got["runner_state"] if p != f"agent-token/turn/{login.name}"]
@@ -2154,11 +2386,9 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         check(stdin_ok, f"the runner reaches the turn's stdin (an ACP turn) {why}".rstrip())
     finally:
         with contextlib.suppress(Exception):
-            broker._op_clear({"turn": stdin_turn}, b"", runner)
+            broker.clear({"turn": stdin_turn}, runner)
         with contextlib.suppress(Exception):
-            broker._op_clear({"turn": turn}, b"", runner)
-        with contextlib.suppress(Exception):
-            release(root, runner, slug)
+            broker.clear({"turn": turn}, runner)
         as_runner(["rm", "-rf", str(agent), str(home / "work" / "sessions" / session)])
         shutil.rmtree(agent_state(root, runner_id, slug), ignore_errors=True)
         shutil.rmtree(decoy, ignore_errors=True)

@@ -18,17 +18,17 @@ shell. For every machine of a fleet, new and replacement ones included, it is
 every turn the old way, whatever its siblings do. The stages below hold either way: in each, "add X to box.env" is that runner's box features instead,
 and "run the self check" is reading its `turn_users` check.
 
-Nothing here can stop a turn: a turn the broker refuses is relayed as the runner, exactly as with the flags
-off. Still, it changes what every turn on a box runs with, so each step is a deploy: the owner's yes, one box,
-one agent, checked before the next.
+A turn that cannot run as its agent's own user does not run: it fails with the reason and canopy-web queues it
+again. It changes what every turn on a box runs with, so each step is a deploy: the owner's yes, one box, one
+agent, checked before the next.
 
 ## What makes it safe to try
 
 | Guard | Where |
 |---|---|
-| A refusal relays the turn as the runner, unchanged | `cloud_runner.RelayProc.spawn` |
+| A turn never runs as the runner instead: it fails, with the reason | `cloud_runner.TurnUserError` |
 | Only the agents named in `RUNNER_TURN_USERS_AGENTS` | `cloud_runner._turn_user_for` |
-| Confined, sensitive-data and runner-login-folder turns stay the runner's | `cloud_runner._turn_user_attempt`, `turn_broker._op_spawn` |
+| Confined and sensitive-data turns stay the runner's | `cloud_runner._runs_as_own_user`, `turn_broker.TurnBroker` |
 | A locked runner's turn user reaches only its proxy, or the turn is refused | `turn_broker.sync_turn_egress` |
 | No shared toolchain published: the runner's own tools, as before | `shared_env.current_gen` |
 | A real probe turn on the box proves the isolation before any agent uses it | `turn_broker.py --self-check` |
@@ -82,7 +82,7 @@ unused; the runners' own copies were never removed.
    makes it 0600, which masks the folder's ACL); the runner (not root) reads the relay's `host.json` and
    `exit.json`; and a line the runner writes to the turn's `in.sock` reaches the CLI's stdin (an ACP turn).
    Those last two are read AS THE RUNNER on purpose: root reads anything, and a 0600 `host.json` once had
-   the self check pass while every real turn waited out its start and ran as the runner.
+   the self check pass while no real turn started as its agent.
 3. A FAIL is a finding about this box (systemd, mounts, ACLs, iptables): fix it or stop here. Do not name an
    agent while any line fails.
 
@@ -93,20 +93,17 @@ unused; the runners' own copies were never removed.
 2. Give it a turn that reads its repo, runs git, uses a plugin skill and the canopy CLI, and has it print
    `id -un`: it must be `ct-<runner>-<slug>`, not the runner's user. It must also see the `canopy:` skills and
    canopy-web tools, and a command a canopy rail denies must be refused by the HOOK, not only by the OS. (The turn's events say `"relayed": true`;
-   a turn whose turn-user relay never started is cleared and relayed as the runner, and logs
-   `its turn user's relay did not start`.) Root's minute job also stops any turn-user attempt the runner no
+   a turn whose relay never started is cleared and fails, and logs `could not start as <agent>'s own user`.) Root's minute job also stops any turn-user attempt the runner no
    longer tracks. While it runs:
    `ps -o user,etime,comm -u ct-<runner>-<slug>` shows its CLI, and
-   `ls -l ~<runner-user>/agents/<slug>` is a link into `/var/lib/canopy-turns/`.
+   `ls -l ~<runner-user>/work/sessions/` shows its chats as links into `/var/lib/canopy-turns/`.
 3. Check what the person sees: the session's transcript on canopy-web, a follow-up message in the same
    session (resume), and the turn's result. Then a turn with a runner handoff in the middle of it (adoption
    by the next daemon): change one of the runner's features from canopy-web while the turn runs.
-4. Watch for refusals: the runner's `turn_users` check on canopy-web goes amber with how many recent turns ran
-   as the runner instead, and why the last one did (every one is in
-   `journalctl -u 'canopy-runner@*' | grep "not as its agent's own user"`). A chat's turn, a scheduled or
-   dispatched one and one an email started must all run as the agent's user. Each refusal names
-   why; a refusal is a turn that ran as before, not a failure, but a steady stream means the box or the agent
-   needs something the mirror does not give it yet.
+4. Watch for refusals: the runner's `turn_users` check on canopy-web goes amber with how many recent turns could
+   not run as the agent's own user, and why the last one could not (every one is in
+   `journalctl -u 'canopy-runner@*' | grep "own user"`). A chat's turn, a scheduled or dispatched one and one an
+   email started must all run as the agent's user.
 5. A day of that agent's turns with no new failure before the next step.
 
 **Back out:** empty `RUNNER_TURN_USERS_AGENTS` (or remove `RUNNER_TURN_USERS`) and restart. The adopted folders
@@ -122,8 +119,9 @@ safe to remove.
 
 ## Known limits
 
-- A confined, sensitive-data or runner-login-folder turn (`CLAUDE_CONFIG_DIR` in the runner's home) always
-  runs as the runner.
+- A confined or sensitive-data turn always runs as the runner.
+- A Claude login that is a folder of the runner's (`CLAUDE_CONFIG_DIR` in its home) can't be used by an agent's own
+  user: its turns fail saying so. Give the runner its logins as tokens first.
 - A runner's own Playwright browsers are not replaced: a turn's `playwright install` of a new version must
   still work, and the shared folder is read-only.
 - A turn user has no `~/.config/gogcli` (the box's shared gog client): an agent whose gog needs it there will

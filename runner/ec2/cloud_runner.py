@@ -1501,17 +1501,11 @@ def _tree_of(path: pathlib.Path) -> pathlib.Path:
     return pathlib.Path(os.readlink(path)) if _adopted_link(path) else path
 
 
-def _swept_dir(path: pathlib.Path) -> bool:
-    """A folder a sweep may consider: a real one, or one the turn broker adopted."""
-    return path.is_dir() and (not path.is_symlink() or _adopted_link(path))
-
-
 def _touched_since(path: pathlib.Path, cutoff: float, skip: frozenset[str] = frozenset()) -> bool:
     """Is the newest mtime anywhere under `path` at or after `cutoff`? A dir's own
     mtime moves only when an entry is added or removed, so the whole tree is
     asked; the walk stops at the first fresh entry. Directories named in `skip`
     are not entered (nor is their own mtime asked)."""
-    path = _tree_of(path)
     try:
         if os.lstat(path).st_mtime >= cutoff:
             return True
@@ -1556,7 +1550,6 @@ def _unsaved_git_work(path: pathlib.Path) -> str:
     """Why `path` holds git work that exists nowhere else, or "". Fails CLOSED: a
     repo git cannot read is unsaved. A worktree is judged by its own HEAD — it
     shares refs with its clone, whose other branches are not its work."""
-    path = _tree_of(path)
     if not path.is_dir() or path.is_symlink():
         return ""
     repos = _git_repos_under(path)
@@ -1654,7 +1647,6 @@ def _landed_upstream(repo: pathlib.Path, tip: str) -> bool:
 
 
 def _entry_bytes(path: pathlib.Path) -> int:
-    path = _tree_of(path)
     try:
         if path.is_symlink() or not path.is_dir():
             return os.lstat(path).st_size
@@ -1672,7 +1664,11 @@ def _reap(path: pathlib.Path) -> bool:
     """Rename, then delete: a turn that looks for this path now finds it gone (and
     a session worktree is re-made) rather than half-deleted. For an adopted folder only
     the link goes: the turn broker removes the folder itself a day later, so its clock
-    starts now."""
+    starts now. An agent's own sweep names its idle chats, and the turn broker takes their links away
+    (`turn_broker.let_go`)."""
+    if _HOME_SWEEP["on"] and path.parent == pathlib.Path(WORK_DIR) / "sessions":
+        _HOME_SWEEP["sessions"].append(path.name)
+        return True
     if _adopted_link(path):
         _mark_used(path)
     tomb = path.with_name(f"{_TOMBSTONE}{path.name}-{int(time.time())}")
@@ -1740,7 +1736,7 @@ def _in_use(path: pathlib.Path, cutoff: float) -> bool:
         return True
     try:
         resolved = path.resolve()
-        return (os.lstat(_tree_of(path)).st_mtime >= cutoff
+        return (os.lstat(path).st_mtime >= cutoff
                 or any(d.is_relative_to(resolved) for d in dirs | _turn_dirs()))
     except OSError:
         return True
@@ -1762,7 +1758,8 @@ def _remove_tree(path: pathlib.Path) -> None:
 
 
 #: On in `--sweep-home`: this process is an agent's own user, not the runner, and knows no turns.
-_HOME_SWEEP = {"on": False}
+#: `sessions`: the chats' folders it found done with.
+_HOME_SWEEP = {"on": False, "sessions": []}
 
 
 def _another_process_of_mine(proc: pathlib.Path = pathlib.Path("/proc")) -> bool:
@@ -1783,10 +1780,12 @@ def sweep_home_main() -> int:
     """`cloud_runner.py --sweep-home`: the scratch sweep over an agent's own home, run as that
     agent's user in a sandbox like its turns' (`turn_broker.sweep_home_argv`), between its turns.
     The same rules as the runner's sweep over WORK_DIR, so git work that exists nowhere else
-    stays. Its chats' folders are the runner's to sweep, not looked at here. Prints one JSON line."""
-    _HOME_SWEEP["on"] = True
+    stays. Its chats' folders among them: judging one takes git, which runs what a turn left in it.
+    Prints one JSON line."""
+    _HOME_SWEEP.update(on=True, sessions=[])
     out = sweep_scratch()
-    print(json.dumps({"freed": out["freed"], "kept": [k["reason"][:200] for k in out["kept"]][:20]}))
+    print(json.dumps({"freed": out["freed"], "kept": [k["reason"][:200] for k in out["kept"]][:20],
+                      "sessions": _HOME_SWEEP["sessions"]}))
     return 0
 
 
@@ -1822,8 +1821,9 @@ def _scratch_candidates(now: float) -> list[tuple[pathlib.Path, float]]:
             out.append((entry, SCRATCH_MAX_AGE_SECONDS))
     sessions = pathlib.Path(WORK_DIR) / "sessions"
     with contextlib.suppress(OSError):
-        for entry in sorted(sessions.iterdir()) if not _HOME_SWEEP["on"] else []:
-            if _swept_dir(entry) and not entry.name.startswith("."):
+        for entry in sorted(sessions.iterdir()):
+            # One the turn broker adopted is swept as its agent's own user (`sweep_home_main`).
+            if entry.is_dir() and not entry.is_symlink() and not entry.name.startswith("."):
                 out.append((entry, SESSION_DIR_MAX_AGE_SECONDS))
     for entry in _work_dir_entries(protected):
         out.append((entry, SESSION_DIR_MAX_AGE_SECONDS))
@@ -1847,7 +1847,7 @@ def _subagent_worktree_parents() -> list[pathlib.Path]:
         clones += [c for c in (_repos_root() / ".clones").iterdir()
                    if c.is_dir() and c.name.endswith(".git")]
     with contextlib.suppress(OSError):
-        clones += [c for c in pathlib.Path(AGENT_ROOT).iterdir() if _swept_dir(c)]
+        clones += [c for c in pathlib.Path(AGENT_ROOT).iterdir() if c.is_dir() and not c.is_symlink()]
     return [c / ".claude" / "worktrees" for c in clones if (c / ".claude" / "worktrees").is_dir()]
 
 
@@ -1938,9 +1938,8 @@ def _remove_dependency_dirs(path: pathlib.Path, now: float,
     default). The parent's mtime is put back after: removing an entry moves it, and a
     moved mtime would restart the checkout's own idle clock."""
     cutoff = now - (DEPS_MAX_AGE_SECONDS if max_age is None else max_age)
-    if not _swept_dir(path) or _session_transcript_fresh(path, cutoff):
+    if not path.is_dir() or path.is_symlink() or _session_transcript_fresh(path, cutoff):
         return 0, []
-    path = _tree_of(path)
     # .git is skipped: this sweep's own `git status` has just refreshed the index.
     skip = frozenset(_DEP_DIRS) | {"__pycache__", ".git"}
     touched: dict[pathlib.Path, bool] = {}
@@ -2454,9 +2453,9 @@ def _box_feature_checks() -> None:
             tally = _turn_user_tally()
             detail += f". Turns {tally}" if tally else ""
             detail += _home_sweeps_note()
-            fell_back = _turn_user_fallback_note()
-            _set_check("turn_users", "fail" if not rep.get("ok") else "warn" if fell_back else "ok",
-                       detail + (f". {fell_back}" if fell_back else ""))
+            failures = _turn_user_failure_note()
+            _set_check("turn_users", "fail" if not rep.get("ok") else "warn" if failures else "ok",
+                       detail + (f". {failures}" if failures else ""))
 
 
 def _slow_checks() -> None:
@@ -4603,7 +4602,7 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
           and (broker_stale or (lambda: turn_broker_stale(run=run)))()):
         # The box took new code without root's setup (a busy runner hands off): the broker
         # follows it now. Safe under running turns: each runs in a unit of its own, which a
-        # broker restart does not touch, and a spawn it refuses meanwhile runs as the runner.
+        # broker restart does not touch, and a turn starting meanwhile waits for it (`_ask_turn_broker`).
         _log("egress-sync: the turn broker is older than this box's code; reinstalling it")
         install_turn_broker(wide, run=run)
     if not boot and (aws_stale or (lambda: aws_broker_stale(run=run)))():
@@ -5460,9 +5459,9 @@ TURN_BROKER_DIR = RUNNER_HOME / "turn-broker"
 
 
 def _turn_broker_files(run) -> dict[str, str] | None:
-    """The broker, what it reads the box's shared toolchain with, and what it trims a turn user's
-    caches with (`turn_broker.BUNDLE`)."""
-    return _bundle(run, ("turn_broker.py", "shared_env.py", "prune_caches.py"))
+    """The broker, what it reads the box's shared toolchain with, what it trims a turn user's
+    caches with, and the git it runs as an agent (`turn_broker.BUNDLE`)."""
+    return _bundle(run, ("turn_broker.py", "shared_env.py", "prune_caches.py", "agent_git.py"))
 
 
 def install_turn_broker(box: dict, *, run=subprocess.run) -> bool:
@@ -8152,6 +8151,8 @@ def run_acp(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
         # Only with a canopy_acp that can take one (`AcpAgent.attach`): the clone it
         # imports from can lag this file by a start.
         relay_spawn = _acp_spawn_for(turn_id) if hasattr(core.AcpAgent, "attach") else None
+        if relay_spawn is None and getattr(_TURN_ENV, "own_user", False):
+            raise TurnUserError(_NO_RELAY)
         if relay_spawn is None and _relay_turn_id() == turn_id:
             _update_turn_state(turn_id, adoptable=False)
             _TURN_ENV.relay_turn = ""
@@ -11516,6 +11517,90 @@ def _ensure_agent_clone(slug: str, env: dict | None = None, *, stored: bool = Fa
         _LAZY_BOOTSTRAPPER(slug, env)
 
 
+#: The GitHub address a clone of an agent's repo was made from.
+_GITHUB_CLONE_URL = re.compile(r"https://github\.com/[\w-][\w.-]*/[\w-][\w.-]*")
+
+
+def take_back_agent_clones() -> list[str]:
+    """Give this runner a clone of its own for each agent whose only clone here is the one its turns
+    write to (AGENT_ROOT/<slug> is the turn broker's link to it). The runner pulls, sets up and
+    installs plugins from its own, where no turn can leave git something to run. Commits are copied,
+    and nothing else: no config, no hook, no loose file. The agent's turns keep the other one. What
+    can't be copied is cloned again, as on a new machine. Once per agent, at start. -> the agents."""
+    done = []
+    try:
+        links = [p for p in pathlib.Path(AGENT_ROOT).iterdir() if _adopted_link(p)]
+    except OSError:
+        return done
+    for link in links:
+        slug, theirs, mine = link.name, _tree_of(link), link.with_name(f".{link.name}.new")
+        shutil.rmtree(mine, ignore_errors=True)
+        copied = _copy_commits(theirs, mine)
+        link.unlink()
+        if copied:
+            mine.rename(link)
+            for folder in _worktrees_of(link, theirs):
+                _reattach_worktree(theirs, link, folder)
+        else:
+            shutil.rmtree(mine, ignore_errors=True)
+        _log(f"agent {slug}: this runner has a clone of its own"
+             if copied else f"agent {slug}: its clone here is its turns' own; this runner clones it again")
+        done.append(slug)
+    return done
+
+
+def _copy_commits(theirs: pathlib.Path, mine: pathlib.Path) -> bool:
+    """A new clone at `mine` of what `theirs` last took from GitHub. False when it is not a GitHub
+    clone (a stored agent's is made again from canopy) or can't be read."""
+    url = (_git_out("config", "--file", str(theirs / ".git" / "config"), "--get", "remote.origin.url") or "").strip()
+    if not _GITHUB_CLONE_URL.fullmatch(url):
+        return False
+    with tempfile.NamedTemporaryFile("w", suffix=".gitconfig") as cfg:
+        cfg.write("[safe]\n\tdirectory = *\n")   # the far end of a fetch takes no `-c`
+        cfg.flush()
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": cfg.name}
+        steps = (("init", "--quiet", str(mine)),
+                 ("-C", str(mine), "remote", "add", "origin", url),
+                 ("-C", str(mine), "fetch", "--quiet", "--no-tags", "--update-shallow", f"file://{theirs}",
+                  "+refs/remotes/origin/main:refs/remotes/origin/main"),
+                 ("-C", str(mine), "checkout", "--quiet", "-B", "main", "--track", "origin/main"))
+        return all(_git_quiet(*step, env=env, timeout=300) for step in steps)
+
+
+def _worktrees_of(clone: pathlib.Path, theirs: pathlib.Path) -> list[pathlib.Path]:
+    """This runner's own checkouts (not the turn broker's) whose `.git` names a record in `clone`, or
+    in `theirs`, which is what git wrote down while `clone` was a link to it."""
+    out, records = [], tuple(f"gitdir: {c}/.git/worktrees/" for c in (clone, theirs))
+    for parent in (pathlib.Path(WORK_DIR) / "sessions", _agent_turns_root(clone.name)):
+        with contextlib.suppress(OSError):
+            for folder in parent.iterdir():
+                with contextlib.suppress(OSError):
+                    if not folder.is_symlink() and (folder / ".git").read_text().startswith(records):
+                        out.append(folder)
+    return out
+
+
+def _reattach_worktree(theirs: pathlib.Path, clone: pathlib.Path, folder: pathlib.Path) -> None:
+    """Make `folder`, whose record git kept in `theirs`, a worktree of `clone`: its files as they
+    are, on the commit it was at when `clone` has it (else what differs shows as changed, and is
+    kept). As `agent_git._reattach`, which does the same the other way round."""
+    was = ""
+    with contextlib.suppress(OSError, ValueError):
+        name = pathlib.Path((folder / ".git").read_text().partition("gitdir:")[2].strip()).name
+        was = _read_plain(theirs / ".git" / "worktrees" / name / "HEAD")[:64].decode().strip()
+    known = re.fullmatch(r"[0-9a-f]{40}", was) and _git_quiet("-C", str(clone), "cat-file", "-e", f"{was}^{{commit}}")
+    spare = folder / f".canopy-{os.getpid()}"
+    if not _git_quiet("-C", str(clone), "worktree", "add", "--quiet", "--no-checkout", "--detach", str(spare),
+                      was if known else "origin/main"):
+        _log(f"warn: {folder} is not a worktree of {clone.name} any more")
+        return
+    record = pathlib.Path((_git_out("-C", str(spare), "rev-parse", "--absolute-git-dir") or "").strip())
+    os.replace(spare / ".git", folder / ".git")
+    spare.rmdir()
+    (record / "gitdir").write_text(f"{folder / '.git'}\n")
+    _git_quiet("-C", str(folder), "reset", "--quiet")
+
+
 def _ensure_stored_clone(slug: str, env: dict | None) -> None:
     """`_ensure_agent_clone` for a stored agent: prepare it when this box has no
     materialized clone of it, at most once per LAZY_BOOTSTRAP_RETRY."""
@@ -11588,6 +11673,11 @@ def _turn_cwd(turn: dict, turn_id: str, env: dict | None = None) -> pathlib.Path
     project = "" if slug else (turn.get("project") or "")
     if session_id:
         path = pathlib.Path(WORK_DIR) / "sessions" / _safe_session_dirname(session_id)
+        own_user = getattr(_TURN_ENV, "own_user", False)
+        if not own_user and _adopted_link(path):
+            # The agent's own user works in that folder, and git runs what is in it: a turn this
+            # runner runs itself (a caller's, in a chat staff write in too) has one beside it.
+            path = path.with_name(f"{path.name}-r")
         _mark_used(path)
         clone = pathlib.Path(AGENT_ROOT) / slug if slug else None
         if clone is not None and (clone / ".git").exists() and getattr(_TURN_ENV, "lean", False):
@@ -11597,7 +11687,9 @@ def _turn_cwd(turn: dict, turn_id: str, env: dict | None = None) -> pathlib.Path
                 fetch_env = _clone_refresh_env(slug, env)
                 if not path.exists() and _clone_age(clone, time.time()) > LEAN_FETCH_FRESH_SECONDS:
                     _fetch_clone(clone, fetch_env, pull=True)
-                if not path.exists():
+                if own_user and not _adopted_link(path):
+                    _ready_as_agent(slug, path)
+                elif not path.exists():
                     _ensure_session_worktree(clone, path, env=fetch_env)
         elif clone is not None and (clone / ".git").exists():
             # Fetched with the runner's own refresh identity when the turn has none (a
@@ -11606,7 +11698,10 @@ def _turn_cwd(turn: dict, turn_id: str, env: dict | None = None) -> pathlib.Path
             fetch_env = _clone_refresh_env(slug, env)
             _fetch_clone(clone, fetch_env, pull=True)
             _refresh_agent_plugin(slug, clone)
-            _ensure_session_worktree(clone, path, env=fetch_env)
+            if own_user:
+                _ready_as_agent(slug, path)
+            else:
+                _ensure_session_worktree(clone, path, env=fetch_env)
         elif project:
             _project_worktree(project, path, env)
         return path
@@ -11617,10 +11712,26 @@ def _turn_cwd(turn: dict, turn_id: str, env: dict | None = None) -> pathlib.Path
             _fetch_clone(agent_dir, _clone_refresh_env(slug, env), pull=True)
             _refresh_agent_plugin(slug, agent_dir)
             return _agent_turn_worktree(slug, agent_dir, turn_id, env=env)
+        if getattr(_TURN_ENV, "own_user", False):
+            return _agent_turns_root(slug) / _safe_session_dirname(turn_id[:8])   # one of its own folders
     path = pathlib.Path(WORK_DIR) / turn_id[:8]
     if project:
         _project_worktree(project, path, env)
     return path
+
+
+def _ready_as_agent(slug: str, path: pathlib.Path) -> None:
+    """`_ensure_session_worktree` for a turn that runs as its agent's own user: its folder is on the
+    turn broker's side and git runs in it as that user (`agent_git.py`), in a clone of the agent's
+    own that takes its commits from this runner's. Raises TurnUserError."""
+    kind = "worktree" if _is_agent_worktree(path) else "session"
+    try:
+        _ask_turn_broker("adopt", slug=slug, kind=kind, name=path.name)
+        _mark_used(path)
+        got = _ask_turn_broker("git", slug=slug, cwd=str(path), do="prepare")
+    except OSError as exc:
+        raise TurnUserError(f"{slug}'s own user could not be given its folder ({exc})") from exc
+    _log(f"{kind} worktree: {path} {got.get('folder')} at {str(got.get('commit'))[:8]}, as {slug}'s own user")
 
 
 def _project_worktree(project: str, path: pathlib.Path, env: dict | None) -> None:
@@ -11730,6 +11841,9 @@ def _agent_turn_worktree(slug: str, clone: pathlib.Path, turn_id: str,
     beats a turn in an empty directory with none of the agent in it."""
     _sweep_agent_worktrees(slug, clone)
     path = _agent_turns_root(slug) / _safe_session_dirname(turn_id[:8])
+    if getattr(_TURN_ENV, "own_user", False):
+        _ready_as_agent(slug, path)
+        return path
     _ensure_session_worktree(clone, path, env=env)
     if not (path / ".git").exists():
         with contextlib.suppress(OSError):
@@ -11757,6 +11871,17 @@ def _release_agent_worktree(path: pathlib.Path) -> bool:
     True if removed."""
     if not _is_agent_worktree(path) or not (path / ".git").exists():
         return False
+    if _adopted_link(path):
+        # The same question, asked by git as the agent's own user (`agent_git.release`). The folder
+        # is the turn broker's to remove, a day after the link goes (`_reap`).
+        try:
+            kept = _turn_broker("git", slug=path.parent.name, cwd=str(path), do="release").get("kept")
+        except OSError as exc:
+            kept = str(exc)
+        if kept:
+            _log(f"kept {path}: {kept}")
+            return False
+        return _reap(path)
     status = _git_out("-C", str(path), "status", "--porcelain")
     if status is None:
         return False
@@ -11767,14 +11892,6 @@ def _release_agent_worktree(path: pathlib.Path) -> bool:
         if not (_git_out("-C", str(path), "branch", "-r", "--contains", "HEAD") or "").strip():
             _log(f"kept {path}: its branch has commits on no remote")
             return False
-    if _adopted_link(path):
-        # Its folder is the turn broker's to remove, a day after the link goes (`_reap`).
-        common = (_git_out("-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir") or "").strip()
-        if not _reap(path):
-            return False
-        if common:
-            _git_quiet("-C", common, "worktree", "prune")
-        return True
     if _git_out("-C", str(path), "worktree", "remove", str(path)) is None:
         _log(f"warn: could not remove the turn worktree {path}")
         return False
@@ -15461,6 +15578,20 @@ def _encode_project_dir(cwd: pathlib.Path) -> str:
             .replace("/", "-").replace(".", "-").replace("_", "-"))
 
 
+def _place_transcript(dst: pathlib.Path, data: bytes) -> None:
+    """Put a conversation's record where Claude Code resumes it from. Its agent can write to that
+    folder, so nothing already there is opened: a new file, moved into place."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, part = tempfile.mkstemp(dir=dst.parent, prefix=".", suffix=".part")
+    try:
+        with open(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(part, dst)
+    except OSError:
+        pathlib.Path(part).unlink(missing_ok=True)
+        raise
+
+
 def _adopt_resume_transcript(cwd: pathlib.Path, session_id: str, agent_slug: str) -> bool:
     """Make a session started by an AGENT turn resumable from a CHAT turn.
 
@@ -15487,8 +15618,7 @@ def _adopt_resume_transcript(cwd: pathlib.Path, session_id: str, agent_slug: str
     try:
         if src is None:
             return False
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+        _place_transcript(dst, _read_plain(src))
     except OSError as exc:
         _log(f"warn: could not adopt session {session_id[:8]} into {cwd}: {exc}")
         return False
@@ -15523,9 +15653,8 @@ def _cut_fork(cwd: pathlib.Path, fork: dict, agent_slug: str) -> str:
         raise ForkError(f"session {source}'s transcript has {len(kept)} records, not {records}")
     sid = str(uuid.uuid4())
     dst = CLAUDE_PROJECTS_HOME / _encode_project_dir(cwd) / f"{sid}.jsonl"
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_text("".join(json.dumps({**r, "sessionId": sid} if "sessionId" in r else r) + "\n"
-                           for r in kept))
+    _place_transcript(dst, "".join(json.dumps({**r, "sessionId": sid} if "sessionId" in r else r) + "\n"
+                                   for r in kept).encode())
     _log(f"forked session {source[:8]} at {records} records into {sid[:8]} in {cwd}")
     return sid
 
@@ -16659,9 +16788,11 @@ def _as_turn_user(wt: pathlib.Path) -> bool:
 
 #: How long a pack run as the agent's own user may take: inside what canopy-web gives the source.
 HANDOFF_PACK_SECONDS = 150.0
-#: Runs `canopy_runner.handoff.pack_into` from the source in its argument: a turn user sees no
+#: As long as `handoff.restore` may take to fetch a repo's whole history, and some.
+HANDOFF_RESTORE_SECONDS = 900.0
+#: Runs one function of `canopy_runner.handoff` from the source in its argument: a turn user sees no
 #: runner's home, so not this runner's clone either.
-_PACK_BOOT = """
+_HANDOFF_BOOT = """
 import base64, json, sys, types, zlib
 job = json.loads(zlib.decompress(base64.b64decode(sys.argv[1])))
 pkg = sys.modules["canopy_runner"] = types.ModuleType("canopy_runner")
@@ -16672,51 +16803,82 @@ for name, text in job["code"]:
     sys.modules[mod.__name__] = mod
     setattr(pkg, name, mod)
     exec(compile(text, name + ".py", "exec"), mod.__dict__)
-pkg.handoff.pack_into(*job["args"])
+getattr(pkg.handoff, job["do"])(*job["args"])
 """
 
 
-def _capture_as_turn_user(hc, item: dict, wt: pathlib.Path, log: pathlib.Path | None) -> tuple[bytes, dict]:
-    """`handoff.capture`, run as the agent's own user through the turn broker, as its turns are: a
-    conversation's /tmp, where most clones are made, is that user's alone. Raises SnapshotError."""
-    hid, slug = str(item["id"]), item.get("project") or ""
-    clone = pathlib.Path(AGENT_ROOT) / slug
-    if not wt.exists() and (clone / ".git").exists():
-        # Tidied away since, with nothing in it: the same folder again, for its /tmp hangs off its path.
-        _ensure_session_worktree(clone, wt, env=_clone_refresh_env(slug, None))
-        if not (wt / ".git").exists():
-            with contextlib.suppress(OSError):
-                wt.rmdir()
+@contextlib.contextmanager
+def _handoff_as_agent(hc, hid: str, slug: str, wt: pathlib.Path, do: str, args: list, env: dict, seconds: float):
+    """Run `canopy_runner.handoff.<do>(out, wt, *args)` as the agent's own user, through the turn
+    broker as its turns are, and yield (out, that user's uid), the folder it left its answer in.
+    Raises OSError."""
     here = pathlib.Path(hc.__file__).parent
-    job = {"code": [(n, (here / f"{n}.py").read_text()) for n in ("platform_jobs", "clones", "handoff")]}
-    base = pathlib.Path(TURN_USERS_ROOT) / (RUNNER_INSTANCE or "default") / "turns" / hid
-    out = base / "attempt-1"
-    job["args"] = [str(out), str(wt), str(log or ""), bool(item.get("transcript"))]
-    env = {"HOME": str(pathlib.Path.home()), "PATH": os.environ.get("PATH", os.defpath)}
-    body = json.dumps(env).encode()
+    out = pathlib.Path(TURN_USERS_ROOT) / (RUNNER_INSTANCE or "default") / "turns" / hid / "attempt-1"
+    job = {"code": [(n, (here / f"{n}.py").read_text()) for n in ("platform_jobs", "clones", "handoff")],
+           "do": do, "args": [str(out), str(wt), *args]}
+    body = json.dumps({k: str(v) for k, v in env.items()}).encode()
     try:
-        _turn_broker("clear", turn=hid)     # an earlier try's: this one is attempt 1
+        _ask_turn_broker("clear", turn=hid)     # an earlier try's: this one is attempt 1
         _adopt_folders(hid, slug, wt, env)
-        argv = ["/usr/bin/python3", "-c", _PACK_BOOT,
+        argv = ["/usr/bin/python3", "-c", _HANDOFF_BOOT,
                 base64.b64encode(zlib.compress(json.dumps(job).encode())).decode()]
         reply = _turn_broker("spawn", body, turn=hid, slug=slug, argv=argv, cwd=str(wt), stdin=False, size=len(body))
         if reply.get("attempt") != str(out):
             raise OSError("the turn broker put it somewhere else")
-        until = time.monotonic() + HANDOFF_PACK_SECONDS
+        until = time.monotonic() + seconds
         while _Attempt(out).exit_code() is None:
             if time.monotonic() > until:
                 raise OSError("it took too long")
             time.sleep(0.2)
-        answer = json.loads(_read_own(out / "pack.json", _Attempt(out).uid()))
-        if answer.get("error"):
-            raise hc.SnapshotError(str(answer["error"]))
-        return _read_own(out / "pack.tar.gz", _Attempt(out).uid()), answer["manifest"]
-    except (OSError, ValueError, KeyError) as exc:
-        raise hc.SnapshotError(f"could not look at this session's files as {slug}'s own user, so work in them may "
-                               f"be left behind ({str(exc)[:300]})") from exc
+        yield out, _Attempt(out).uid()
     finally:
         with contextlib.suppress(OSError):
             _turn_broker("clear", turn=hid)
+
+
+def _capture_as_turn_user(hc, item: dict, wt: pathlib.Path, log: pathlib.Path | None) -> tuple[bytes, dict]:
+    """`handoff.capture` as the agent's own user: a conversation's /tmp, where most clones are made,
+    is that user's alone. Raises SnapshotError."""
+    hid, slug = str(item["id"]), item.get("project") or ""
+    env = {"HOME": str(pathlib.Path.home()), "PATH": os.environ.get("PATH", os.defpath)}
+    try:
+        if not wt.exists() and (pathlib.Path(AGENT_ROOT) / slug / ".git").exists():
+            # Tidied away since, with nothing in it: the same folder again, for its /tmp hangs off its path.
+            _ready_as_agent(slug, wt)
+        with _handoff_as_agent(hc, hid, slug, wt, "pack_into", [str(log or ""), bool(item.get("transcript"))],
+                               env, HANDOFF_PACK_SECONDS) as (out, uid):
+            answer = json.loads(_read_own(out / "pack.json", uid))
+            if answer.get("error"):
+                raise hc.SnapshotError(str(answer["error"]))
+            return _read_own(out / "pack.tar.gz", uid), answer["manifest"]
+    except (OSError, ValueError, KeyError, TurnUserError) as exc:
+        raise hc.SnapshotError(f"could not look at this session's files as {slug}'s own user, so work in them may "
+                               f"be left behind ({str(exc)[:300]})") from exc
+
+
+def _restore_as_turn_user(hc, hid: str, slug: str, cwd: pathlib.Path, archive: bytes | None, env: dict | None) -> dict:
+    """`handoff.restore` as the agent's own user, whose git and files they are; the snapshot goes in
+    as a file sent with a turn does. -> the report. Raises TurnUserError."""
+    sent = ATTACHMENT_DIR / hid
+    packed = sent / "pack.tar.gz"
+    try:
+        if archive is not None:
+            sent.mkdir(parents=True, exist_ok=True)
+            packed.unlink(missing_ok=True)
+            packed.write_bytes(archive)
+            _ask_turn_broker("adopt", slug=slug, kind="attachments", name=hid)
+        with _handoff_as_agent(hc, hid, slug, cwd, "restore_into", [str(packed) if archive is not None else ""],
+                               env or {}, HANDOFF_RESTORE_SECONDS) as (out, uid):
+            report = json.loads(_read_own(out / "restored.json", uid))
+        if not isinstance(report, dict):
+            raise ValueError("no report")
+        return report
+    except (OSError, ValueError) as exc:
+        raise TurnUserError(f"the work this conversation left could not be put back as {slug}'s own user "
+                            f"({str(exc)[:300]})") from exc
+    finally:
+        with contextlib.suppress(OSError):
+            packed.unlink(missing_ok=True)
 
 
 def _capture_handoff(runner_id: str, hc, item: dict) -> None:
@@ -16804,7 +16966,13 @@ def _close_handoff(runner_id: str, item: dict) -> None:
     removed: the sweep judges it like any idle chat worktree."""
     hid = item["id"]
     wt = _session_workdir(item.get("session_id") or "")
-    if wt.exists():
+    if _adopted_link(wt):
+        # Its agent's own folder: the turn broker keeps it a day once the link is gone.
+        if not _reap(wt):
+            _api("POST", f"/runners/{runner_id}/handoffs/{hid}/close-result",
+                 {"ok": False, "error": f"could not set {wt} aside"})
+            return
+    elif wt.exists():
         aside = wt.with_name(f"{wt.name}.handed-off-{int(time.time())}")
         if not _git_quiet("-C", str(wt), "worktree", "move", str(wt), str(aside)):
             try:
@@ -16820,7 +16988,7 @@ def _close_handoff(runner_id: str, item: dict) -> None:
 _RESUMABLE_ID = re.compile(r"^[0-9a-fA-F-]{8,64}$")
 
 
-def _restore_handoff(runner_id: str, ref: dict, cwd: pathlib.Path, env: dict | None) -> str:
+def _restore_handoff(runner_id: str, ref: dict, cwd: pathlib.Path, env: dict | None, slug: str = "") -> str:
     """Restore the snapshot a transfer turn carries into `cwd`, leave the report
     where the agent's first command reads it, and tell canopy-web. Returns the
     Claude session id to resume when canopy-web planned a resume and the
@@ -16830,12 +16998,11 @@ def _restore_handoff(runner_id: str, ref: dict, cwd: pathlib.Path, env: dict | N
     if hc is None or not hid:
         return ""
     archive = _api_bytes(f"/runners/{runner_id}/handoffs/{hid}/archive")
-    if archive is None:
-        report = {"ok": False, "restored": False, "notes": [], "mismatch": [],
-                  "error": "could not download the snapshot"}
+    if getattr(_TURN_ENV, "own_user", False):
+        report = _restore_as_turn_user(hc, hid, slug, cwd, archive, env)
     else:
-        report = hc.restore(cwd, archive, env=env)
-    hc.write_marker(cwd, report)
+        report = hc.restore(cwd, archive, env=env) if archive is not None else dict(hc.NOT_DOWNLOADED)
+        hc.write_marker(cwd, report)
     _api("POST", f"/runners/{runner_id}/handoffs/{hid}/restored", {"report": report})
     _log(f"handoff {hid[:8]}: {hc.summary(report)}")
     if not (ref.get("resume") and archive):
@@ -16846,8 +17013,7 @@ def _restore_handoff(runner_id: str, ref: dict, cwd: pathlib.Path, env: dict | N
         if not (data and _RESUMABLE_ID.match(sid)):
             return ""
         dst = CLAUDE_PROJECTS_HOME / _encode_project_dir(cwd) / f"{sid}.jsonl"
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(data)
+        _place_transcript(dst, data)
     except Exception as exc:  # noqa: BLE001 — falls back to the cold prompt
         _log(f"handoff {hid[:8]}: could not place the transcript to resume: {exc}")
         return ""
@@ -17688,7 +17854,8 @@ def _prepare_session(slug: str, session_id: str) -> bool:
     with _session_prep_lock(session_id):
         env = _clone_refresh_env(slug, None)
         _fetch_clone(clone, env, pull=True)
-        _ensure_session_worktree(clone, path, env=env)
+        if not _adopted_link(path):   # its agent's own user works in it: its next turn readies it
+            _ensure_session_worktree(clone, path, env=env)
     _log(f"prepared {slug} session {session_id[:8]} in {time.time() - started:.1f}s")
     return True
 
@@ -18026,6 +18193,11 @@ def _read_own(path: pathlib.Path, uid: int, *, start: int = 0, limit: int = -1) 
         return fh.read(limit)
 
 
+def _read_plain(path: pathlib.Path) -> bytes:
+    """The bytes of a plain file in a folder a turn can write to, whichever of the two users made it."""
+    return _read_own(path, os.lstat(path).st_uid)
+
+
 def _open_own(path: pathlib.Path, uid: int):
     """Open a file in a folder a turn can write to: only the plain file `uid` made there, never
     what a link names (one of this runner's files) or a pipe this process would wait on."""
@@ -18291,15 +18463,27 @@ class _RelayStdin:
 
 
 #: Each agent's turns run as a user of its own (`turn_broker.py`), never as this runner's user,
-#: which holds the box's vault key. Off by default, per runner (RUNNER_TURN_USERS=1). A spawn the
-#: broker refuses runs the turn as before (the daemon's child), so turning it on never stops a turn.
+#: which holds the box's vault key. Per runner (RUNNER_TURN_USERS=1). On, a turn that can't run as
+#: its agent's own user does not run: canopy-web is told why, and queues it again.
 TURN_USERS = _bool_env("RUNNER_TURN_USERS", False)
 TURN_BROKER_SOCKET = os.environ.get("CANOPY_TURN_BROKER_SOCKET", "/run/canopy-turns/sock")
 
 
-#: How long to wait for the turn broker's answer. Generous for the two that share folders (an
-#: agent's first adopt sets an ACL on every file of its clone): giving up runs the turn as the runner.
-TURN_BROKER_WAIT = {"spawn": 180, "adopt": 180}
+#: How long to wait for the turn broker's answer. Generous for those that share folders (an agent's
+#: first adopt sets an ACL on every file) or run git (`turn_broker.GIT_SECONDS`).
+TURN_BROKER_WAIT = {"spawn": 180, "adopt": 180, "git": 345}
+#: How long a starting turn waits for a turn broker that is away, or older than this file: root
+#: brings it to this box's code within a minute (`turn_broker_stale`).
+TURN_BROKER_PATIENCE = 180.0
+
+
+class TurnBrokerAway(OSError):
+    """No turn broker is there, or not one that knows the request yet. Nothing was done."""
+
+
+class TurnUserError(RuntimeError):
+    """This turn runs as its agent's own user or not at all, and that could not be done here. Never
+    an OSError: nothing that catches one may run it as the runner instead."""
 
 
 def _turn_broker(op: str, body: bytes = b"", **fields) -> dict:
@@ -18307,7 +18491,10 @@ def _turn_broker(op: str, body: bytes = b"", **fields) -> dict:
     conn = socket.socket(socket.AF_UNIX)
     try:
         conn.settimeout(TURN_BROKER_WAIT.get(op, 30))
-        conn.connect(TURN_BROKER_SOCKET)
+        try:
+            conn.connect(TURN_BROKER_SOCKET)
+        except OSError as exc:
+            raise TurnBrokerAway(f"the turn broker isn't there ({exc.strerror or exc})") from None
         conn.sendall(json.dumps({"op": op, **fields}).encode() + b"\n" + body)
         buf = b""
         while b"\n" not in buf:
@@ -18322,8 +18509,21 @@ def _turn_broker(op: str, body: bytes = b"", **fields) -> dict:
     except ValueError:
         raise OSError("the turn broker isn't answering") from None
     if not isinstance(reply, dict) or reply.get("error") or not reply.get("ok"):
-        raise OSError(str((reply or {}).get("error") or "the turn broker refused"))
+        why = str((reply or {}).get("error") or "the turn broker refused")
+        raise (TurnBrokerAway if why.startswith("That isn't something the turn broker does") else OSError)(why)
     return reply
+
+
+def _ask_turn_broker(op: str, body: bytes = b"", **fields) -> dict:
+    """`_turn_broker`, waiting up to TURN_BROKER_PATIENCE for one that is being replaced."""
+    until = time.monotonic() + TURN_BROKER_PATIENCE
+    while True:
+        try:
+            return _turn_broker(op, body, **fields)
+        except TurnBrokerAway:
+            if _stop or time.monotonic() > until:
+                raise
+        time.sleep(2)
 
 
 #: Only these agents' turns run as their own users ("" = every agent): turn users go on for one
@@ -18338,28 +18538,30 @@ def _turn_user_for(slug: str) -> bool:
     return bool(TURN_USERS and slug and (not TURN_USERS_AGENTS or slug in TURN_USERS_AGENTS))
 
 
+def _runs_as_own_user(turn: dict) -> bool:
+    """Does this turn run as its agent's own user? Decided once, before anything is made for it. Not
+    a job (`_run_job` has a user of its own), nor a confined or sensitive-data turn, whose permission
+    layer and read rules name this runner's paths: those stay the runner's by design."""
+    return (_turn_user_for(_turn_agent_slug(turn)) and not turn.get("job")
+            and not SENSITIVE_DATA_MODE and _confined_profile(turn) is None)
+
+
 def turn_user_adoptions(slug: str, cwd, env: dict, *, home: pathlib.Path | None = None,
                         work_dir: str | None = None) -> list[tuple[str, str]]:
     """(kind, name) of the agent's folders this turn needs on root's side before it can run as the
-    agent's own user (turn_broker.adopt): its clone, the worktree it runs in (a chat's session, or
+    agent's own user (turn_broker.adopt): the worktree it runs in (a chat's session, or
     the turn's own when no chat is behind it), that cwd's transcripts, its gog home and what it
     keeps in ~/.<slug>. Raises OSError for a turn that is not in the agent's folders."""
     home = home or pathlib.Path.home()
     cwd_s = os.path.normpath(str(cwd))
-    clone = os.path.normpath(str(home / "agents" / slug))
-    out = [("agent", "")]
+    out: list[tuple[str, str]] = []
     for kind, parent in (("session", "sessions"), ("worktree", os.path.join("agents", slug))):
         base = os.path.normpath(os.path.join(work_dir or WORK_DIR, parent))
-        if cwd_s == base or cwd_s.startswith(base + os.sep):
-            name = cwd_s[len(base) + 1:].split(os.sep, 1)[0]
-            if not name:
-                raise OSError(f"not in a {kind}'s folder")
-            _require_worktree_of(pathlib.Path(base) / name, pathlib.Path(clone))
+        name = cwd_s[len(base) + 1:].split(os.sep, 1)[0] if cwd_s.startswith(base + os.sep) else ""
+        if name:
+            _require_worktree_of(pathlib.Path(base) / name, home / "agents" / slug)
             out.append((kind, name))
-            break
-    if len(out) == 2:
-        pass
-    elif not (cwd_s == clone or cwd_s.startswith(clone + os.sep)):
+    if not out:
         raise OSError(f"{cwd_s} is not one of {slug}'s folders")
     out.append(("transcripts", _encode_project_dir(pathlib.Path(cwd_s))))
     if env.get("GOG_HOME") and os.path.normpath(env["GOG_HOME"]) == os.path.normpath(str(home / ".gog" / slug)):
@@ -18383,71 +18585,69 @@ def _require_worktree_of(path: pathlib.Path, clone: pathlib.Path) -> None:
     """Raise OSError when `path` is a git worktree of anything but the agent's clone: its git
     folder is one a turn user cannot see, so git would fail all through the turn."""
     try:
-        text = (path / ".git").read_text()
-    except OSError:
+        text = _read_plain(path / ".git").decode()
+    except (OSError, ValueError):
         return   # no .git, or a repo of its own
     gitdir = pathlib.Path(text.partition("gitdir:")[2].strip() or "/nonexistent")
-    if not gitdir.resolve().is_relative_to(clone.resolve()):
+    # Its own clone is mounted at `clone` in its turns; git may have written down where it really is.
+    own = pathlib.Path(TURN_USERS_ROOT) / (RUNNER_INSTANCE or "default") / "agents" / clone.name / "agent" / "_"
+    if not any(gitdir.resolve().is_relative_to(c.resolve()) for c in (clone, own)):
         raise OSError(f"{path} is a worktree of another repo than {clone.name}'s")
 
 
-#: (when, turn, why) of the turns that should have run as their agent's own user and ran as the
-#: runner: shown in the `turn_users` check, or isolation would be off for them and nobody told.
-_TURN_USER_FALLBACKS: collections.deque = collections.deque(maxlen=200)
+#: (when, turn, why) of the turns that could not run as their agent's own user, so did not run:
+#: shown in the `turn_users` check.
+_TURN_USER_FAILURES: collections.deque = collections.deque(maxlen=200)
 #: (when, agent) of the turns that did run as their agent's own user, and of those that ran as the
-#: runner by design (`_RUNS_AS_THE_RUNNER`): without them "no fallbacks" also reads as "no turns".
+#: runner by design (`_runs_as_own_user`): without them "none failed" also reads as "no turns".
 _TURN_USER_RUNS: collections.deque = collections.deque(maxlen=2000)
 _TURN_USER_BY_DESIGN: collections.deque = collections.deque(maxlen=2000)
 #: The same on disk: a daemon is replaced at every release, several times a day.
-TURN_USER_FALLBACKS_FILE = IN_FLIGHT_FILE.parent / "turn-user-fallbacks.json"
+TURN_USER_RECORD_FILE = IN_FLIGHT_FILE.parent / "turn-users.json"
 
 
-def _load_turn_user_fallbacks() -> None:
+def _load_turn_user_record() -> None:
     """What earlier daemons saw, once per daemon."""
-    with _TURN_USER_FALLBACKS_LOCK:   # turns fall back on threads of their own
-        if _TURN_USER_FALLBACKS_LOADED.is_set():
+    with _TURN_USERS_LOCK:   # turns run on threads of their own
+        if _TURN_USERS_LOADED.is_set():
             return
-        doc = _read_json(TURN_USER_FALLBACKS_FILE)
-        for into, key, size in ((_TURN_USER_FALLBACKS, "fallbacks", 3), (_TURN_USER_RUNS, "ran", 2),
+        doc = _read_json(TURN_USER_RECORD_FILE)
+        for into, key, size in ((_TURN_USER_FAILURES, "failures", 3), (_TURN_USER_RUNS, "ran", 2),
                                 (_TURN_USER_BY_DESIGN, "by_design", 2)):
             kept = [tuple(f) for f in doc.get(key) or []
                     if isinstance(f, list) and len(f) == size and isinstance(f[0], (int, float))]
             into.extendleft(reversed(kept))
-        _TURN_USER_FALLBACKS_LOADED.set()
+        _TURN_USERS_LOADED.set()
 
 
-_TURN_USER_FALLBACKS_LOADED = threading.Event()
-_TURN_USER_FALLBACKS_LOCK = threading.Lock()
-TURN_USER_FALLBACK_WINDOW = 24 * 3600
-_RUNS_AS_THE_RUNNER = "a confined or sensitive-data turn runs as the runner"
+_TURN_USERS_LOADED = threading.Event()
+_TURN_USERS_LOCK = threading.Lock()
+TURN_USER_WINDOW = 24 * 3600
 
 
 def _note_turn_user(turn_id: str, into: collections.deque, *entry) -> None:
-    _load_turn_user_fallbacks()
+    _load_turn_user_record()
     try:
-        with _TURN_USER_FALLBACKS_LOCK:
+        with _TURN_USERS_LOCK:
             into.append((time.time(), *entry))
-            _write_json_atomic(TURN_USER_FALLBACKS_FILE, {
-                "fallbacks": list(_TURN_USER_FALLBACKS), "ran": list(_TURN_USER_RUNS),
+            _write_json_atomic(TURN_USER_RECORD_FILE, {
+                "failures": list(_TURN_USER_FAILURES), "ran": list(_TURN_USER_RUNS),
                 "by_design": list(_TURN_USER_BY_DESIGN)})
     except OSError as exc:
         _log(f"turn {str(turn_id)[:8]}: whose user it ran as is not on record past this daemon ({exc})")
 
 
-def _note_turn_user_fallback(turn_id: str, why: str, slug: str = "") -> None:
-    if why == _RUNS_AS_THE_RUNNER:
-        _note_turn_user(turn_id, _TURN_USER_BY_DESIGN, slug)
-    else:
-        _note_turn_user(turn_id, _TURN_USER_FALLBACKS, str(turn_id)[:8], why[:200])
+def _note_turn_user_failure(turn_id: str, why: str) -> None:
+    _note_turn_user(turn_id, _TURN_USER_FAILURES, str(turn_id)[:8], why[:200])
 
 
 def _turn_user_tally(now: float | None = None) -> str:
     """Whose turns ran as their own user in the last day, with the count for each, or ""."""
-    _load_turn_user_fallbacks()
+    _load_turn_user_record()
     now = time.time() if now is None else now
 
     def counts(entries) -> str:
-        n = collections.Counter(str(slug) for at, slug in list(entries) if now - at < TURN_USER_FALLBACK_WINDOW)
+        n = collections.Counter(str(slug) for at, slug in list(entries) if now - at < TURN_USER_WINDOW)
         return ", ".join(f"{slug} {k}" for slug, k in sorted(n.items()))
     ran, by_design = counts(_TURN_USER_RUNS), counts(_TURN_USER_BY_DESIGN)
     return "; ".join(s for s in (f"as their own user in the last day: {ran}" if ran else "",
@@ -18470,24 +18670,24 @@ def _home_sweeps_note() -> str:
             + (f"; not swept: {failed}" if failed else ""))
 
 
-def _turn_user_fallback_note(now: float | None = None) -> str:
-    """The last day's fallbacks, this daemon's and those before it, in a sentence, or ""."""
-    _load_turn_user_fallbacks()
+def _turn_user_failure_note(now: float | None = None) -> str:
+    """The last day's failures, this daemon's and those before it, in a sentence, or ""."""
+    _load_turn_user_record()
     now = time.time() if now is None else now
-    recent = [f for f in list(_TURN_USER_FALLBACKS) if now - f[0] < TURN_USER_FALLBACK_WINDOW]
+    recent = [f for f in list(_TURN_USER_FAILURES) if now - f[0] < TURN_USER_WINDOW]
     if not recent:
         return ""
     _at, turn, why = recent[-1]
-    return (f"{len(recent)} recent turn{'' if len(recent) == 1 else 's'} ran as the runner, not as the agent's "
-            f"own user; the last, {turn}: {why}")
+    return (f"{len(recent)} recent turn{'' if len(recent) == 1 else 's'} could not run as the agent's own user, "
+            f"so did not run; the last, {turn}: {why}")
 
 
 def _adopt_folders(turn_id: str, slug: str, cwd, env: dict) -> None:
     for kind, name in turn_user_adoptions(slug, cwd, env):
         try:
-            _turn_broker("adopt", slug=slug, kind=kind, name=name)
+            _ask_turn_broker("adopt", slug=slug, kind=kind, name=name)
         except OSError as exc:
-            if kind != "dot":
+            if kind != "dot" or isinstance(exc, TurnBrokerAway):
                 raise
             # ~/.<slug> can be a folder agents share (~/.config): the turn has one of its own instead.
             _log(f"turn {turn_id[:8]}: ~/.{slug} not shared with it ({exc})")
@@ -18497,16 +18697,12 @@ def _turn_user_attempt(turn_id: str, argv: list, cwd, env: dict, stdin: bool) ->
     """Ask the broker to start this attempt's relay as the agent's own user, in the agent's own
     folders (adopted first: the runner goes on reaching them at the same paths)."""
     slug = getattr(_TURN_ENV, "relay_slug", "") or ""
-    # A confined or sensitive-data turn carries a permission layer and read rules of its own
-    # (`_native_settings`, `_sensitive_data_mcp_config`): it stays the runner's, as it is today.
-    if SENSITIVE_DATA_MODE or env.get("CANOPY_PROFILE") or "--settings" in argv:
-        raise OSError(_RUNS_AS_THE_RUNNER)
     _adopt_folders(turn_id, slug, cwd, env)
     if (ATTACHMENT_DIR / str(turn_id)).is_dir():
         _turn_broker("adopt", slug=slug, kind="attachments", name=str(turn_id))
     body = json.dumps({k: str(v) for k, v in env.items()}).encode()
-    reply = _turn_broker("spawn", body, turn=turn_id, slug=slug, argv=[str(a) for a in argv],
-                         cwd=str(cwd), stdin=bool(stdin), size=len(body))
+    reply = _ask_turn_broker("spawn", body, turn=turn_id, slug=slug, argv=[str(a) for a in argv],
+                             cwd=str(cwd), stdin=bool(stdin), size=len(body))
     return pathlib.Path(reply["attempt"])
 
 
@@ -18544,33 +18740,8 @@ class RelayProc:
         base = _turn_dir(turn_id)
         if base is None:
             raise OSError(f"no state directory for turn {turn_id!r}")
-        slug = getattr(_TURN_ENV, "relay_slug", "") or ""
-        if _turn_user_for(slug):
-            try:
-                attempt = _turn_user_attempt(turn_id, argv, cwd, env, stdin)
-            except OSError as exc:
-                # Never a turn lost to turn users: one the broker refuses is relayed as before.
-                _log(f"turn {turn_id[:8]}: not as its agent's own user ({exc}); as the runner")
-                _note_turn_user_fallback(turn_id, str(exc), slug)
-            else:
-                try:
-                    info = cls._wait_started(attempt, None)
-                except OSError as exc:
-                    # The broker started it but the runner never saw its CLI start (a state file
-                    # it cannot read, a relay that died). Stop it, so no copy of the turn lives on
-                    # as the agent's own user, and relay the turn as the runner instead.
-                    _log(f"turn {turn_id[:8]}: its turn user's relay did not start ({exc}); as the runner")
-                    _note_turn_user_fallback(turn_id, f"its relay did not start: {exc}")
-                    try:
-                        _turn_broker("clear", turn=str(turn_id))
-                    except OSError as exc2:
-                        _log(f"turn {turn_id[:8]}: could not clear its turn user's attempt: {exc2}")
-                else:
-                    _update_turn_state(turn_id, attempt=attempt.name, attempt_dir=str(attempt),
-                                       executor=executor, turn_user=True)
-                    _note_turn_user(turn_id, _TURN_USER_RUNS, slug)
-                    _watch_turn_memory(turn_id, int(info.get("host_pid") or 0))
-                    return cls(attempt, info, stdin=stdin)
+        if getattr(_TURN_ENV, "own_user", False):
+            return cls._spawn_as_agent(turn_id, argv, cwd=cwd, env=env, stdin=stdin, executor=executor)
         TURN_STATE_ROOT.mkdir(parents=True, exist_ok=True)
         os.chmod(TURN_STATE_ROOT, 0o700)
         base.mkdir(mode=0o700, exist_ok=True)
@@ -18594,6 +18765,29 @@ class RelayProc:
         _update_turn_state(turn_id, attempt=attempt.name, executor=executor)
         _watch_turn_memory(turn_id, getattr(host, "pid", 0))
         return cls(attempt, info, host=host, stdin=stdin)
+
+    @classmethod
+    def _spawn_as_agent(cls, turn_id: str, argv: list[str], *, cwd, env: dict, stdin: bool,
+                        executor: str) -> RelayProc:
+        """The relay under the agent's own user, by the turn broker. Raises TurnUserError when it does
+        not start: whatever did is stopped, so no copy of the turn lives on."""
+        slug = getattr(_TURN_ENV, "relay_slug", "") or ""
+        try:
+            attempt = _turn_user_attempt(turn_id, argv, cwd, env, stdin)
+            info = cls._wait_started(attempt, None)
+        except OSError as exc:
+            _log(f"turn {turn_id[:8]}: could not start as {slug}'s own user: {exc}")
+            try:
+                _turn_broker("clear", turn=str(turn_id))
+            except OSError as exc2:
+                _log(f"turn {turn_id[:8]}: could not clear what it started: {exc2}")
+            _note_turn_user_failure(turn_id, str(exc))
+            raise TurnUserError(f"the turn could not start as {slug}'s own user ({exc})") from exc
+        _update_turn_state(turn_id, attempt=attempt.name, attempt_dir=str(attempt), executor=executor,
+                           turn_user=True)
+        _note_turn_user(turn_id, _TURN_USER_RUNS, slug)
+        _watch_turn_memory(turn_id, int(info.get("host_pid") or 0))
+        return cls(attempt, info, stdin=stdin)
 
     @staticmethod
     def _wait_started(attempt: pathlib.Path, host) -> dict:
@@ -18685,6 +18879,10 @@ def _relay_turn_id() -> str:
     return getattr(_TURN_ENV, "relay_turn", "") or ""
 
 
+#: The turn broker starts relays and nothing else.
+_NO_RELAY = "this runner does not relay its turns, so none can run as its agent's own user"
+
+
 def _spawn_cli(turn_id: str, cmd: list[str], workdir: pathlib.Path, env: dict,
                stderr_path: pathlib.Path):
     """Start one `claude -p` attempt: under a relay when this turn is adoptable,
@@ -18698,6 +18896,8 @@ def _spawn_cli(turn_id: str, cmd: list[str], workdir: pathlib.Path, env: dict,
                  "survive a restart)")
             _update_turn_state(turn_id, adoptable=False)
             _TURN_ENV.relay_turn = ""
+    if getattr(_TURN_ENV, "own_user", False):
+        raise TurnUserError(_NO_RELAY)
     stderr_file = stderr_path.open("w")
     proc = subprocess.Popen(cmd, cwd=str(workdir), stdout=subprocess.PIPE, stderr=stderr_file,
                             text=True, env=env)
@@ -19568,6 +19768,14 @@ def _box_check() -> None:
                                                                  if fixed else ""))
 
 
+def _refuse_turn_user(turn_id: str, exc: TurnUserError) -> None:
+    """Fail a turn that could not run as its agent's own user, before its CLI started. canopy-web
+    queues a turn that failed with no session again."""
+    _note_turn_user_failure(turn_id, str(exc))
+    _post_finish(turn_id, {"status": "failed", "result_note": f"[runner] {exc}"})
+    _log(f"turn {turn_id[:8]} NOT run — {exc}")
+
+
 def _run_turn(runner_id: str, turn: dict) -> None:
     """Execute one claimed turn to completion. Runs on its own thread."""
     turn_id = turn["id"]
@@ -19583,6 +19791,9 @@ def _run_turn(runner_id: str, turn: dict) -> None:
     _TURN_ENV.model = _turn_model(turn)
     _TURN_ENV.relay_turn = turn_id if adoptable_turn(turn) else ""
     _TURN_ENV.relay_slug = str(turn.get("agent_slug") or "")
+    _TURN_ENV.own_user = _runs_as_own_user(turn)
+    if not _TURN_ENV.own_user and not turn.get("job") and _turn_user_for(_TURN_ENV.relay_slug):
+        _note_turn_user(turn_id, _TURN_USER_BY_DESIGN, _TURN_ENV.relay_slug)
     # A lean page turn (`_lean_page`): never a confined one, which has its own profile.
     _TURN_ENV.lean = False
     _TURN_ENV.live_text = None
@@ -19708,6 +19919,9 @@ def _run_turn(runner_id: str, turn: dict) -> None:
             _post_finish(turn_id, {"status": "failed", "result_note": f"[runner] {exc}"})
             _log(f"turn {turn_id[:8]} NOT run — {exc}")
             return
+        except TurnUserError as exc:
+            _refuse_turn_user(turn_id, exc)
+            return
         forget["cwd"] = cwd
         resume_id = turn.get("_resume_id") or None
         prompt = turn.get("prompt", "")
@@ -19717,7 +19931,11 @@ def _run_turn(runner_id: str, turn: dict) -> None:
             handoff_ref = (turn.get("origin_ref") or {}).get("handoff") or {}
             if handoff_ref.get("id") and cwd is not None:
                 # A transfer's work, restored before Claude starts in this directory.
-                resumed = _restore_handoff(runner_id, handoff_ref, cwd, _agent_env(slug))
+                try:
+                    resumed = _restore_handoff(runner_id, handoff_ref, cwd, _agent_env(slug), slug)
+                except TurnUserError as exc:
+                    _refuse_turn_user(turn_id, exc)
+                    return
                 if resumed:
                     resume_id = resumed
                 elif handoff_ref.get("resume"):
@@ -19886,6 +20104,8 @@ def _run_turn(runner_id: str, turn: dict) -> None:
                         prompt, turn_id, emit, cwd=cwd,
                         agent_slug=_turn_agent_slug(turn), resume_session_id=resume_id,
                     )
+            except TurnUserError as exc:
+                ok, text, cli_session_id = False, f"[runner] {exc}", ""
             except Exception as exc:  # never let one turn kill the runner
                 ok, text, cli_session_id = False, f"runner error: {exc}", ""
         finally:
@@ -20048,6 +20268,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
         _FINISHING.discard(turn_id)
         _drop_turn_state(turn_id)
         _TURN_ENV.relay_turn = ""
+        _TURN_ENV.own_user = False
         with _TURNS_LOCK:
             _IN_FLIGHT.pop(turn_id, None)
             _STARTED_AT.pop(turn_id, None)
@@ -20776,6 +20997,11 @@ def main() -> None:
     except Exception as exc:  # noqa: BLE001 — never cost the start; the lease sweep still notes them
         _log(f"adopt: could not take over the previous daemon's turns: {exc}")
     # Any per-turn env a previous process left is nobody's, but an adopted turn's.
+    if TURN_USERS:
+        try:   # before the bootstrap and any claim use one
+            take_back_agent_clones()
+        except Exception as exc:  # noqa: BLE001 — an agent with no clone is cloned at its next turn
+            _log(f"warn: could not give this runner its own clones of its agents: {exc}")
     sweep_turn_envs()
     _clear_stale_connection_tokens()
     # Nor, on a sensitive-data box, anything a turn the last process ran left, but a
