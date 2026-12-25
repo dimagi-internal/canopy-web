@@ -25,7 +25,7 @@ rotate now; the schedule; a rotation campaign) goes through an approval:
    `canopy cred sync`. A first login turns rotation on at that moment;
 4. declined, withdrawn, expired, failed or lapsed (`on_closed`): the minted token is
    revoked at once, so a login nobody approved never works, and the schedule asks again
-   only after `RETRY_AFTER`.
+   only after `RETRY_AFTER`, or `DECLINED_RETRY_AFTER` when a person said no.
 
 canopy-web cannot read the stored value (the agent's vault is zero-knowledge),
 so the old token is the one this job minted last — a live PersonalToken of the
@@ -81,6 +81,8 @@ CANOPY_PAT_REF = "CANOPY_WEB_PAT"
 OVERLAP = dt.timedelta(hours=24)
 #: After a scheduled rotation's request closed unapplied, the schedule asks again only after this.
 RETRY_AFTER = dt.timedelta(days=1)
+#: After a person declined one. Well under EXPIRY_MARGIN_DAYS, so a "no" never lets the login lapse unasked.
+DECLINED_RETRY_AFTER = dt.timedelta(days=7)
 #: The purposes canopy-web files a login request for (`AgentCredentialChange.purpose`).
 LOGIN, ROTATION = "canopy_login", "pat_rotation"
 PURPOSES = (LOGIN, ROTATION)
@@ -335,7 +337,7 @@ def revoke_due(now=None) -> int:
 
 def due_agents(now=None):
     """Agents due for a scheduled rotation: not while a request of theirs waits, and not again
-    within RETRY_AFTER of one that closed unapplied."""
+    within RETRY_AFTER of one that closed unapplied (DECLINED_RETRY_AFTER when a person declined it)."""
 
     now = now or timezone.now()
     due = [a for a in Agent.objects.filter(pat_rotation_enabled=True).select_related("user")
@@ -344,7 +346,8 @@ def due_agents(now=None):
         return due
     held = set(AgentCredentialChange.objects.filter(
         agent__in=due, purpose__in=PURPOSES).filter(
-        models.Q(status=AgentCredentialChange.PENDING) | models.Q(decided_at__gt=now - RETRY_AFTER)).exclude(
+        models.Q(status=AgentCredentialChange.PENDING) | models.Q(decided_at__gt=now - RETRY_AFTER)
+        | models.Q(status=AgentCredentialChange.DECLINED, decided_at__gt=now - DECLINED_RETRY_AFTER)).exclude(
         status=AgentCredentialChange.APPLIED).values_list("agent_id", flat=True))
     return [a for a in due if a.pk not in held]
 

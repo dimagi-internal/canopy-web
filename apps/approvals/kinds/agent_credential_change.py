@@ -14,6 +14,7 @@ from __future__ import annotations
 from pydantic import Field, ValidationError
 
 from apps.agents.credentials import credential_changes as cc
+from apps.agents.credentials import pat_rotation
 from apps.agents.credentials.zk import MAX_VALUE_ZK_LEN, ZkError
 from apps.agents.models import AgentCredentialChange
 from apps.approvals.models import ApprovalRequest
@@ -62,6 +63,30 @@ def _title(row: AgentCredentialChange) -> str:
     return f"Change {name}'s vault: {'; '.join(parts)}"
 
 
+def _login_described(row: AgentCredentialChange, name: str, scopes: list[str], about: str) -> Described:
+    """The card for a login canopy-web itself made and filed (`pat_rotation`): what it is and why, in plain
+    words, since no agent wrote a reason for it."""
+    fingerprint = next((c.get("fingerprint", "") for c in row.changes), "")
+    store = ("Your browser stores the new login in the agent's vault, encrypted; nobody sees it. That is why this "
+             "needs a person: canopy cannot write to the vault itself")
+    audit_line = f"Recorded in the settings audit under your name (CANOPY_WEB_PAT, fingerprint {fingerprint})"
+    if row.purpose == pat_rotation.LOGIN:
+        return Described(
+            workspace=row.agent.workspace_id, title=f"Give {name} its canopy login"[:300],
+            summary=f"canopy made a login for {name}, so it can use canopy as itself. It works once you approve.",
+            plan=[f"Why: {row.reason}", store, audit_line], scopes=scopes, about_email=about,
+            if_declined=f"The new login is cancelled, and {name} does not get it.")
+    return Described(
+        workspace=row.agent.workspace_id, title=f"Renew {name}'s canopy login"[:300],
+        summary=(f"canopy made {name} a new login to replace its current one. Logins are replaced regularly so a "
+                 f"leaked copy stops working. {name}'s access does not change."),
+        plan=[f"Why now: {row.reason}", store,
+              "The current login keeps working for 24 hours after you approve, then stops", audit_line],
+        scopes=scopes, about_email=about,
+        if_declined=(f"The new login is cancelled and {name} keeps its current one. If this was a scheduled renewal, "
+                     f"canopy asks again after {pat_rotation.DECLINED_RETRY_AFTER.days} days."))
+
+
 @register
 class AgentCredentialChangeKind(Kind):
     slug = SLUG
@@ -79,6 +104,10 @@ class AgentCredentialChangeKind(Kind):
         row = _row(p.request)
         agent = row.agent
         name = agent.name or agent.slug
+        scopes = [f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"]
+        about = (getattr(agent.user, "email", "") or "").lower()
+        if row.purpose in pat_rotation.PURPOSES:
+            return _login_described(row, name, scopes, about)
         lines = [f"{c['name']}: {cc.word(c)}; {cc.describe_value(c)}" for c in row.changes]
         return Described(
             workspace=agent.workspace_id,
@@ -94,8 +123,7 @@ class AgentCredentialChangeKind(Kind):
                    "readers when it asked; canopy-web never held it in plaintext after that moment"),
                   "Recorded in the settings audit under your name",
                   "Approving needs your passkey, as changing the vault by hand does"],
-            scopes=[f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"],
-            about_email=(getattr(agent.user, "email", "") or "").lower())
+            scopes=scopes, about_email=about)
 
     def may_approve(self, user, p: Params, d: Described) -> bool:
         if d.about_email and (getattr(user, "email", "") or "").lower() == d.about_email:
