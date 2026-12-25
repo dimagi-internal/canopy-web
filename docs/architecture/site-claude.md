@@ -20,6 +20,7 @@ The wire for a site that is not in Python is in the docstring of `sdk/python/src
 1. `apps/host_grants/site_claude.py` checks the site's signed token and that the site is authorized.
 2. `apps/harness/model_calls.py` offers the call to the online cloud runners in the runner order of the
    site's workspace (its nearest ancestor's, when it has none), over their control channel. The frame carries an id only. The first with room takes it.
+   A full runner lets the offer go by, so a waiting call is offered again every `OFFER_AGAIN_SECONDS`.
 3. The runner (`cloud_runner._serve_site_call`) has Claude Code make the call
    (`runner/canopy_acp/canopy_acp/model_call.py`): signed in as for any turn, with no agent, tool, plugin
    or saved session.

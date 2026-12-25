@@ -91,6 +91,7 @@ class Box:
         self.asked: list[dict] = []
         self.heard: list[bool] = []
         self.gate: asyncio.Event | None = None
+        self.full_for = 0  # how many offers go by while it has no room
 
     async def __aenter__(self):
         await self.sign_in(await get_user_model().objects.aget(pk=self.runner.owner_id))
@@ -124,6 +125,9 @@ class Box:
         while True:
             message = await self.layer.receive(self.channel)
             assert set(message) == {"type", "call_id"}  # nothing of the site's on the frame
+            if self.full_for:
+                self.full_for -= 1
+                continue
             got = await self.take(message["call_id"])
             assert got.status_code == 200, got.content
             self.asked.append(got.json())
@@ -290,6 +294,31 @@ async def test_no_runner_a_busy_one_and_one_that_dies(w, monkeypatch):
         assert (await _post(w, ASK)).status_code == 502
     await Runner.objects.filter(pk=w["runner"].pk).aupdate(paused=True)
     assert (await _post(w, ASK)).status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_a_call_that_found_every_runner_full_gets_the_room_that_comes_free(w, monkeypatch):
+    monkeypatch.setattr(model_calls, "OFFER_AGAIN_SECONDS", 0.05)
+    async with Box(w) as box:
+        box.full_for = 3
+        assert (await _post(w, ASK)).status_code == 200
+        assert (box.full_for, len(box.asked)) == (0, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_call_taken_at_the_last_moment_is_not_called_busy(w, monkeypatch):
+    monkeypatch.setattr(model_calls, "OFFER_SECONDS", 0.5)
+    async with Box(w) as box:
+        report = box.part
+
+        async def late(call_id, **part):
+            if part["seq"] == 0:
+                await asyncio.sleep(1)
+            return await report(call_id, **part)
+
+        monkeypatch.setattr(box, "part", late)
+        assert (await _post(w, ASK)).status_code == 200
+        assert len(box.asked) == 1  # not offered again once taken
 
 
 @pytest.mark.asyncio
