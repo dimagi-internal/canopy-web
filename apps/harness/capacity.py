@@ -26,6 +26,8 @@ from .routing_orders import EXECUTING
 FRESH = dt.timedelta(minutes=3)
 
 TURNS, MEMORY, DISK = "turns", "memory", "disk"
+#: What else a machine can be short of (`Room.short_of`).
+PROCESSOR = "processor"
 
 
 @dataclass(frozen=True)
@@ -106,16 +108,27 @@ class Room:
     cpus: int = CPUS
 
     @property
+    def has_memory(self) -> bool:
+        """It is taking work and could hold a heavy turn, however busy its processors are."""
+        return self.known and not self.full and (self.free_mb is None or self.free_mb >= ROOM_MB)
+
+    @property
     def has(self) -> bool:
         """It could take a heavy turn now."""
-        return (self.known and not self.full and (self.free_mb is None or self.free_mb >= ROOM_MB)
-                and (self.cpu_wait_pct or 0) < BUSY_CPU_WAIT_PCT)
+        return self.has_memory and (self.cpu_wait_pct or 0) < BUSY_CPU_WAIT_PCT
+
+    def short_of(self, other: Room) -> str:
+        """What it would lack for a heavy turn with everything `other` runs now on it too
+        (MEMORY or PROCESSOR), "" when nothing. Never a number of turns: most of a turn is
+        waiting (for a model, a build, a deploy), and what it does hold is measured."""
+        if not self.has_memory or (self.free_mb is not None and self.free_mb - other.turns_mb < ROOM_MB):
+            return MEMORY
+        busy = (self.cpu_wait_pct or 0) + (other.cpu_wait_pct or 0)
+        return PROCESSOR if busy >= BUSY_CPU_WAIT_PCT else ""
 
     def could_absorb(self, other: Room) -> bool:
         """It would still have room with everything `other` runs now on it too."""
-        return (self.has and (self.free_mb is None or self.free_mb - other.turns_mb >= ROOM_MB)
-                and (self.cpu_wait_pct or 0) + (other.cpu_wait_pct or 0) < BUSY_CPU_WAIT_PCT
-                and self.turns + other.turns <= self.cpus)
+        return not self.short_of(other)
 
     def order(self, name: str) -> tuple:
         """Sorts machines, the one to take the next work first: not full, then with room, then

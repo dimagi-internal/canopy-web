@@ -147,20 +147,43 @@ def test_the_fleet_grows_before_anyone_waits_when_no_machine_has_room(two, aws):
     _says(two["first"], free=4 * GB)
     fleets.tick()
     assert aws.calls == []  # the other has room
-    _says(two["last"], cpu=70.0)
+    _says(two["last"], free=5 * GB)
     fleets.tick()
     assert aws.calls == [("desired", 3)]
     minute = RunnerFleetMinute.objects.first()
     assert (minute.decision, minute.with_room) == ("grow", 0) and "no machine had room" in minute.why
     # The new one is busy setting itself up: that is no reason for another yet.
     aws.add(I3)
-    _says(_member(two["fleet"], I3), cpu=90.0)
+    _says(_member(two["fleet"], I3), free=3 * GB)
     RunnerFleet.objects.update(max_members=4)
     fleets.tick()
     assert aws.calls == [("desired", 3)]
     RunnerFleetMinute.objects.update(at=timezone.now() - dt.timedelta(minutes=6))
     fleets.tick()
     assert aws.calls[-1] == ("desired", 4)
+
+
+def _busy_minutes(two, minutes, **machine):
+    now = timezone.now()
+    for m in range(minutes, 0, -1):
+        RunnerFleetMinute.objects.create(fleet=two["fleet"], at=now - dt.timedelta(minutes=m), machines=[
+            {"machine": I1, "known": True, "room": False}, {"machine": I2, "known": True, "room": False, **machine}])
+
+
+@pytest.mark.parametrize(("minutes", "second", "grows"), [
+    (0, {}, False), (2, {}, False), (4, {}, True), (4, {"room": True}, False),
+    (4, {"room": True, "emptying": True}, True)])
+def test_busy_processors_grow_the_fleet_only_once_that_has_lasted(two, aws, minutes, second, grows):
+    """A minute's burst is over before a new machine is up. Memory that ran out does not wait."""
+    _busy(two, two["first"])
+    _busy(two, two["last"])
+    _busy_minutes(two, minutes, **second)
+    _says(two["first"], cpu=70.0)
+    _says(two["last"], cpu=70.0)
+    fleets.tick()
+    assert (aws.calls == [("desired", 3)]) is grows
+    if not minutes:
+        assert "for a moment" in RunnerFleetMinute.objects.get().why
 
 
 def test_one_machine_at_a_time_is_started_for_room(two, aws):
@@ -187,6 +210,29 @@ def test_a_chat_stuck_on_a_full_machine_moves_and_buys_nothing(two, aws):
 
 
 # ---- shrinking ------------------------------------------------------------------------
+
+def test_many_light_turns_do_not_keep_a_machine(two, aws):
+    """What they hold decides, not how many they are."""
+    _busy(two, two["first"], 6)
+    _busy(two, two["last"], 3)
+    _spare_for(two["fleet"], 11)
+    fleets.tick()
+    assert RunnerLeave.objects.get().runner_id == two["last"].pk
+
+
+@pytest.mark.parametrize(("load", "said"), [({"cpu": 30.0}, "processors"), ({"free": 7 * GB, "turns_mb": 6 * GB}, "memory")])
+def test_a_minute_says_why_no_machine_goes(two, aws, load, said):
+    _busy(two, two["first"])
+    _busy(two, two["last"])
+    _says(two["first"], **load)
+    _says(two["last"], **load)
+    fleets.tick()
+    minute = RunnerFleetMinute.objects.get()
+    assert not minute.spare and said in minute.why
+    now = timezone.now()
+    out = fleet_minutes.report(two["fleet"], now - dt.timedelta(hours=1), now)
+    assert out["holds"] == [{"why": minute.why, "share": 1.0}]
+
 
 def _spare_for(fleet, minutes, *, hole=False):
     now = timezone.now()

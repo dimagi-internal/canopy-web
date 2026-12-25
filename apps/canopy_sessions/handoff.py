@@ -651,10 +651,13 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
 def _agent_thread(session: Session) -> bool:
     """An agent's own turns drive this session and a later one may continue it: that one
     reaches it by its thread, not as a turn OF the session, so nothing would `wake` it. A
-    self-contained turn (a dispatch, a schedule's fire: `cloud_runner._agent_thread_key`) names
-    no thread, so nothing comes after it but someone writing here, which wakes it."""
-    refs = Turn.objects.filter(canopy_session=session, chat_session__isnull=True).values_list("origin_ref", flat=True)
-    return any((ref or {}).get("thread_key") or (ref or {}).get("thread_id") for ref in refs)
+    self-contained turn names no thread (a schedule's fire: `cloud_runner._agent_thread_key`) or
+    one of its own (`canopy agent dispatch` sends the turn's idempotency key, which no second
+    turn can have), so nothing comes after it but someone writing here, which wakes it."""
+    turns = Turn.objects.filter(canopy_session=session, chat_session__isnull=True)
+    threads = (((ref or {}).get("thread_key") or (ref or {}).get("thread_id"), key)
+               for ref, key in turns.values_list("origin_ref", "idempotency_key"))
+    return any(thread and thread != key for thread, key in threads)
 
 
 def _park(h: SessionHandoff, session: Session, binding: RunnerBinding) -> SessionHandoff:

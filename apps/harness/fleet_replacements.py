@@ -47,7 +47,7 @@ from django.utils import timezone
 
 from apps.events import activity
 
-from . import canopy_release, fleet_minutes
+from . import canopy_release, capacity, fleet_minutes
 from .models import FleetHold, Runner, RunnerDeviceKey, RunnerFleet, RunnerFleetReplacement, RunnerLeave, Turn
 from .routing import EXECUTING
 from .runner_vault_diagnosis import proving_key
@@ -591,6 +591,24 @@ def spare(view: View) -> str:
     ok = [i for i in view.in_service if i not in skip and _spare_target(view, i) and not _owes(view.machines[i])]
     return min(ok, key=lambda i: (i not in due, view.rooms[i].turns, sum(_open(r) for r in view.machines[i]), i),
                default="")
+
+
+def why_none_spare(view: View) -> str:
+    """Why `spare` finds none, of the machine that came nearest to being one."""
+    skip, seen = _gave_up(view), set()
+    for iid in view.in_service:
+        rs, mine = view.machines.get(iid, []), view.rooms.get(iid)
+        if iid in skip or _owes(rs) or _held_work(rs):
+            seen.add("work on one cannot be moved")
+        elif mine is None or not mine.known:
+            seen.add("one has not said how it is")
+        else:
+            seen |= {view.rooms[i].short_of(mine) for i in view.in_service if i != iid and i in view.rooms}
+    said = {capacity.PROCESSOR: "without one, the processors would be too busy",
+            capacity.MEMORY: "without one, there would be no memory for a heavy turn",
+            "": "another could take its work, but is not ready for it"}
+    first = next((x for x in ("", capacity.PROCESSOR, capacity.MEMORY) if x in seen), None)
+    return said[first] if first is not None else min(seen, default="none is in service")
 
 
 def _remove_idle(view: View) -> tuple[list[str], bool]:

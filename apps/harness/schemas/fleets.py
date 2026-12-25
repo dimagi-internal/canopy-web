@@ -226,6 +226,13 @@ class RunnerFleetChangeOut(Schema):
     desired: int
 
 
+class RunnerFleetHoldOut(Schema):
+    """Why the number of machines stayed as it was, and for what share of the minutes."""
+
+    why: str
+    share: float
+
+
 class RunnerFleetReportOut(Schema):
     """Whether a fleet has enough machines, too many, and of the right size. Shares are 0 to 1,
     of the minutes recorded; null when none were."""
@@ -247,6 +254,7 @@ class RunnerFleetReportOut(Schema):
     turn_cpu_seconds: SpreadOut
     turn_peak_cores_pct: SpreadOut  # 100 is one whole processor
     shapes: list[RunnerFleetShapeOut] = []
+    holds: list[RunnerFleetHoldOut] = []  # the commonest reasons for no change
     changes: list[RunnerFleetChangeOut] = []  # the last 200
 
 

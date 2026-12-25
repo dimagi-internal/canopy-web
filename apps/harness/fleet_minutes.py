@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+from collections import Counter
 
 from django.db.models import Max, Sum
 from django.utils import timezone
@@ -30,7 +31,7 @@ def prune(now: dt.datetime | None = None) -> int:
 
 
 def note(fleet: RunnerFleet, now: dt.datetime, *, view, desired: int, want: int, coming: int,
-         starving: set, stuck: set, no_room: bool, did: list[str]) -> RunnerFleetMinute | None:
+         starving: set, stuck: set, short: str, no_room: bool, did: list[str]) -> RunnerFleetMinute | None:
     """Write this tick down, when a minute has passed or it changed something."""
     from . import fleet_replacements  # noqa: PLC0415 — fleet_replacements reads this module
 
@@ -40,12 +41,13 @@ def note(fleet: RunnerFleet, now: dt.datetime, *, view, desired: int, want: int,
     machines = view.in_service
     rooms = {i: view.rooms[i] for i in machines if i in view.rooms}
     row = fleet.replacements.filter(status__in=fleet_replacements.Row.ACTIVE).first()
+    leaving = fleet_replacements.emptying(fleet)
     idle = row is not None and row.reason == fleet_replacements.Row.IDLE
     spare = fleet_replacements.spare(view) if not view.starving and row is None else ""
     if want > desired:
         decision = RunnerFleetMinute.GROW
         why = (f"{len(starving)} turn(s) waited with no machine to take them" if starving else
-               "no machine had room for a heavy turn")
+               f"no machine had room for a heavy turn ({short})")
     elif row is not None:
         decision = RunnerFleetMinute.SHRINK if idle else RunnerFleetMinute.REPLACE
         why = row.problem or row.note
@@ -54,12 +56,14 @@ def note(fleet: RunnerFleet, now: dt.datetime, *, view, desired: int, want: int,
         if starving or no_room:
             why = (f"more is needed, but all {fleet.max_members} machines the fleet may run are asked for"
                    if desired >= fleet.max_members else "more is needed, and it is on its way")
+        elif short:
+            why = "every machine's processors are busy, for a moment so far"
         elif spare:
             why = f"could do without {spare}: it goes if that lasts"
         elif len(machines) <= fleet.min_members:
             why = "the fewest machines the fleet may run"
         else:
-            why = "every machine is needed for the others to keep room"
+            why = f"every machine is needed: {fleet_replacements.why_none_spare(view)}"
     waiting = set().union(*(view.facts[r.pk].starving for rs in view.machines.values() for r in rs)) | stuck
     oldest = (Turn.objects.filter(pk__in=waiting).order_by("created_at").values_list("created_at", flat=True).first()
               if waiting else None)
@@ -71,7 +75,7 @@ def note(fleet: RunnerFleet, now: dt.datetime, *, view, desired: int, want: int,
         queued=max((view.facts[r.pk].queued for rs in view.machines.values() for r in rs), default=0),
         starving=len(starving), stuck=len(stuck),
         oldest_wait_s=max(0, int((now - oldest).total_seconds())) if oldest else 0,
-        machines=[{"machine": i, **rooms[i].said()} for i in sorted(rooms)])
+        machines=[{"machine": i, **rooms[i].said(), "emptying": i in leaving} for i in sorted(rooms)])
 
 
 def grew_since(fleet: RunnerFleet, at: dt.datetime) -> bool:
@@ -81,13 +85,28 @@ def grew_since(fleet: RunnerFleet, at: dt.datetime) -> bool:
 def spare_throughout(fleet: RunnerFleet, now: dt.datetime, span: dt.timedelta) -> bool:
     """Could the fleet have done without a machine in every minute of the last `span`? False
     when the record does not reach back that far, or has a hole."""
-    rows = list(fleet.minutes.filter(at__gte=now - span - GAP, at__lte=now).order_by("at").values_list("at", "spare"))
+    return _throughout(fleet, now, span, "spare", bool)
+
+
+def busy_throughout(fleet: RunnerFleet, now: dt.datetime, span: dt.timedelta) -> bool:
+    """Had every machine taking work no room in every minute of the last `span`? As
+    `spare_throughout`, a hole in the record is a no."""
+    def no_room(machines: list) -> bool:
+        taking = [m for m in machines if not m.get("emptying")]
+        return bool(taking) and all(m["known"] and not m["room"] for m in taking)
+
+    return _throughout(fleet, now, span, "machines", no_room)
+
+
+def _throughout(fleet: RunnerFleet, now: dt.datetime, span: dt.timedelta, column: str, holds) -> bool:
+    rows = list(fleet.minutes.filter(at__gte=now - span - GAP, at__lte=now).order_by("at").values_list("at", column))
     since = None
     before = None
-    for at, spare in rows:
-        if not spare or (before is not None and at - before > GAP):
+    for at, value in rows:
+        true = holds(value)
+        if not true or (before is not None and at - before > GAP):
             since = None
-        if spare and since is None:
+        if true and since is None:
             since = at
         before = at
     return since is not None and now - before <= GAP and now - since >= span
@@ -160,6 +179,7 @@ def report(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime) -> dict:
             .values("runner__instance_id", "at").annotate(k=Max("oom_kills")).aggregate(n=Sum("k"))["n"] or 0)
     facts = {k: [u[k] for u in uses if u.get(k) is not None]
              for k in ("peak_mb", "average_mb", "cpu_seconds", "peak_cores_pct")}
+    whys = Counter(r.why for r in rows if r.decision == RunnerFleetMinute.HOLD)
     changes = [{"at": r.at, "decision": r.decision, "why": r.why, "did": r.did, "desired": r.desired}
                for r in rows if r.did]
     return {
@@ -175,5 +195,6 @@ def report(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime) -> dict:
         "turn_cpu_seconds": _spread(facts["cpu_seconds"]), "turn_peak_cores_pct": _spread(facts["peak_cores_pct"]),
         "shapes": [{"shape": name, "processors": c, "memory_mb": mb, **_replay(minutes, c, mb, base)}
                    for name, c, mb in SHAPES] if minutes else [],
+        "holds": [{"why": why, "share": round(k / n, 3)} for why, k in whys.most_common(8)],
         "changes": changes[-200:],
     }

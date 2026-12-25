@@ -54808,6 +54808,16 @@ export interface components {
             readonly desired: number;
         };
         /**
+         * RunnerFleetHoldOut
+         * @description Why the number of machines stayed as it was, and for what share of the minutes.
+         */
+        readonly RunnerFleetHoldOut: {
+            /** Why */
+            readonly why: string;
+            /** Share */
+            readonly share: number;
+        };
+        /**
          * RunnerFleetMachinesOut
          * @description Machines in service over the recorded minutes, and the bounds now.
          */
@@ -54868,6 +54878,11 @@ export interface components {
              * @default []
              */
             readonly shapes: readonly components["schemas"]["RunnerFleetShapeOut"][];
+            /**
+             * Holds
+             * @default []
+             */
+            readonly holds: readonly components["schemas"]["RunnerFleetHoldOut"][];
             /**
              * Changes
              * @default []

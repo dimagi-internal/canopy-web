@@ -76,6 +76,7 @@ beforeEach(() => {
     minutes: 100, no_room: 0.12, at_most_and_no_room: 0, spare: 0.4, stuck: 0, turns: 5, oom_kills: 2,
     wait_seconds: spread, machines: { ...spread, fewest_allowed: 1, most_allowed: 3 },
     shapes: [{ shape: '4 processors, 16 GB', processors: 4, memory_mb: 15700, machines: spread, average: 1.4, processor_hours: 920 }],
+    holds: [{ why: 'every machine is needed: without one, the processors would be too busy', share: 0.31 }],
     changes: [{ at: new Date().toISOString(), decision: 'grow', why: 'no machine had room for a heavy turn', did: ['x'], desired: 2 }],
   }))
   api.listFleetAgents.mockResolvedValue([])
