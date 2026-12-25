@@ -207,11 +207,12 @@ def own_rows(django_db_setup, django_db_blocker):
             outer.__exit__(None, None, None)
 
 
+def test_a_world_is_open_before_the_class(world):
+    assert User.objects.get() == world["owner"]
+
+
 class TestAClassWithRowsOfItsOwn:
     """A class-wide fixture that opens its own transaction meets a world open before it, and one opened over it."""
-
-    def test_a_world_is_open(self, world):
-        assert User.objects.count() == 1
 
     def test_its_own_rows_are_alone(self, own_rows, db):
         assert User.objects.get() == own_rows
