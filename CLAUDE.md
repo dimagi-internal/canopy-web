@@ -45,7 +45,7 @@ gh workflow run "Deploy to Labs (AWS)" --ref main -f reason="<what ships>" -f se
 
 ```bash
 uv run --extra dev pytest -n 4 tests/test_agents.py     # the files you touched; seconds, not minutes
-uv run --extra dev python scripts/guards.py             # the structural guards, once before a PR (under 270 s)
+uv run --extra dev python scripts/guards.py             # the structural guards, once before a PR (busy machine: --part 1/4 … 4/4)
 uv run --extra dev pytest --migrations -m needs_migrations <file>  # only a test that walks the migrations
 cd frontend && npm run build                     # frontend type check + build
 cd frontend && npm run gen:api                   # regenerate TS types (backend on :8000), or gen:api:local

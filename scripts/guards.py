@@ -5,10 +5,12 @@ sweep of the source, and every worker imports the whole suite to find the guards
 worker and hands pytest only the files that hold a guard.
 
     uv run python scripts/guards.py              # all of them, one worker per core
+    uv run python scripts/guards.py --part 1/4   # a quarter of the files: on a busy machine, run 1/4 to 4/4
     uv run python scripts/guards.py -k tenancy   # anything else goes to pytest
 """
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import subprocess
@@ -25,10 +27,28 @@ def guard_files(root: Path = ROOT) -> list[str]:
     return sorted(str(p.relative_to(root)) for p in found if MARK.search(p.read_text(encoding="utf-8")))
 
 
-def command(extra: list[str], cores: int) -> list[str]:
+def split_args(argv: list[str]) -> tuple[str, list[str]]:
+    """Our `--part`, and everything else for pytest."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--part", default="1/1")
+    known, extra = parser.parse_known_args(argv)
+    return known.part, extra
+
+
+def part_of(files: list[str], part: str) -> list[str]:
+    """Part N of M of `files`; the M parts together hold each file once."""
+    found = re.fullmatch(r"(\d+)/(\d+)", part)
+    n, m = (int(found[1]), int(found[2])) if found else (0, 0)
+    if not 1 <= n <= m:
+        sys.exit(f"--part {part}: give N/M with N from 1 to M, e.g. --part 1/4")
+    return files[n - 1::m]
+
+
+def command(extra: list[str], cores: int, part: str = "1/1") -> list[str]:
     return [sys.executable, "-m", "pytest", "-n", str(cores), "--dist", "loadfile", "-m", "guard",
-            *guard_files(), *extra]
+            *part_of(guard_files(), part), *extra]
 
 
 if __name__ == "__main__":
-    sys.exit(subprocess.call(command(sys.argv[1:], os.cpu_count() or 1), cwd=ROOT))
+    part, extra = split_args(sys.argv[1:])
+    sys.exit(subprocess.call(command(extra, os.cpu_count() or 1, part), cwd=ROOT))
