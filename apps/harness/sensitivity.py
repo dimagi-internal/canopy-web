@@ -367,7 +367,7 @@ REDACTED = "sensitive"
 #: decides it is safe.
 METADATA_KEYS = frozenset({
     "id", "tool_use_id", "name", "is_error", "status", "code", "exit_code",
-    "duration_ms", "model", "kind", "session_id", "stop_reason", "withheld",
+    "duration_ms", "event", "model", "kind", "session_id", "stop_reason", "withheld",
 })
 MAX_META_STRING = 200
 WITHHELD_PREFIX = "[sensitive] note withheld"

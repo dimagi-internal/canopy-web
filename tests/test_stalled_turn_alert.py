@@ -14,6 +14,7 @@ from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
 from apps.canopy_sessions.models import Message, RunnerBinding, Session
+from apps.harness import session_sync
 from apps.harness.alerts import stalled_turn as stalled
 from apps.harness.models import Runner, Turn, TurnEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -137,6 +138,55 @@ def test_a_turn_waiting_on_a_person_is_not_a_stall(w):
     assert tick() == 0
 
 
+def ask(w, menu):
+    """The box says the turn's agent is on a dialog (`menu`), or no longer (None)."""
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        session_sync.report_session_menu(w["box"], w["session"].pk, menu)
+
+
+@pytest.mark.parametrize("sensitive", [False, True])
+def test_an_answer_after_hours_starts_the_clock_again(w, monkeypatch, sensitive):
+    """A card answered in the morning: the command it held has only just begun."""
+    if sensitive:
+        monkeypatch.setattr(stalled.sensitivity, "is_sensitive", lambda obj: True)
+    event(w, "tool_start", ago=183, id="a", name="Bash")
+    ask(w, {"question": "Do you want to proceed?", "options": [{"number": 1, "label": "Yes"}], "source": "acp"})
+    assert tick() == 0
+    ask(w, None)
+    assert tick() == 0 and open_alerts() == []
+    asked, ended = w["turn"].events.filter(kind="lifecycle").order_by("seq")
+    assert (asked.payload["event"], ended.payload["event"]) == ("asked_person", "ask_ended")
+    assert ("question" in asked.payload) is not sensitive
+    # ...and an hour of silence after the answer is a stall like any other.
+    w["turn"].events.filter(pk=ended.pk).update(ts=timezone.now() - 61 * M)
+    assert tick() == 1
+    assert "that wait ended at" in mail.outbox[0].body
+
+
+def test_a_dialog_reported_again_is_recorded_once(w):
+    menu = {"question": "Which?", "options": [], "source": "acp"}
+    ask(w, {**menu, "observed_at": 1.0})
+    ask(w, {**menu, "observed_at": 2.0})
+    assert w["turn"].events.filter(payload__event="asked_person").count() == 1
+
+
+def test_the_alert_says_which_step_it_is_on(w):
+    event(w, "tool_start", ago=183, id="a", name="Bash", input={"command": "secret-command"})
+    Message.objects.create(session=w["session"], turn_index=1, role=Message.TOOL_USE, content={
+        "id": "a", "name": "Bash", "input": {"command": "secret-command", "description": "Run the slow tests"}})
+    Message.objects.update(created_at=timezone.now() - 183 * M)
+    assert tick() == 1
+    assert "still on one step, “Run the slow tests”, with no result since" in mail.outbox[0].body
+    assert "secret-command" not in mail.outbox[0].body
+
+
+def test_the_alert_says_when_it_stopped_between_steps_or_never_began(w):
+    since = timezone.now()
+    assert "has done nothing since" in stalled._doing(w["turn"], since, words=True)
+    event(w, "tool_end", ago=183, tool_use_id="a")
+    assert "finished its last step" in stalled._doing(w["turn"], since, words=True)
+
+
 @pytest.mark.parametrize("fields", [
     {"status": Turn.DONE}, {"status": Turn.QUEUED},
     {"origin": Turn.ORIGIN_LOCAL},   # a person's own open Claude Code window
@@ -196,6 +246,10 @@ def test_an_agents_own_work_is_told_to_the_agents_owner(w):
 
 def test_a_private_conversation_is_never_named(w, monkeypatch):
     monkeypatch.setattr(stalled.sensitivity, "is_sensitive", lambda obj: True)
+    event(w, "tool_start", ago=183, id="a", name="Bash")
+    Message.objects.create(session=w["session"], turn_index=1, role=Message.TOOL_USE, content={
+        "id": "a", "input": {"description": "Demo video edit"}})
+    Message.objects.update(created_at=timezone.now() - 183 * M)
     assert tick() == 1
     assert "Demo video" not in mail.outbox[0].subject + mail.outbox[0].body
 
