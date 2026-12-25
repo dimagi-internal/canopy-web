@@ -128,11 +128,7 @@ def test_redrill_resets_to_pending(django_user_model):
     assert d2.pk == d.pk and d2.outcome == RunnerDrill.OUTCOME_PENDING
 
 
-# --- The drilled agent reports as ITSELF -------------------------
-# Agents carry their own canopy login (per-agent PATs, `Agent.user`), and a
-# well-behaved agent refuses to borrow the operator's token. The report gate is not
-# runner-OWNER only: that would 404 the agent's correct report ("runner not found") and
-# strand the drill pending while its turn finished DONE.
+# --- the report ------------------------------------------------------------------------
 
 
 def _drilled(django_user_model, *, agent_user=None):
@@ -145,44 +141,65 @@ def _drilled(django_user_model, *, agent_user=None):
     return owner, r, a, d
 
 
-def _report(user, drill, outcome="pass"):
+def _link(turn) -> str:
+    """The path and signed query of a check's report link, as its prompt gives it."""
+    import re
+
+    return re.search(r'--report "https?://[^/]+([^"]+)"', turn.prompt).group(1)
+
+
+def _post(path, *, user=None, **body):
     client = Client()
-    client.force_login(user)
-    return client.post(f"/api/harness/drills/{drill.id}/report",
-                       data={"outcome": outcome, "summary": "checks ran"},
+    if user is not None:
+        client.force_login(user)
+    return client.post(path, {"outcome": "pass", "summary": "checks ran", **body},
                        content_type="application/json")
 
 
-def test_drilled_agent_may_report_under_its_own_identity(django_user_model):
-    hal_user = django_user_model.objects.create_user(username="hal-bot", password="x")
-    _, _, _, d = _drilled(django_user_model, agent_user=hal_user)
-    resp = _report(hal_user, d)
+def test_an_agent_with_no_canopy_login_reports_with_the_link_alone(django_user_model):
+    """The agents without a login are among those a check is most useful for: asked for one
+    first, their report was a 401 and the check read as a machine that cannot reach canopy."""
+    _, _, _, d = _drilled(django_user_model)
+    resp = _post(_link(d.turn))
     assert resp.status_code == 200, resp.content
     d.refresh_from_db()
     assert d.outcome == RunnerDrill.OUTCOME_PASS
 
 
-def test_runner_owner_may_still_report(django_user_model):
+def test_the_check_is_handed_the_facts_on_its_command_line(django_user_model):
+    """An agent with no canopy login of its own cannot ask for them."""
+    import json
+    import shlex
+
+    _, _, a, d = _drilled(django_user_model)
+    Agent.objects.filter(pk=a.pk).update(email="o'hal@dimagi.test")
+    [d] = harness_drills.start_drill(d.runner, [Agent.objects.get(pk=a.pk)])
+    [line] = [ln for ln in d.turn.prompt.splitlines() if "canopy agent doctor" in ln]
+    words = shlex.split(line)
+    facts = json.loads(words[words.index("--facts") + 1])
+    assert facts["code_host"] == "none" and facts["mail"]["address"] == "o'hal@dimagi.test"
+
+
+def test_a_login_without_the_link_reports_nothing(django_user_model):
     owner, _, _, d = _drilled(django_user_model)
-    assert _report(owner, d).status_code == 200
-
-
-def test_a_stranger_may_not_report(django_user_model):
-    hal_user = django_user_model.objects.create_user(username="hal-bot", password="x")
-    _, _, _, d = _drilled(django_user_model, agent_user=hal_user)
-    stranger = django_user_model.objects.create_user(username="stranger", password="x")
-    assert _report(stranger, d).status_code == 404
+    assert _post(f"/api/harness/drills/{d.id}/report", user=owner).status_code == 404
+    assert _post(f"/api/harness/drills/{d.id}/report").status_code == 404
     d.refresh_from_db()
     assert d.outcome == RunnerDrill.OUTCOME_PENDING
 
 
-def test_another_agents_identity_may_not_report(django_user_model):
-    # Identity is per AGENT: echo's login is not hal's.
-    hal_user = django_user_model.objects.create_user(username="hal-bot", password="x")
-    _, _, _, d = _drilled(django_user_model, agent_user=hal_user)
-    echo_user = django_user_model.objects.create_user(username="echo-bot", password="x")
-    Agent.objects.create(slug="echo", name="Echo", workspace=a_workspace(), user=echo_user)
-    assert _report(echo_user, d).status_code == 404
+def test_a_check_can_say_the_agent_works_and_what_needs_fixing(django_user_model):
+    owner, r, _, d = _drilled(django_user_model)
+    checks = [{"name": "GitHub", "level": "problem", "detail": "cannot push", "owner": "agent"}]
+    assert _post(_link(d.turn), outcome="warn", checks=checks).status_code == 200
+    client = Client()
+    client.force_login(owner)
+    [row] = client.get(f"/api/harness/runners/{r.id}/drills").json()
+    assert row["outcome"] == "warn" and row["checks"] == checks
+    # The next check starts clean.
+    [again] = harness_drills.start_drill(r, [d.agent])
+    again.refresh_from_db()
+    assert again.checks == []
 
 
 def _finish(r, status):
@@ -209,47 +226,29 @@ def test_done_drill_turn_keeps_a_report_it_already_got(django_user_model):
     assert d.outcome == RunnerDrill.OUTCOME_PASS and d.summary == "all green"
 
 
-def test_drill_prompt_reports_with_the_login_canopy_gives_the_agent(django_user_model):
-    """Never a login read out of a file (the stored one works from anywhere it is copied to),
-    and never the person's whose machine it is."""
-    _drilled(django_user_model)
-    prompt = Turn.objects.get(origin=Turn.ORIGIN_API).prompt
-    assert "canopy agent token --slug hal" in prompt
-    assert ".env" not in prompt and "workbench-token" not in prompt and "CANOPY_TOKEN" not in prompt
+def test_the_prompt_says_what_the_agent_is_made_of(django_user_model):
+    """Said by canopy, so the check does not go looking for what the agent never had."""
+    from apps.agents.facts import facts_of
+    from apps.harness.drills import drill_facts
+
+    agent = Agent.objects.create(slug="advisor", name="Advisor", workspace=a_workspace(),
+                                 source=Agent.STORED)
+    said = drill_facts(facts_of(agent))
+    assert "you need no GitHub access" in said and "you need no mailbox" in said
+    agent = Agent.objects.create(slug="coder", name="Coder", workspace=a_workspace(),
+                                 repo_url="https://github.com/org/coder")
+    assert "on GitHub (org/coder)" in drill_facts(facts_of(agent))
 
 
-def test_the_signed_report_link_lets_any_login_report_that_run_and_only_that_run(django_user_model):
-    """An agent reports through its run's signed link, whichever canopy login it
-    happens to hold. A login not linked to
-    its agent row must not be 404'd, or a passing check reads as a dead box."""
-    import re
-
-    owner = django_user_model.objects.create_user(username="own", email="own@dimagi.com", password="x")
-    stranger = django_user_model.objects.create_user(username="echo-login", email="echo@x.org", password="x")
-    r = Runner.objects.create(name="box", kind=Runner.CLOUD, capabilities={}, owner=owner,
-                              last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
-    a = Agent.objects.create(slug="echo7", name="Echo", workspace=a_workspace())
-    [drill] = harness_drills.start_drill(r, [a])
-    link = re.search(r'-X POST "([^"]+)"', drill.turn.prompt).group(1)
-    path, query = link.split("/api/harness/", 1)[1].split("?", 1)
-
-    c = Client()
-    c.force_login(stranger)
-    body = {"outcome": "pass", "summary": "ok"}
-    # Without the link, a login that is neither the agent's nor the owner's: 404.
-    assert c.post(f"/api/harness/{path}", body, content_type="application/json").status_code == 404
-    # A tampered link: still 404.
-    assert c.post(f"/api/harness/{path}?t=x{query[2:]}", body,
-                  content_type="application/json").status_code == 404
-    # The run's own link: accepted.
-    ok = c.post(f"/api/harness/{path}?{query}", body, content_type="application/json")
-    assert ok.status_code == 200, ok.content
-    assert ok.json()["outcome"] == "pass"
-
+def test_the_link_reports_its_own_run_and_no_other(django_user_model):
+    _, r, a, d = _drilled(django_user_model)
+    link = _link(d.turn)
+    path, token = link.split("?t=")
+    assert _post(f"{path}?t=x{token}").status_code == 404
+    assert _post(link).status_code == 200
     # A NEW run of the same (runner, agent) reuses the row; the old link must not answer it.
     harness_drills.start_drill(r, [a])
-    stale = c.post(f"/api/harness/{path}?{query}", body, content_type="application/json")
-    assert stale.status_code == 404
+    assert _post(link).status_code == 404
 
 
 # --- whose session a drill is ----------------------------------------------------------

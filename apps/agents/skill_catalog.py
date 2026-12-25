@@ -24,6 +24,9 @@ longer lists is removed. `internal` (`user-invocable: false` in the file) is kno
 only to a report, so it always follows the report. An internal skill stays a catalog
 row; only the `/` menu leaves it out (`canopy_sessions.slash_commands`).
 
+A stored agent takes no report: canopy holds its files, and its catalog is its live
+revision's skills.
+
 What a report is not trusted to do:
 
 * A box that is gone is not asked (`Runner.is_reachable`), nor one whose report does
@@ -162,10 +165,25 @@ def _merge_row(row: AgentSkill, item: dict) -> None:
         row.save(update_fields=["description", "args_hint", "internal", "updated_at"])
 
 
+def _refresh_stored(agent: Agent) -> int | None:
+    """A stored agent's catalog is its live revision's skills: canopy holds the files, so a
+    runner's copy of them has nothing to add and must not remove one."""
+    from . import definition_store  # noqa: PLC0415 — it imports the models this module serves
+
+    if agent.live_revision is None:
+        return None
+    wanted = {r["name"] for r in definition_store.skills_of(agent.live_revision)}
+    if wanted == set(agent.skills.values_list("name", flat=True)):
+        return None
+    return definition_store.refresh_skill_catalog(agent)
+
+
 def refresh(agent: Agent, reports: list[RunnerSlashCommands] | None = None) -> int | None:
     """Bring the catalog in line with what runners report. Returns the new count, or
     None when its rows stand (nothing reported, or a report too old to change a
     published catalog, where only `internal` follows it)."""
+    if agent.is_stored:
+        return _refresh_stored(agent)
     report = best_report(agent, reports)
     if report is None:
         return None

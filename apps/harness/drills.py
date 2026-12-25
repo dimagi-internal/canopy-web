@@ -8,6 +8,8 @@ used, because `services.py` imports this module. Split out of `services.py`; imp
 from __future__ import annotations
 
 import datetime as dt
+import json
+import shlex
 import uuid
 
 from django.conf import settings
@@ -29,71 +31,60 @@ from .session_ownership import own
 # ---------------------------------------------------------------------------
 
 DRILL_PROMPT = """READINESS CHECK — READ-ONLY. You are the agent "{agent_slug}".
-Verify you can operate end-to-end in THIS environment, then report.
+Find out whether you can work in THIS environment, and what the person who looks after
+you should fix. Then report, and stop.
 
-1. Confirm your working environment. If your agent repo is not checked out here,
-   clone it (this turn carries your owner's GitHub token for you, in GH_TOKEN).
-2. Run your doctor / preflight / setup-verification checks. READ-ONLY mode:
-   take NO outward action — no emails, no posts, no board writes, no deploys,
-   no state mutations anywhere. The ONE exception is the report in step 3, which
-   is not an outward action at all: it is this drill's return value.
+What you are made of, as canopy records it. Check only for what you have; something you
+were never given is not a fault:
+{facts}
 
-   Include this GitHub check, which proves you can SHIP, not merely that `gh` is
-   logged in. It asks GitHub to open a pull request from a branch that does not
-   exist, so it creates nothing:
+1. If your job uses services of its own (a tool, a sign-in, a data source), try each one
+   with a harmless read. A service you cannot use is a PROBLEM TO TELL SOMEONE ABOUT, never
+   a reason you cannot run: you still do everything that does not need it.
+2. Run your health check. It looks at the rest, decides the result and reports it for you:
 
-   {github_check}
-3. Report the result. THIS STEP IS MANDATORY AND ALREADY AUTHORIZED — it is how a
-   drill returns its answer to the system that asked for it, the same way any
-   other turn ends by reporting. It is not a message to anyone, it writes no
-   agent state, and it needs no approval. Do NOT stop to request one: this turn
-   runs unattended, so there is nobody to grant it, and a drill that ends without
-   reporting is indistinguishable from a box that could not reach the control
-   plane — which is the exact failure the drill exists to detect.
+   canopy agent doctor --slug {agent_slug} --facts {facts_json} --report "{report_url}"
 
-   Report as YOURSELF, with the login canopy gives you here. Never read a login
-   out of a file, and never use a person's: if canopy has none for you, that is
-   what is wrong with this environment.
+   Add one --problem "<what is wrong, and what would fix it>" for each problem from step 1.
+   When it says the report was accepted, you are finished: do nothing more.
 
-   TOKEN="$(canopy agent token --slug {agent_slug} 2>/dev/null)"
-   TOKEN="${{TOKEN:-$CANOPY_WEB_PAT}}"
-   curl -s -X POST "{report_url}" \\
-     -H "Authorization: Bearer $TOKEN" \\
-     -H "Content-Type: application/json" \\
-     -d '{{"outcome": "pass", "summary": "<one-paragraph findings>"}}'
+Change nothing: take NO outward action — no emails, no posts, no board writes, no deploys —
+with one exception, the report. It is MANDATORY and ALREADY AUTHORIZED: it is how this
+check returns its answer, not a message to anyone. Do NOT stop to ask for approval; nobody is there
+to give it, and a check that ends without reporting looks exactly like a machine that
+cannot reach canopy. Report whatever you found, including a failure you could not fix.
 
-   Use "outcome": "fail" if ANY check failed, and say which. Report whatever you
-   found, including a failure you could not fix — reporting a bad result is the
-   drill succeeding, not the drill failing. Keep the summary to one paragraph. Do
-   nothing after reporting."""
+Only if that command does not run, or does not know those options, send the report yourself (the
+link is the permission, so no login is needed):
+
+   curl -s -X POST "{report_url}" -H "Content-Type: application/json" \\
+     -d '{{"outcome": "warn", "summary": "<what you found, in one paragraph>"}}'
+
+   "pass" = nothing is wrong. "warn" = you can work, and something needs fixing.
+   "fail" = you cannot work here at all."""
 
 
-def _drill_github_check(agent) -> str:
-    """The drill's GitHub step for `agent`. 422 = may open pull requests there
-    (GitHub checks permission before it validates the branch); 403 = the token
-    lacks Pull requests: write; 404 = it cannot see the repo at all."""
-    from apps.agents.credentials.delegations import agent_repo
+def drill_facts(facts: dict) -> str:
+    """What an agent is made of (`apps.agents.facts.facts_of`), said in words."""
+    from apps.agents import facts as agent_facts
 
-    repo = agent_repo(agent)
-    if not repo:
-        return "(this agent has no GitHub repo recorded in canopy-web — say so in the report)"
-    return (
-        f"code=$(curl -s -o /dev/null -w '%{{http_code}}' -X POST "
-        f"-H \"Authorization: Bearer $GH_TOKEN\" https://api.github.com/repos/{repo}/pulls "
-        f"-d '{{\"title\":\"canopy readiness probe\",\"head\":\"canopy-drill-probe/does-not-exist\","
-        f"\"base\":\"main\"}}')\n"
-        f"   422 = PASS (can open pull requests on {repo}); 403 = FAIL (token lacks Pull "
-        f"requests: write); 404 = FAIL (token cannot see {repo}); empty GH_TOKEN = FAIL "
-        f"(no GitHub identity was issued to this turn).\n"
-        f"   Then push, the same way — a branch at a commit that cannot exist, so nothing "
-        f"is created:\n"
-        f"   code=$(curl -s -o /dev/null -w '%{{http_code}}' -X POST "
-        f"-H \"Authorization: Bearer $GH_TOKEN\" https://api.github.com/repos/{repo}/git/refs "
-        f"-d '{{\"ref\":\"refs/heads/canopy-drill-probe/does-not-exist\","
-        f"\"sha\":\"0000000000000000000000000000000000000001\"}}')\n"
-        f"   422 = PASS (can push to {repo}); 403 or 404 = FAIL (token lacks Contents: write "
-        f"on {repo})."
-    )
+    code = {
+        agent_facts.GITHUB: f"on GitHub ({facts['github_repo'] or 'repo'})",
+        agent_facts.CANOPY: "kept by canopy itself, with no GitHub repo (you need no GitHub access)",
+        agent_facts.NONE: "none recorded in canopy",
+    }[facts["code_host"]]
+    mail = {
+        "hosted": f"{facts['mail']['address']}, kept by canopy (not Gmail)",
+        "google": f"{facts['mail']['address']}, in Gmail",
+        "none": "none (you need no mailbox)",
+    }[facts["mail"]["kind"]]
+    return "\n".join([
+        f"- Code: {code}",
+        f"- Mail: {mail}",
+        f"- Google account: {facts['google_account'] or 'none'}",
+        f"- Own canopy login: {'yes' if facts['canopy_login'] else 'none'}",
+        f"- Secrets: {', '.join(facts['secrets']) or 'none'}",
+    ])
 
 
 #: A readiness check's report link carries its own permission: whoever holds
@@ -165,6 +156,7 @@ def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[Runner
         # another box — whose run would then report into this box's drill row.
         raise ValueError(f"{runner.name} is leaving: a readiness check of it would never run there")
     drills: list[RunnerDrill] = []
+    from apps.agents.facts import facts_of  # noqa: PLC0415
     from apps.canopy_sessions import close_policy  # noqa: PLC0415 — canopy_sessions imports harness
 
     for agent in agents:
@@ -172,7 +164,7 @@ def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[Runner
         key = f"{DRILL_KEY_PREFIX}{runner.id}:{agent.slug}:{uuid.uuid4().hex[:8]}"
         drill, _ = RunnerDrill.objects.update_or_create(
             runner=runner, agent=agent,
-            defaults={"outcome": RunnerDrill.OUTCOME_PENDING, "summary": "",
+            defaults={"outcome": RunnerDrill.OUTCOME_PENDING, "summary": "", "checks": [],
                       "finished_at": None, "started_at": timezone.now()},
         )
         # The link authorizes the report, not the reporter's identity: an agent
@@ -181,14 +173,19 @@ def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[Runner
         # that cannot report reads exactly like a box that cannot reach canopy.
         report_url = (f"{settings.CANOPY_PUBLIC_BASE_URL}/api/harness/drills/{drill.id}/report"
                       f"?t={drill_report_token(drill)}")
+        facts = facts_of(agent)
         turn, _created = enqueue_turn(
             agent=agent,
             origin=Turn.ORIGIN_API,
             idempotency_key=key,
-            # A check that passed closes its own session; one that failed stays to be read.
+            # A check that found the agent can work closes its own session (its problems are
+            # listed on the runner's page); one that found it cannot stays to be read.
             closing=close_policy.Setting(True, WORK, key),
             prompt=DRILL_PROMPT.format(agent_slug=agent.slug, report_url=report_url,
-                                       github_check=_drill_github_check(agent)),
+                                       facts=drill_facts(facts),
+                                       # On its command line, so an agent with no canopy
+                                       # login of its own is checked on the same facts.
+                                       facts_json=shlex.quote(json.dumps(facts))),
             pinned_runner=runner,
             # A readiness drill is canopy checking a box; whoever started it
             # (the runner's owner by default) is the person it is run for.
@@ -256,15 +253,17 @@ def expire_stale_drills() -> int:
     return count
 
 
-def report_drill(drill: RunnerDrill, *, outcome: str, summary: str) -> RunnerDrill:
+def report_drill(drill: RunnerDrill, *, outcome: str, summary: str,
+                 checks: list[dict] | None = None) -> RunnerDrill:
     """The drilled agent's own callback — proves this environment can reach the
     control plane, not just run its checks locally."""
-    if outcome not in (RunnerDrill.OUTCOME_PASS, RunnerDrill.OUTCOME_FAIL):
-        raise ValueError(f"outcome must be pass|fail, got {outcome!r}")
+    if outcome not in (RunnerDrill.OUTCOME_PASS, RunnerDrill.OUTCOME_WARN, RunnerDrill.OUTCOME_FAIL):
+        raise ValueError(f"outcome must be pass|warn|fail, got {outcome!r}")
     drill.outcome = outcome
     drill.summary = summary
+    drill.checks = checks or []
     drill.finished_at = timezone.now()
-    drill.save(update_fields=["outcome", "summary", "finished_at"])
+    drill.save(update_fields=["outcome", "summary", "checks", "finished_at"])
     if drill.turn_id:
         from apps.canopy_sessions import close_policy  # noqa: PLC0415 — canopy_sessions imports harness
 
@@ -278,7 +277,7 @@ WORK = "readiness_drill"
 
 
 def session_outcome(session):
-    """Whether the check `session` ran passed. The report IS the drill's last act, so nothing more is owed after it."""
+    """Whether the check `session` ran found the agent able to work. The report IS the drill's last act, so nothing more is owed after it."""
     from apps.canopy_sessions.close_policy import Outcome  # noqa: PLC0415 — canopy_sessions imports harness
 
     drill = RunnerDrill.objects.filter(turn__idempotency_key=session.work_ref).first()
@@ -286,5 +285,7 @@ def session_outcome(session):
         return Outcome(False, "a newer readiness check replaced this one", final=True)
     if drill.outcome == RunnerDrill.OUTCOME_PASS:
         return Outcome(True, "the readiness check passed", final=True)
+    if drill.outcome == RunnerDrill.OUTCOME_WARN:
+        return Outcome(True, "the agent can work here; its problems are on the runner's page", final=True)
     return Outcome(False, "the readiness check failed" if drill.outcome == RunnerDrill.OUTCOME_FAIL
                    else "the readiness check has not reported", final=True)

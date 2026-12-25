@@ -748,13 +748,11 @@ def test_the_fleet_view_answers_github_from_the_rows_not_the_boot_report(agent, 
     assert now["claude.version"]["status"] == "ok"  # the box's own checks are untouched
 
 
-# ---- the drill proves shipping, not login ---------------------------------------
+# ---- the drill proves shipping, not login (`canopy agent doctor` probes it) ---------------------------------------
 
-def test_the_drill_probes_pull_request_permission_on_the_agents_repo(agent, runner):
+def test_the_drill_names_the_repo_whose_permission_doctor_probes(agent, runner):
     [drill] = drills.start_drill(runner, [agent])
-    prompt = drill.turn.prompt
-    assert "https://api.github.com/repos/dimagi-internal/echo/pulls" in prompt
-    assert "422 = PASS" in prompt and "403 = FAIL" in prompt
+    assert '"github_repo": "dimagi-internal/echo"' in drill.turn.prompt
 
 
 def test_bootstrap_resolve_carries_this_instances_mailbox(agent, runner, monkeypatch):

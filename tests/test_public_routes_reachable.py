@@ -70,6 +70,7 @@ PUBLIC_PATHS = [
     # A shared recipe run: the page and the one anonymous read it makes.
     "/w/connect/recipe-share/any-token",
     "/api/recipes/shared/any-token/",
+    "/api/harness/drills/1/report",
     "/w/connect/walkthrough/00000000-0000-0000-0000-000000000000",
     "/w/connect/walkthrough/00000000-0000-0000-0000-000000000000/content",
     # A team's public link, at the team's nested address under its workspace.

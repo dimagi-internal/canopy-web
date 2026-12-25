@@ -9,11 +9,24 @@ from ninja import Schema
 from pydantic import Field
 
 
+class DrillCheck(Schema):
+    """One thing a readiness check looked at, and who can put it right."""
+
+    name: str = Field(max_length=120)
+    #: `ok`; `advice` (worth doing, nothing is broken); `problem` (something the agent uses
+    #: does not work; it still runs); `blocker` (the agent cannot work there).
+    level: Literal["ok", "advice", "problem", "blocker"]
+    detail: str = Field(default="", max_length=2000)
+    #: Who fixes it: the `agent`'s owner, whoever looks after the `machine`, or `canopy`.
+    owner: Literal["agent", "machine", "canopy"] = "agent"
+
+
 class RunnerDrillOut(Schema):
     id: int
     agent_slug: str
     outcome: str
     summary: str
+    checks: list[DrillCheck]
     started_at: dt.datetime
     finished_at: dt.datetime | None
     turn_id: uuid.UUID | None
@@ -28,8 +41,9 @@ class DrillIn(Schema):
 
 
 class DrillReportIn(Schema):
-    outcome: Literal["pass", "fail"]
-    summary: str = ""
+    outcome: Literal["pass", "warn", "fail"]
+    summary: str = Field(default="", max_length=8000)
+    checks: list[DrillCheck] = Field(default_factory=list, max_length=100)
 
 
 class MenuAnswerOut(Schema):

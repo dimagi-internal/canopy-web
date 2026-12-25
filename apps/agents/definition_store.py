@@ -110,15 +110,25 @@ def _gitignore(files: dict[str, tuple[bytes, bool]]) -> bytes:
     return (text + "".join(f"{line}\n" for line in missing)).encode("utf-8")
 
 
+def _agent_json(agent: Agent, files: dict[str, tuple[bytes, bool]]) -> dict:
+    out = {**_object_at(files, "config/agent.json"), "email": agent.email or ""}
+    out.pop("google_account", None)
+    if agent.google_account:
+        out["google_account"] = agent.google_account
+    return out
+
+
 def generated_files(agent: Agent, number: int, files: dict[str, tuple[bytes, bool]] | None = None,
                     ) -> dict[str, tuple[bytes, bool]]:
     """The files canopy writes into revision `number`, whose other files are `files`:
     written again on every publish.
 
-    Two are canopy's alone (`policy.generated_paths`). Three are the agent's, completed
+    Two are canopy's alone (`policy.generated_paths`). Four are the agent's, completed
     (`policy.merged_paths`): the plugin manifest keeps what the agent declares (hooks, MCP
     servers, …) under canopy's name, version and description; the Claude Code settings keep
-    the agent's, with its `CANOPY_AGENT`; `.gitignore` gains the lines canopy needs."""
+    the agent's, with its `CANOPY_AGENT`; `.gitignore` gains the lines canopy needs;
+    `config/agent.json` keeps the agent's under the addresses canopy has for it, so its
+    own copy never says a placeholder or an address it no longer has."""
     files = files or {}
     version = f"0.{number}.0"
     description = _description(agent)
@@ -138,6 +148,7 @@ def generated_files(agent: Agent, number: int, files: dict[str, tuple[bytes, boo
         ".claude-plugin/marketplace.json": (_json(marketplace), False),
         ".claude/settings.json": (_json(settings_json), False),
         ".gitignore": (_gitignore(files), False),
+        "config/agent.json": (_json(_agent_json(agent, files)), False),
         f"bin/{agent.slug}-email": (_email_shim(agent), True),
     }
     assert set(out) == policy.generated_paths(agent.slug) | policy.merged_paths()

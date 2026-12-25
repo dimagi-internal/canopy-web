@@ -46,7 +46,8 @@ def test_the_executable_bit_is_part_of_the_identity():
 ])
 def test_editable_paths(path):
     assert ad.editable(path)
-    assert ad.check_tree([_f(path)], slug=SLUG) == []
+    content = "{}" if path == "config/agent.json" else "hello\n"  # canopy fills this one in, so it must parse
+    assert ad.check_tree([_f(path, content)], slug=SLUG) == []
 
 
 @pytest.mark.parametrize("path,code", [
