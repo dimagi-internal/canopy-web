@@ -12,8 +12,9 @@ a network that usually has a metadata service on it. So every fetch here:
   TO THE ADDRESS IT VETTED, not to a second lookup, so DNS cannot answer
   differently between the check and the connection (rebinding). TLS is still
   verified against the hostname;
-* follows no redirects (the cheapest way around a host check), times out
-  quickly, and reads a bounded number of bytes.
+* follows no redirects (the cheapest way around a host check), reads a bounded
+  number of bytes, and gives up on a server that is slow to connect or answer
+  (``timeout``) or that drips its answer (``timeout`` again for the whole of it).
 
 Standard library only (``http.client`` + ``ssl``), so the core SDK needs no HTTP
 client. Extracted from connect-labs ``connect_labs/mcp/client_metadata.py``,
@@ -26,6 +27,7 @@ import ipaddress
 import json
 import socket
 import ssl
+import time
 from urllib.parse import urlencode, urlsplit
 
 TIMEOUT_SECONDS = 5
@@ -98,7 +100,7 @@ def resolve_public(host: str, port: int = 443) -> str:
     private address is exactly the shape a rebinding attack takes)."""
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:  # UnicodeError: a name IDNA cannot encode
         raise FetchError(f"could not resolve {host}") from exc
     addresses = [info[4][0] for info in infos]
     if not addresses:
@@ -108,12 +110,29 @@ def resolve_public(host: str, port: int = 443) -> str:
     return addresses[0]
 
 
+class _DeadlineSocket(ssl.SSLSocket):
+    """A socket whose reads all end by ``deadline``. A socket timeout alone bounds
+    each read, so a server sending a byte at a time could hold the caller for hours."""
+
+    deadline: float | None = None
+
+    def recv_into(self, *args, **kwargs):
+        if self.deadline is not None:
+            left = self.deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("the answer took too long")
+            self.settimeout(min(left, self.gettimeout() or left))
+        return super().recv_into(*args, **kwargs)
+
+
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """Connects to an address vetted in advance while doing TLS (SNI and
     certificate verification) against the hostname."""
 
     def __init__(self, host: str, address: str, *, timeout: float):
-        super().__init__(host, 443, timeout=timeout, context=ssl.create_default_context())
+        context = ssl.create_default_context()
+        context.sslsocket_class = _DeadlineSocket
+        super().__init__(host, 443, timeout=timeout, context=context)
         self._address = address
 
     def connect(self):  # noqa: D401 - http.client API
@@ -131,13 +150,16 @@ def _request(method: str, url: str, *, body: bytes | None, headers: dict,
         target += "?" + parts.query
     conn = _PinnedHTTPSConnection(host, address, timeout=timeout)
     try:
+        conn.connect()
+        # The answer has `timeout` to begin and `timeout` to finish.
+        conn.sock.deadline = time.monotonic() + 2 * timeout
         conn.request(method, target, body=body, headers=headers)
         resp = conn.getresponse()
         data = resp.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise FetchError(f"{url} answered with more than {max_bytes} bytes")
         return resp.status, data, {k: v for k, v in resp.getheaders()}
-    except (OSError, http.client.HTTPException) as exc:
+    except (OSError, http.client.HTTPException, UnicodeError) as exc:
         raise FetchError(f"{url} could not be fetched ({type(exc).__name__})") from exc
     finally:
         conn.close()

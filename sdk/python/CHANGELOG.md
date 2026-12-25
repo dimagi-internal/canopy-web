@@ -2,6 +2,14 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.52.2 — 2026-12-25
+
+**A server that drips its answer can no longer hold a fetch open.**
+
+- `canopy_sdk.fetch` bounded each read but not the answer, so a server sending a byte at a time could hold the caller far
+  past `timeout`. A connected server now has twice `timeout` to answer in full.
+- A host name or path that cannot be encoded is a `FetchError`, not a `UnicodeError`.
+
 ## 0.52.1 — 2026-12-25
 
 **A stored agent's `config/agent.json` is completed by canopy.**

@@ -167,17 +167,20 @@ export function SiteCard({ slug, app, agents, isOwner, canTest, highlighted, rel
           </div>
         </details>
       )}
-      {mayChange && (
+      {canTest && !app.revoked && (
         <FillFromSite
           slug={slug}
           app={app}
           busy={busy}
-          onSave={(facts) =>
-            save({
-              ...facts,
-              // Re-adds canopy's own origin, which the site does not list.
-              ...(app.shows_on_canopy_pages ? { show_on_canopy_pages: true } : {}),
-            })
+          onSave={
+            mayChange
+              ? (facts) =>
+                  save({
+                    ...facts,
+                    // Re-adds canopy's own origin, which the site does not list.
+                    ...(app.shows_on_canopy_pages ? { show_on_canopy_pages: true } : {}),
+                  })
+              : undefined
           }
         />
       )}

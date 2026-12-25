@@ -17,8 +17,8 @@ One exception, and it is not a request: a URL that is canopy-web's OWN host
 document or token endpoint (`self_host.py` — canopy is a host of its own MCP) is
 answered in-process by the function that serves it publicly.
 
-Residual, as in `jwks.py`: DNS rebinding between the check and the connection is
-not defeated here; what comes back must still be a well-formed document for the
+Residual: DNS rebinding between the check and the connection is not defeated here
+(`canopy_sdk.fetch`, which reads a site's keys and its `site.json`, does defeat it); what comes back must still be a well-formed document for the
 exact flow in progress, so a rebound host yields nothing usable.
 """
 from __future__ import annotations

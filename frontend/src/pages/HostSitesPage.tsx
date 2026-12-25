@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { useLocation, useParams } from 'react-router-dom'
-import { buttonVariants, CopyButton, Loading } from 'canopy-ui/ui'
+import { buttonVariants, Loading } from 'canopy-ui/ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { listAgents, type AgentOut } from '@/api/agents'
 import { listHostSites, type HostSite } from '@/api/hostSites'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { ApiError } from '@/api/problem'
-import { askAgentMessage, ConnectSiteForm } from '@/pages/hostSites/ConnectSiteForm'
+import { ConnectSiteForm } from '@/pages/hostSites/ConnectSiteForm'
+import { PrepareSite } from '@/pages/hostSites/PrepareSite'
 import { SiteCard } from '@/pages/hostSites/SiteCard'
 import { SiteHealthTable } from '@/pages/hostSites/SiteHealthTable'
 import { PageHeader } from '@/components/PageHeader'
@@ -24,8 +25,8 @@ export function HostSitesPage(): JSX.Element | null {
   const { workspace: slug } = useParams()
   const { hash } = useLocation()
   const { workspaces } = useWorkspace()
-  // Two tiers (lib/workspaceRoles): an admin reads the sites and runs Test
-  // connection; only an owner registers, changes or disconnects one — a
+  // Two tiers (lib/workspaceRoles): an admin reads the sites and what a site
+  // publishes about itself, and runs Test connection; only an owner registers, changes or disconnects one — a
   // registered key vouches for visitors as members of this workspace.
   const myRole = workspaces.find((w) => w.slug === slug)?.role
   const isOwner = roleAllows(myRole, 'own')
@@ -84,13 +85,7 @@ export function HostSitesPage(): JSX.Element | null {
 
       {!isOwner && (
         <p className="text-[13px] text-muted-foreground">
-          Only a workspace owner can connect or change a site{canTest ? '. You can test them.' : '.'}
-          {canTest && (
-            <>
-              {' '}An agent can prepare a connection for an owner to check and sign with their passkey.{' '}
-              <CopyButton text={askAgentMessage(slug)} className="min-h-6">Copy a message to send your agent</CopyButton>
-            </>
-          )}
+          Only a workspace owner can connect or change a site{canTest ? '. You can test them and prepare a new one.' : '.'}
         </p>
       )}
       {loadError && <p role="alert" className="text-sm text-destructive">{loadError}</p>}
@@ -114,6 +109,7 @@ export function HostSitesPage(): JSX.Element | null {
         ))}
       </section>
 
+      {canTest && !isOwner && <PrepareSite slug={slug} />}
       {isOwner && (
         <ConnectSiteForm
           slug={slug}

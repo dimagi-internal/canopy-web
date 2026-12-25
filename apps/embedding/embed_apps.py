@@ -53,7 +53,8 @@ def require(user, slug: str, capability: str) -> None:
     """404 for a non-member, 403 for a member whose role lacks `capability`.
 
     Two tiers (`apps/workspaces/permissions.py`): READING the host sites,
-    their health and running Test connection is the workspace's INTEGRATIONS
+    their health, running Test connection and reading what a site publishes
+    about itself is the workspace's INTEGRATIONS
     tier (admin); registering a site, changing its origins, agents or signing
     key, or disconnecting it is the OWNER's — a registered key lets that site
     vouch for visitors as members of this workspace, which is holding a key.

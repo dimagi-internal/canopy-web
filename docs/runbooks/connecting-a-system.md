@@ -27,8 +27,9 @@ owner. There is no shell step and no secret to hand over:
    Site URLs, Sign-in issuer and MCP server. The owner **checks the values**, picks which
    of this workspace's agents it may offer, and clicks **Connect**. Nothing is
    adopted without that click. (A host on an older SDK: type the same fields by
-   hand.) Or an agent prepares it: it files the approval
-   `workspace.host_site.connect` and the owner signs it with a passkey.
+   hand.) Or an agent with the workspace's admin role prepares it: it reads the same
+   values with `discover_site` and files the approval
+   `workspace.host_site.connect`, and the owner signs it with a passkey.
 3. The host adds one backend endpoint (mint a visitor token) and one script
    tag.
 

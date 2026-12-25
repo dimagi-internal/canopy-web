@@ -12,7 +12,7 @@ Six tiers, each containing the one below it. What each workspace role may do is 
 - **Link reader** is not a membership: a link you were sent and no account (see "The first tier has no account at all").
 - **Viewer** reads the board and the turns they started and answers a blocked question. They talk to an agent only as far as its access list lets them (a `read_only` line opens read mode, a line naming a host site opens that one); being in the workspace opens nothing.
 - **Editor** sends turns to an agent only if the agent's access list gives them `write` (`POST /api/harness/turns/` needs the workspace role **and** `turn_context.resolve_turn_context` giving them the agent; a line may make every such turn `manual`).
-- **Workspace admin** runs the workspace (reads every LOG, manages members, integrations) and **holds no keys**: no credentials, no shared vault, no host-site registration (`permissions.OWN`).
+- **Workspace admin** runs the workspace (reads every LOG, manages members, integrations) and **holds no keys**: no credentials, no shared vault, no host-site registration (`permissions.OWN`). It does read what a site publishes about itself (`discover_site`), to prepare a connection an owner signs.
 - **Owner** holds the keys (`OWN`) and the workspace kill switch (`CONTROL`), and is the one told about the workspace's alerts and access requests (`services.py`, owners only, never superusers).
 - **Superuser** is everything an owner is, in the workspace and every one below it, as oversight, and is not emailed. Owners and superusers manage each other (`permissions.may_manage_member`). The system superuser (`User.is_superuser`) is the same idea for the whole fleet, with no workspace access.
 

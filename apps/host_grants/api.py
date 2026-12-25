@@ -21,9 +21,11 @@ from apps.embedding import embed_apps
 from apps.embedding.audit import client_ip
 from apps.embedding.rate_limit import (
     SiteAgentsRateLimitError,
+    SiteDiscoveryRateLimitError,
     check_resources_updated,
     check_site_agents_client,
     check_site_agents_issuer,
+    check_site_discovery,
 )
 from apps.embedding.site_fields import described
 from apps.mcp_apps_host import mcp_apps_views
@@ -330,25 +332,30 @@ def _facts_out(origins, jwks_url, issuer, mcp_resource) -> SiteFactsOut:
 
 @needs_router.get("/{slug}/host-sites/discover", response=SiteDiscoveryOut,
                   summary="Read a site's own facts from its signed site.json")
-@gate("own")
+@gate("integrations")
 def discover_site(request: HttpRequest, slug: str, address: str = "",
                   app_id: int | None = None) -> SiteDiscoveryOut:
     """Reads the site's signed `site.json` and returns the facts it declares
     about itself — its Signing keys URL, Site URLs, Sign-in issuer and MCP
-    server — so an owner can fill a host site from them instead of
-    typing them. `address` is the site's address, the URL of its keys, or of the
+    server — so whoever prepares a connection uses the site's own values
+    instead of typing them. For a workspace admin or owner, an agent with that role
+    included; connecting the site stays an owner's. An agent reads this before it
+    files the approval `workspace.host_site.connect`. `address` is the site's address, the URL of its keys, or of the
     document itself; the document is looked for beside its keys, at
     `/.well-known/canopy-site.json` and at `canopy/site.json`. With `app_id` (a
     site this workspace registered) `address` is optional, the document must be
     that site's, and the answer includes what canopy holds now and which fields
-    differ. Nothing is saved: adopt the values with the create or update route."""
-    # Rationale (not in the docstring — it is published): owner-gated because it
-    # is the read half of an owner-only write and makes outbound requests to a
-    # URL the caller typed (https only, public addresses, no redirects —
-    # canopy_sdk.fetch and apps/embedding/jwks.py). It never writes: a site
-    # changing its own trusted origins needs the owner to save them.
+    differ. Nothing is saved: an owner adopts the values with the create or update
+    route, or by signing the approval. 429 `rate_limited` past a few reads a minute."""
+    # Rationale (not in the docstring — it is published): it makes outbound
+    # requests to a URL the caller typed, so every one goes through
+    # canopy_sdk.fetch (https only, public addresses, connected to as checked, no
+    # redirects, bounded, no credentials), the keys' included
+    # (apps/embedding/jwks.py), a refusal never quotes an answer, and each person
+    # has a budget. It never writes: a site changing its own trusted origins
+    # needs the owner to save them.
     try:
-        embed_apps.require(request.user, slug, perms.OWN)
+        embed_apps.require(request.user, slug, perms.INTEGRATIONS)
         app = None
         if app_id is not None:
             app = embed_apps.apps_for(request.user, slug).filter(pk=app_id).first()
@@ -356,6 +363,10 @@ def discover_site(request: HttpRequest, slug: str, address: str = "",
                 raise HttpError(404, "no such host site in this workspace")
     except embed_apps.EmbedAppError as exc:
         raise HttpError(404 if exc.code == "not_found" else 403, f"{exc.code}: {exc.message}")
+    try:
+        check_site_discovery(request.user.pk)
+    except SiteDiscoveryRateLimitError as exc:
+        raise HttpError(429, f"rate_limited: {exc}") from None
     try:
         found = site_needs.discover(address, app=app)
     except site_doc.SiteDocumentError as exc:

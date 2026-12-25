@@ -11,6 +11,7 @@ from unittest import mock
 
 import jwt
 import pytest
+from canopy_sdk.fetch import FetchError
 from cryptography.hazmat.primitives import serialization
 from django.core.cache import cache
 from django.test import Client, override_settings
@@ -33,16 +34,14 @@ def _jwk(pem_private: str, kid: str | None = None) -> dict:
     return d
 
 
-class _Resp:
-    def __init__(self, body: bytes, status=200):
-        self.status_code = status
-        self.raw = mock.Mock()
-        self.raw.read.return_value = body
-
-
 def _serving(doc: dict, status=200):
-    return mock.patch("apps.embedding.jwks.requests.get",
-                      return_value=_Resp(json.dumps(doc).encode(), status))
+    """The site answers with `doc`. What the fetch itself refuses (redirects, size, time,
+    a name that moves) is tests/test_site_discovery_fetch.py, against a real server."""
+    return mock.patch("canopy_sdk.fetch._request", return_value=(status, json.dumps(doc).encode(), {}))
+
+
+def _down():
+    return mock.patch("canopy_sdk.fetch._request", side_effect=FetchError("connection refused"))
 
 
 def _public_dns():
@@ -90,21 +89,10 @@ def test_the_address_is_checked_again_at_fetch_not_only_at_save():
             jwks.keys_for(url)
 
 
-def test_a_redirect_is_not_followed():
-    """The cheapest way around a host check is to be sent somewhere else."""
-    with _public_dns(), mock.patch("apps.embedding.jwks.requests.get") as get:
-        get.return_value = _Resp(b"", status=302)
-        with pytest.raises(jwks.JwksError):
-            jwks.keys_for("https://keys.partner.test/jwks.json")
-    assert get.call_args.kwargs["allow_redirects"] is False
-
-
-def test_an_oversized_body_is_refused():
-    big = {"keys": [{"kty": "OKP", "padding": "x" * (jwks.MAX_BYTES + 10)}]}
-    with _public_dns(), _serving(big):
-        with pytest.raises(jwks.JwksError) as exc:
-            jwks.keys_for("https://keys.partner.test/jwks.json")
-    assert "bytes" in str(exc.value)
+def test_a_url_the_fetch_would_refuse_is_refused_when_it_is_saved():
+    """Otherwise it saves, and every signature from that site is refused later."""
+    with _public_dns(), pytest.raises(jwks.JwksError, match="port"):
+        jwks.validate_url("https://keys.partner.test:8443/jwks.json")
 
 
 # --- following a rotation ------------------------------------------------------
@@ -152,29 +140,19 @@ def test_a_site_whose_server_is_down_keeps_working_on_the_last_good_copy():
     without any fallback at all — the cache answers and nothing is fetched,
     which is how a dead fallback path hides.
     """
-    import requests as _requests
-
     priv, _ = _keypair()
     url = "https://keys.partner.test/jwks.json"
     with _public_dns(), _serving({"keys": [_jwk(priv, kid="k1")]}):
         jwks.keys_for(url)
     cache.delete(jwks._cache_key(url))  # the 10-minute copy has aged out
 
-    with _public_dns(), mock.patch(
-        "apps.embedding.jwks.requests.get",
-        side_effect=_requests.ConnectionError("connection refused"),
-    ) as get:
+    with _public_dns(), _down() as get:
         assert len(jwks.keys_for(url)) == 1
     assert get.called, "it really did try, and really did fall back"
 
 
 def test_with_no_copy_at_all_it_refuses_rather_than_verifying_against_nothing():
-    import requests as _requests
-
-    with _public_dns(), mock.patch(
-        "apps.embedding.jwks.requests.get",
-        side_effect=_requests.ConnectionError("connection refused"),
-    ):
+    with _public_dns(), _down():
         with pytest.raises(jwks.JwksError):
             jwks.keys_for("https://keys.partner.test/jwks.json")
 

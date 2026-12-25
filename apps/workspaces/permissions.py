@@ -66,7 +66,8 @@ LOGS_READ = "logs.read"
 MEMBERS_MANAGE = "members.manage"
 
 #: The workspace's integrations: inbound mailboxes and push config, host
-#: sites (create, edit, test, read health), Slack history and sync.
+#: sites (list, test, read health and what a site publishes; connecting or
+#: changing one is OWN), Slack history and sync.
 INTEGRATIONS = "integrations"
 
 #: The workspace's default runner order: which box takes repo turns, and every

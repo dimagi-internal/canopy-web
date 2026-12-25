@@ -26,7 +26,7 @@ The entry key and the site name differ. An access line opens an entry by **key**
 
 ## Setting one up
 
-1. **Workspace owner:** register the site: its Name and Signing keys URL (or a Public key); to show agents, its Site URLs and the Agents it may offer; for act-as-you, its Sign-in issuer (`host_issuer`) and MCP server (`host_mcp_resource`). An agent can prepare it for the owner to sign: the approval `workspace.host_site.connect` ([approvals.md](approvals.md)). Each field's one label: `apps/embedding/site_fields.py`.
+1. **Workspace owner:** register the site: its Name and Signing keys URL (or a Public key); to show agents, its Site URLs and the Agents it may offer; for act-as-you, its Sign-in issuer (`host_issuer`) and MCP server (`host_mcp_resource`). An agent can prepare it for the owner to sign: it reads what the site publishes with `discover_site` (a workspace admin or owner, an agent with that role included), then files the approval `workspace.host_site.connect` ([approvals.md](approvals.md)). Each field's one label: `apps/embedding/site_fields.py`.
 2. **Agent owner or admin:** add the site under the agent's Read mode and host sites. A new entry starts from `profile_settings.new_site_defaults`; set its tools and paths, and whether it handles sensitive data.
 3. **Access list:** who gets what on the site is the agent's access list, never the entry. Someone holding `read` reaches the entry on that site; a `use:<key>` line opens exactly that entry; `write`, owner and admin reach the whole agent (narrowed on the site's pages, below).
 4. **Runner:** some runner must take the agent's turns, with the `sensitive_data` flag if the entry handles sensitive data.

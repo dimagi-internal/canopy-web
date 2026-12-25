@@ -117,7 +117,8 @@ export type SiteDiscovery = components['schemas']['SiteDiscoveryOut']
 export type SiteFacts = components['schemas']['SiteFactsOut']
 
 /** The facts a site declares about itself in its signed `site.json` — origins,
- *  keys URL, sign-in issuer, MCP server — for an owner to adopt. Read-only:
+ *  keys URL, sign-in issuer, MCP server — for an admin to
+ *  read and an owner to adopt. Read-only:
  *  nothing changes until the owner saves them through `registerHostSite` /
  *  `updateHostSite`. `address` may be the site's address, its keys URL or the
  *  document's; with `appId` it is optional (canopy looks beside the site's keys). */
