@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import re
 
+from . import held_delete_hook
+
 # ACP option kinds, most-permissive first. Used only for ordering a display; the
 # answer is always an explicit optionId the agent gave us.
 _ALLOW_KINDS = ("allow_always", "allow_once")
@@ -71,7 +73,7 @@ def menu_from_permission_request(params: dict) -> dict | None:
     return {
         # ACP asks by presenting options rather than by phrasing a question, so
         # this mirrors the wording the TUI uses for the same decision.
-        "question": "Do you want to proceed?",
+        "question": _delete_question(tool_call) or "Do you want to proceed?",
         "title": _subject(kind, title),
         "body": body,
         "selected": None,
@@ -80,6 +82,22 @@ def menu_from_permission_request(params: dict) -> dict | None:
         # so the runner has to know which one.
         "tool_call_id": tool_call.get("toolCallId") or "",
     }
+
+
+def _delete_question(tool_call: dict) -> str:
+    """For a delete Claude Code held back: what would go and why it asks, in words,
+    since the command itself is often too long to read on a phone. "" for the rest."""
+    raw = tool_call.get("rawInput") if isinstance(tool_call.get("rawInput"), dict) else {}
+    command = raw.get("command")
+    if not held_delete_hook.is_delete(tool_call.get("name"), command):
+        return ""
+    parts = [p.strip() for p in re.split(r"\n|;|&&|\|\|", command)]
+    deletes = [p[:200] for p in parts if held_delete_hook.DELETES.search(" " + p)][:3]
+    said = " ".join(str(raw.get("description") or "").split())[:200]
+    return (("The agent wants to: " + said.rstrip(".") + ". " if said else "")
+            + "The part that deletes: " + "; ".join(deletes) + ". "
+            "Claude Code holds a delete when it cannot tell what would be removed, or when it "
+            "could remove a working or home folder. Allow it?")
 
 
 def _subject(kind: str, title: str) -> str:

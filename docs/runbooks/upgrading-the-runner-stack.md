@@ -49,6 +49,9 @@ the new code and hands off to a new daemon, whose bootstrap re-runs `ensure_clau
 `install_adapter`. Nobody logs in to a box. A laptop runner picks up an adapter bump with the next runner
 release, and keeps `claude` current itself: a laptop below the minimum needs `claude update`.
 
+What canopy works around in Claude Code, and the monthly check that each still applies:
+[harness-workarounds.md](../architecture/harness-workarounds.md).
+
 ## Verifying it
 
 1. **Health**: on canopy-web, the runner's page shows `claude_cli` **ok** with the version and path.

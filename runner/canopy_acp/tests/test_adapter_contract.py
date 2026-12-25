@@ -216,3 +216,41 @@ def test_a_permission_prompt_offers_yes_and_no(run, tmp_path):
     assert len(asked) == 1 and asked[0][0] == "session/request_permission"
     assert {"allow_once", "reject_once"} <= asked[0][1]
     assert (tmp_path / "work" / "made-it").exists()
+
+
+HELD = "mkdir -p a b; touch b/kept; cd a\ncd ../a; rm -f ../b/*"
+
+
+def test_a_held_delete_goes_back_to_the_agent_and_only_its_rewrite_asks(run, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    asked = []
+
+    def refuse(method, params):
+        asked.append(params)
+        return {"outcome": {"outcome": "selected", "optionId": params["options"][-1]["optionId"]}}
+    # The pause stands for the model writing its rewrite (held_delete_hook.TOGETHER_SECONDS).
+    _, _, api, _ = run([[bash("toolu_1", HELD)], [bash("toolu_2", "sleep 3")], [bash("toolu_3", HELD)],
+                        [text("DONE")]], ask_human=refuse)
+    assert "full literal path" in api.calls[1].split('"tool_result"')[-1]
+    assert [p["toolCall"]["toolCallId"] for p in asked] == ["toolu_3"]
+
+
+def test_a_held_delete_with_nobody_there_is_refused_with_the_reason(run, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "work" / "b").mkdir(parents=True)
+    kept = tmp_path / "work" / "b" / "kept"
+    kept.touch()
+    _, _, api, _ = run([[bash("toolu_1", HELD)], [text("DONE")]])
+    assert "Nobody is watching" in api.calls[-1].split('"tool_result"')[-1]
+    assert kept.exists()
+
+
+def test_a_delete_with_a_full_path_runs_unasked(run, tmp_path):
+    """The rewrite the advice asks for must be one Claude Code lets through."""
+    folder = tmp_path / "work" / "b"
+    folder.mkdir(parents=True)
+    (folder / "old").touch()
+    asked = []
+    run([[bash("toolu_1", f"rm -f {folder}/*")], [text("DONE")]],
+        ask_human=lambda method, params: asked.append(params))
+    assert asked == [] and not (folder / "old").exists()

@@ -530,13 +530,16 @@ def _agent_over(conn, **kw):
     agent.conn = conn
     agent.session_id = ""
     agent._session_meta = kw.get("session_meta")
+    agent._ask_human = None
     return agent
 
 
 @pytest.mark.parametrize("meta", [None, {"claudeCode": {"options": {"settingSources": ["user"]}}}])
 def test_session_meta_rides_session_new_and_load(wired, meta):
     """A caller that starts a session with less than the adapter's defaults (a lean page
-    turn) says so in `_meta`; without one nothing extra is sent."""
+    turn) says so in `_meta`; without one only `held_delete_hook` is sent."""
+    from canopy_acp.client import with_held_delete_hook
+    sent = with_held_delete_hook(meta, attended=False)
     conn, fake = wired
     agent = _agent_over(conn, session_meta=meta)
     got = []
@@ -544,14 +547,14 @@ def test_session_meta_rides_session_new_and_load(wired, meta):
     t.start()
     req = fake.read_request()
     assert req["method"] == "session/new"
-    assert req["params"].get("_meta") == meta
+    assert req["params"].get("_meta") == sent
     fake.reply(req["id"], {"sessionId": "sid-1"})
     t.join(2)
     assert got == ["sid-1"]
     t = threading.Thread(target=lambda: agent.load_session("sid-1", timeout=2), daemon=True)
     t.start()
     req = fake.read_request()
-    assert req["method"] == "session/load" and req["params"].get("_meta") == meta
+    assert req["method"] == "session/load" and req["params"].get("_meta") == sent
     fake.reply(req["id"], {})
     t.join(2)
 
