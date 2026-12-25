@@ -83,6 +83,11 @@ def test_an_address_that_is_not_plain_public_https_is_never_connected_to(site, r
     assert site.connected == []
 
 
+def test_an_address_on_another_port_is_told_which_port_is_read(read):
+    detail = read(f"https://{HOST}:8443{KEYS}").json()["detail"]
+    assert "could not read a site.json: port 8443 is not read, only the standard https port (443). " in detail
+
+
 @pytest.mark.parametrize("answers", [["10.1.2.3"], ["127.0.0.1"], ["169.254.169.254"], ["100.64.0.1"],
                                      ["fd00:ec2::254"], [PUBLIC, "192.168.1.1"]])
 def test_a_name_that_resolves_to_a_private_address_is_never_connected_to(site, read, answers):

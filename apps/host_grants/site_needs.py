@@ -300,7 +300,7 @@ def discover(address: str = "", *, app=None) -> Discovery:
             failures.append(str(exc))
     if not token:
         raise wire.SiteDocumentError(
-            "unreachable", "no site.json at " + "; ".join(failures) + ". Serve the SDK's "
+            "unreachable", "could not read a site.json: " + "; ".join(dict.fromkeys(failures)) + ". Serve the SDK's "
             f"canopy/site.json (dimagi-canopy 0.16+), and mount it at {wire.WELL_KNOWN_PATH} "
             "so the site's address alone finds it — or give the URL of its keys")
     try:
