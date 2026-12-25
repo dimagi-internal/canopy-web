@@ -21,6 +21,10 @@ On the product's card, **How it reports**, choose one:
 | **Host site** (preferred) | the product is, or can be, a site connected to canopy ([Settings › Host sites](host-sites.md)): it publishes a public key | only the public key. Nothing secret is handed over; the product rotates its key itself by publishing the next one |
 | **Product key** (`cprk_…`) | anything else: a script, a hosted tool, a product with no site | a hash. The key is shown once; keep it in the product's own secrets, wherever it runs |
 
+An agent can prepare the host site for you: it files the approval `workspace.host_site.connect` (the workspace, the
+site's name, its JWKS URL and the product), and an owner of the workspace reads it and signs with a passkey. That
+connects the site and links it to the product in one step.
+
 A host site needs no agent, no page and no OAuth settings to report: its name and its public key (a JWKS URL, or a
 pasted PEM) are enough. The site must be registered in the product's own workspace. Unlinking a site, revoking it or
 revoking a key stops it at once. Both credentials open the five calls below, for that one product, and nothing else.

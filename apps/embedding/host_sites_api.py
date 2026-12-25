@@ -314,7 +314,8 @@ def list_host_sites(request: HttpRequest, slug: str) -> list[HostSiteOut]:
 def register_host_site(request: HttpRequest, slug: str, payload: ConnectIn) -> Status:
     """Register a site in this workspace. Needs a person at a browser who just
     confirmed with their passkey (403 `step_up_required` otherwise); a token is
-    refused."""
+    refused. An agent fills it in for an owner to sign instead: `file_approval`,
+    kind `workspace.host_site.connect`."""
     stepup.require_recent_step_up(request)
     try:
         app = embed_apps.register(
