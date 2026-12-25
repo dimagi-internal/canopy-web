@@ -569,18 +569,53 @@ def test_a_symlinked_share_is_not_followed(tb, tmp_path):
     cache.rename(tmp_path / "moved")
     cache.symlink_to(elsewhere)
     runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
-    binds = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
-    assert str(cache) not in [d for _s, d in binds]
+    with pytest.raises(tb.Refused, match="no plugins installed yet"):
+        tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
 
 
-def test_a_failed_farm_means_no_plugins_not_no_turn(tb, tmp_path):
+def test_a_turn_with_no_plugins_to_give_does_not_start(tb, tmp_path):
+    """canopy's gating guard is one of them: a turn without them ran with no rails, and no error."""
     home = _runner_home(tmp_path)
     runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
 
     def run(argv, **kw):
         return subprocess.CompletedProcess(argv, 1, "", "cp: denied")
-    assert tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=run) == []
-    assert tb.plugin_share(tmp_path / "turns", "dimagi", {"id": "dimagi"}, run=run) == []
+    with pytest.raises(tb.Refused, match="canopy's rails"):
+        tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=run)
+
+    def slow(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 300)
+    with pytest.raises(tb.Refused, match="canopy's rails"):
+        tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=slow)
+    (tmp_path / "fresh").mkdir()
+    with pytest.raises(tb.Refused, match="no plugins installed yet"):
+        tb.plugin_share(tmp_path / "turns", "dimagi", {**runner, "home": str(tmp_path / "fresh")}, run=run)
+    with pytest.raises(tb.Refused):
+        tb.plugin_share(tmp_path / "turns", "dimagi", {"id": "dimagi"}, run=run)
+
+
+def test_a_turn_waits_for_the_farm_another_is_making(tb, tmp_path):
+    import threading  # noqa: PLC0415
+    home = _runner_home(tmp_path)
+    runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
+    making, go, copy = threading.Event(), threading.Event(), _cp_as_runner([])
+
+    def slow(argv, **kw):
+        making.set()
+        go.wait(20)
+        return copy(argv, **kw)
+    got: list = []
+    first = threading.Thread(target=lambda: got.append(
+        tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=slow)))
+    first.start()
+    assert making.wait(20)
+    second = threading.Thread(target=lambda: got.append(
+        tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=copy)))
+    second.start()
+    go.set()
+    first.join(20)
+    second.join(20)
+    assert len(got) == 2 and got[0] == got[1] and got[0]
 
 
 def test_the_relay_unit_mounts_the_farm_read_only(tb):
