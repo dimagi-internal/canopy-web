@@ -164,6 +164,9 @@ def test_success_without_the_connector_scope_is_a_failure(cr, tmp_path, monkeypa
     a login first that still cannot see Claude Docs."""
     _store_login(tmp_path, scopes=("user:inference",))
     s = _fake_login(cr, monkeypatch, said=b"Login successful.\r\n")
+    now = [0.0]  # it looks for ten seconds: let its pauses be what passes them
+    monkeypatch.setattr(cr.time, "time", lambda: now[0])
+    monkeypatch.setattr(cr.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
     with pytest.raises(cr.MintTimeout, match="user:mcp_servers"):
         s.submit_code("CODE")
 

@@ -13,10 +13,14 @@ import importlib.util
 import os
 import pathlib
 import shutil
+import socketserver
 import sys
 import tempfile
 
 import pytest
+
+# A fake server's shutdown() waits for serve_forever to look at its flag, by default every half second.
+socketserver.BaseServer.serve_forever.__defaults__ = (0.01,)
 
 _MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "cloud_runner.py"
 # A root daemon imports its parts as the files beside it (broker_base.py, turn_names.py, …).

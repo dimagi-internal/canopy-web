@@ -1,5 +1,21 @@
 # Testing
 
+## Writing one
+
+What earns a test and what blocks a merge is the same in all our repos: canopy's
+testing standard (agent-core/testing.md there). An agent loads the skill testing-a-change from the
+project connect/programmer before it writes one, and improving-a-test-suite to judge or speed up many. In short:
+
+- Take the expected answer from what was asked, not from what the code does today.
+- Check the value and what was saved, not that something exists or answered 200.
+- Test the refusal as well as the yes, and each limit exactly at the limit.
+- Fake only what is outside this repo, never our own code.
+- Add your case to the test that is already there before writing a new one.
+- For access, secrets, money or data loss, prove it: `canopy test-audit mutate` plants small bugs in
+  the lines you wrote and says which ones no test noticed.
+- **A slow test is often slow code.** Look at what it waits for or computes before you make the test
+  smaller: a second here is a second for a person too.
+
 ## Backend tests (pytest)
 
 ### Layout
