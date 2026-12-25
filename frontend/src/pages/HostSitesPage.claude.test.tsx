@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { listHostSites, updateHostSite } from '@/api/hostSites'
 import { HostSitesPage } from './HostSitesPage'
+import { askAgentMessage } from './hostSites/ConnectSiteForm'
 import type * as AgentsApi from '@/api/agents'
 import { partial } from '@/testing/partial'
 import type * as HostSitesApi from '@/api/hostSites'
@@ -18,8 +19,9 @@ vi.mock(import('@/api/agents'), async (real) => ({
   ...(await real()),
   listAgents: vi.fn<typeof AgentsApi.listAgents>(async () => partial({ items: [] })),
 }))
+const me = vi.hoisted(() => ({ role: 'owner' }))
 vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({ workspaces: [{ slug: 'acme', role: 'owner' }] }),
+  useWorkspace: () => ({ workspaces: [{ slug: 'acme', role: me.role }] }),
 }))
 vi.mock('@/pages/hostSites/SiteHealthTable', () => ({ SiteHealthTable: () => null }))
 vi.mock('@/pages/hostSites/SiteNeedsTable', () => ({ SiteNeedsSection: () => null }))
@@ -43,7 +45,10 @@ async function open(over: object) {
   await screen.findByText('example-site')
 }
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  me.role = 'owner'
+})
 
 describe('letting a site call Claude', () => {
   it('is a switch a superuser turns on', async () => {
@@ -59,5 +64,20 @@ describe('letting a site call Claude', () => {
     await open({ may_call_claude: true, can_set_may_call_claude: false })
     expect(screen.queryByRole('switch', { name: 'Direct Claude calls' })).toBeNull()
     expect(screen.getByText("May call Claude on canopy's subscriptions")).toBeTruthy()
+  })
+})
+
+describe('an admin, who cannot connect a site', () => {
+  it('is told an agent can prepare it for an owner, with the message owners get', async () => {
+    const writeText = vi.fn(async () => undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    me.role = 'admin'
+    await open({})
+    expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull()
+    expect(screen.getByText(/An agent can prepare a connection for an owner to check and sign/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy a message to send your agent' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(askAgentMessage('acme')))
+    expect(askAgentMessage('acme')).toContain('for an owner to sign')
+    vi.unstubAllGlobals()
   })
 })

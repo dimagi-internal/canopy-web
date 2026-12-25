@@ -117,6 +117,8 @@ export function ApprovalPage(): JSX.Element | null {
     }
   }
 
+  // Closed because the ask was over, not because its time ran out: `outcome` says why.
+  const lapsed = card.status === 'expired' && !!card.result.lapsed
   const standardPlan = STANDARD_PLAN.has(card.kind)
   const plan = (
     <div className={standardPlan ? '' : 'mt-4'} data-testid="approval-plan">
@@ -265,7 +267,7 @@ export function ApprovalPage(): JSX.Element | null {
         </section>
       ) : (
         <section className="rounded-lg border border-border bg-card p-4 text-[13px]" data-testid="approval-outcome">
-          <b>{OUTCOME[card.status]}</b> — {card.outcome}
+          <b>{lapsed ? 'Closed' : OUTCOME[card.status]}</b> — {card.outcome}
           {card.decided?.comment && <span className="block text-muted-foreground">“{card.decided.comment}”</span>}
           {card.status === 'failed' && <p className="mt-1 text-destructive">{card.error}</p>}
           {card.status === 'done' && newKeyStep && (
@@ -285,7 +287,7 @@ export function ApprovalPage(): JSX.Element | null {
           <ol className="mt-3 space-y-0.5 text-[12px] text-muted-foreground" data-testid="approval-history">
             {card.history.map((h, i) => (
               <li key={i}>
-                {h.kind}
+                {lapsed && h.kind === 'expired' ? 'closed' : h.kind}
                 {h.by ? ` · ${h.by}` : ''}
               </li>
             ))}

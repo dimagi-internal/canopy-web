@@ -111,7 +111,8 @@ class Kind:
 
     def lapsed(self, p) -> str | None:
         """Why a pending request can no longer be approved (what it asks for is gone or over), or None.
-        `services.expire_due` closes a lapsed request as expired."""
+        `services.expire_due` closes a lapsed request as expired, and the page and the asking
+        conversation show this reason after "because": write it as a plain clause."""
         return None
 
     def closed(self, p, request) -> None:

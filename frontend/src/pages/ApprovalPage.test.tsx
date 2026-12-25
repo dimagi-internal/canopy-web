@@ -277,4 +277,14 @@ describe('ApprovalPage', () => {
     expect(screen.queryByTestId('approval-approve')).toBeNull()
     expect(screen.getByTestId('approval-kind').textContent).toBe('K · asked by canopy')
   })
+
+  it('says why a request closed when its time had not run out, and never calls it expired', async () => {
+    const why = 'Closed before anyone decided it, because games already has a site named arcade-site.'
+    get.mockResolvedValue({ ...CARD, status: 'expired', outcome: why, result: { lapsed: 'x' },
+                            history: [{ kind: 'expired', by: '', at: '2026-10-30T10:00:00Z' }] })
+    open()
+    const said = (await screen.findByTestId('approval-outcome')).textContent
+    expect(said).toContain(why)
+    expect(said).not.toMatch(/expired/i)
+  })
 })

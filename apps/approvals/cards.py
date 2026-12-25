@@ -55,16 +55,23 @@ def session_url(req: ApprovalRequest, viewer) -> str:
     return scoped_path_or_none(req.session.workspace_id, f"/sessions/{req.session_id}") or ""
 
 
+def lapsed_why(req: ApprovalRequest) -> str:
+    """Why canopy closed `req` before its time ran out (`Kind.lapsed`); "" when it did not."""
+    return str((req.result or {}).get("lapsed") or "") if req.status == ApprovalRequest.EXPIRED else ""
+
+
 def outcome_line(req: ApprovalRequest) -> str:
     """One plain sentence for a request that is no longer pending."""
     by, via = who(req.decided_by), _VIA.get(req.via, req.via)
     where = f" via {via}" if via else ""
+    why = lapsed_why(req)
     return {
         ApprovalRequest.DONE: f"Approved by {by}{where} and done.",
         ApprovalRequest.FAILED: f"Approved by {by}{where}, but it could not be done: {req.error}",
         ApprovalRequest.DECLINED: f"Declined by {by}{where}.",
         ApprovalRequest.CANCELLED: "Withdrawn before anyone decided it.",
-        ApprovalRequest.EXPIRED: "Expired without a decision.",
+        ApprovalRequest.EXPIRED: (f"Closed before anyone decided it, because {why.rstrip('.')}." if why
+                                  else "Expired without a decision."),
     }.get(req.status, "Waiting for a decision.")
 
 

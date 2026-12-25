@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { useLocation, useParams } from 'react-router-dom'
-import { buttonVariants, Loading } from 'canopy-ui/ui'
+import { buttonVariants, CopyButton, Loading } from 'canopy-ui/ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { listAgents, type AgentOut } from '@/api/agents'
 import { listHostSites, type HostSite } from '@/api/hostSites'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { ApiError } from '@/api/problem'
-import { ConnectSiteForm } from '@/pages/hostSites/ConnectSiteForm'
+import { askAgentMessage, ConnectSiteForm } from '@/pages/hostSites/ConnectSiteForm'
 import { SiteCard } from '@/pages/hostSites/SiteCard'
 import { SiteHealthTable } from '@/pages/hostSites/SiteHealthTable'
 import { PageHeader } from '@/components/PageHeader'
@@ -85,6 +85,12 @@ export function HostSitesPage(): JSX.Element | null {
       {!isOwner && (
         <p className="text-[13px] text-muted-foreground">
           Only a workspace owner can connect or change a site{canTest ? '. You can test them.' : '.'}
+          {canTest && (
+            <>
+              {' '}An agent can prepare a connection for an owner to check and sign with their passkey.{' '}
+              <CopyButton text={askAgentMessage(slug)} className="min-h-6">Copy a message to send your agent</CopyButton>
+            </>
+          )}
         </p>
       )}
       {loadError && <p role="alert" className="text-sm text-destructive">{loadError}</p>}

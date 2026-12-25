@@ -64,7 +64,7 @@ function Purpose({ label, help, checked, onChange, children }: {
 /** What to send an agent so it fills this in: it files the approval, and an owner signs it. */
 export function askAgentMessage(workspace: string): string {
   return (
-    `Prepare a host site connection for me to sign in the canopy workspace "${workspace}": file the approval ` +
+    `Prepare a host site connection for an owner to sign in the canopy workspace "${workspace}": file the approval ` +
     `workspace.host_site.connect with the site's ${SITE_FIELDS.name} and ${SITE_FIELDS.jwks_url}. If it will show ` +
     `agents, add its ${SITE_FIELDS.origins} and the ${SITE_FIELDS.agents}. If it reports for a product, name the product.`
   )
