@@ -40,6 +40,7 @@ import logging
 import re
 import threading
 from typing import Any
+from urllib.parse import quote
 
 import httpx2
 from asgiref.sync import sync_to_async
@@ -404,7 +405,7 @@ async def _django_app(scope, receive, send):
         _django_handler = get_asgi_application()
     call = _current_call.get()
     if scope["type"] == "http" and call is not None:
-        refused = _smuggled(scope)
+        refused = _smuggled(scope, call.get("file_path"))
         if refused:
             await _refuse(send, refused)
             return
@@ -444,22 +445,39 @@ def valid_workspace(value) -> bool:
     return isinstance(value, str) and _WORKSPACE_SLUG.fullmatch(value) is not None
 
 
+#: The tools whose route ends in a file path (`{path:path}`), and that argument. Its value may hold
+#: '/', and nothing else a path argument may not: the route takes everything after its prefix, so
+#: no value of it can reach another one. `test_file_path_args_are_the_routes_that_take_one` keeps
+#: this in step with the routes.
+FILE_PATH_ARGS = {"get_agent_definition_file": "path"}
+
+
 def bad_path_arg(value) -> bool:
     """A path parameter that would change WHICH route the call reaches."""
     text = str(value)
     return text in (".", "..") or any(c in text for c in "/?#\\")
 
 
-def _smuggled(scope) -> str | None:
+def bad_file_path_arg(value) -> bool:
+    """A file path that is not a plain relative one: every part of it must pass on its own, so
+    `..` (which would climb out of the route), an empty part, '?', '#' and '\\' are refused."""
+    return any(not part or bad_path_arg(part) for part in str(value).split("/"))
+
+
+def _smuggled(scope, file_path: str | None = None) -> str | None:
     """Why this in-process request names a different route than its tool, or None.
 
     FastMCP percent-encodes a path parameter, but the ASGI transport hands
     Django the DECODED path, so `turn_id="<id>/transcript"` would reach
     `/turns/<id>/transcript` from a tool named for `/turns/<id>` — past the
     tool-name confinement of a confined or delegated caller
-    (`TurnScopeMiddleware`, `DelegatedScopeMiddleware`). No canopy route takes a
-    path parameter holding a separator, so refusing one costs nothing."""
+    (`TurnScopeMiddleware`, `DelegatedScopeMiddleware`). Only a route that ends
+    in a file path takes a separator (`FILE_PATH_ARGS`); `file_path` is that
+    argument's value, and only the end of the path that spells it is let through."""
     raw = (scope.get("raw_path") or b"").lower()
+    if file_path and not bad_file_path_arg(file_path):
+        # FastMCP writes '.' as %2E too.
+        raw = raw.replace(b"%2e", b".").removesuffix(quote(file_path, safe="").lower().encode())
     if any(s in raw for s in _SMUGGLED):
         return "a path argument may not contain '/', '?', '#' or '\\'"
     path = scope.get("path") or ""
@@ -621,8 +639,13 @@ class CanopyAPITool(OpenAPITool):
         # could not catch it. `_django_app` checks the encoded path again.
         if workspace and not valid_workspace(workspace):
             raise Refusal(f"not a workspace slug: {workspace!r}")
+        file_arg = FILE_PATH_ARGS.get(self.name)
         for key, value in args.items():
-            if "{" + key + "}" in self._route.path and bad_path_arg(value):
+            if key == file_arg:
+                if bad_file_path_arg(value):
+                    raise Refusal(f"{key} must be a relative file path like 'skills/turn/SKILL.md': no '..', "
+                                  "'.' or empty part, no '?', '#' or backslash")
+            elif "{" + key + "}" in self._route.path and bad_path_arg(value):
                 raise Refusal(f"{key} may not contain '/', '?', '#' or a backslash, "
                               "nor be '.' or '..'")
         principal = _principal()
@@ -648,6 +671,7 @@ class CanopyAPITool(OpenAPITool):
             "principal": principal, "workspace": workspace,
             "json_body": self._route.request_body is not None,
             "headers": _forwarded_headers(),
+            "file_path": str(args[file_arg]) if file_arg in args else None,
         })
         try:
             result = await super().run(args)

@@ -7,6 +7,7 @@ caller, the tenant and the ACL are the API's own.
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from asgiref.sync import async_to_sync
@@ -356,6 +357,63 @@ def test_the_transport_refuses_a_smuggled_path_on_its_own(tenancy, monkeypatch, 
     monkeypatch.setattr(api_tools, "bad_path_arg", lambda value: False)
     with as_user(tenancy["jj"]), pytest.raises(ToolError, match="400"):
         _call("get_agent", {"slug": slug})
+
+
+def test_file_path_args_are_the_routes_that_take_one():
+    """`FILE_PATH_ARGS` names exactly the routes that end in `{<arg>:path}`."""
+    found = {}
+    for _, router in api._routers:
+        for template, view in router.path_operations.items():
+            m = re.search(r"\{path:(\w+)\}|\{(\w+):path\}", template)
+            if m:
+                for op in view.operations:
+                    found[op.operation_id or op.view_func.__name__] = m.group(1) or m.group(2)
+    assert found == api_tools.FILE_PATH_ARGS
+
+
+@pytest.fixture()
+def asked_paths(monkeypatch):
+    """The path each tool call hands Django, in place of Django answering it."""
+    seen = []
+
+    async def handler(scope, receive, send):
+        seen.append(scope["path"])
+        await send({"type": "http.response.start", "status": 200,
+                    "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    monkeypatch.setattr(api_tools, "_django_handler", handler)
+    return seen
+
+
+def _file(path, **over):
+    return _call("get_agent_definition_file", {"slug": "hal", "number": 1, "path": path, **over})
+
+
+@pytest.mark.parametrize("path", ["persona.md", "skills/turn/SKILL.md", "docs/A b.md"])
+def test_a_file_in_a_folder_can_be_read(tenancy, asked_paths, path):
+    with as_user(tenancy["jj"]):
+        _file(path)
+    assert len(asked_paths) == 1
+    assert asked_paths[0].endswith(f"/agents/hal/definition/revisions/1/files/{path}")
+
+
+@pytest.mark.parametrize("path", ["../diff", "skills/../../diff", "a//b", "/etc/x", "a/", "a/./b", "a?x=1",
+                                  "a/b#c", "a\\b", ""])
+def test_a_file_path_cannot_leave_its_route(tenancy, asked_paths, path):
+    with as_user(tenancy["jj"]), pytest.raises(ToolError):
+        _file(path)
+    assert asked_paths == []
+
+
+def test_only_the_file_path_of_that_tool_may_hold_a_slash(tenancy, asked_paths, monkeypatch):
+    """With the argument check out of the way, the transport still refuses a slash in `slug`."""
+    with as_user(tenancy["jj"]), pytest.raises(ToolError, match="may not contain"):
+        _file("skills/turn/SKILL.md", slug="hal/runners")
+    monkeypatch.setattr(api_tools, "bad_path_arg", lambda value: False)
+    with as_user(tenancy["jj"]), pytest.raises(ToolError, match="400"):
+        _file("skills/turn/SKILL.md", slug="hal/runners")
+    assert asked_paths == []
 
 
 @pytest.mark.parametrize("ws", ["connect/../secret", "secret/", "Connect", "a?b", "../api"])
