@@ -702,3 +702,17 @@ def test_daily_counts_are_kept_for_months_and_the_page_is_given_thirty_days(worl
     assert [n for n in (40, 200, 400) if (now - dt.timedelta(days=n)).date().isoformat() in row.days] == [40, 200]
     got = as_user(world["viewer"]).get("/api/products/shop/problems").json()["problems"][0]["days"]
     assert sorted(got.values()) == [1, 1]
+
+
+def test_the_turn_is_told_how_to_read_the_logs_and_whether_it_must_ask(world, settings):
+    """A bare `aws` has no credentials on a runner. An agent that holds the role is told so, any other how to ask."""
+    settings.CANOPY_AWS_ROLE_AGENTS = {"labs-read": [world["keeper"].slug]}
+    report(world, problem())
+    holds = turns().get().prompt
+    assert "aws --profile labs-read logs" in holds and "with no approval" in holds and "aws request" not in holds
+
+    settings.CANOPY_AWS_ROLE_AGENTS = {"labs-read": []}
+    _pass(31)                                                   # canopy spaces its turns
+    report(world, problem(file="shop/orders/pay.py"))
+    asks = turns().last().prompt
+    assert "canopy aws request --role labs-read" in asks and "with no approval" not in asks
