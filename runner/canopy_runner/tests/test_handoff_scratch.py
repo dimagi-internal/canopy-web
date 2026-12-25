@@ -5,7 +5,6 @@ Real git and real files, as in test_handoff_clones.py."""
 from __future__ import annotations
 
 import os
-import re
 
 import pytest
 
@@ -31,7 +30,7 @@ def session(origin, tmp_path, tmp_root):  # noqa: F811
 
 
 def scratch_of(tmp_root, wt, sid=SID):
-    pad = tmp_root / f"claude-{os.getuid()}" / re.sub(r"[^A-Za-z0-9]", "-", str(wt.resolve())) / sid / "scratchpad"
+    pad = tmp_root / clones.scratch_name(wt) / sid / "scratchpad"
     pad.mkdir(parents=True)
     return pad
 
