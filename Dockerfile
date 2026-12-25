@@ -104,6 +104,13 @@ RUN SECRET_KEY=build-placeholder \
     GOOGLE_OAUTH_CLIENT_SECRET=placeholder \
     python manage.py collectstatic --noinput
 
+# A gzipped copy beside every built file: WhiteNoise serves it to a browser that takes gzip
+# (all of them), so the app's code is ~0.9 MB on the wire rather than ~3.3 MB. Made here, once,
+# not per request. The original stays for a client that does not.
+RUN python -m whitenoise.compress --quiet frontend/dist \
+    && python -m whitenoise.compress --quiet site/dist \
+    && ls frontend/dist/assets/index-*.js.gz > /dev/null
+
 # The sha of the last commit that touched the laptop runner's own source, passed
 # in by the deploy workflow (which needs fetch-depth: 0 to compute it). A runner
 # reports the same quantity on its heartbeat and the supervisor alerts when they
