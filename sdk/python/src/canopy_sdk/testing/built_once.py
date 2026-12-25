@@ -13,7 +13,8 @@ its own deep copy of what the fixture returned. So a test may write to the rows 
 objects, and the next one still starts from the world as built.
 
 - **What it may ask for:** `db`, `client`, other `@built_once` fixtures, and a *switch*: an ordinary
-  fixture that touches no rows and asks for nothing but `settings`, `monkeypatch` and other switches
+  fixture that touches no rows and asks for nothing but `settings`, `monkeypatch`, other switches and
+  `request`, of which it may read `request.node` (its test's markers)
   (`key = pytest.fixture(software_server_key)`). A switch is on while the world is built, off again,
   then on for each test as usual; the file's own autouse fixtures must be switches too. Anything
   else a single test owns (`monkeypatch` itself, `tmp_path`) is refused.
@@ -59,7 +60,7 @@ def configure(*, whole_run=(), around_build=None) -> None:
 
 
 #: Fixtures of pytest and its plugins that are one test's.
-_ONE_TESTS_OWN = {"request", "tmp_path", "capsys", "capfd", "caplog", "recwarn", "mailoutbox", "db", "rf"}
+_ONE_TESTS_OWN = {"tmp_path", "tmpdir", "capsys", "capfd", "caplog", "recwarn", "mailoutbox", "db", "rf"}
 
 
 class _Worlds:
@@ -70,6 +71,7 @@ class _Worlds:
         self.stack: list[tuple] = []
         self.module = None
         self.opened = 0.0
+        self.marks: tuple = ()    # its test's markers, when a switch reads them
         self.switched: dict = {}  # fixture function -> the switches' values it was built with
         self.current: dict = {}   # what the running test may copy from
         self.error: Exception | None = None   # why the running test's world could not be built
@@ -149,7 +151,7 @@ def _switched_on(item, names: list[str], blocker):
     """Those switches on, as they are for a test; their values by name."""
     defs = item._fixtureinfo.name2fixturedefs
     patch, settings, on, running = pytest.MonkeyPatch(), Settings(_is_pytest_django=True), {}, []
-    on.update(monkeypatch=patch, settings=settings)
+    on.update(monkeypatch=patch, settings=settings, request=types.SimpleNamespace(node=item))
 
     def turn_on(name: str, asked_by: str):
         if name in on:
@@ -192,6 +194,21 @@ def _of_the_file(item) -> list[str]:
             and not hasattr(defs[n][-1].func, "built_once")]
 
 
+def _marks(item, switches: list[str]) -> tuple:
+    """`item`'s markers if any of the switches could read them: a world built under others is not its."""
+    defs, seen = item._fixtureinfo.name2fixturedefs, set()
+
+    def reads(name: str) -> bool:
+        if name == "request" or name in seen or not defs.get(name):
+            return name == "request"
+        seen.add(name)
+        return any(reads(a) for a in inspect.signature(defs[name][-1].func).parameters)
+
+    if not any([reads(name) for name in switches]):
+        return ()
+    return tuple(sorted(f"{m.name}{m.args}{m.kwargs}" for m in item.iter_markers() if m.name != "parametrize"))
+
+
 def _place(fn) -> tuple:
     return fn.__code__.co_filename, fn.__code__.co_firstlineno
 
@@ -200,8 +217,11 @@ def _open(item, blocker) -> None:
     """Have exactly the worlds `item` names open, reusing the ones already there."""
     plan = _plan(item)
     module = item.getparent(pytest.Module)
-    if module is not _worlds.module or time.monotonic() - _worlds.opened > MAX_AGE:
+    asked = [a for _, args in plan for a in args.values() if isinstance(a, _Switch)]
+    marks = _marks(item, _of_the_file(item) + asked) if plan else _worlds.marks
+    if module is not _worlds.module or marks != _worlds.marks or time.monotonic() - _worlds.opened > MAX_AGE:
         _worlds.drop()
+    _worlds.marks = marks
     wanted = {fixture for fixture, _ in plan}
     keep = 0
     while keep < len(_worlds.stack) and _worlds.stack[keep][0] in wanted:
@@ -214,7 +234,7 @@ def _open(item, blocker) -> None:
         shared = {d.func for found in item._fixtureinfo.name2fixturedefs.values() for d in found
                   if d.baseid in _whole_run}
         own = any(f not in shared for f, _ in todo)
-        switches = (_of_the_file(item) if own else []) + [a for _, args in plan for a in args.values() if isinstance(a, _Switch)]
+        switches = (_of_the_file(item) if own else []) + asked
         for name in switches:
             if (defs := item._fixtureinfo.name2fixturedefs.get(name)) and defs[-1].cached_result is not None:
                 raise pytest.UsageError(f"`{name}` was on for this test before its database was open, and building the "

@@ -111,6 +111,23 @@ def test_what_one_test_owns_is_refused(request, django_db_blocker, asks):
             pass
 
 
+@pytest.fixture
+def by_marker(request, settings):
+    settings.CANOPY_BUILT_ONCE_FLAVOUR = "sweet" if request.node.get_closest_marker("filterwarnings") else "sour"
+
+
+@built_once
+def marked(by_marker):
+    from django.conf import settings
+
+    return user_named(settings.CANOPY_BUILT_ONCE_FLAVOUR)
+
+
+@pytest.mark.parametrize("taste", ["sour", pytest.param("sweet", marks=pytest.mark.filterwarnings("default")), "sour"])
+def test_a_world_built_for_a_test_with_other_markers_is_not_this_ones(marked, taste):
+    assert marked.username == User.objects.get().username == taste
+
+
 # ---- a world built on another --------------------------------------------------------------------
 
 @built_once
