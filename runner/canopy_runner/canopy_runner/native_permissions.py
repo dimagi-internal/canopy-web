@@ -165,20 +165,15 @@ def _glob_class(exclude) -> str:
     breaks the whole rule (measured on Claude Code 2.1.310, as is all of this), while
     a range with `[`, `]` or `^` inside it works. Covers U+0001-U+FFFF, the UTF-16
     surrogates included, which is how a character outside the BMP is matched."""
-    skip = {c for e in exclude for c in (e, e.lower(), e.upper())} | {"/"}
+    # From one excluded character to the next, not over all 65,535: a kept name asks for a class per
+    # character, and that took about a second at the start of every confined turn.
+    skip = {ord(c) for e in exclude for c in (e, e.lower(), e.upper()) if len(c) == 1} | {ord("/")}
     parts: list[tuple[int, int]] = []
-    start = prev = None
-    for cp in range(0x01, 0x10000):
-        if chr(cp) in skip:
-            if start is not None:
-                parts.append((start, prev))
-                start = None
-            continue
-        if start is None:
-            start = cp
-        prev = cp
-    if start is not None:
-        parts.append((start, prev))
+    start = 0x01
+    for cp in sorted(c for c in skip if 0x01 <= c <= 0xFFFF) + [0x10000]:
+        if start < cp:
+            parts.append((start, cp - 1))
+        start = cp + 1
     return "[" + "".join(chr(a) if a == b else f"{chr(a)}-{chr(b)}" for a, b in parts) + "]"
 
 

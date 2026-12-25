@@ -10,9 +10,31 @@ adopts, silently breaking session-reuse ownership.
 
 So redirect the pin to tmp for EVERY test, not just the ones that mean to touch it.
 """
+import socketserver
+import sys
+import time
+
 import pytest
 
-from canopy_runner import cdp_control
+from canopy_runner import cdp_control, execute
+
+# A fake server's shutdown() waits for serve_forever to look at its flag, by default every half second.
+socketserver.BaseServer.serve_forever.__defaults__ = (0.01,)
+
+_REAL_SLEEP = time.sleep
+
+
+def _short_sleep(seconds):
+    """The runner's own pauses between looks (up to 2 s) end at once here; a test's own sleep is kept."""
+    ours = sys._getframe(1).f_globals.get("__name__", "").startswith("canopy_runner.")
+    _REAL_SLEEP(min(seconds, 0.02) if ours else seconds)
+
+
+@pytest.fixture(autouse=True)
+def _short_waits(monkeypatch):
+    monkeypatch.setattr(time, "sleep", _short_sleep)
+    # A box with no emdash worktree to find gives up looking after this long: 10 s for real.
+    monkeypatch.setattr(execute, "NATIVE_WAIT_SECONDS", 0.2)
 
 
 @pytest.fixture(autouse=True)
