@@ -139,7 +139,7 @@ migrations the PR adds, cloned once per worker (about 20 seconds). A push to mai
 from nothing, which proves the whole migration graph applies. That push also saves,
 once a day, the bytecode the suite compiles to (`.github/actions/python-bytecode`), so a job starts
 its tests about 15 seconds sooner. The PR's `PR fast checks` runs the
-test files the PR changed on the same database.
+test files the PR changed on the same database, up to 60 of them; a wider sweep is left to the queue.
 
 Each file weighs the median of its per-run seconds over the runs that ran it, so one slow run
 does not move the plan. The job's `--durations` lists what holds a shard up.
