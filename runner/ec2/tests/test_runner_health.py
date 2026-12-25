@@ -42,7 +42,12 @@ def _the_real_packages_come_back(cloud_runner):
     def held():
         return {m: v for m, v in sys.modules.items() if m.partition(".")[0] in TURN_PACKAGES}
     modules, lazy = held(), dict(cloud_runner._LAZY_MODULES)
+    import canopy_runner
+    from canopy_runner import clones, handoff
     yield
+    for name, module in (("clones", clones), ("handoff", handoff)):
+        sys.modules[f"canopy_runner.{name}"] = module
+        setattr(canopy_runner, name, module)
     for name in held():
         del sys.modules[name]
     sys.modules.update(modules)
@@ -123,6 +128,16 @@ def test_an_update_reaches_new_turns_though_the_old_code_was_already_loaded(
     cloud_runner.sync_runner_src()
     assert cloud_runner._acp_core().V == 2
     assert adopted.V == 1, "a running turn keeps the copy it holds"
+
+
+def test_an_update_reaches_what_packs_a_move_too(cloud_runner):
+    """The first heartbeat loads it (`pack_check`), before the clone is synced."""
+    before = cloud_runner._handoff_core()
+    assert before is not None and cloud_runner._handoff_core() is before
+    cloud_runner._forget_turn_packages()
+    after = cloud_runner._handoff_core()
+    assert after is not before and after.clones is not before.clones
+    assert after.PACK_CHECK_VERSION == before.PACK_CHECK_VERSION
 
 
 def test_a_sha_that_is_not_on_main_is_refused_and_the_clone_kept(
