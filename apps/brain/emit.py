@@ -79,6 +79,8 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
         return _emit_link(run, body=body, source_ids=source_ids)
     if not isinstance(body, dict) or len(json.dumps(body, default=str)) > MAX_BODY_CHARS:
         raise EmitRefusedError(f"body must be an object of at most {MAX_BODY_CHARS} characters")
+    if reviewing.UNCOUNTED in body:
+        raise EmitRefusedError(f"body.{reviewing.UNCOUNTED} is written when a session is taken out of a count, not by a run")
     ids = {int(i) for i in source_ids}
     aggregate_class = cap.purpose_class == AGGREGATE
     if aggregate_class and "evidence" in body:
@@ -161,7 +163,7 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
         known = repeat or findings.came_back_of(run, kind=kind, key=clean_key, workspace=workspace)
         if known is not None and (talk := reviewing.about(known, sources, body.get("evidence"))):
             raise EmitRefusedError(f"source(s) {talk} are about finding {known.pk} (they open it, name it or were asked "
-                                   "to fix it before the words you cite), so they are not it happening again. Nothing "
+                                   "to fix it before the words you cite, or were taken out of its count), so they are not it happening again. Nothing "
                                    "was written: leave them out, and if nothing else shows it, emit nothing for it")
         if repeat is not None:                   # a repeat costs no output of the budget
             out = findings.fold(repeat, run, title=clean_title, body=scrubbed, cited=ids, judged=judged)

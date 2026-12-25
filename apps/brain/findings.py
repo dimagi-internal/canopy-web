@@ -249,6 +249,7 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
     """Take a repeat into `out`: one more sighting, the newer words, and lineage to what this run read. Its status is
     left as it is (a dismissed one stays dismissed), and so is a prediction still waiting to be marked. The run that
     saw it last sending a new `link` only adds the link: no sighting, and the words stay."""
+    from . import reviewing  # noqa: PLC0415 — cycle: reviewing -> findings
     from .emit import write_lineage  # noqa: PLC0415 — cycle: emit -> findings
 
     with transaction.atomic():
@@ -267,6 +268,8 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
             # ... and a link that is new adds only itself: the finding keeps the words it has, however short the repeat
             if "merged_from" in (locked.body or {}) and isinstance(body, dict) and "merged_from" not in body:
                 body = {**body, "merged_from": locked.body["merged_from"]}
+            if notes := [n for n in reviewing.notes(locked.body) if n["source"] not in cited]:
+                body = {**body, reviewing.UNCOUNTED: notes}
             locked.title, locked.body = title or locked.title, body
         if judged:
             locked.judgment = judgment.folded(judged, locked.judgment)
@@ -480,6 +483,8 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
     same = ("capability_id", "workspace_id", "subject_type", "subject")
     if any(getattr(keep, f) != getattr(dup, f) for f in same):
         raise MergeRefusedError("only outputs of the same learner, subject and workspace merge")
+    from . import reviewing  # noqa: PLC0415 — cycle: reviewing -> findings
+
     with transaction.atomic():
         a = BrainOutput.objects.select_for_update().get(pk=keep.pk)
         b = BrainOutput.objects.select_for_update().get(pk=dup.pk)
@@ -499,8 +504,15 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
                 if isinstance(b.body.get(k), list) and isinstance(body.get(k, []), list):
                     body[k] = [*body.get(k, []), *(x for x in b.body[k] if x not in body.get(k, []))]
         body["merged_from"] = [*body.get("merged_from", []), note] if isinstance(body.get("merged_from"), list) else [note]
+        cited = set(OutputLineage.objects.filter(output_kind="brain.output", output_id=str(a.pk), cited=True)
+                    .values_list("source_id", flat=True))
+        if notes := {n["source"]: n for o in (b, a) for n in reviewing.notes(o.body) if n["source"] not in cited}:
+            body[reviewing.UNCOUNTED] = list(notes.values())
+        else:
+            body.pop(reviewing.UNCOUNTED, None)
         seen_at = max([t for t in (a.last_seen_at or a.created_at, b.last_seen_at or b.created_at) if t])
-        both = [{"at": t} for t in (*sighting_times(a), *sighting_times(b))]
+        both = [s for o in (a, b) for s in ([s for s in (o.sightings or []) if isinstance(s, dict) and s.get("at")]
+                                            or [{"at": t} for t in sighting_times(o)])]
         a.seen, a.last_seen_at, a.body = a.seen + b.seen, seen_at, body
         a.sightings = sorted(both, key=lambda x: x["at"])[-SIGHTINGS_KEPT:]
         a.save(update_fields=["seen", "last_seen_at", "sightings", "body", "updated_at"])

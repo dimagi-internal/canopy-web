@@ -36,7 +36,7 @@ SCORED_KEPT = 20
 #: The confidence bands of the scorecard, as (from, below).
 BANDS = ((0.0, 0.5), (0.5, 0.7), (0.7, 0.9), (0.9, 1.01))
 #: Body fields a restatement may not touch: what was read, and what was merged in.
-KEPT_IN_BODY = ("evidence", "examples", "merged_from")
+KEPT_IN_BODY = ("evidence", "examples", "merged_from", "uncounted")
 
 
 class JudgmentError(ValueError):

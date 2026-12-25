@@ -41,7 +41,8 @@ const AFTER: Record<string, { word: string; tone: StatusTone; says: string }> = 
 const QUOTES_SHOWN = 2
 /** The body fields drawn on purpose; every other one is under "More about this finding". */
 const KNOWN = new Set(['severity', 'type', 'signal', 'fix_belongs', 'what_happened', 'suggested_fix', 'evidence', 'proof',
-  'not_checked', 'success_measure', 'merged_from', 'summary', 'first_step', 'worth_knowing'])
+  'not_checked', 'success_measure', 'merged_from', 'summary', 'first_step', 'worth_knowing',
+  'uncounted'])
 
 export const statusOf = (o: BrainOutput) => o.status || 'open'
 const fixBelongs = (o: BrainOutput): Record<string, unknown> => {
@@ -224,6 +225,7 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
   const rest = Object.entries(body).filter(([k, v]) => !KNOWN.has(k) && v !== null && v !== '' &&
     !(Array.isArray(v) && v.length === 0))
   const merged = mergedTitles(body.merged_from)
+  const uncounted = uncountedWhy(body.uncounted)
   const where = whereOf(o)
   const j = judgmentOf(o)
   return (
@@ -303,6 +305,7 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
           {str(body.proof) && <p>How sure: {str(body.proof)}</p>}
           {str(body.not_checked) && <p>Not checked: {str(body.not_checked)}</p>}
           {merged.length > 0 && <p className="whitespace-pre-wrap">Merged from: {merged.join('\n')}</p>}
+          {uncounted.map((why, i) => <p key={i}>A session no longer counted: {why}</p>)}
           {rest.length > 0 && (
             <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5">
               {rest.map(([k, v]) => (
@@ -608,6 +611,11 @@ function Sources({ o }: { o: BrainOutput }): JSX.Element {
       </p>
     </details>
   )
+}
+
+/** Why each session taken out of this finding's count was (`uncounted`, notes `uncount_output` wrote). */
+function uncountedWhy(v: unknown): string[] {
+  return Array.isArray(v) ? v.map((n) => str((n as { why?: unknown } | null)?.why)).filter(Boolean) : []
 }
 
 /** The titles of the findings merged into this one (`merged_from`, notes the merge wrote), in words. */

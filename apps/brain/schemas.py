@@ -741,6 +741,28 @@ class BrainOutputMergeIn(StrictModel):
     duplicate: int = Field(description="The id of the output that is the same problem: it is folded into this one.")
 
 
+class BrainUncountIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: uuid.UUID = Field(description="The session that was counted and is not the problem happening.")
+    why: str = Field(min_length=1, max_length=500, description="Why not, in your own words (it only reviewed the "
+                     "finding, say). Kept on the finding.")
+
+
+class BrainSightingLeftOut(StrictModel):
+    at: str = Field(description="When it was seen, as in the finding's `sightings`.")
+    why: str = Field(description="quotes_another: the run that saw it quoted another session too. may_rest_on_another: "
+                     "that run had read another session the finding counts, and which it cited is not known. run_unknown: "
+                     "which run saw it is not known.")
+
+
+class BrainUncountOut(StrictModel):
+    output: BrainOutputOut
+    changed: bool = Field(description="False when the session was taken out before.")
+    dropped: int = Field(description="How many sightings went: those with nothing but this session behind them.")
+    left: list[BrainSightingLeftOut] = Field(description="Sightings that involve this session, or may, and stay.")
+
+
 class BrainOutputStatusIn(StrictModel):
     model_config = ConfigDict(extra="forbid")
 
