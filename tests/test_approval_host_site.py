@@ -12,7 +12,7 @@ import pytest
 from django.test import Client
 
 from apps.agents.models import Agent
-from apps.approvals import kinds, services
+from apps.approvals import cards, kinds, services
 from apps.approvals.models import ApprovalRequest
 from apps.embedding import jwks
 from apps.passkeys.testing import grant_step_up
@@ -144,7 +144,10 @@ def test_a_private_address_is_refused_at_signing(w, public_host):
 def test_it_lapses_when_someone_connects_a_site_of_that_name(w):
     req = _file(w)
     AppCredential.create_credential(name="arcade-site", created_by=w.owner, workspace="games")
-    assert services.settle(req.pk).status == ApprovalRequest.EXPIRED
+    closed = services.settle(req.pk)
+    assert closed.status == ApprovalRequest.EXPIRED
+    assert cards.outcome_line(closed) == (
+        "Closed before anyone decided it, because games already has a site named arcade-site.")
 
 
 def test_the_preview_says_when_another_site_stops_reporting(w):

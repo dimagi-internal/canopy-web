@@ -91,5 +91,9 @@ def _outcome(req: ApprovalRequest) -> str:
                 "it again. Go on with what was waiting for it, if you have not already.")
     if req.status == ApprovalRequest.CANCELLED:
         return f"{req.comment} It needs no decision any more. Go on with what was waiting for it."
+    if cards.lapsed_why(req):
+        return (f"{cards.outcome_line(req)} This approval changed nothing itself. If what you asked for is already in "
+                "place, go on with what was waiting for it. If it is not, say so here, and do not do it another way or "
+                "ask again unless the person here wants that.")
     return (f"{cards.outcome_line(req)}{said} Nothing was changed. Say so here, and do not do it another way or "
             "ask again unless the person here wants that.")

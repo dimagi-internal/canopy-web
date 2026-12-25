@@ -53,7 +53,7 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   workspaces, and by nobody else (`api.py::_visible`, `list_approvals`), on `/approvals/<id>`
   (`cards.url`); `POST /api/approvals/` refuses to file one; it reaches them whatever their
   approval-card preference (`delivery.deliver`). `Kind.lapsed` closes one whose ask is over (the turn
-  ended) and `Kind.closed` carries a decline, withdrawal or expiry back to its own record.
+  ended), as `expired` with its reason, which the page and the asking conversation show, and `Kind.closed` carries a decline, withdrawal or expiry back to its own record.
 - **Connecting a site is filled in by an agent and signed by an owner.** `workspace.host_site.connect`
   (`kinds/host_site_connect.py`, `step_up`) stands in for registering a host site and linking it to a product. An owner
   of the workspace approves it. Its keys come from a Signing keys URL, whose host the preview names; what lets a site do more

@@ -246,18 +246,29 @@ def settle(request_id: int) -> ApprovalRequest | None:
         req = ApprovalRequest.objects.select_for_update(of=("self",)).filter(pk=request_id).first()
         if req is None:
             return None
-        if req.is_pending and ((req.expires_at and req.expires_at <= timezone.now()) or _lapsed(req)):
-            _close(req, ApprovalRequest.EXPIRED, None, via="", comment="", event=ApprovalEvent.EXPIRED)
+        if not req.is_pending:
+            return req
+        late = req.expires_at and req.expires_at <= timezone.now()
+        why = None if late else _lapsed(req)
+        if late or why is not None:
+            _expire(req, why)
             transaction.on_commit(lambda pk=req.pk: _after_close(pk))
     return req
 
 
-def _lapsed(req: ApprovalRequest) -> bool:
+def _expire(req: ApprovalRequest, why: str | None) -> None:
+    """Close `req` as expired. `why` is what `Kind.lapsed` said, kept as `{"lapsed": why}` in its result for
+    `cards.outcome_line`; None when its time simply ran out."""
+    _close(req, ApprovalRequest.EXPIRED, None, via="", comment="", event=ApprovalEvent.EXPIRED,
+           result={"lapsed": why} if why else None)
+
+
+def _lapsed(req: ApprovalRequest) -> str | None:
     try:
         k, p = kinds.parse(req.kind, req.params)
-        return k.lapsed(p) is not None
+        return k.lapsed(p)
     except kinds.KindError:
-        return False
+        return None
 
 
 def expire_due(now=None) -> int:
@@ -265,18 +276,21 @@ def expire_due(now=None) -> int:
     Returns how many."""
     now = now or timezone.now()
     n = 0
-    due = list(ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, expires_at__lte=now)
-               .values_list("pk", flat=True)[:100])
+    due: dict[int, str | None] = dict.fromkeys(
+        ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, expires_at__lte=now)
+        .values_list("pk", flat=True)[:100])
     lapsing = [k.slug for k in kinds.all_kinds() if type(k).lapsed is not kinds.Kind.lapsed]
-    due += [r.pk for r in ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, kind__in=lapsing)
-            .exclude(pk__in=due)[:100] if _lapsed(r)]
-    for pk in due:
+    for r in ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, kind__in=lapsing).exclude(pk__in=due)[:100]:
+        why = _lapsed(r)
+        if why is not None:
+            due[r.pk] = why
+    for pk, why in due.items():
         with transaction.atomic():
             req = ApprovalRequest.objects.select_for_update(of=("self",)).filter(
                 pk=pk, status=ApprovalRequest.PENDING).first()
             if req is None:
                 continue
-            _close(req, ApprovalRequest.EXPIRED, None, via="", comment="", event=ApprovalEvent.EXPIRED)
+            _expire(req, why)
             transaction.on_commit(lambda pk=pk: _after_close(pk))
             n += 1
     return n

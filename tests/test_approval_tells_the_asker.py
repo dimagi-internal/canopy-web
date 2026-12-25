@@ -68,6 +68,19 @@ def test_an_expiry_is_told_too(w, asked):
     assert "Expired without a decision" in _told(w).get().prompt
 
 
+def test_a_request_that_lapsed_says_why_and_not_that_it_ran_out(w, asked, monkeypatch):
+    req, commit = asked
+    kind = get("workspace.member.add")
+    monkeypatch.setattr(type(kind), "lapsed", lambda self, p: "newcomer@dimagi.com is already in dimagi")
+    with commit():
+        assert services.expire_due() == 1
+    req.refresh_from_db()
+    assert req.status == ApprovalRequest.EXPIRED
+    prompt = _told(w).get().prompt
+    assert "because newcomer@dimagi.com is already in dimagi." in prompt and "go on with what was waiting" in prompt
+    assert "Expired without a decision" not in prompt
+
+
 def test_a_withdrawal_is_not_told_but_an_action_taken_directly_is(w, asked):
     req, commit = asked
     with commit():
