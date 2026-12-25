@@ -12114,6 +12114,13 @@ def _forget_turn_packages() -> None:
             _LAZY_MODULES.pop(name, None)
         for module in [m for m in sys.modules if m.partition(".")[0] in names]:
             sys.modules.pop(module, None)
+        # What packs and restores a move too, loaded by the first heartbeat (`pack_check`). Only these
+        # of canopy_runner: they hold no state, and others do.
+        _LAZY_MODULES.pop("canopy_runner.handoff", None)
+        for name in ("handoff", "clones"):
+            sys.modules.pop(f"canopy_runner.{name}", None)
+            if (package := sys.modules.get("canopy_runner")) is not None:
+                vars(package).pop(name, None)   # or `from canopy_runner import handoff` finds the old one
     importlib.invalidate_caches()
 
 
