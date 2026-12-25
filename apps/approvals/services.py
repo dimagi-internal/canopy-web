@@ -81,7 +81,7 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
         with transaction.atomic():
             req = ApprovalRequest.objects.create(
                 workspace_id=described.workspace, kind=k.slug, params=p.model_dump(mode="json"), title=described.title[:300],
-                summary=described.summary, plan=described.plan, if_declined=IF_DECLINED, scopes=described.scopes,
+                summary=described.summary, plan=described.plan, if_declined=(described.if_declined or IF_DECLINED)[:300], scopes=described.scopes,
                 reason=(reason or "").strip()[:REASON_MAX], evidence=_evidence(evidence),
                 source_url=(source_url or "")[:500], requested_by_agent=requested_by_agent,
                 requested_by_user=requested_by_user, for_user=for_user, session=session, expires_at=timezone.now() + ttl,

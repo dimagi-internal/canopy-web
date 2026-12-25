@@ -47,6 +47,8 @@ class Described:
     scopes: list[str]
     #: The person the action is about. They never approve their own request.
     about_email: str = ""
+    #: What declining does, when "nothing happens" is not the whole answer.
+    if_declined: str = ""
 
 
 class Kind:

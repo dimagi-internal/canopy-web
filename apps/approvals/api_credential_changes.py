@@ -164,7 +164,9 @@ def file_approval(row: AgentCredentialChange, *, by_agent: bool):
     try:
         approval, _ = services.create(
             kind=SLUG, params={"request": row.pk}, requested_by_agent=row.agent if by_agent else None,
-            requested_by_user=None if by_agent else row.requested_by, reason=row.reason,
+            requested_by_user=None if by_agent else row.requested_by,
+            # A login request's reason is canopy-web's, so the card says it (`_login_described`), not "own words".
+            reason="" if row.purpose else row.reason,
             expires_in_hours=PENDING_HOURS, idempotency_key=f"{SLUG}:{row.pk}")
     except services.ApprovalError as exc:
         raise cc.ChangeError(str(exc), exc.status) from exc

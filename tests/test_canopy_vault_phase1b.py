@@ -927,8 +927,46 @@ def test_after_a_closed_request_the_schedule_waits_before_asking_again(fleet, ag
     change = AgentCredentialChange.objects.get(agent=fleet["agent"], status="pending")
     approvals.decide(change.approval_id, fleet["user"], "decline")
     assert pat_rotation.tick()["requested"] == 0
+    # A person's "no" holds for a week, not a day...
+    assert pat_rotation.due_agents(timezone.now() + pat_rotation.RETRY_AFTER + dt.timedelta(minutes=1)) == []
+    later = timezone.now() + pat_rotation.DECLINED_RETRY_AFTER + dt.timedelta(minutes=1)
+    assert [a.slug for a in pat_rotation.due_agents(later)] == ["eva"]
+    # ...and never long enough for the current login to expire unasked.
+    assert pat_rotation.DECLINED_RETRY_AFTER < dt.timedelta(days=pat_rotation.EXPIRY_MARGIN_DAYS)
+
+
+def test_after_an_unanswered_request_the_schedule_asks_again_a_day_later(fleet, agent_login):
+    from apps.agents.models import AgentCredentialChange
+    from apps.approvals import services as approvals
+    from apps.approvals.models import ApprovalRequest
+
+    Agent.objects.filter(pk=fleet["agent"].pk).update(
+        pat_rotation_enabled=True, pat_rotation_enabled_by=fleet["user"],
+        pat_rotated_at=timezone.now() - dt.timedelta(days=31))
+    assert pat_rotation.tick()["requested"] == 1
+    change = AgentCredentialChange.objects.get(agent=fleet["agent"], status="pending")
+    ApprovalRequest.objects.filter(pk=change.approval_id).update(expires_at=timezone.now() - dt.timedelta(minutes=1))
+    approvals.expire_due()
+    assert pat_rotation.tick()["requested"] == 0
     later = timezone.now() + pat_rotation.RETRY_AFTER + dt.timedelta(minutes=1)
     assert [a.slug for a in pat_rotation.due_agents(later)] == ["eva"]
+
+
+def test_a_scheduled_renewals_card_says_what_it_is_and_why(fleet, agent_login):
+    from apps.agents.models import AgentCredentialChange
+
+    Agent.objects.filter(pk=fleet["agent"].pk).update(
+        pat_rotation_enabled=True, pat_rotation_enabled_by=fleet["user"],
+        pat_rotated_at=timezone.now() - dt.timedelta(days=31))
+    assert pat_rotation.tick()["requested"] == 1
+    req = AgentCredentialChange.objects.get(agent=fleet["agent"], status="pending").approval
+    assert req.title.startswith("Renew ") and req.title.endswith("canopy login")
+    assert "CANOPY_WEB_PAT" not in req.title + req.summary
+    assert "leaked copy stops working" in req.summary
+    assert "scheduled renewal" in req.plan[0]
+    assert "keeps its current one" in req.if_declined and "7 days" in req.if_declined
+    # canopy-web wrote the reason, so the card must not present it as the agent's own words.
+    assert req.reason == ""
 
 
 def test_an_expired_rotation_request_revokes_its_token(fleet, agent_login):
