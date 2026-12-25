@@ -57,7 +57,8 @@ def note(fleet: RunnerFleet, now: dt.datetime, *, view, desired: int, want: int,
             why = (f"more is needed, but all {fleet.max_members} machines the fleet may run are asked for"
                    if desired >= fleet.max_members else "more is needed, and it is on its way")
         elif short:
-            why = "every machine's processors are busy, for a moment so far"
+            why = (f"no machine has room ({short}), for a moment so far" if short == capacity.EXPECTED else
+                   "every machine's processors are busy, for a moment so far")
         elif spare:
             why = f"could do without {spare}: it goes if that lasts"
         elif len(machines) <= fleet.min_members:
