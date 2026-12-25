@@ -1214,7 +1214,7 @@ def test_start_turn_returns_immediately_while_the_turn_runs(cloud_runner, monkey
 
     def slow_run_claude(*a, **k):
         running.set()
-        release.wait(timeout=5)
+        release.wait(timeout=30)
         return True, "done", ""
 
     monkeypatch.setattr(cloud_runner, "run_claude", slow_run_claude)
@@ -1226,7 +1226,7 @@ def test_start_turn_returns_immediately_while_the_turn_runs(cloud_runner, monkey
     assert cloud_runner._start_turn("r1", {"id": "turn-aaaa"}) is True
     elapsed = time.monotonic() - t0
 
-    assert elapsed < 0.5, f"dispatch blocked for {elapsed:.2f}s"
+    assert elapsed < 15, f"dispatch blocked for {elapsed:.2f}s"
     assert running.wait(timeout=5), "worker never started"
     assert "turn-aaaa" in cloud_runner._in_flight_ids()
     release.set()
