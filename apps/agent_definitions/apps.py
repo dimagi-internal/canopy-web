@@ -9,4 +9,14 @@ class AgentDefinitionsConfig(AppConfig):
         # The approval kind lives with the feature (approvals' own `kinds/` package
         # registers only what it loads itself), so it registers from here.
         # So does the end of a draft's tests, which is what publishes it.
+        from apps.common import ticks  # noqa: PLC0415
+
         from . import checks, publish_kind  # noqa: F401, PLC0415 — needs the app registry ready
+
+        ticks.register("agent_definitions.addresses", _correct_addresses, 60 * 60)
+
+
+def _correct_addresses() -> None:
+    from . import services  # noqa: PLC0415
+
+    services.correct_addresses()

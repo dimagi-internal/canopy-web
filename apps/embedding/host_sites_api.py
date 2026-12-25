@@ -24,6 +24,7 @@ from apps.tokens.models import AppCredential, EmbedAuditLog
 
 from . import embed_apps
 from .audit import record as audit
+from .site_fields import described
 
 host_sites_router = Router(auth=session_auth, tags=["host sites"])
 
@@ -138,30 +139,46 @@ class HostSiteOut(Schema):
     traffic: TrafficHealthOut
 
 
+#: What each field is for, said once for connecting and for changing a site. `described` leads with the page's label.
+_KEYS_URL = described("jwks_url", "The public https address where the site publishes its public signing keys (a JWKS). "
+                                  "Every site needs this or a Public key.")
+_PUBLIC_KEYS = described("public_keys", "PEM public keys, for a site with no Signing keys URL. Never a private key.")
+_SITE_URLS = described("origins", "Addresses whose pages may show the agent panel: scheme, host and port, no path. "
+                                  "Only for a site that shows agents.")
+_AGENTS = described("agents", "Agents of this workspace the panel may offer, by slug. Only for a site that shows agents.")
+_ISSUER = described("host_issuer", "The site's OAuth issuer (RFC 8414). Only for a site that lets agents use its tools "
+                                   "as the visitor; needs the MCP server too.")
+_MCP_SERVER = described("host_mcp_resource", "The address of the site's MCP server (RFC 9728 `resource`). Needs the "
+                                             "Sign-in issuer too.")
+_SHOW_HERE = described("show_on_canopy_pages", "Adds canopy's own address to the Site URLs. One site at a time.")
+_DEFAULT_AGENT = described("default_agent", "The agent the panel opens on: one of the agents it may offer, or blank.")
+
+
 class ConnectIn(Schema):
-    name: str
-    origins: list[str] = []
-    agents: list[str] = []
-    #: One of `agents`, or blank for none.
-    default_agent: str = ""
-    public_keys: list[str] = []
-    jwks_url: str = ""
-    host_issuer: str = ""
-    host_mcp_resource: str = ""
-    show_on_canopy_pages: bool = False
+    """In the page's order. A site that only reports for a product needs a name and its signing keys, nothing else."""
+
+    name: str = Field(description=described(
+        "name", "Letters, digits, hyphens and underscores. The site signs with it and passes it to `canopy.init`."))
+    jwks_url: str = Field("", description=_KEYS_URL)
+    public_keys: list[str] = Field([], description=_PUBLIC_KEYS)
+    origins: list[str] = Field([], description=_SITE_URLS)
+    agents: list[str] = Field([], description=_AGENTS)
+    show_on_canopy_pages: bool = Field(False, description=_SHOW_HERE)
+    host_issuer: str = Field("", description=_ISSUER)
+    host_mcp_resource: str = Field("", description=_MCP_SERVER)
+    default_agent: str = Field("", description=_DEFAULT_AGENT)
 
 
 class UpdateIn(Schema):
-    origins: list[str] | None = None
-    jwks_url: str | None = None
-    agents: list[str] | None = None
-    #: The agent the site's panel opens on — one of its agents (after any
-    #: `agents` change in the same request), or "" to clear it.
-    default_agent: str | None = None
-    public_keys: list[str] | None = None
-    host_issuer: str | None = None
-    host_mcp_resource: str | None = None
-    show_on_canopy_pages: bool | None = None
+    jwks_url: str | None = Field(None, description=_KEYS_URL)
+    public_keys: list[str] | None = Field(None, description=_PUBLIC_KEYS)
+    origins: list[str] | None = Field(None, description=_SITE_URLS)
+    agents: list[str] | None = Field(None, description=_AGENTS)
+    show_on_canopy_pages: bool | None = Field(None, description=_SHOW_HERE)
+    host_issuer: str | None = Field(None, description=_ISSUER)
+    host_mcp_resource: str | None = Field(None, description=_MCP_SERVER)
+    #: Checked after any `agents` change in the same request.
+    default_agent: str | None = Field(None, description=_DEFAULT_AGENT)
     #: Superusers only (403 otherwise): trust this site's verified email as a
     #: contact's HCP identity. See `AppCredential.asserts_verified_email`.
     asserts_verified_email: bool | None = None
@@ -175,8 +192,11 @@ class UpdateIn(Schema):
     #: receives their conversations, so changing it needs a person at a browser who just
     #: confirmed with their passkey (403 `step_up_required` otherwise). It wins over a webhook
     #: the site declares in its `site.json`; "" goes back to that one.
-    reply_webhook_url: str | None = None
-    reply_mode: Literal["final", "stream"] | None = None
+    reply_webhook_url: str | None = Field(None, description=described(
+        "reply_webhook_url", "Where canopy posts the agent's replies in the conversations this site relays; blank to "
+                             "stop. Changing it needs a passkey."))
+    reply_mode: Literal["final", "stream"] | None = Field(None, description=described(
+        "reply_mode", "`final` posts once when a run ends, `stream` posts each reply as it lands."))
 
 
 def _iso(value) -> str | None:
@@ -344,8 +364,8 @@ def register_host_site(request: HttpRequest, slug: str, payload: ConnectIn) -> S
 def update_host_site(request: HttpRequest, slug: str, app_id: int,
                          payload: UpdateIn) -> HostSiteOut:
     """Change what a host site may do. A change to what it may sign — its
-    public keys, key URL or issuer — or to where its contacts' replies are sent
-    (`reply_webhook_url`) needs a person at a browser who just confirmed with their
+    Signing keys URL (`jwks_url`), Public key (`public_keys`) or Sign-in issuer
+    (`host_issuer`) — or to its Reply webhook URL (`reply_webhook_url`) needs a person at a browser who just confirmed with their
     passkey (403 `step_up_required` otherwise); a token is refused it."""
     app = _app_or_404(request, slug, app_id)
     if _changes_signer(app, payload) or _changes_reply_url(app, payload):

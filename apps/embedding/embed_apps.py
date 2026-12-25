@@ -32,6 +32,8 @@ from apps.workspaces import permissions as perms
 
 from apps.tokens.models import AppCredential, AppCredentialAgent, is_valid_frame_origin
 
+from . import site_fields
+
 
 class EmbedAppError(Exception):
     """A refusal with a reason a person can act on.
@@ -179,7 +181,7 @@ def _clean_origins(origins) -> list[str]:
     see is the widget never appearing, with nothing to link it back to a typo.
     """
     if not isinstance(origins, list):
-        raise EmbedAppError("bad_origin", "expected a list of site URLs")
+        raise EmbedAppError("bad_origin", f"{site_fields.SITE_URLS}: expected a list of URLs")
     cleaned: list[str] = []
     for raw in origins:
         value = (raw or "").strip().rstrip("/") if isinstance(raw, str) else raw
@@ -188,8 +190,8 @@ def _clean_origins(origins) -> list[str]:
         if not is_valid_frame_origin(value):
             raise EmbedAppError(
                 "bad_origin",
-                f"{raw!r} is not a site URL canopy can use. Give scheme, host and "
-                "optional port only — https://labs.connect.dimagi.com or "
+                f"{site_fields.SITE_URLS}: canopy cannot use {raw!r}. Give scheme, host and "
+                "optional port only — https://www.example.org or "
                 "http://localhost:8000 — with no path and no wildcard. A wildcard "
                 "is refused on purpose: this list is what stops any other site "
                 "framing your agent.",
@@ -342,7 +344,7 @@ def register(*, user, workspace_slug: str, name: str, origins: list[str],
 
     name = (name or "").strip()
     if not name:
-        raise EmbedAppError("bad_name", "give the app a name")
+        raise EmbedAppError("bad_name", "give the site a name")
     # The name travels in a URL (`/embed/chat?app=…`) and is what the host
     # passes to `canopy.init`, so it is an identifier rather than a label.
     if not all(c.isalnum() or c in "-_" for c in name):
@@ -362,8 +364,8 @@ def register(*, user, workspace_slug: str, name: str, origins: list[str],
     cleaned_origins = _clean_origins(origins)
     cleaned_keys = _clean_keys(public_keys or [])
     cleaned_jwks = _clean_jwks_url(jwks_url or "")
-    cleaned_issuer = _clean_host_url(host_issuer or "", what="host issuer")
-    cleaned_resource = _clean_host_url(host_mcp_resource or "", what="host MCP resource")
+    cleaned_issuer = _clean_host_url(host_issuer or "", what=site_fields.ISSUER)
+    cleaned_resource = _clean_host_url(host_mcp_resource or "", what=site_fields.MCP_SERVER)
 
     app = AppCredential.create_credential(name=name, created_by=user,
                                                workspace=workspace_slug)
@@ -401,14 +403,14 @@ def update(*, user, app: AppCredential, workspace_slug: str, origins=None, agent
         app.jwks_url = _clean_jwks_url(jwks_url)
         fields.append("jwks_url")
     if host_issuer is not None:
-        app.host_issuer = _clean_host_url(host_issuer, what="host issuer")
+        app.host_issuer = _clean_host_url(host_issuer, what=site_fields.ISSUER)
         fields.append("host_issuer")
     if host_mcp_resource is not None:
-        app.host_mcp_resource = _clean_host_url(host_mcp_resource, what="host MCP resource")
+        app.host_mcp_resource = _clean_host_url(host_mcp_resource, what=site_fields.MCP_SERVER)
         fields.append("host_mcp_resource")
     if reply_webhook_url is not None:
         # canopy POSTs the site's contacts' conversations here (`host_grants/reply_relay.py`).
-        cleaned = _clean_host_url(reply_webhook_url, what="reply webhook URL") or None
+        cleaned = _clean_host_url(reply_webhook_url, what=site_fields.REPLY_WEBHOOK) or None
         if cleaned != (app.reply_webhook_url or None):
             app.reply_webhook_set_by = user if cleaned else None
             fields.append("reply_webhook_set_by")

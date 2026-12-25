@@ -10,6 +10,7 @@ import {
   type ReplyPush,
 } from '@/api/hostSites'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { SITE_FIELDS } from '@/pages/hostSites/fields'
 
 function Tick({ on }: { on: boolean }): JSX.Element {
   return <span className={on ? 'text-foreground' : 'text-muted-foreground'}>{on ? 'yes' : '—'}</span>
@@ -182,7 +183,7 @@ export function SurfacesTable({ surfaces }: { surfaces: readonly SiteSurface[] }
             <Tr rule="bottom" head="plain">
               <Th density="compact-gutter" weight="normal">Surface</Th>
               <Th density="compact-gutter" weight="normal">Sensitive data</Th>
-              <Th density="compact-gutter" weight="normal">MCP server</Th>
+              <Th density="compact-gutter" weight="normal">{SITE_FIELDS.host_mcp_resource}</Th>
               <Th density="compact-gutter" weight="normal">People&apos;s records</Th>
               <Th density="compact-gutter" weight="normal">Agents serving it</Th>
             </Tr>

@@ -190,8 +190,8 @@ The parts a host must not get wrong:
    `manage.py view_read_probe --session <id> --email <person>` in canopy-web's container.
 
 **What canopy adds on its side.** In your site's host-site row
-(`/w/<workspace>/settings/host-sites`), set your **sign-in issuer** and **MCP
-server** URL. The agent's owner gives the host site that serves your site
+(`/w/<workspace>/settings/host-sites`), set your **Sign-in issuer** and **MCP
+server**. The agent's owner gives the host site that serves your site
 `sites: [<your site's name>]`. **What a call may reach is yours to decide**: your
 page's scopes and your ACL for that person, enforced by your MCP server (it lists
 and runs only the tools the token's scopes map to). canopy holds no list of your

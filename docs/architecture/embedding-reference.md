@@ -87,7 +87,7 @@ module docstring is the design. What holds:
   delegated token reaches no more than their own access already does: tools run with their own
   ACL and only the scope's tools exist for it (`apps/mcp/delegation.py`).
 - **Minting redeems through the normal consumer path** (`POST /api/embed/token?page=<key>`:
-  an ID-JAG signed with the host key, redeemed against the `canopy-web` site's JWKS URL, DPoP
+  an ID-JAG signed with the host key, redeemed against the `canopy-web` site's Signing keys URL, DPoP
   verified by the SDK's `GrantHandler`); requests to canopy's own URLs are answered in-process
   (`self_host.loopback_get` / `loopback_post`). In the visitor's turn the agent calls `site_call`
   and the DPoP gate verifies the token at `/api/mcp/`.
@@ -104,7 +104,7 @@ module docstring is the design. What holds:
    plus canopy's client keys `CANOPY_OAUTH_CLIENT_KEY` / `CANOPY_OAUTH_DPOP_KEY`, since the only client
    canopy grants to is itself. Dev and tests generate all three per process.
 2. On the `canopy-web` host site (the one showing its panel on canopy's pages), in **Settings → Host
-   sites**: JWKS URL `{CANOPY_PUBLIC_BASE_URL}/oauth/host/jwks.json`, sign-in issuer
+   sites**: Signing keys URL `{CANOPY_PUBLIC_BASE_URL}/oauth/host/jwks.json`, Sign-in issuer
    `{CANOPY_PUBLIC_BASE_URL}`, MCP server `{CANOPY_PUBLIC_BASE_URL}/api/mcp/`.
 3. On each agent, a host site naming the site (`sites: [canopy-web]`; a `ceiling:` is optional and
    only narrows), and an access-list line giving the people who should use it that one host site (or

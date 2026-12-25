@@ -38,7 +38,12 @@ export function SiteHealthTable({
   if (rows.length === 0) return null
   return (
     <section className="space-y-2">
-      <h2 className="text-sm font-medium text-foreground">Acting as visitors</h2>
+      <div>
+        <h3 className="text-sm font-medium text-foreground">Acting as visitors</h3>
+        <p className="text-[12px] text-muted-foreground">
+          Whether agents can use these sites&apos; tools as the visitor. canopy tries it every 30 minutes.
+        </p>
+      </div>
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-xs">
           <thead>

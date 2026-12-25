@@ -20,6 +20,7 @@ from .client import (
     artifacts_env,
     claude_cli_status,
     find_adapter,
+    is_held_delete,
     install_adapter,
     standing_yes,
 )
@@ -36,7 +37,7 @@ __all__ = [
     "AcpAgent", "AcpConnection", "Pending", "PermissionDecision",
     "TERMINAL_STATUSES", "ToolCall", "UpdateReducer",
     "TurnError", "TurnResult", "adopt_turn", "drive_turn",
-    "ADAPTER_PACKAGE", "ADAPTER_VERSION", "CLAUDE_MIN_VERSION", "artifacts_env", "claude_cli_status", "allow_first_option", "find_adapter", "install_adapter",
+    "ADAPTER_PACKAGE", "ADAPTER_VERSION", "CLAUDE_MIN_VERSION", "artifacts_env", "claude_cli_status", "allow_first_option", "find_adapter", "install_adapter", "is_held_delete",
     "elicitation_answer", "menu_from_elicitation", "menu_from_permission_request",
     "option_id_for", "standing_yes",
 ]

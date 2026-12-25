@@ -39,7 +39,7 @@ To answer calls some other way, replace `model_calls.answer`; nothing before it 
   that could not be honoured is refused with a 400 (`site_claude.REFUSED`), never dropped.
 - **Off by default, per site.** `AppCredential.may_call_claude` is set by a canopy superuser
   (`PATCH /api/workspaces/{slug}/host-sites/{id}`), because the calls spend the usage agents run on. It is
-  cleared when the site's signing keys or key URL change, and read on every call.
+  cleared when the site's signing keys or Signing keys URL change, and read on every call.
 - **Agents come first.** A runner answers at most `SITE_CALLS_MAX` of these at once (0 turns it off there),
   beside its turns. The plan's usage itself is shared: nothing holds a part of it back for agents.
 - **Logged without content.** One `SiteClaudeCall` row per call offered to a runner: site, model, tokens,

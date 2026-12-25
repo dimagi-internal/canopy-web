@@ -154,7 +154,7 @@ Topic docs state current behaviour, and only what the code cannot say. Read the 
 - A turn's credentials, keyless sign-in, the runner software → `docs/architecture/runner-credentials.md`; fleets, account lists, readiness → `runner-fleets.md`; typing into a live laptop session → `runner-chat-delivery.md`
 - Chat sessions (status, drafts, liveness, push, presence, how the runner drives a chat) → `docs/architecture/chat-sessions.md`; recording, deletion, forking, transfer → `chat-sessions-recording-and-transfer.md`
 - **Child-session ownership** (`managed` vs `handoff`, the reaper and settle) → `docs/architecture/session-ownership.md`. A child declares its mode at birth; only `ownership.transition` changes it; the reaper and settle never close on doubt; every sweep's manual trigger runs its clock's own function.
-- Blocked-agent menus and answering them → `docs/architecture/blocked-agent-menus.md`. MCP tools/auth → `mcp-surface.md`
+- Blocked-agent menus and answering them → `docs/architecture/blocked-agent-menus.md`. Code that exists only because of how Claude Code behaves gets a row in `harness-workarounds.md`. MCP tools/auth → `mcp-surface.md`
 - **Embedding:** canopy's side → `docs/architecture/embedding-internals.md`; the host guide → `embedding-a-canopy-agent.md`, `embedding-advanced.md`, `embedding-actions-and-access.md`, `embedding-reference.md`, `embedding-app-pages.md`; wire contract → `sdk/python/README.md`
 - Deploys, CI, the merge queue, AWS/IAM, migrations → `docs/architecture/deploy.md`. Styling, themes, PWA → `frontend.md`
 - Tests: layout, what every test can rely on (fresh cache, restored settings), shared factories, markers, CI shards and random order, the flake policy → `docs/architecture/testing.md` § Backend tests

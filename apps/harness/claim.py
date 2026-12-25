@@ -43,6 +43,7 @@ from .claim_reach import (  # noqa: F401  (the diagnostics live in claim_reach; 
     turn_workspace_slug,
     unclaimable_queued_turns,
 )
+from .drills import hold_back_drills
 from .ledger import append_events
 from .models import (
     FleetHold,
@@ -393,6 +394,7 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                         "chat_session__agent", "enqueued_by")
         .order_by("created_at")
     )
+    candidates = hold_back_drills(runner, candidates)
     # Two-pass: materialize candidates above, then batch-load every candidate
     # agent's ranked assignment list in one query rather than per-turn. Includes
     # session agents so the cascade check below can look them up too.
