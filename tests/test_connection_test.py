@@ -6,6 +6,8 @@ settings. Against: canopy-web itself (in-process), a host built only from
 """
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -21,6 +23,7 @@ from cryptography.hazmat.primitives import serialization
 from django.contrib.auth.models import User
 from django.test import Client, override_settings
 
+from apps.embedding import connection_test, jwks
 from apps.host_grants import client_identity, outbound, self_host
 from apps.tokens.models import AppCredential
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -107,9 +110,27 @@ class Host:
         return 200, result.body(), result.headers()
 
 
+def _keys(host, url):
+    try:
+        return host.get_json(url)
+    except outbound.OutboundError as exc:
+        raise jwks.JwksError(str(exc)) from exc
+
+
 def _wire(monkeypatch, host):
     monkeypatch.setattr(outbound, "get_json", host.get_json)
+    # The keys are read as canopy reads them for a signature (`jwks.read_document`).
+    monkeypatch.setattr(jwks, "read_document", lambda url: _keys(host, url))
     monkeypatch.setattr(outbound, "post_form", host.post_form)
+
+
+def test_a_site_saved_with_its_keys_on_another_port_is_told_what_to_change(tenant):
+    """It was accepted once. Every signature it sends is refused now, so Test connection must not pass it."""
+    app = _site(tenant, "old-site", jwks_url="https://old.example.org:8443/jwks.json")
+    body = _test(tenant["owner"], app).json()
+    row = _by_name(body)["jwks_reachable"]
+    assert body["ok"] is False and row["status"] == "fail" and row["label"] == "Signing keys URL answers"
+    assert "port 8443" in row["detail"] and "standard https port (443)" in row["detail"]
 
 
 # --- passing ------------------------------------------------------------------------------
@@ -238,3 +259,11 @@ def test_another_workspaces_site_is_not_found(tenant):
     WorkspaceMembership.objects.create(user=other_owner, workspace=other, role=WorkspaceMembership.OWNER)
     theirs = AppCredential.create_credential(name="theirs", created_by=other_owner, workspace=other)
     assert _test(tenant["owner"], theirs).status_code == 404
+
+
+def test_every_check_the_sdk_makes_of_a_key_has_words():
+    from canopy_sdk.conformance import checks
+
+    tails = re.findall(r'add\(f"\{label\}_(\w+)"', Path(checks.__file__).read_text())
+    assert "rsa_size" in tails
+    assert [t for t in tails if connection_test.Row(f"key[0]_{t}", "pass", "").label.startswith("key[")] == []

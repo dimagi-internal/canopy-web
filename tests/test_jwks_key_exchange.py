@@ -37,11 +37,11 @@ def _jwk(pem_private: str, kid: str | None = None) -> dict:
 def _serving(doc: dict, status=200):
     """The site answers with `doc`. What the fetch itself refuses (redirects, size, time,
     a name that moves) is tests/test_site_discovery_fetch.py, against a real server."""
-    return mock.patch("canopy_sdk.fetch._request", return_value=(status, json.dumps(doc).encode(), {}))
+    return mock.patch("canopy_sdk.fetch.request", return_value=(status, json.dumps(doc).encode(), {}))
 
 
 def _down():
-    return mock.patch("canopy_sdk.fetch._request", side_effect=FetchError("connection refused"))
+    return mock.patch("canopy_sdk.fetch.request", side_effect=FetchError("connection refused"))
 
 
 def _public_dns():

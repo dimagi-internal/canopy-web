@@ -35,7 +35,7 @@ function CheckRows({ checks }: { checks: readonly ConnectionCheck[] }): JSX.Elem
               <Td density="compact-gutter" tone="foreground" title={c.name}>
                 {c.label}
               </Td>
-              <Td tone="secondary" mono className="break-all text-[11px]">{c.detail}</Td>
+              <Td tone="secondary" mono className="text-[11px] [overflow-wrap:anywhere]">{c.detail}</Td>
             </Tr>
           ))}
         </tbody>

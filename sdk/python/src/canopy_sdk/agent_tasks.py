@@ -70,8 +70,8 @@ class AgentTaskTimeout(AgentTaskError):
 def _default_transport(method: str, url: str, body: bytes | None, headers: dict,
                        timeout: float) -> tuple[int, bytes]:
     try:
-        status, raw, _ = fetch._request(method, url, body=body, headers=headers, timeout=timeout,
-                                        max_bytes=MAX_RESPONSE_BYTES)
+        status, raw, _ = fetch.request(method, url, body=body, headers=headers, timeout=timeout,
+                                       max_bytes=MAX_RESPONSE_BYTES)
     except fetch.FetchError as exc:
         raise AgentTaskError(str(exc)) from exc
     return status, raw

@@ -30,7 +30,7 @@ with `verify_reply`).
   committed; a failure is retried by the off-request clock (`maybe_deliver`, every
   `TICK_SECONDS`) at `BACKOFF`, then given up on. The text is emptied once a row is
   delivered or given up on.
-* **Outbound.** Every POST goes through `outbound.check_url` (https, no private address
+* **Outbound.** Every POST goes through `outbound.post_status` (https, no private address
   space, checked at send because a name can be re-pointed) and never follows a redirect.
 """
 from __future__ import annotations
@@ -40,7 +40,6 @@ import logging
 import threading
 from dataclasses import dataclass
 
-import requests
 from canopy_sdk.host import replies as wire
 from django.db import IntegrityError, close_old_connections, transaction
 from django.db.models import Max
@@ -231,10 +230,8 @@ def sign(row: HostReplyDelivery, *, now: float | None = None, url: str | None = 
 
 
 def _post(url: str, token: str) -> int:
-    outbound.check_url(url, what="reply webhook URL")
-    resp = requests.post(url, data=token.encode(), timeout=TIMEOUT_S, allow_redirects=False,
-                         headers={"Content-Type": wire.REPLY_CONTENT_TYPE})
-    return resp.status_code
+    return outbound.post_status(url, token.encode(), what="reply webhook URL", timeout=TIMEOUT_S,
+                                headers={"Content-Type": wire.REPLY_CONTENT_TYPE})
 
 
 def _mark_latency(turn_id, *, posted, acknowledged) -> None:

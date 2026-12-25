@@ -26,8 +26,9 @@ host's key, which canopy never holds. A host with a probe identity signs one for
 its dedicated probe principal, and `live_probe.py` walks that chain — Test
 connection runs both.
 
-Every request goes through `outbound.py` — https only, no private address
-space, no redirects, bounded — because each URL here is one a tenant typed.
+Every request goes through `outbound.py`, or `jwks.py` for the keys, as canopy's own
+do — https only, no private address space, no redirects, bounded — because each URL
+here is one a tenant typed.
 """
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ from canopy_sdk import conformance, contract, fetch
 
 from apps.host_grants import client_identity, outbound, self_host
 
+from . import jwks
 from .site_fields import ISSUER, KEYS_URL, MCP_SERVER, PUBLIC_KEY
 
 #: Plain-language names for the SDK's check ids. An unknown id (a newer SDK)
@@ -50,7 +52,7 @@ LABELS = {
     "token_endpoint_https": "Token endpoint is public https",
     "grant_type_jwt_bearer": "Advertises the jwt-bearer grant",
     "auth_method_private_key_jwt": "Advertises private_key_jwt client auth",
-    "dpop_algs": "DPoP algorithms are EdDSA / ES256 only",
+    "dpop_algs": "DPoP algorithms are PS256, EdDSA or ES256",
     "prm_reachable": f"{MCP_SERVER} metadata (RFC 9728) answers",
     "prm_resource": f"Its metadata names the {MCP_SERVER}",
     "prm_authorization_server": f"{MCP_SERVER} metadata names the {ISSUER}",
@@ -67,6 +69,7 @@ _KEY_LABELS = {
     "public_only": "carries no private members",
     "asymmetric": "is an asymmetric key",
     "signing": "is a signing key",
+    "rsa_size": "is a large enough RSA key",
     "kid_is_thumbprint": "kid is its RFC 7638 thumbprint",
     "type": "is Ed25519, P-256 or (assertions only) RSA",
 }
@@ -94,6 +97,13 @@ def _fetch_json(url: str) -> dict:
     try:
         return outbound.get_json(url, what="document")
     except outbound.OutboundError as exc:
+        raise fetch.FetchError(str(exc)) from exc
+
+
+def _fetch_keys(url: str) -> dict:
+    try:
+        return jwks.read_document(url)
+    except jwks.JwksError as exc:
         raise fetch.FetchError(str(exc)) from exc
 
 
@@ -151,7 +161,7 @@ def run(app) -> list[Row]:
         rows.append(Row("signing_keys_registered", "fail",
                         f"no {KEYS_URL} and no {PUBLIC_KEY}: nothing this site signs can be verified"))
     if app.jwks_url:
-        rows.extend(_rows(conformance.check_jwks(app.jwks_url, fetch_json=_fetch_json,
+        rows.extend(_rows(conformance.check_jwks(app.jwks_url, fetch_json=_fetch_keys,
                                                  allow_rsa=not grants)))
     rows.extend(_pasted_key_rows(app.public_keys, allow_rsa=not grants))
 

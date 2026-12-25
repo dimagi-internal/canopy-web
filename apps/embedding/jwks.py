@@ -86,6 +86,18 @@ def _refuse_private(host: str) -> None:
             )
 
 
+def _vet(url: str) -> None:
+    """The fetch's own rules, in words the site's owner and developers can act on: a site
+    saved before a rule was made meets it here, in Test connection and in every refusal."""
+    try:
+        host, port = sdk_fetch.vet_url(url, any_port=True)
+    except sdk_fetch.FetchError as exc:
+        raise JwksError(f"the {KEYS_URL} cannot be used: {exc}") from exc
+    if port != 443:
+        raise JwksError(f"the {KEYS_URL} is on port {port} of {host}, and canopy reads keys only on the standard "
+                        f"https port (443): publish them there, then change the {KEYS_URL}")
+
+
 def validate_url(url: str) -> str:
     """Check a URL before it is ever stored. Raises `JwksError` with the reason."""
     value = (url or "").strip()
@@ -96,15 +108,14 @@ def validate_url(url: str) -> str:
         raise JwksError(f"the {KEYS_URL} must be https — a key fetched in the clear is not a key")
     if not parsed.hostname:
         raise JwksError(f"the {KEYS_URL} has no host")
-    try:
-        sdk_fetch.vet_url(value)  # what the fetch will hold it to: say so now, not at the first signature
-    except sdk_fetch.FetchError as exc:
-        raise JwksError(f"the {KEYS_URL} cannot be used: {exc}") from exc
+    _vet(value)  # what the fetch will hold it to: say so now, not at the first signature
     _refuse_private(parsed.hostname)
     return value
 
 
-def _fetch(url: str) -> list[dict]:
+def read_document(url: str) -> dict:
+    """The document at a site's Signing keys URL, read now. Test connection reads it here too, so
+    it never passes a site whose keys canopy will not read."""
     # canopy-web's OWN host key (the `canopy-web` site's JWKS) is answered by
     # the same function that serves it publicly, rather than a round trip out
     # through the load balancer and back (apps/host_grants/self_host.py).
@@ -112,12 +123,16 @@ def _fetch(url: str) -> list[dict]:
 
     own = self_host.loopback_get(url)
     if own is not None:
-        return [k for k in own.get("keys") or [] if isinstance(k, dict)]
+        return own
+    _vet(url)
     try:
-        doc = sdk_fetch.get_json(url, timeout=TIMEOUT_SECONDS, max_bytes=MAX_BYTES)
+        return sdk_fetch.get_json(url, timeout=TIMEOUT_SECONDS, max_bytes=MAX_BYTES)
     except sdk_fetch.FetchError as exc:
         raise JwksError(str(exc)) from exc
-    keys = doc.get("keys")
+
+
+def _fetch(url: str) -> list[dict]:
+    keys = read_document(url).get("keys")
     if not isinstance(keys, list):
         raise JwksError(f"{url} did not return a JWKS document")
     return [k for k in keys if isinstance(k, dict)]

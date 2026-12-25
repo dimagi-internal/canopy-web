@@ -189,7 +189,8 @@ Rotation then costs you nothing here: publish the new key beside the old, switch
 what you sign with, drop the old one later. Canopy follows by `kid` and refetches
 the moment it meets one it has not seen (`apps/embedding/jwks.py::keys_for`).
 The URL is checked when you save: **https**, publicly routable (a VPC-internal
-or localhost URL is refused), no redirects, at most 64 KiB (`jwks.py`).
+or localhost URL is refused), on the standard https port (443), no redirects, at
+most 64 KiB (`jwks.py`).
 
 A pasted key behaves identically, but every rotation means coming back to paste
 the new one (all pasted keys verify until you remove the old).

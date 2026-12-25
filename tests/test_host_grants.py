@@ -361,16 +361,6 @@ def test_outbound_refuses_plaintext_private_and_credentialed_urls(url, addr):
             outbound.check_url(url)
 
 
-def test_outbound_never_follows_a_redirect():
-    resp = mock.Mock(status_code=302, headers={"Location": "https://10.0.0.5/"})
-    with mock.patch("apps.embedding.jwks.socket.getaddrinfo",
-                    return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]), \
-            mock.patch("apps.host_grants.outbound.requests.post", return_value=resp) as post:
-        with pytest.raises(outbound.OutboundError, match="redirected"):
-            outbound.post_form("https://host.test/o/token/", {}, headers={})
-    assert post.call_args.kwargs["allow_redirects"] is False
-
-
 def test_the_metadata_url_follows_rfc_8414_path_insertion():
     assert host_grants.metadata_url("https://host.test") == \
         "https://host.test/.well-known/oauth-authorization-server"

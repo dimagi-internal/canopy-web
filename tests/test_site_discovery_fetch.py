@@ -6,117 +6,28 @@ connection to the public address it gives is carried to the test server.
 """
 from __future__ import annotations
 
-import datetime
-import http.server
 import json
-import socket
-import ssl
-import threading
 import time
 
 import pytest
 from canopy_sdk import fetch
 from canopy_sdk import site as site_doc
 from canopy_sdk.keys import generate_private_key, public_jwk
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
 from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.https_site import HOST, PUBLIC, cert, https_site  # noqa: F401 — fixtures
 
 pytestmark = pytest.mark.django_db
 
-HOST = "site.example.org"
-PUBLIC = "93.184.216.34"
 DOC, KEYS = "/canopy/site.json", "/canopy/jwks.json"
 SECRET = "do-not-repeat-this"
 
 
-@pytest.fixture(scope="module")
-def cert(tmp_path_factory):
-    """A certificate for HOST and no other name, trusted by the client below."""
-    key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, HOST)])
-    now = datetime.datetime.now(datetime.UTC)
-    made = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-            .serial_number(x509.random_serial_number())
-            .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=1))
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName(HOST)]), critical=False)
-            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
-            .sign(key, hashes.SHA256()))
-    path = tmp_path_factory.mktemp("tls") / "site.pem"
-    path.write_bytes(made.public_bytes(serialization.Encoding.PEM) + key.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-    return path
-
-
-class _Site:
-    """What the server answers per path, what it was asked, and what its name resolves to."""
-
-    def __init__(self):
-        self.answers: dict = {}
-        self.asked: list[tuple[str, dict]] = []
-        self.connected: list[str] = []
-        self.lookups: list[str] = []
-        self.dns = lambda host: [PUBLIC]
-
-    @property
-    def paths(self) -> list[str]:
-        return [path for path, _ in self.asked]
-
-
 @pytest.fixture
-def site(cert, monkeypatch):
-    s = _Site()
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            s.asked.append((self.path, {k.lower(): v for k, v in self.headers.items()}))
-            answer = s.answers.get(self.path, (404, {}, b""))
-            if callable(answer):
-                return answer(self)
-            status, headers, body = answer
-            self.send_response(status)
-            for k, v in headers.items():
-                self.send_header(k, v)
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args):
-            pass
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.daemon_threads = True
-    server.handle_error = lambda *a: None   # a client that hangs up is what these tests are about
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.minimum_version = ssl.TLSVersion.TLSv1_2
-    tls.load_cert_chain(cert)
-    server.socket = tls.wrap_socket(server.socket, server_side=True)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-
-    really_connect, really_trust, really_look_up = \
-        socket.create_connection, ssl.create_default_context, socket.getaddrinfo
-
-    def connect(address, *args, **kwargs):
-        s.connected.append(address[0])
-        return really_connect(server.server_address if address[0] == PUBLIC else address, *args, **kwargs)
-
-    def look_up(host, *args, **kwargs):
-        if host.split(".")[-2:] != ["example", "org"]:   # the database, an address already
-            return really_look_up(host, *args, **kwargs)
-        host.encode("idna")   # as the real one: a name it cannot encode is a UnicodeError
-        s.lookups.append(host)
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 443)) for a in s.dns(host)]
-
-    monkeypatch.setattr(fetch.socket, "create_connection", connect)
-    monkeypatch.setattr(fetch.socket, "getaddrinfo", look_up)
-    monkeypatch.setattr(fetch.ssl, "create_default_context", lambda: really_trust(cafile=str(cert)))
-    yield s
-    server.shutdown()
-    server.server_close()
+def site(https_site):  # noqa: F811 — the imported fixture
+    return https_site
 
 
 @pytest.fixture
@@ -158,7 +69,7 @@ def test_both_requests_go_to_the_vetted_address_and_carry_nothing_of_canopys(sit
     assert response.json()["name"] == "a-site"
     assert site.paths == [DOC, KEYS] and site.connected == [PUBLIC, PUBLIC]
     for _, headers in site.asked:
-        assert set(headers) == {"host", "accept", "accept-encoding"}
+        assert set(headers) == {"host", "accept", "accept-encoding", "user-agent"}
 
 
 @pytest.mark.parametrize("address", [

@@ -19,9 +19,10 @@ Modules:
 * ``canopy_sdk.ondemand`` — optional (``ondemand`` extra): run a dedicated
   capability on a stopped-when-idle EC2 instance.
 """
-from .agent_tasks import AgentTasks
-from .contract import CONTRACT_VERSION
+# Before the imports: `fetch` names it in its User-Agent.
+__version__ = "0.53.0"
 
-__version__ = "0.52.2"
+from .agent_tasks import AgentTasks  # noqa: E402
+from .contract import CONTRACT_VERSION  # noqa: E402
 
 __all__ = ["CONTRACT_VERSION", "AgentTasks", "__version__"]

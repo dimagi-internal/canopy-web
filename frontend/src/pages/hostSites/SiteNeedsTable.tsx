@@ -78,40 +78,42 @@ export function SiteNeedsTable({ needs }: { needs: SiteNeeds }): JSX.Element {
           Showing the last copy canopy could verify; refreshing failed — {needs.reason}
         </p>
       )}
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-xs">
-          <thead>
-            <Tr rule="bottom" head="plain">
-              <Th density="compact-gutter" weight="normal">Agent</Th>
-              <Th density="compact-gutter" weight="normal">Offered on the site</Th>
-              <Th density="compact-gutter" weight="normal">Sensitive data</Th>
-              <Th density="compact-gutter" weight="normal">Ready</Th>
-              <Th density="compact-gutter" weight="normal">Can handle sensitive data</Th>
-            </Tr>
-          </thead>
-          <tbody>
-            {needs.agents.map((a) => (
-              <Tr
-                rule="bottom-last"
-                top
-                key={a.slug}
-                data-attention={needsAttention(a) || undefined}
-                className={needsAttention(a) ? 'bg-destructive/5' : undefined}
-              >
-                <Td density="compact-gutter" tone="foreground">
-                  <a href={a.url} className="hover:underline">
-                    {a.name}
-                  </a>
-                </Td>
-                <Td density="compact-gutter"><Tick on={a.offered} /></Td>
-                <Td density="compact-gutter"><Tick on={a.sensitive_data} /></Td>
-                <Td density="compact-gutter"><Tick on={a.ready} /></Td>
-                <Td density="compact-gutter"><CanHandle agent={a} /></Td>
+      {needs.agents.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-xs">
+            <thead>
+              <Tr rule="bottom" head="plain">
+                <Th density="compact-gutter" weight="normal">Agent</Th>
+                <Th density="compact-gutter" weight="normal">Offered on the site</Th>
+                <Th density="compact-gutter" weight="normal">Sensitive data</Th>
+                <Th density="compact-gutter" weight="normal">Ready</Th>
+                <Th density="compact-gutter" weight="normal">Can handle sensitive data</Th>
               </Tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {needs.agents.map((a) => (
+                <Tr
+                  rule="bottom-last"
+                  top
+                  key={a.slug}
+                  data-attention={needsAttention(a) || undefined}
+                  className={needsAttention(a) ? 'bg-destructive/5' : undefined}
+                >
+                  <Td density="compact-gutter" tone="foreground">
+                    <a href={a.url} className="hover:underline">
+                      {a.name}
+                    </a>
+                  </Td>
+                  <Td density="compact-gutter"><Tick on={a.offered} /></Td>
+                  <Td density="compact-gutter"><Tick on={a.sensitive_data} /></Td>
+                  <Td density="compact-gutter"><Tick on={a.ready} /></Td>
+                  <Td density="compact-gutter"><CanHandle agent={a} /></Td>
+                </Tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <p className="text-xs text-muted-foreground">
         {asks
           ? `For sensitive data, this site requires ${asks}.`
@@ -223,7 +225,7 @@ export function SurfacesTable({ surfaces }: { surfaces: readonly SiteSurface[] }
 export function ReplyPushSource({ push }: { push: ReplyPush }): JSX.Element | null {
   if (!push.url && !push.declared_url) return null
   return (
-    <p className="text-xs text-muted-foreground">
+    <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
       Reply webhook:{' '}
       {push.url ? (
         <>

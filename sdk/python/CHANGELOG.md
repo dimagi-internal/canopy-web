@@ -2,6 +2,15 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.53.0 — 2026-12-25
+
+**`canopy_sdk.fetch` can be used for any guarded request.**
+
+- `fetch.request(method, url, ...)` is public: one https request to an address that was checked, no redirects, bounded.
+  `any_port=True` allows a port other than 443; `max_bytes=None` returns the status without reading the body.
+- A host with several addresses is tried at the next one when the first does not answer, and every request names its
+  client (`User-Agent: dimagi-canopy/<version>`).
+
 ## 0.52.2 — 2026-12-25
 
 **A server that drips its answer can no longer hold a fetch open.**

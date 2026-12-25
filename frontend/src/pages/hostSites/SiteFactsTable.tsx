@@ -51,11 +51,11 @@ export function SiteFactsTable({ discovery }: { discovery: SiteDiscovery }): JSX
                 {changed.has(key) && <span className="ml-1 text-warning">changes</span>}
               </Td>
               {current && (
-                <Td density="compact-gutter" tone="muted" mono className="break-all text-[11px]">
+                <Td density="compact-gutter" tone="muted" mono className="text-[11px] [overflow-wrap:anywhere]">
                   {factText(current, key)}
                 </Td>
               )}
-              <Td density="compact-gutter" tone="foreground" mono className="break-all text-[11px]">
+              <Td density="compact-gutter" tone="foreground" mono className="text-[11px] [overflow-wrap:anywhere]">
                 {factText(discovery.site, key)}
               </Td>
             </Tr>
