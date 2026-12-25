@@ -24,6 +24,7 @@ import {
   type ViewScope,
 } from '../protocol'
 import { compile, compileFill, type ViewComponent } from './compile'
+import { pdfText } from './pdf'
 import { AppKitContext, NavigateContext, setFillCompiler, type AppApi, type FieldSpec } from './kit'
 
 setFillCompiler(compileFill as Parameters<typeof setFillCompiler>[0])
@@ -195,6 +196,10 @@ const canopy = {
     write(text: string): Promise<unknown> {
       return ask((id) => ({ channel: CHANNEL, type: 'clipboard', id, text: String(text ?? '') }))
     },
+  },
+  /** A PDF's text and where it sits, read in this frame: nothing is sent anywhere (./pdf.ts). */
+  pdf: {
+    text: (data: ArrayBuffer | Uint8Array, options: { password?: string } = {}) => pdfText(data, options),
   },
   /** canopy's AI model, for a member page of an app that declares `ai` (docs/architecture/app-ai.md). */
   ai: {
