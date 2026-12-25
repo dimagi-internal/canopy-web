@@ -16624,12 +16624,106 @@ def _act_on_handoffs(runner_id: str, hc, items: list) -> None:
         _HANDOFF_LOCK.release()
 
 
+def _handoff_workdir(item: dict, log: pathlib.Path | None) -> pathlib.Path:
+    """The folder a session worked in: its own, or, for one an agent's turn started and nobody has
+    written to since, that turn's worktree, which its transcript's folder is named after."""
+    wt = _session_workdir(item.get("session_id") or "")
+    slug = item.get("project") or ""
+    if wt.exists() or log is None or not slug or _safe_session_dirname(slug) != slug:
+        return wt
+    root = _agent_turns_root(slug)
+    turn = log.parent.name.removeprefix(_encode_project_dir(root) + "-")
+    return root / turn if turn != log.parent.name and _safe_session_dirname(turn) == turn else wt
+
+
+def _as_turn_user(wt: pathlib.Path) -> bool:
+    """Did turns in `wt` run as the agent's own user? Then the turn broker adopted it, and the
+    transcripts of it, which outlive a worktree that was tidied away."""
+    return _adopted_link(wt) or _adopted_link(CLAUDE_PROJECTS_HOME / _encode_project_dir(wt))
+
+
+#: How long a pack run as the agent's own user may take: inside what canopy-web gives the source.
+HANDOFF_PACK_SECONDS = 150.0
+#: Runs `canopy_runner.handoff.pack_into` from the source in its argument: a turn user sees no
+#: runner's home, so not this runner's clone either.
+_PACK_BOOT = """
+import base64, json, sys, types, zlib
+job = json.loads(zlib.decompress(base64.b64decode(sys.argv[1])))
+pkg = sys.modules["canopy_runner"] = types.ModuleType("canopy_runner")
+pkg.__path__ = []
+for name, text in job["code"]:
+    mod = types.ModuleType("canopy_runner." + name)
+    mod.__package__ = "canopy_runner"
+    sys.modules[mod.__name__] = mod
+    setattr(pkg, name, mod)
+    exec(compile(text, name + ".py", "exec"), mod.__dict__)
+pkg.handoff.pack_into(*job["args"])
+"""
+
+
+def _capture_as_turn_user(hc, item: dict, wt: pathlib.Path, log: pathlib.Path | None) -> tuple[bytes, dict]:
+    """`handoff.capture`, run as the agent's own user through the turn broker, as its turns are: a
+    conversation's /tmp, where most clones are made, is that user's alone. Raises SnapshotError."""
+    hid, slug = str(item["id"]), item.get("project") or ""
+    clone = pathlib.Path(AGENT_ROOT) / slug
+    if not wt.exists() and (clone / ".git").exists():
+        # Tidied away since, with nothing in it: the same folder again, for its /tmp hangs off its path.
+        _ensure_session_worktree(clone, wt, env=_clone_refresh_env(slug, None))
+        if not (wt / ".git").exists():
+            with contextlib.suppress(OSError):
+                wt.rmdir()
+    here = pathlib.Path(hc.__file__).parent
+    job = {"code": [(n, (here / f"{n}.py").read_text()) for n in ("platform_jobs", "clones", "handoff")]}
+    base = pathlib.Path(TURN_USERS_ROOT) / (RUNNER_INSTANCE or "default") / "turns" / hid
+    out = base / "attempt-1"
+    job["args"] = [str(out), str(wt), str(log or ""), bool(item.get("transcript"))]
+    env = {"HOME": str(pathlib.Path.home()), "PATH": os.environ.get("PATH", os.defpath)}
+    body = json.dumps(env).encode()
+    try:
+        _turn_broker("clear", turn=hid)     # an earlier try's: this one is attempt 1
+        _adopt_folders(hid, slug, wt, env)
+        argv = ["/usr/bin/python3", "-c", _PACK_BOOT,
+                base64.b64encode(zlib.compress(json.dumps(job).encode())).decode()]
+        reply = _turn_broker("spawn", body, turn=hid, slug=slug, argv=argv, cwd=str(wt), stdin=False, size=len(body))
+        if reply.get("attempt") != str(out):
+            raise OSError("the turn broker put it somewhere else")
+        until = time.monotonic() + HANDOFF_PACK_SECONDS
+        while "code" not in _read_json(out / "exit.json"):
+            if time.monotonic() > until:
+                raise OSError("it took too long")
+            time.sleep(0.2)
+        answer = json.loads(_read_turn_users(base, out / "pack.json"))
+        if answer.get("error"):
+            raise hc.SnapshotError(str(answer["error"]))
+        return _read_turn_users(base, out / "pack.tar.gz"), answer["manifest"]
+    except (OSError, ValueError, KeyError) as exc:
+        raise hc.SnapshotError(f"could not look at this session's files as {slug}'s own user, so work in them may "
+                               f"be left behind ({str(exc)[:300]})") from exc
+    finally:
+        with contextlib.suppress(OSError):
+            _turn_broker("clear", turn=hid)
+
+
+def _read_turn_users(base: pathlib.Path, path: pathlib.Path) -> bytes:
+    """A file a turn user left in its turn's folder `base` (root's to name, that user's to fill): its
+    own plain file only, never a link to one of the runner's."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with open(fd, "rb") as fh:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.lstat(base).st_uid:
+            raise OSError(f"{path.name} is not the turn's own file")
+        return fh.read()
+
+
 def _capture_handoff(runner_id: str, hc, item: dict) -> None:
     hid = item["id"]
-    wt = _session_workdir(item.get("session_id") or "")
     log = _session_transcript_path(item.get("session_id") or "", item.get("session_key") or "",
                                    item.get("project") or "")
-    if not wt.exists():
+    wt = _handoff_workdir(item, log)
+    own_user = _as_turn_user(wt)
+    if own_user:
+        pass    # only that user can say what is there
+    elif not wt.exists():
         if lost := hc.clones_with_work(wt, log):
             _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
                  {"ok": False, "error": ("the session's folder is gone, but clones it made hold work that was never "
@@ -16642,7 +16736,7 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
              {"ok": False, "nothing": True,
               "error": f"no worktree for this session on {socket.gethostname()}"})
         return
-    if not (wt / ".git").exists() and not any(wt.iterdir()) and not hc.clones_with_work(wt, log):
+    elif not (wt / ".git").exists() and not any(wt.iterdir()) and not hc.clones_with_work(wt, log):
         # A plain folder with nothing in it: no work to lose either.
         _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
              {"ok": False, "nothing": True,
@@ -16651,7 +16745,10 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
     # A folder that is not a git worktree (an agent that works in a plain folder)
     # is packed as its files (`handoff.capture_folder`).
     try:
-        archive, manifest = hc.capture(wt, transcript=log if item.get("transcript") else None, session_log=log)
+        if own_user:
+            archive, manifest = _capture_as_turn_user(hc, item, wt, log)
+        else:
+            archive, manifest = hc.capture(wt, transcript=log if item.get("transcript") else None, session_log=log)
     except hc.SnapshotError as exc:
         _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
              {"ok": False, "error": str(exc)[:1000]})
@@ -18248,14 +18345,7 @@ def _turn_user_fallback_note(now: float | None = None) -> str:
             f"own user; the last, {turn}: {why}")
 
 
-def _turn_user_attempt(turn_id: str, argv: list, cwd, env: dict, stdin: bool) -> pathlib.Path:
-    """Ask the broker to start this attempt's relay as the agent's own user, in the agent's own
-    folders (adopted first: the runner goes on reaching them at the same paths)."""
-    slug = getattr(_TURN_ENV, "relay_slug", "") or ""
-    # A confined or sensitive-data turn carries a permission layer and read rules of its own
-    # (`_native_settings`, `_sensitive_data_mcp_config`): it stays the runner's, as it is today.
-    if SENSITIVE_DATA_MODE or env.get("CANOPY_PROFILE") or "--settings" in argv:
-        raise OSError(_RUNS_AS_THE_RUNNER)
+def _adopt_folders(turn_id: str, slug: str, cwd, env: dict) -> None:
     for kind, name in turn_user_adoptions(slug, cwd, env):
         try:
             _turn_broker("adopt", slug=slug, kind=kind, name=name)
@@ -18264,6 +18354,17 @@ def _turn_user_attempt(turn_id: str, argv: list, cwd, env: dict, stdin: bool) ->
                 raise
             # ~/.<slug> can be a folder agents share (~/.config): the turn has one of its own instead.
             _log(f"turn {turn_id[:8]}: ~/.{slug} not shared with it ({exc})")
+
+
+def _turn_user_attempt(turn_id: str, argv: list, cwd, env: dict, stdin: bool) -> pathlib.Path:
+    """Ask the broker to start this attempt's relay as the agent's own user, in the agent's own
+    folders (adopted first: the runner goes on reaching them at the same paths)."""
+    slug = getattr(_TURN_ENV, "relay_slug", "") or ""
+    # A confined or sensitive-data turn carries a permission layer and read rules of its own
+    # (`_native_settings`, `_sensitive_data_mcp_config`): it stays the runner's, as it is today.
+    if SENSITIVE_DATA_MODE or env.get("CANOPY_PROFILE") or "--settings" in argv:
+        raise OSError(_RUNS_AS_THE_RUNNER)
+    _adopt_folders(turn_id, slug, cwd, env)
     if (ATTACHMENT_DIR / str(turn_id)).is_dir():
         _turn_broker("adopt", slug=slug, kind="attachments", name=str(turn_id))
     body = json.dumps({k: str(v) for k, v in env.items()}).encode()

@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -314,3 +316,116 @@ def test_a_turn_waiting_on_a_person_leaves_transfers_to_the_boxs_loop(cloud_runn
 
     assert acted == []
     assert cloud_runner.maybe_sync("r1") is True and len(acted) == 1
+
+
+# ---- a session whose turns ran as the agent's own user (turn_broker.py) ----
+
+HID = "795e26f0-5334-4946-b103-7c6217145f1d"
+SID = "da98db9f-2566-432c-90f2-4c53a607a675"
+
+
+@pytest.fixture
+def own_user(cloud_runner, box, monkeypatch):
+    """Agent `echo`'s dispatched turn: it ran in the turn's worktree, tidied away since, and left a
+    clone with work in its own /tmp, which only a process the broker starts can see."""
+    agents, turns = box.tmp / "agents", box.tmp / "turns"
+    git(box.tmp, "clone", "-q", str(box.origin), str(agents / "echo"))
+    monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(agents))
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(turns))
+    monkeypatch.setattr(cloud_runner, "RUNNER_INSTANCE", "")
+    monkeypatch.setattr(cloud_runner, "turn_user_adoptions", lambda slug, cwd, env: [("agent", "")])
+    monkeypatch.setattr(cloud_runner, "HANDOFF_PACK_SECONDS", 20)
+    own_user.wt = cloud_runner._agent_turns_root("echo") / "65326484"
+    projects = turns / "default" / "agents" / "echo" / "transcripts" / "x"
+    projects.mkdir(parents=True)
+    own_user.log = projects / f"{SID}.jsonl"
+    own_user.log.write_text(json.dumps({"timestamp": "2020-01-01T00:00:00Z", "cwd": str(own_user.wt)}) + "\n")
+    cloud_runner.CLAUDE_PROJECTS_HOME.mkdir(parents=True)
+    (cloud_runner.CLAUDE_PROJECTS_HOME / cloud_runner._encode_project_dir(own_user.wt)).symlink_to(projects)
+    private = box.tmp / "private-tmp"
+    own_user.scratch = (private / f"claude-{os.getuid()}" / cloud_runner._encode_project_dir(own_user.wt)
+                        / SID / "scratchpad")
+    own_user.scratch.mkdir(parents=True)
+    own_user.clone = own_user.scratch / "canopy"
+    git(box.tmp, "clone", "-q", str(box.origin), str(own_user.clone))
+    _dirty(own_user.clone)
+    own_user.ops, own_user.tamper = [], None
+
+    def broker(op, body=b"", **f):
+        own_user.ops.append(op)
+        if op == "clear":
+            shutil.rmtree(turns / "default" / "turns" / f["turn"], ignore_errors=True)
+        if op != "spawn":
+            return {"ok": True}
+        attempt = turns / "default" / "turns" / f["turn"] / "attempt-1"
+        attempt.mkdir(parents=True)
+        done = subprocess.run([sys.executable, *f["argv"][1:]], cwd=f["cwd"], capture_output=True, text=True,
+                              env={**os.environ, **json.loads(body), "TMPDIR": str(private)})
+        own_user.said = done.stderr
+        if own_user.tamper:
+            own_user.tamper(attempt)
+        (attempt / "exit.json").write_text(json.dumps({"code": done.returncode}))
+        return {"ok": True, "attempt": str(attempt)}
+
+    monkeypatch.setattr(cloud_runner, "_turn_broker", broker)
+    own_user.broker = broker
+    box.due = [{"id": HID, "session_id": "chat-own", "session_key": SID, "project": "echo",
+                "capture": True, "close": False, "transcript": False}]
+    return own_user
+
+
+def _captured(box) -> dict:
+    (_, _, body), = [c for c in box.calls if c[1].endswith("/captured")]
+    return body
+
+
+def test_a_clone_in_the_agents_own_tmp_travels_though_the_turns_folder_is_gone(cloud_runner, box, own_user):
+    assert not own_user.wt.exists()
+    cloud_runner._drain_handoffs("r1")
+    said = _captured(box)
+    assert said["ok"] is True, (said, own_user.said)
+    [row] = said["manifest"]["clones"]
+    assert row["path"] == str(own_user.clone) and row["local_commits"] == 1
+    archive = b"".join(base64.b64decode(b["data"]) for _, p, b in box.calls if p.endswith("/archive"))
+    target = _worktree(box, box.tmp / "elsewhere" / "wt")
+    report = handoff.restore(target, archive, clone_url=lambda repo: str(box.origin))
+    assert report["ok"] is True, report
+    assert (target / handoff.CLONES_DIR / "canopy" / "app.py").read_text() == "v3 uncommitted\n"
+    assert own_user.ops[-1] == "clear"                       # nothing of it stays behind
+
+
+def test_when_the_agents_own_user_cannot_be_asked_it_is_not_called_nothing(cloud_runner, box, own_user, monkeypatch):
+    def refuse(op, body=b"", **f):
+        raise OSError("the turn broker isn't answering")
+    monkeypatch.setattr(cloud_runner, "_turn_broker", refuse)
+    cloud_runner._drain_handoffs("r1")
+    said = _captured(box)
+    assert said["ok"] is False and not said.get("nothing") and "may be left behind" in said["error"]
+
+
+def test_a_pack_that_is_a_link_is_not_read(cloud_runner, box, own_user):
+    """The agent's user fills that folder: a link there would have the runner send one of its own files."""
+    secret = box.tmp / "runner-secret"
+    secret.write_text("secret")
+
+    def tamper(attempt):
+        (attempt / "pack.tar.gz").unlink()
+        (attempt / "pack.tar.gz").symlink_to(secret)
+    own_user.tamper = tamper
+    cloud_runner._drain_handoffs("r1")
+    said = _captured(box)
+    assert said["ok"] is False and not [c for c in box.calls if c[1].endswith("/archive")]
+
+
+def test_a_dispatched_turns_own_folder_is_what_moves(cloud_runner, box):
+    """Without turn users too: its work is in the turn's worktree, not in sessions/<id>."""
+    wt = _worktree(box, cloud_runner._agent_turns_root("echo") / "65326484")
+    _dirty(wt)
+    log = cloud_runner.CLAUDE_PROJECTS_HOME / cloud_runner._encode_project_dir(wt) / f"{SID}.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text("{}\n")
+    box.due = [{"id": HID, "session_id": "chat-disp", "session_key": SID, "project": "echo",
+                "capture": True, "close": False}]
+    cloud_runner._drain_handoffs("r1")
+    said = _captured(box)
+    assert said["ok"] is True and said["manifest"]["branch"] == "wip"
