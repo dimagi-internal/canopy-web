@@ -633,7 +633,7 @@ installed — 33 canopy, 24 ace, ~9 GB — plus npm/uv caches). Now:
   cloud-ec2-2 reached 100% on 2026-10-19 on exactly this scratch (~3.4 GB of week-old
   agent clones in `/tmp`, 2.1 GB of session worktrees). `DISK_SWEEP=0` turns it off.
 - an **agent with a user of its own** has a home the runner's sweep cannot reach, so the turn
-  broker looks after it (`turn_broker.trim_caches`), at most hourly and at the first minute
+  broker looks after it (`turn_upkeep.trim_caches`), at most hourly and at the first minute
   the agent runs nothing: its caches, then its work folders, by the runner's own sweep rules
   (`cloud_runner.py --sweep-home`), run as that agent in a sandbox like its turns' and with no
   network. The `turn_users` check says what it freed, and whose old folders stay because their

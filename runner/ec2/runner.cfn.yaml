@@ -62,20 +62,21 @@ Parameters:
     Default: ''
     Description: >
       '1' = the box builds one root-owned, read-only toolchain under /opt/canopy-shared
-      and its runners take their tools from it (runner/ec2/shared_env.py). '' = off.
+      and its runners take their tools from it (runner/ec2/shared_env.py) whatever
+      canopy-web says. '' = as canopy-web says.
   RunnerTurnUsers:
     Type: String
     AllowedValues: ['', '1']
     Default: ''
     Description: >
       '1' = agents' turns run as users of their own (runner/ec2/turn_broker.py,
-      docs/runbooks/turn-users-rollout.md). '' = off.
+      docs/runbooks/turn-users.md) whatever canopy-web says. '' = as canopy-web says.
   RunnerTurnUsersAgents:
     Type: String
     Default: ''
     AllowedPattern: '^[a-z0-9,-]*$'
     Description: >
-      With RunnerTurnUsers=1, only these agents (comma-separated); '' = every agent.
+      Read by nothing. Here because UserData names it, and changing UserData restarts the machine.
   RunnerExecutor:
     Type: String
     AllowedValues: ['cli', 'acp']

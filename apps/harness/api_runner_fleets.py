@@ -85,9 +85,9 @@ from .api_runner_invitations import _may_invite_into, approve_url, fleet_out, fl
 from .models import RunnerAccountList, RunnerFleet, RunnerFleetReplacement, RunnerFleetTree
 from .schemas import (
     FleetCharterIn,
-    FleetCharterRsaIn,
     FleetCharterOfferOut,
     FleetCharterRecordOut,
+    FleetCharterRsaIn,
     FleetCharterVaultOut,
     FleetCharterWithdrawIn,
     RunnerAdminIn,
@@ -131,11 +131,7 @@ def _fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFleet:
 
 def _save_box_features(row: RunnerFleet | RunnerFleetTree, payload: RunnerBoxFeaturesIn) -> dict:
     """Keep what `payload` switches on for a fleet's or a tree's runners; what it was before."""
-    try:
-        after = box_features.normalize(shared_env=payload.shared_env, turn_users=payload.turn_users,
-                                       turn_users_agents=payload.turn_users_agents)
-    except ValueError as exc:
-        raise HttpError(422, str(exc)) from exc
+    after = box_features.stored(payload)
     before = dict(row.box_features or {})
     if before != after:
         row.box_features = after
@@ -309,15 +305,14 @@ def rename_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID, payload: 
 
 
 @router.put("/trees/{tree_id}/box-features", response=RunnerFleetTreeOut,
-            summary="Switch on the shared toolchain or turn users for one more tree's runners on a fleet")
+            summary="Switch the shared toolchain or turn users on or off for one more tree's runners on a fleet")
 # the tree's owner or an admin (runners.route) of the tree's root (else 404/403), never the
 # fleet's owner as such: the runners are the tree's
 @gate("self", "runners.route", setting=True)
 def set_runner_fleet_tree_box_features(request: HttpRequest, tree_id: uuid.UUID, payload: RunnerBoxFeaturesIn):
     """What `PUT /runner-fleets/{id}/box-features` is for the fleet's own runners, for this tree's
     runner on every machine of the fleet, the ones that join later included. A runner with a setting
-    of its own keeps that one; `turn_users_agents` [] is every agent. The tree's owner, or an admin
-    of the tree's root workspace."""
+    of its own keeps that one. The tree's owner, or an admin of the tree's root workspace."""
     tree = _tree_or_404(request, tree_id)
     if request.user.pk != tree.owner_id and not fleets.is_tree_admin(request.user, tree):
         raise HttpError(403, "only the tree's owner or an admin of the tree's root sets this for its runners")
@@ -493,14 +488,14 @@ def set_runner_fleet_rotation(request: HttpRequest, fleet_id: uuid.UUID, payload
 
 
 @router.put("/{fleet_id}/box-features", response=RunnerFleetOut,
-            summary="Switch on the shared toolchain or turn users for a fleet's machines")
+            summary="Switch the shared toolchain or turn users on or off for a fleet's machines")
 # its owner only
 @gate("self", setting=True)
 def set_runner_fleet_box_features(request: HttpRequest, fleet_id: uuid.UUID, payload: RunnerBoxFeaturesIn):
     """What `PUT /runners/{id}/box-features` switches on for one runner, for every runner of the
     fleet's own tree: a machine that joins later comes up with it. A runner with a setting of its
-    own keeps that one. Each box applies it within a minute and checks itself; `turn_users_agents`
-    [] is every agent."""
+    own keeps that one, and with nothing set anywhere both are on. Each box applies it within a
+    minute and checks itself."""
     fleet = _own_fleet_or_404(request, fleet_id)
     before = _save_box_features(fleet, payload)
     events_audit.note_change(scope=f"runner-fleet:{fleet.name}", before={"box_features": before},

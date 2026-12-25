@@ -15156,11 +15156,10 @@ export interface paths {
         };
         readonly get?: never;
         /**
-         * Switch on the shared toolchain or turn users for one more tree's runners on a fleet
+         * Switch the shared toolchain or turn users on or off for one more tree's runners on a fleet
          * @description What `PUT /runner-fleets/{id}/box-features` is for the fleet's own runners, for this tree's
          *     runner on every machine of the fleet, the ones that join later included. A runner with a setting
-         *     of its own keeps that one; `turn_users_agents` [] is every agent. The tree's owner, or an admin
-         *     of the tree's root workspace.
+         *     of its own keeps that one. The tree's owner, or an admin of the tree's root workspace.
          */
         readonly put: operations["set_runner_fleet_tree_box_features"];
         readonly post?: never;
@@ -15379,11 +15378,11 @@ export interface paths {
         };
         readonly get?: never;
         /**
-         * Switch on the shared toolchain or turn users for a fleet's machines
+         * Switch the shared toolchain or turn users on or off for a fleet's machines
          * @description What `PUT /runners/{id}/box-features` switches on for one runner, for every runner of the
          *     fleet's own tree: a machine that joins later comes up with it. A runner with a setting of its
-         *     own keeps that one. Each box applies it within a minute and checks itself; `turn_users_agents`
-         *     [] is every agent.
+         *     own keeps that one, and with nothing set anywhere both are on. Each box applies it within a
+         *     minute and checks itself.
          */
         readonly put: operations["set_runner_fleet_box_features"];
         readonly post?: never;
@@ -18254,12 +18253,12 @@ export interface paths {
         };
         readonly get?: never;
         /**
-         * Switch on the shared toolchain or turn users for this cloud runner
-         * @description Switch on, for this runner of its box, the box's one read-only toolchain (`shared_env`)
-         *     and agents' turns run as users of their own (`turn_users`, for `turn_users_agents`; [] = every
-         *     agent). Root on the box applies it within a minute, restarting this runner when it carries no
+         * Switch the shared toolchain or turn users on or off for this cloud runner
+         * @description Set, for this runner of its box, the box's one read-only toolchain (`shared_env`) and every
+         *     agent's turns run as a user of its own (`turn_users`). Both are on for a runner with nothing set
+         *     for it, its fleet or its tree. Root on the box applies it within a minute, restarting this runner when it carries no
          *     turn, checks itself, and the runner reports the result as its `shared_env` and `turn_users`
-         *     checks. It only switches pieces on (the box's own settings stand), and is refused for a
+         *     checks. It never switches off what the box's own settings turn on, and is refused for a
          *     sensitive-data box. Owner or a runner administrator.
          */
         readonly put: operations["set_runner_box_features"];
@@ -54490,11 +54489,6 @@ export interface components {
              * @default false
              */
             readonly turn_users: boolean;
-            /**
-             * Turn Users Agents
-             * @default []
-             */
-            readonly turn_users_agents: readonly string[];
         };
         /**
          * RunnerAdminOut

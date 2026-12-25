@@ -288,8 +288,8 @@ class BoxEgressRunnerOut(Schema):
     name: str
     locked: bool
     allow: list[str]
-    # What a runner administrator switched on for this runner (`apps/harness/box_features.py`):
-    # {} or {shared_env, turn_users, turn_users_agents}. Never anything for a sensitive-data box.
+    # What the box does for this runner (`apps/harness/box_features.effective`): {} or
+    # {shared_env, turn_users}. Never anything for a sensitive-data box.
     features: dict = {}
 
 
@@ -303,10 +303,8 @@ class RunnerVaultDiagnosisOut(Schema):
 class RunnerBoxFeaturesIn(Schema):
     # The box's one read-only toolchain (runner/ec2/shared_env.py), for this runner.
     shared_env: bool = False
-    # The agents' turns run as users of their own (runner/ec2/turn_broker.py).
+    # Every agent's turns run as a user of its own (runner/ec2/turn_broker.py).
     turn_users: bool = False
-    # With turn_users: only these agents' turns; [] = every agent's.
-    turn_users_agents: list[str] = []
 
 
 class BoxEgressOut(Schema):

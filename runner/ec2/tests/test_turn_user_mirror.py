@@ -17,6 +17,11 @@ import tempfile
 import time
 
 import pytest
+import turn_farm
+import turn_folders
+import turn_self_check
+import turn_upkeep
+import turn_users
 from turn_broker_fakes import a_runner as _runner
 from turn_broker_fakes import fake_host
 
@@ -48,7 +53,7 @@ def test_adopt_moves_the_folder_and_leaves_a_link_the_runner_keeps_using(tb, tmp
     clone.mkdir(parents=True)
     (clone / "README").write_text("ada")
     dest = tb.adopt(tmp_path / "turns", r, "ada", "agent", grant=_no_acl)
-    assert dest == tb.adopted_path(tmp_path / "turns", "dimagi", "ada", "agent")
+    assert dest == turn_folders.adopted_path(tmp_path / "turns", "dimagi", "ada", "agent")
     assert clone.is_symlink() and os.readlink(clone) == str(dest)
     assert (clone / "README").read_text() == "ada"            # the runner's path still works
     # Every folder on the way to it is root's side, not the runner's home.
@@ -108,8 +113,9 @@ def test_orphaned_sessions_go_after_their_grace(tb, tmp_path):
     r = _runner(tmp_path)
     dest = tb.adopt(tmp_path / "turns", r, "ada", "session", "s-1", grant=_no_acl)
     (pathlib.Path(r["home"]) / "work" / "sessions" / "s-1").unlink()   # the runner's sweep
-    assert tb.gc_orphans(tmp_path / "turns", r) == []                   # within the grace
-    assert tb.gc_orphans(tmp_path / "turns", r, now=dest.stat().st_mtime + tb.ADOPTED_GRACE_SECONDS + 1) == \
+    assert turn_folders.gc_orphans(tmp_path / "turns", r) == []                   # within the grace
+    later = dest.stat().st_mtime + turn_folders.ADOPTED_GRACE_SECONDS + 1
+    assert turn_folders.gc_orphans(tmp_path / "turns", r, now=later) == \
         ["ada/session/s-1"]
     assert not dest.exists()
 
@@ -125,14 +131,15 @@ def _adopted(tb, tmp_path):
     tb.adopt(root, r, "ada", "session", "s-1", grant=_no_acl)
     tb.adopt(root, r, "ada", "session", "s-2", grant=_no_acl)
     cwd = str(home / "work" / "sessions" / "s-1")
-    tb.adopt(root, r, "ada", "transcripts", tb.encode_project_dir(cwd), grant=_no_acl)
+    tb.adopt(root, r, "ada", "transcripts", turn_folders.encode_project_dir(cwd), grant=_no_acl)
     return root, r, home, cwd
 
 
 def test_a_turn_sees_its_clone_and_its_own_session_only(tb, tmp_path):
     root, r, home, cwd = _adopted(tb, tmp_path)
     binds, dests = tb.mirror_binds(root, r, "ada", cwd)
-    assert dests == [str(home / "agents" / "ada"), cwd, str(home / ".claude" / "projects" / tb.encode_project_dir(cwd))]
+    transcripts = home / ".claude" / "projects" / turn_folders.encode_project_dir(cwd)
+    assert dests == [str(home / "agents" / "ada"), cwd, str(transcripts)]
     assert all(src.startswith(str(root)) for src, _d in binds)
     assert str(home / "work" / "sessions" / "s-2") not in dests     # another session of the agent's
 
@@ -230,11 +237,11 @@ def test_no_egress_record_counts_as_locked(tb, tmp_path):
     assert tb.runner_locked("new-one", state) is True
 
 
-def test_a_locked_runners_turn_user_reaches_only_its_proxy(tb):
-    assert tb.turn_egress_rules(64001, 1001, locked=False) == []
-    rules = tb.turn_egress_rules(64001, 1001, locked=True)
+def test_a_locked_runners_turn_user_reaches_only_its_proxy():
+    assert turn_users.turn_egress_rules(64001, 1001, locked=False) == []
+    rules = turn_users.turn_egress_rules(64001, 1001, locked=True)
     assert rules == [["-m", "owner", "--uid-owner", "64001", "-o", "lo", "-p", "tcp", "--dport",
-                      str(tb.egress_port(1001)), "-j", "RETURN"],
+                      str(turn_users.egress_port(1001)), "-j", "RETURN"],
                      ["-m", "owner", "--uid-owner", "64001", "-j", "REJECT"]]
 
 
@@ -246,13 +253,15 @@ def test_sync_turn_egress_puts_its_rules_in_its_own_chain(tb, monkeypatch):
         ran.append(argv)
         out = ""
         if argv[1:2] == ["-S"]:
-            out = f"-N {tb.TURN_EGRESS_CHAIN}\n-A {tb.TURN_EGRESS_CHAIN} -m owner --uid-owner 64001 -j REJECT\n"
+            chain = turn_users.TURN_EGRESS_CHAIN
+            out = f"-N {chain}\n-A {chain} -m owner --uid-owner 64001 -j REJECT\n"
         return subprocess.CompletedProcess(argv, 0 if argv[1] != "-C" else 1, out, "")
     tb.sync_turn_egress(64001, 1001, True, run=run)
-    assert ["iptables", "-I", "OUTPUT", "1", "-j", tb.TURN_EGRESS_CHAIN] in ran
-    assert ["iptables", "-D", tb.TURN_EGRESS_CHAIN, "-m", "owner", "--uid-owner", "64001", "-j", "REJECT"] in ran
+    assert ["iptables", "-I", "OUTPUT", "1", "-j", turn_users.TURN_EGRESS_CHAIN] in ran
+    assert ["iptables", "-D", turn_users.TURN_EGRESS_CHAIN,
+            "-m", "owner", "--uid-owner", "64001", "-j", "REJECT"] in ran
     adds = [a for a in ran if a[1] == "-A"]
-    assert [a[3:] for a in adds] == tb.turn_egress_rules(64001, 1001, True)
+    assert [a[3:] for a in adds] == turn_users.turn_egress_rules(64001, 1001, True)
 
 
 def test_a_rule_that_wont_go_in_refuses_a_locked_turn(tb, monkeypatch):
@@ -284,17 +293,17 @@ def test_a_mirror_spawn_mounts_the_agents_folders_and_its_files(tb, tmp_path, mo
                           "size": len(body)}, body, r)
     assert reply["ok"]
     # The turn user's own, or Claude Code runs none of its plugins' hooks.
-    assert (tb.turn_home(root, r["id"], "ada") / tb.PLUGIN_DATA_REL).is_dir()
+    assert (tb.turn_home(root, r["id"], "ada") / turn_users.PLUGIN_DATA_REL).is_dir()
     unit = next(c for c in calls if c[0] == "systemd-run")
     props = [a.split("=", 1)[1] for a in unit if a.startswith("--property=")]
     rw = next(p for p in props if p.startswith("BindPaths="))
     assert f":{home} " in rw and f":{home / 'agents' / 'ada'}" in rw and f":{cwd}" in rw
     # Its /tmp is the conversation's, and an adopted folder is written at its real path too.
-    tmp = tb.agent_state(root, r["id"], "ada") / "tmp" / tb.encode_project_dir(cwd)
+    tmp = tb.agent_state(root, r["id"], "ada") / "tmp" / turn_folders.encode_project_dir(cwd)
     assert f"{tmp / 'tmp'}:/tmp" in rw and f"{tmp / 'var-tmp'}:/var/tmp" in rw
     assert not any(a == "--property=PrivateTmp=yes" for a in unit)
     writable = next(p for p in props if p.startswith("ReadWritePaths="))
-    assert f"-{tb.adopted_path(root, r['id'], 'ada', 'agent')}" in writable.split()
+    assert f"-{turn_folders.adopted_path(root, r['id'], 'ada', 'agent')}" in writable.split()
     ro = next(p for p in props if p.startswith("BindReadOnlyPaths="))
     assert f"/files-1/0:{caller.parent}" in ro.split("=", 1)[1]
     # What the agent is installed from: there to read, never to write.
@@ -325,7 +334,7 @@ def test_plugin_data_never_follows_a_link_the_turn_left(tb, tmp_path, link):
     outside.mkdir(mode=0o700)
     (home / link).symlink_to(outside)
     tb.own_mount_parents(home, [], os.getuid(), os.getgid())
-    assert not (home / link).is_symlink() and (home / tb.PLUGIN_DATA_REL).is_dir()
+    assert not (home / link).is_symlink() and (home / turn_users.PLUGIN_DATA_REL).is_dir()
     assert list(outside.iterdir()) == [] and outside.stat().st_mode & 0o777 == 0o700
 
 
@@ -346,11 +355,11 @@ def test_a_turn_with_no_chat_runs_in_its_own_adopted_worktree(tb, tmp_path):
     assert cwd in dests and str(home / "agents" / "ada") in dests
 
 
-def test_only_the_agent_and_its_runner_pass_into_its_state(tb, tmp_path):
+def test_only_the_agent_and_its_runner_pass_into_its_state(tmp_path):
     """Adopted folders are 0755 more often than not: out of the runner's private home, any other
     agent's turn user could read them. One setfacl, so no turn running in it is shut out meanwhile."""
     calls = []
-    tb.close_state(tmp_path, "ct-dimagi-ada", "cu-dimagi",
+    turn_folders.close_state(tmp_path, "ct-dimagi-ada", "cu-dimagi",
                    run=lambda argv, **kw: calls.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
     assert calls == [["setfacl", "--set", "u::rwx,g::---,o::---,u:ct-dimagi-ada:r-x,u:cu-dimagi:r-x,m::r-x",
                       str(tmp_path)]]
@@ -376,8 +385,9 @@ def test_a_session_the_runner_made_again_is_adopted_beside_the_old_one(tb, tmp_p
     assert tb.adopt(root, r, "ada", "session", "s-1", grant=_no_acl) == dest
     assert (link / "new").read_text() == "y" and not (dest / "old").exists()
     aside = [e for e in dest.parent.iterdir() if e != dest]
-    assert len(aside) == 1 and (aside[0] / "old").exists() and tb.gc_orphans(root, r) == []
-    assert tb.gc_orphans(root, r, now=time.time() + tb.ADOPTED_GRACE_SECONDS + 60) == [f"ada/session/{aside[0].name}"]
+    assert len(aside) == 1 and (aside[0] / "old").exists() and turn_folders.gc_orphans(root, r) == []
+    later = time.time() + turn_folders.ADOPTED_GRACE_SECONDS + 60
+    assert turn_folders.gc_orphans(root, r, now=later) == [f"ada/session/{aside[0].name}"]
     assert dest.is_dir()
 
 
@@ -431,10 +441,10 @@ def test_a_conversations_tmp_goes_when_idle(tb, tmp_path):
     (base / "-repo" / "tmp" / "clone" / ".git").mkdir(parents=True)
     day = 86400
     calm, full = (lambda _p: 10.0), (lambda _p: 95.0)
-    assert tb.gc_tmp(root, r, now=time.time() + 2 * day, disk_pct=calm) == []
-    assert tb.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=calm) == ["ada/tmp/-plain"]
-    assert tb.gc_tmp(root, r, now=time.time() + 2 * day, disk_pct=full) == []       # a repo: longer
-    assert tb.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=full) == ["ada/tmp/-repo"]
+    assert turn_folders.gc_tmp(root, r, now=time.time() + 2 * day, disk_pct=calm) == []
+    assert turn_folders.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=calm) == ["ada/tmp/-plain"]
+    assert turn_folders.gc_tmp(root, r, now=time.time() + 2 * day, disk_pct=full) == []       # a repo: longer
+    assert turn_folders.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=full) == ["ada/tmp/-repo"]
 
 
 def test_a_turn_is_given_its_own_canopy_logins_and_no_other_turns(tb, tmp_path):
@@ -463,34 +473,34 @@ def test_an_agents_lent_logins_are_mounted_and_no_others(tb, tmp_path):
     assert not any("eva" in d for d in dests)
 
 
-def test_a_half_made_farm_is_cleared(tb, tmp_path):
+def test_a_half_made_farm_is_cleared(tmp_path):
     (tmp_path / ".abc.1.2").mkdir()
-    tb._prune_farms(tmp_path)
+    turn_farm.prune_farms(tmp_path)
     assert (tmp_path / ".abc.1.2").is_dir()                       # one being made now
-    tb._prune_farms(tmp_path, now=time.time() + tb.FARM_MAKING_SECONDS + 60)
+    turn_farm.prune_farms(tmp_path, now=time.time() + turn_farm.FARM_MAKING_SECONDS + 60)
     assert not (tmp_path / ".abc.1.2").exists()
 
 
-def test_old_farms_go_one_a_pass_and_never_the_last_used(tb, tmp_path):
+def test_old_farms_go_one_a_pass_and_never_the_last_used(tmp_path):
     now = time.time()
     for i in range(5):                                            # f0 was used last, f4 longest ago
         (tmp_path / f"f{i}" / "0").mkdir(parents=True)
         os.utime(tmp_path / f"f{i}", (now - i * 60,) * 2)
     left = lambda: sorted(p.name for p in tmp_path.iterdir())  # noqa: E731
-    tb._prune_farms(tmp_path, now=now)
+    turn_farm.prune_farms(tmp_path, now=now)
     assert len(left()) == 5                                       # all used today
-    later = now + tb.FARM_UNUSED_SECONDS + 600
-    tb._prune_farms(tmp_path, now=later, mounted=lambda s: None)
+    later = now + turn_farm.FARM_UNUSED_SECONDS + 600
+    turn_farm.prune_farms(tmp_path, now=later, mounted=lambda s: None)
     assert len(left()) == 5                                       # mounts unknown: a day, as before
     for want in (4, 3, 3):
-        tb._prune_farms(tmp_path, now=later, mounted=lambda s: {"f3"})
+        turn_farm.prune_farms(tmp_path, now=later, mounted=lambda s: {"f3"})
         assert len(left()) == want
     assert left() == ["f0", "f1", "f3"]                           # a running turn has f3
-    tb._prune_farms(tmp_path, now=later, mounted=lambda s: set())
+    turn_farm.prune_farms(tmp_path, now=later, mounted=lambda s: set())
     assert left() == ["f0", "f1"]
 
 
-def test_the_farms_turns_have_mounted_are_read_from_their_mounts(tb, tmp_path):
+def test_the_farms_turns_have_mounted_are_read_from_their_mounts(tmp_path):
     share, proc = tmp_path / "canopy-turns" / "dimagi" / "share", tmp_path / "proc"
     line = "9 8 259:1 /lib/canopy-turns/{}/share/{}/0 /home/x/.claude ro - ext4 /dev/root rw\n"
     for pid, text in (("10", line.format("dimagi", "aaa")), ("11", ""),
@@ -498,14 +508,14 @@ def test_the_farms_turns_have_mounted_are_read_from_their_mounts(tb, tmp_path):
         (proc / pid).mkdir(parents=True)
         (proc / pid / "mountinfo").write_text(text)
     (proc / "13").mkdir()                                         # one that has just ended
-    assert tb.farms_mounted(share, proc=proc) == {"aaa", "bbb"}
-    assert tb.farms_mounted(share, proc=tmp_path / "none") is None
+    assert turn_farm.farms_mounted(share, proc=proc) == {"aaa", "bbb"}
+    assert turn_farm.farms_mounted(share, proc=tmp_path / "none") is None
 
 
-def test_a_farm_half_made_by_a_process_that_ended_is_cleared(tb, tmp_path):
+def test_a_farm_half_made_by_a_process_that_ended_is_cleared(tmp_path):
     (tmp_path / f".abc.{os.getpid()}.1").mkdir()
     (tmp_path / ".abc.999999999.1").mkdir()
-    tb._prune_farms(tmp_path)
+    turn_farm.prune_farms(tmp_path)
     assert [p.name for p in tmp_path.iterdir()] == [f".abc.{os.getpid()}.1"]
 
 
@@ -514,7 +524,7 @@ def test_an_idle_agents_caches_are_trimmed_as_its_own_user(tb, tmp_path, monkeyp
     for slug in ("ada", "eva", "gone"):
         (tb.runner_root(root, "dimagi") / "home" / slug).mkdir(parents=True)
     uids = {"ct-dimagi-ada": 901, "ct-dimagi-eva": 902}
-    monkeypatch.setattr(tb.pwd, "getpwnam", lambda n: type("P", (), {"pw_uid": uids[n], "pw_gid": uids[n]}))
+    monkeypatch.setattr(turn_users.pwd, "getpwnam", lambda n: type("P", (), {"pw_uid": uids[n], "pw_gid": uids[n]}))
     script = tmp_path / "prune_caches.py"
     calls = []
     trim = lambda: tb.trim_caches(root, lambda: {1: {"id": "dimagi"}}, script=script,  # noqa: E731
@@ -532,15 +542,15 @@ def test_a_busy_agent_is_looked_after_at_its_next_idle_minute_and_then_not_for_a
     root, script, busy, swept = tmp_path / "turns", tmp_path / "prune_caches.py", {"now": True}, []
     (tb.runner_root(root, "dimagi") / "home" / "ada").mkdir(parents=True)
     script.write_text("")
-    monkeypatch.setattr(tb, "_CARED_FOR", {})
-    monkeypatch.setattr(tb.pwd, "getpwnam", lambda n: type("P", (), {"pw_uid": 901, "pw_gid": 901}))
+    monkeypatch.setattr(turn_upkeep, "_CARED_FOR", {})
+    monkeypatch.setattr(turn_users.pwd, "getpwnam", lambda n: type("P", (), {"pw_uid": 901, "pw_gid": 901}))
     care = lambda now: tb.trim_caches(root, lambda: {1: {"id": "dimagi", "home": "/home/r"}}, now=now,  # noqa: E731
                                       script=script, running=lambda uid: busy["now"], run=lambda *a, **k: None,
                                       sweep=lambda _r, _runner, slug, run: swept.append(slug))
     assert care(10_000) == []
     busy["now"] = False
     assert care(10_060) == ["ada"] and care(10_120) == [] and swept == ["ada"]
-    assert care(10_060 + tb.CACHES_EVERY) == ["ada"]
+    assert care(10_060 + turn_upkeep.CACHES_EVERY) == ["ada"]
 
 
 def test_an_agents_folders_are_swept_as_that_agent_in_a_sandbox(tb, tmp_path):
@@ -552,7 +562,7 @@ def test_an_agents_folders_are_swept_as_that_agent_in_a_sandbox(tb, tmp_path):
     def run(argv, **_k):
         seen.append(argv)
         return subprocess.CompletedProcess(argv, 0, '{"freed": 5, "kept": ["x: uncommitted changes"]}\n', "")
-    assert tb.sweep_home(tmp_path, runner, "ada", run=run)["freed"] == 5
+    assert turn_upkeep.sweep_home(tmp_path, runner, "ada", run=run)["freed"] == 5
     argv = seen[0]
     assert "--uid=ct-dimagi-ada" in argv and argv[-1] == "--sweep-home" and "--wait" in argv
     for prop in ("NoNewPrivileges=yes", "PrivateNetwork=yes", "ProtectHome=tmpfs", "ProtectSystem=strict",
@@ -560,24 +570,24 @@ def test_an_agents_folders_are_swept_as_that_agent_in_a_sandbox(tb, tmp_path):
         assert f"--property={prop}" in argv
     record = json.loads((tmp_path / "dimagi" / "sweeps.json").read_text())
     assert record["ada"]["kept"] == 1 and "error" not in record["ada"]
-    failed = tb.sweep_home(tmp_path, runner, "ada",
+    failed = turn_upkeep.sweep_home(tmp_path, runner, "ada",
                            run=lambda a, **_k: subprocess.CompletedProcess(a, 1, "", "no such unit"))
     assert failed["error"] == "no such unit"
 
 
-def test_the_trimmer_takes_the_brokers_limits(tb, tmp_path):
+def test_the_trimmer_takes_the_brokers_limits(tmp_path):
     old = tmp_path / ".npm" / "_npx" / "x"
     old.mkdir(parents=True)
     (old / "f").write_text("x")
     os.utime(old / "f", (1, 1))
     res = subprocess.run([sys.executable, "-I", str(EC2 / "prune_caches.py"), "--home", str(tmp_path), "--idle",
-                          *tb.CACHE_LIMITS], env={"HOME": str(tmp_path), "PATH": "/nonexistent"},
+                          *turn_upkeep.CACHE_LIMITS], env={"HOME": str(tmp_path), "PATH": "/nonexistent"},
                          capture_output=True, text=True)
     assert res.returncode == 0 and not old.exists(), res.stdout + res.stderr
 
 
-def test_a_user_with_a_process_is_running(tb):
-    assert tb.uid_running(os.getuid()) and not tb.uid_running(987654321)
+def test_a_user_with_a_process_is_running():
+    assert turn_users.uid_running(os.getuid()) and not turn_users.uid_running(987654321)
 
 
 def test_maintain_removes_old_farms(tb, tmp_path, monkeypatch):
@@ -588,7 +598,7 @@ def test_maintain_removes_old_farms(tb, tmp_path, monkeypatch):
         (share / f"f{i}").mkdir(parents=True)
         os.utime(share / f"f{i}", (now - i,) * 2)
     tb.maintain(root, lambda: {r["uid"]: r}, run=lambda a, **k: subprocess.CompletedProcess(a, 0, "", ""),
-                now=now + tb.FARM_MIN_AGE_SECONDS + 60)
+                now=now + turn_farm.FARM_MIN_AGE_SECONDS + 60)
     assert sorted(p.name for p in share.iterdir()) == ["f0", "f1"]
 
 
@@ -659,32 +669,26 @@ def test_a_turns_attachments_are_adopted_and_a_shared_dot_folder_never_stops_it(
     assert asked == [("adopt", "transcripts"), ("adopt", "dot"), ("adopt", "attachments"), ("spawn", None)]
 
 
-def test_a_turn_that_could_not_run_as_its_own_user_is_counted(cloud_runner, monkeypatch, tmp_path):
-    def new_daemon():
-        for name in ("_TURN_USER_FAILURES", "_TURN_USER_RUNS", "_TURN_USER_BY_DESIGN"):
-            monkeypatch.setattr(cloud_runner, name, cloud_runner.collections.deque(maxlen=200))
-        monkeypatch.setattr(cloud_runner, "_TURN_USERS_LOADED", cloud_runner.threading.Event())
-    monkeypatch.setattr(cloud_runner, "TURN_USER_RECORD_FILE", tmp_path / "record.json")
-    new_daemon()
-    assert cloud_runner._turn_user_tally() == ""
-    cloud_runner._note_turn_user(T, cloud_runner._TURN_USER_BY_DESIGN, "eva")
+def test_a_turn_that_could_not_run_as_its_own_user_is_counted(cloud_runner, tmp_path):
+    def daemon():
+        return cloud_runner.TurnUserRecord(tmp_path / "record.json")
+    seen = daemon()
+    assert seen.tally() == ""
+    seen.note("by_design", T, "eva")
     for slug in ("hal", "ada", "hal"):
-        cloud_runner._note_turn_user(T, cloud_runner._TURN_USER_RUNS, slug)
-    assert cloud_runner._turn_user_failure_note() == ""
-    cloud_runner._note_turn_user_failure(T, "That runner has no home the broker knows.")
-    assert "1 recent turn could not run as" in cloud_runner._turn_user_failure_note()
-    assert cloud_runner._turn_user_failure_note(now=time.time() + 2 * 86400) == ""
-    new_daemon()                                                  # a release: still said, and added to
-    assert "1 recent turn could not run as" in cloud_runner._turn_user_failure_note()
-    new_daemon()
-    cloud_runner._note_turn_user_failure(T, "again")
-    assert "2 recent turns could not run as" in cloud_runner._turn_user_failure_note()
-    assert cloud_runner._turn_user_tally() == (
-        "as their own user in the last day: ada 1, hal 2; as the runner by design: eva 1")
-    assert cloud_runner._turn_user_tally(now=time.time() + 2 * 86400) == ""
+        seen.note("ran", T, slug)
+    assert seen.failure_note() == ""
+    seen.failed(T, "That runner has no home the broker knows.")
+    assert "1 recent turn could not run as" in seen.failure_note()
+    assert seen.failure_note(now=time.time() + 2 * 86400) == ""
+    assert "1 recent turn could not run as" in daemon().failure_note()          # a release: still said
+    later = daemon()
+    later.failed(T, "again")                                                    # and added to
+    assert "2 recent turns could not run as" in later.failure_note()
+    assert later.tally() == "as their own user in the last day: ada 1, hal 2; as the runner by design: eva 1"
+    assert later.tally(now=time.time() + 2 * 86400) == ""
     (tmp_path / "record.json").write_text('{"failures": [1, ["x"], null]}')
-    new_daemon()
-    assert cloud_runner._turn_user_failure_note() == ""          # an unreadable record is none
+    assert daemon().failure_note() == ""                                        # an unreadable record is none
 
 
 def test_the_runner_can_read_what_a_turn_user_made_private(cloud_runner, tmp_path):
@@ -739,7 +743,7 @@ def test_an_idle_chat_loses_its_link_unless_a_turn_was_given_it_since(tb, tmp_pa
         os.utime(dest, (time.time() - 9000,) * 2)
     began = time.time() - 60
     os.utime(links["s-2"])                                          # `cloud_runner._mark_used`
-    assert tb.let_go(tmp_path / "turns", r, "ada", ["s-1", "s-2", "../x", "none"], began) == ["s-1"]
+    assert turn_upkeep.let_go(tmp_path / "turns", r, "ada", ["s-1", "s-2", "../x", "none"], began) == ["s-1"]
     assert not links["s-1"].is_symlink() and links["s-2"].is_symlink()
 
 
@@ -762,16 +766,6 @@ def test_a_finished_turns_worktree_is_let_go_by_git_run_as_its_agent(cloud_runne
     assert asked[0] == ("git", {"slug": "ada", "cwd": str(path), "do": "release"})
 
 
-def test_only_listed_agents_run_as_their_own_users(cloud_runner, monkeypatch):
-    monkeypatch.setattr(cloud_runner, "TURN_USERS", False)
-    assert not cloud_runner._turn_user_for("hal")
-    monkeypatch.setattr(cloud_runner, "TURN_USERS", True)
-    monkeypatch.setattr(cloud_runner, "TURN_USERS_AGENTS", frozenset())
-    assert cloud_runner._turn_user_for("hal") and not cloud_runner._turn_user_for("")
-    monkeypatch.setattr(cloud_runner, "TURN_USERS_AGENTS", frozenset({"hal"}))
-    assert cloud_runner._turn_user_for("hal") and not cloud_runner._turn_user_for("eva")
-
-
 def test_what_a_turn_adopts_follows_its_cwd(cloud_runner, tmp_path):
     home, work = tmp_path / "h", str(tmp_path / "h" / "work")
     got = cloud_runner.turn_user_adoptions("hal", home / "work" / "sessions" / "abc" / "sub",
@@ -789,9 +783,11 @@ def test_what_a_turn_adopts_follows_its_cwd(cloud_runner, tmp_path):
 
 def test_whose_user_a_turn_runs_as_is_decided_by_what_it_is(cloud_runner, monkeypatch):
     monkeypatch.setattr(cloud_runner, "TURN_USERS", True)
-    monkeypatch.setattr(cloud_runner, "TURN_USERS_AGENTS", frozenset())
     ran = cloud_runner._runs_as_own_user
     assert ran({"agent_slug": "hal"})
+    monkeypatch.setattr(cloud_runner, "TURN_USERS", False)
+    assert not ran({"agent_slug": "hal"})
+    monkeypatch.setattr(cloud_runner, "TURN_USERS", True)
     assert not ran({}) and not ran({"agent_slug": "hal", "job": {"x": 1}})
     confined = next(iter(cloud_runner.CONFINED_PROFILES))
     assert not ran({"agent_slug": "hal", "caller_context": {"profile": confined}})
@@ -803,7 +799,7 @@ def test_whose_user_a_turn_runs_as_is_decided_by_what_it_is(cloud_runner, monkey
 def own(cloud_runner, monkeypatch, tmp_path):
     """This thread is running a turn as agent `hal`'s own user."""
     monkeypatch.setattr(cloud_runner, "TURN_STATE_ROOT", pathlib.Path(tempfile.mkdtemp(dir="/tmp")) / "turns")
-    monkeypatch.setattr(cloud_runner, "TURN_USER_RECORD_FILE", tmp_path / "record.json")
+    monkeypatch.setattr(cloud_runner, "TURN_USER_RECORD", cloud_runner.TurnUserRecord(tmp_path / "record.json"))
     monkeypatch.setattr(cloud_runner, "TURN_BROKER_PATIENCE", 0.0)
     env = {"relay_turn": T, "relay_slug": "hal", "own_user": True}
     for k, v in env.items():
@@ -826,7 +822,7 @@ def test_a_turn_its_own_user_cannot_run_does_not_run(own, monkeypatch, tmp_path,
         else:
             own._acp_spawn_for(T)(["claude"], cwd=tmp_path, env={})
     assert asked == [("clear", {"turn": T})]                          # nothing it started lives on
-    assert [f[1:] for f in own._TURN_USER_FAILURES][-1:] == [(T[:8], "no")]
+    assert f"{T[:8]}: no" in own.TURN_USER_RECORD.failure_note()
     own._TURN_ENV.relay_turn = ""                                     # nor when there is no relay at all
     with pytest.raises(own.TurnUserError):
         own._spawn_cli(T, ["claude"], tmp_path, {}, tmp_path / "err")
@@ -1016,14 +1012,13 @@ def test_the_box_turns_turn_users_on_per_runner(cloud_runner):
     [u] = cloud_runner.parse_runners("tree:dimagi", workspace="dimagi", box="b")
     box = {"RUNNER_NAME": "b", "RUNNER_WORKSPACE": "dimagi"}
     assert "RUNNER_TURN_USERS" not in cloud_runner.runner_env(u, [u], box, uid=2001)
-    env = cloud_runner.runner_env(u, [u], {**box, "RUNNER_TURN_USERS": "1", "RUNNER_TURN_USERS_AGENTS": "hal"},
-                                  uid=2001)
-    assert env["RUNNER_TURN_USERS"] == "1" and env["RUNNER_TURN_USERS_AGENTS"] == "hal"
+    env = cloud_runner.runner_env(u, [u], {**box, "RUNNER_TURN_USERS": "1"}, uid=2001)
+    assert env["RUNNER_TURN_USERS"] == "1"
 
 
-def test_the_self_check_fails_plainly_for_a_runner_it_does_not_know(tb, monkeypatch, capsys):
-    monkeypatch.setattr(tb, "load_runners", lambda path=None: {})
-    assert tb.self_check("nobody") == 1
+def test_the_self_check_fails_plainly_for_a_runner_it_does_not_know(monkeypatch, capsys):
+    monkeypatch.setattr(turn_self_check, "load_runners", lambda path=None: {})
+    assert turn_self_check.self_check("nobody") == 1
     assert "FAIL  no runner 'nobody'" in capsys.readouterr().out
 
 

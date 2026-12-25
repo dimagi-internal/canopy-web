@@ -17,6 +17,8 @@ import sys
 import tarfile
 
 import pytest
+import turn_farm
+import turn_upkeep
 
 EC2 = pathlib.Path(__file__).resolve().parent.parent
 VERSIONS = {"uv": "0.14.0", "gog": "v0.49.0", "claude_code": "2.1.352", "acp_adapter": "0.109.1",
@@ -432,7 +434,7 @@ def _published(se, tmp_path) -> pathlib.Path:
 
 def test_a_turn_user_gets_the_shared_tools_and_its_own_home(se, tb, tmp_path, monkeypatch):
     prefix = _published(se, tmp_path)
-    monkeypatch.setattr(tb, "_shared_env", lambda: se)
+    monkeypatch.setattr(turn_farm, "shared_env_module", lambda: se)
     runner_home = pathlib.Path("/home/cu-dimagi")
     env, argv = tb.shared_overlay({"PATH": "/home/cu-dimagi/.local/bin:/usr/bin", "HOME": "/home/cu-dimagi"},
                                   ["/home/cu-dimagi/.local/bin/claude", "-p"], runner_home,
@@ -450,22 +452,22 @@ def test_a_turn_user_gets_the_shared_tools_and_its_own_home(se, tb, tmp_path, mo
         ["/home/cu-dimagi/x"]
 
 
-def test_a_runners_newer_canopy_plugin_rebuilds_the_shared_toolchain(tb, tmp_path, monkeypatch):
+def test_a_runners_newer_canopy_plugin_rebuilds_the_shared_toolchain(tmp_path, monkeypatch):
     """An older CLI refuses to send email, so an hourly rebuild left turn users mute after a release."""
-    monkeypatch.setattr(tb, "_CANOPY_STEP", {"at": 0.0})
+    monkeypatch.setattr(turn_upkeep, "_CANOPY_STEP", {"at": 0.0})
     prefix, home, asked = tmp_path / "shared", tmp_path / "home", []
     clone = home / ".claude/plugins/marketplaces/canopy/pyproject.toml"
     clone.parent.mkdir(parents=True)
     clone.write_text('[project]\nname = "canopy"\nversion = "0.2.1067"\n')
 
     def ask(now):
-        return tb.keep_canopy_in_step(lambda: {1: {"id": "dimagi", "home": str(home)}}, now=now, prefix=prefix,
+        return turn_upkeep.keep_canopy_in_step(lambda: {1: {"id": "dimagi", "home": str(home)}}, now=now, prefix=prefix,
                                       run=lambda argv, **k: asked.append(argv))
     assert ask(1000) is False                                     # no shared toolchain here
     lib = prefix / "current/uv-tools/canopy/lib/python3.13/site-packages"
     (lib / "canopy-0.2.1066.dist-info").mkdir(parents=True)
     assert ask(1000) is True and asked == [["systemctl", "start", "--no-block", "canopy-shared-env.service"]]
-    assert ask(1060) is False and ask(1000 + tb.CANOPY_STEP_EVERY) is True     # still behind: not every minute
+    assert ask(1060) is False and ask(1000 + turn_upkeep.CANOPY_STEP_EVERY) is True     # still behind: not every minute
     (lib / "canopy-0.2.1066.dist-info").rename(lib / "canopy-0.2.1067.dist-info")
     assert ask(9000) is False                                     # in step
     clone.write_text('version = "not a version"')
@@ -476,7 +478,7 @@ def test_a_runners_newer_canopy_plugin_rebuilds_the_shared_toolchain(tb, tmp_pat
 
 
 def test_without_a_published_toolchain_only_home_changes(se, tb, tmp_path, monkeypatch):
-    monkeypatch.setattr(tb, "_shared_env", lambda: se)
+    monkeypatch.setattr(turn_farm, "shared_env_module", lambda: se)
     env, argv = tb.shared_overlay({"PATH": "/a"}, ["claude"], pathlib.Path("/home/r"), pathlib.Path("/h"),
                                   tmp_path / "none")
     assert env == {"PATH": "/a", "HOME": "/h"} and argv == ["claude"]
@@ -635,14 +637,12 @@ def test_the_turn_broker_ships_with_the_shared_env_reader(cloud_runner, monkeypa
     monkeypatch.setattr(cloud_runner, "CANOPY_WEB_REPO_DIR", str(repo))
     monkeypatch.setattr(cloud_runner, "TURN_BROKER_DIR", tmp_path / "tb")
     monkeypatch.setattr(cloud_runner, "_broker_refs", lambda run: ["abc"])
-    shown = {"abc:runner/ec2/turn_broker.py": "#tb\n", "abc:runner/ec2/shared_env.py": "#se\n",
-             "abc:runner/ec2/prune_caches.py": "#pc\n", "abc:runner/ec2/agent_git.py": "#ag\n"}
     monkeypatch.setattr(cloud_runner, "_git_root", lambda op, ref, run=None: subprocess.CompletedProcess(
-        [], 0 if ref in shown else 128, shown.get(ref, ""), ""))
+        [], 0, f"# {ref}\n", ""))
     run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", "")  # noqa: E731
     assert cloud_runner.install_turn_broker({"RUNNER_TURN_USERS": "1"}, run=run) is True
-    assert (tmp_path / "tb" / "shared_env.py").read_text() == "#se\n"
-    assert (tmp_path / "tb" / "prune_caches.py").read_text() == "#pc\n"
+    assert (tmp_path / "tb" / "shared_env.py").read_text() == "# abc:runner/ec2/shared_env.py\n"
+    assert (tmp_path / "tb" / "prune_caches.py").read_text() == "# abc:runner/ec2/prune_caches.py\n"
 
 
 def test_a_claude_code_hold_is_installed_instead_of_the_latest(se):
@@ -702,7 +702,7 @@ def test_a_turn_user_sees_every_plugin_marketplace_but_no_other_agents_clone(tb,
     binds = dict((d, s) for s, d in tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner(calls)))
     assert runner_known.read_text() == before                      # the runner's file is untouched
     seen = json.loads(pathlib.Path(binds[str(runner_known)]).read_text())
-    manifests = home / tb.MANIFESTS_REL
+    manifests = home / turn_farm.MANIFESTS_REL
     assert seen["canopy"]["installLocation"] == str(home / ".claude/plugins/marketplaces/canopy")
     for name in ("ace", "ada", "nova"):
         assert seen[name]["installLocation"] == seen[name]["source"]["path"] == str(manifests / name)

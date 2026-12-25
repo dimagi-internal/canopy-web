@@ -322,17 +322,17 @@ def test_stdlib_only():
         elif isinstance(node, ast.ImportFrom) and node.module:
             mods.add(node.module.split(".")[0])
     # `cryptography` is the system python's own, imported only when a sealed session is opened.
-    assert mods - set(sys.stdlib_module_names) == {"kms_broker", "cryptography"}
+    assert mods - set(sys.stdlib_module_names) == {"broker_base", "kms_broker", "cryptography"}
     top = {a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names}
     top |= {n.module for n in tree.body if isinstance(n, ast.ImportFrom)}
     assert not any(m.startswith("cryptography") for m in top)
 
 
 def test_install_restarts_a_running_broker_when_its_code_changed(ab, tmp_path, monkeypatch):
-    for n in ("aws_broker.py", "kms_broker.py"):
+    for n in ab.BUNDLE:
         (tmp_path / n).write_bytes((_DIR / n).read_bytes())
-    monkeypatch.setattr(ab, "__file__", str(tmp_path / "aws_broker.py"))
-    calls, unit = [], tmp_path / "u.service"
+    monkeypatch.setattr(ab, "HERE", tmp_path)
+    calls, unit = [], tmp_path / "canopy-aws-broker.service"
     run = lambda argv, **kw: calls.append(argv)  # noqa: E731
     assert ab.install(run=run, unit_path=unit) is True
     assert ab.install(run=run, unit_path=unit) is False
@@ -369,14 +369,6 @@ TREE_RUNNERS = {**RUNNERS, 1001: {**RUNNERS[1001], "workspace": "dimagi"}}
 
 def _ask_turn(ab, sts, cache, uid, **req):
     return ab.answer(json.dumps(req).encode(), uid, TREE_RUNNERS, sts, cache, FakeKms(), user_of=_users)
-
-
-def test_turn_broker_and_aws_broker_name_turn_users_alike(ab):
-    spec = importlib.util.spec_from_file_location("turn_broker", _DIR / "turn_broker.py")
-    tb = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(tb)  # type: ignore[union-attr]
-    for rid, slug in [("dimagi", "ada"), ("marshellis", "a-very-long-agent-name-indeedx"), ("x", "hal")]:
-        assert ab.turn_user(rid, slug) == tb.turn_user(rid, slug)
 
 
 def test_adas_turn_user_on_a_tree_runner_gets_it_with_her_vouch(ab):

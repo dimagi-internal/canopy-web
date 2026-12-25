@@ -103,20 +103,28 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from kms_broker import (  # noqa: E402  (a sibling file in /opt/canopy-runner)
+from broker_base import (  # noqa: E402  (sibling files, installed beside this one)
+    Server,
+    bundle_code,
+    install_daemon,
+    listen,
+    peer_uid,
+    runner_rows,
+    send_line,
+    turn_user,
+)
+from kms_broker import (  # noqa: E402
     ConnectionDeadline,
     Credentials,
     Kms,
     _imds,
     b64u,
     b64u_decode,
-    peer_uid,
     read_request,
     sigv4_headers,
 )
 
 SOCKET_PATH = os.environ.get("CANOPY_AWS_BROKER_SOCKET", "/run/canopy-aws/sock")
-RUNNERS_FILE = os.environ.get("CANOPY_RUNNERS_FILE", "/etc/canopy-runner/runners.json")
 UNIT_PATH = pathlib.Path(os.environ.get("CANOPY_SYSTEMD_DIR", "/etc/systemd/system")) / "canopy-aws-broker.service"
 #: name -> (role NAME in this machine's account, the agents it is for). The only roles this
 #: broker will ever assume. The agents are canopy-web's standing list for the role
@@ -155,7 +163,6 @@ CHARTER_PREFIX = "canopy-vault/v1/charter|"
 MAX_VOUCHES = 64
 SESSION_SECONDS = 3600
 REFRESH_BEFORE = 300
-MAX_CONNECTIONS = 16
 CONNECTION_DEADLINE_SECONDS = 5.0
 TIMEOUT = 15
 _STS_BAD = re.compile(r"[^\w+=,.@-]")
@@ -169,15 +176,6 @@ def _log(msg: str) -> None:
 def sts_name(text: str) -> str:
     out = _STS_BAD.sub("-", text)[:64]
     return out if len(out) >= 2 else (out + "--")[:2]
-
-
-def turn_user(runner_id: str, slug: str) -> str:
-    """The turn broker's name for `slug`'s turn user on runner `runner_id` (turn_broker.turn_user:
-    tests/test_aws_broker.py keeps the two equal)."""
-    name = f"ct-{runner_id}-{slug}"
-    if len(name) <= 32:
-        return name
-    return "ct-" + hashlib.sha256(f"{runner_id}/{slug}".encode()).hexdigest()[:20]
 
 
 def user_name(uid: int) -> str:
@@ -206,20 +204,6 @@ def turn_caller(uid: int, runners: dict[int, dict], user_of=user_name) -> tuple[
             if turn_user(rid, agent) == name:
                 return runner, agent
     return None
-
-
-def load_runners(path: str | None = None) -> dict[int, dict]:
-    """{uid: runner} from runners.json — only real runner uids."""
-    try:
-        doc = json.loads(open(path or RUNNERS_FILE).read())
-    except (OSError, ValueError):
-        return {}
-    out = {}
-    for runner in doc.get("runners") or []:
-        uid = runner.get("uid")
-        if isinstance(uid, int) and uid > 0:
-            out[uid] = runner
-    return out
 
 
 class Sts:
@@ -652,34 +636,11 @@ def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, k
     return out
 
 
-class Broker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
-
-    def __init__(self, path: str, sts, kms, runners_loader=load_runners, uid_of=peer_uid):
-        self.sts, self.kms, self.runners_loader, self.uid_of = sts, kms, runners_loader, uid_of
+class Broker(Server):
+    def __init__(self, path: str, sts, kms, runners_loader=runner_rows, uid_of=peer_uid):
+        self.sts, self.kms, self.runners_loader = sts, kms, runners_loader
         self.cache = Cache()
-        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
-        super().__init__(path, _Handler)
-
-    def process_request(self, request, client_address):
-        if not self._slots.acquire(blocking=False):
-            try:
-                request.sendall(b'{"error": "busy: too many connections"}\n')
-            except OSError:
-                pass
-            self.shutdown_request(request)
-            return
-        try:
-            super().process_request(request, client_address)
-        except Exception:
-            self._slots.release()
-            raise
-
-    def process_request_thread(self, request, client_address):
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self._slots.release()
+        super().__init__(path, _Handler, uid_of=uid_of)
 
 
 class _Handler(socketserver.BaseRequestHandler):
@@ -699,25 +660,19 @@ class _Handler(socketserver.BaseRequestHandler):
                              server.kms))
         if "error" in reply:
             _log(f"uid {uid}: {reply['error']}")
-        try:
-            self.request.settimeout(max(0.5, deadline - time.monotonic()))
-            self.request.sendall((json.dumps(reply) + "\n").encode())
-        except OSError:
-            pass
+        send_line(self.request, reply, max(0.5, deadline - time.monotonic()))
 
 
 def serve(path: str = SOCKET_PATH) -> None:
-    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
     creds = Credentials()
-    server = Broker(path, Sts(creds), Kms(creds))
-    os.chmod(path, 0o666)   # any local process may CONNECT; only a runner uid is answered
+    server = listen(path, lambda p: Broker(p, Sts(creds), Kms(creds)))
     _log(f"listening on {path}; vends {', '.join(sorted(ROLES))}; opens approved {', '.join(sorted(SEALED_ROLES))}")
     server.serve_forever()
 
+
+#: The files this daemon is made of, itself first (`cloud_runner._aws_broker_files`).
+BUNDLE = ("aws_broker.py", "broker_base.py", "kms_broker.py")
+HERE = pathlib.Path(os.path.abspath(__file__)).parent
 
 UNIT = """# code {code}
 [Unit]
@@ -728,7 +683,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=-/etc/canopy-runner/box.env
-ExecStart=/usr/bin/python3 {path}
+ExecStart=/usr/bin/python3 {here}/aws_broker.py
 Restart=always
 RestartSec=5
 
@@ -738,26 +693,8 @@ WantedBy=multi-user.target
 
 
 def install(*, run=subprocess.run, unit_path: pathlib.Path | None = None) -> bool:
-    """ROOT: write canopy-aws-broker.service for this file and start it. Idempotent;
-    restarts the broker only when its unit changed, and the unit names the code's hash, so
-    a running broker is replaced by a newer one. Returns whether it changed."""
-    unit_path = unit_path or UNIT_PATH
-    here = pathlib.Path(__file__).resolve().parent
-    code = hashlib.sha256(b"".join((here / n).read_bytes() for n in ("aws_broker.py", "kms_broker.py"))).hexdigest()
-    text = UNIT.format(path=os.path.abspath(__file__), code=code[:16])
-    try:
-        changed = unit_path.read_text() != text
-    except OSError:
-        changed = True
-    if changed:
-        unit_path.write_text(text)
-        run(["systemctl", "daemon-reload"], capture_output=True)
-    # --no-block: `--setup-runners` runs this inside canopy-runners.service, which the unit is
-    # After=, so waiting for it would be waiting for our own caller to finish.
-    run(["systemctl", "enable", "--now", "--no-block", "canopy-aws-broker.service"], capture_output=True)
-    if changed:
-        run(["systemctl", "restart", "--no-block", "canopy-aws-broker.service"], capture_output=True)
-    return changed
+    """ROOT: canopy-aws-broker.service, started."""
+    return install_daemon(unit_path or UNIT_PATH, UNIT.format(here=HERE, code=bundle_code(HERE, BUNDLE)), run)
 
 
 if __name__ == "__main__":

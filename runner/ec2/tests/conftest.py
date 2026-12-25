@@ -19,6 +19,8 @@ import tempfile
 import pytest
 
 _MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "cloud_runner.py"
+# A root daemon imports its parts as the files beside it (broker_base.py, turn_names.py, …).
+sys.path.insert(0, str(_MODULE_PATH.parent))
 
 # The runner shells out to `canopy` for an agent's secrets. On a machine with the CLI
 # and a device key (a laptop; CI has neither), every test that drove a turn made a REAL
@@ -51,7 +53,7 @@ LIVE_RUNNER_ENV = (
 )
 _BOX_DIR = tempfile.mkdtemp(prefix="no-live-runner-")
 atexit.register(shutil.rmtree, _BOX_DIR, ignore_errors=True)
-for _name in LIVE_RUNNER_ENV + ("RUNNER_TURN_USERS", "RUNNER_TURN_USERS_AGENTS", "RUNNER_SHARED_ENV"):
+for _name in LIVE_RUNNER_ENV + ("RUNNER_TURN_USERS", "RUNNER_SHARED_ENV"):
     os.environ.pop(_name, None)
 # What the runner tells one turn about itself. A test that builds a turn's environment starts
 # from this process's, so inside an agent's turn it would find that turn's values in it.

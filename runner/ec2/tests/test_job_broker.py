@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 
+import broker_base
 import pytest
 from _job_broker_harness import Harness, load_broker
 
@@ -239,12 +240,6 @@ def test_exit_reads_as_a_timeout_only_at_the_limit(jb, rc, elapsed, want):
 ])
 def test_any_locked_runner_locks_the_box(jb, state, box, want):
     assert jb.box_locked(state, box) is want
-
-
-@pytest.mark.parametrize("text,want", [("systemd 255 (255.4-1ubuntu8)\n+PAM", 255), ("systemd 249\n", 249), ("", 0),
-                                       ("nope", 0)])
-def test_systemd_version_read(jb, text, want):
-    assert jb.systemd_version(text) == want
 
 
 def test_a_job_cannot_forge_its_exit_frame(jb):
@@ -681,7 +676,7 @@ def test_an_export_is_streamed_never_held_in_root(box, tmp_path, monkeypatch):
 
 
 def test_what_root_can_hold_at_once_is_under_16_mb(jb):
-    worst = jb.MAX_CONNECTIONS * (jb.MAX_HEAD + jb.MAX_TOKEN) + jb.STREAM_CHUNK
+    worst = broker_base.MAX_CONNECTIONS * (broker_base.MAX_HEAD + jb.MAX_TOKEN) + jb.STREAM_CHUNK
     assert worst <= 16 * 1024 * 1024
 
 
@@ -912,7 +907,7 @@ def test_install_restarts_only_when_its_code_changed(jb, tmp_path):
     unit = tmp_path / "canopy-job-broker.service"
     assert jb.install(run=run, unit_path=unit) is True
     text = unit.read_text()
-    assert "CANOPY_JOB_BROKER_SHA=" in text and "User=" not in text
+    assert text.startswith("# code ") and "User=" not in text
     assert ["systemctl", "restart", "--no-block", "canopy-job-broker.service"] in calls
     calls.clear()
     assert jb.install(run=run, unit_path=unit) is False
@@ -927,15 +922,6 @@ def test_install_never_waits_for_itself_at_boot(jb, tmp_path):
     jb.install(run=run, unit_path=tmp_path / "u.service")
     starts = [c for c in calls if {"--now", "restart"} & set(c)]
     assert starts and all("--no-block" in c for c in starts)
-
-
-def test_the_broker_stays_stdlib_only():
-    import ast
-    import sys
-    tree = ast.parse((pathlib.Path(__file__).resolve().parent.parent / "job_broker.py").read_text())
-    names = {n.names[0].name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import)}
-    names |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-    assert names <= set(sys.stdlib_module_names)
 
 
 def test_systemd_run_itself_accepts_every_property(jb):

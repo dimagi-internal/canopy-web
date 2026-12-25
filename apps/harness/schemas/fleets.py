@@ -40,8 +40,8 @@ class RunnerFleetOut(Schema):
     #: Minutes running work on a machine being emptied gets before it is stopped and
     #: carried on elsewhere; 0 is no limit.
     drain_minutes: int = 30
-    #: {} or {shared_env, turn_users, turn_users_agents}: what every runner of the fleet's own
-    #: tree has switched on, a new machine's included, unless it has a setting of its own.
+    #: {shared_env, turn_users} for every runner of the fleet's own tree, a new machine's included,
+    #: unless it has a setting of its own; {} is nothing set, which is both on.
     box_features: dict = {}
     #: What stops any machine being replaced or removed; "" when nothing does.
     group_problem: str = ""
