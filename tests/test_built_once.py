@@ -193,3 +193,38 @@ class TestAnAutouseFixtureThatAsksForTheWorld:
         world["owner"].refresh_from_db()
         assert world["owner"].first_name == "June"
         assert extra["boss"] is world["owner"]
+
+
+@pytest.fixture(scope="class")
+def own_rows(django_db_setup, django_db_blocker):
+    with django_db_blocker.unblock():
+        outer = transaction.atomic()
+        outer.__enter__()
+        try:
+            yield user_named("jj")   # the shared world's name too: the two may not be there at once
+        finally:
+            transaction.set_rollback(True)
+            outer.__exit__(None, None, None)
+
+
+class TestAClassWithRowsOfItsOwn:
+    """A class-wide fixture that opens its own transaction meets a world open before it, and one opened over it."""
+
+    def test_a_world_is_open(self, world):
+        assert User.objects.count() == 1
+
+    def test_its_own_rows_are_alone(self, own_rows, db):
+        assert User.objects.get() == own_rows
+
+    def test_a_world_over_them(self, own_rows, db, neighbour):
+        assert set(User.objects.values_list("username", flat=True)) == {own_rows.username, neighbour.username}
+
+
+@built_once
+def neighbour(db):
+    return user_named("neighbour")
+
+
+def test_after_that_class_nothing_is_left():
+    assert User.objects.count() == 0
+    assert not transaction.get_connection().needs_rollback
