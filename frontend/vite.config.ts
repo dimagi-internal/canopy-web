@@ -125,6 +125,8 @@ export default defineConfig({
         // OFFLINE copy only — see the navigation route below for why serving it
         // to an online visitor was the bug.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // pdf.js (2 MB) is loaded only by a view that reads a PDF (src/dynamicViews/frame/pdf.ts).
+        globIgnores: ['**/node_modules/**/*', '**/pdf*.js'],
         // A new SW must NOT take over a page that has already been served the
         // old shell. registerType 'autoUpdate' turns both of these on, and the
         // three defaults together are a race:

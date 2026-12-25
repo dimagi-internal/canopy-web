@@ -148,7 +148,12 @@ the reason): canopy.open("https://…") opens an https address in a new tab, fro
 the app in a tab, from a click; canopy.page.setParams({board: "7"}) rewrites this page's URL
 parameters in canopy's address bar with no reload (app.params follows; "draft" is canopy's own);
 canopy.clipboard.write(text) copies, from a click; canopy.download(name, mime, data) saves a file
-(text, ArrayBuffer, Uint8Array or Blob, up to 25 MB), from a click. A member page may declare
+(text, ArrayBuffer, Uint8Array or Blob, up to 25 MB), from a click. On a JSX page
+canopy.pdf.text(data, {password?}) reads a PDF (ArrayBuffer or Uint8Array, 10 MB, 300 pages) inside the
+page, sent nowhere -> {scanned, pages: [{number, width, height, lines: [{y, text, cells: [{x, right,
+text}]}]}]}: points from the top left, a cell being text with no wide gap in it, so a column's value;
+`scanned` means pictures only, no text. Rejects with e.code needs_password, wrong_password, too_large,
+too_many_pages or unreadable. A member page may declare
 "layout": "full" to be drawn at the whole viewport with no canopy header, its frame scrolling itself,
 or "chrome": "collapsible" to keep canopy's header but let it fold away as the person scrolls down
 (back on scroll up, or from the header's toggle, remembered per app). An app with many pages may

@@ -24,6 +24,10 @@ PROPS
     canopy.clipboard.write(text) -> Promise   copy text, from a click
     canopy.download(name, mime, data) -> Promise<{name}>  save a file (text, ArrayBuffer, Uint8Array
                                          or Blob, up to 25 MB), from a click
+    canopy.pdf.text(data, {password?}) -> Promise<{scanned, pages: [{number, width, height, lines: [{y,
+                                         text, cells: [{x, right, text}]}]}]}>  a PDF's text (ArrayBuffer
+                                         or Uint8Array, 10 MB, 300 pages), read in the view and sent
+                                         nowhere; e.code needs_password, wrong_password, unreadable, ...
     canopy.runAgentTask({agent, name, input, output_schema, instructions?, timeout_s?, routing?,
                          onStatus?}) -> Promise<result>
                                          give an agent a task the view DECLARES (AGENT TASKS below)
