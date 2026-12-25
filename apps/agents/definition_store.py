@@ -118,6 +118,14 @@ def _agent_json(agent: Agent, files: dict[str, tuple[bytes, bool]]) -> dict:
     return out
 
 
+def addresses_true(agent: Agent, revision: AgentDefinitionRevision) -> bool:
+    """Does the revision's `config/agent.json` say the addresses canopy has for the agent?"""
+    data = read_file(revision, "config/agent.json")
+    said = _object_at({"config/agent.json": (data, False)} if data is not None else {}, "config/agent.json")
+    return ((said.get("email") or "") == (agent.email or "")
+            and (said.get("google_account") or "") == (agent.google_account or ""))
+
+
 def generated_files(agent: Agent, number: int, files: dict[str, tuple[bytes, bool]] | None = None,
                     ) -> dict[str, tuple[bytes, bool]]:
     """The files canopy writes into revision `number`, whose other files are `files`:

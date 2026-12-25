@@ -318,3 +318,35 @@ def test_a_box_in_sensitive_data_mode_is_not_checked(django_user_model):
     got = c.post(f"/api/harness/runners/{r.pk}/drill", data={}, content_type="application/json")
     assert got.status_code == 422 and "sensitive data" in got.content.decode()
     assert not RunnerDrill.objects.exists() and not Turn.objects.exists()
+
+
+def test_a_box_runs_a_few_checks_at_a_time_and_its_other_work_does_not_wait(django_user_model):
+    u = django_user_model.objects.create_user(username="o", password="x")
+    r = Runner.objects.create(name="s", kind=Runner.EMDASH, capabilities={}, owner=u,
+                              last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
+    n = harness_drills.DRILLS_AT_ONCE
+    agents = [Agent.objects.create(slug=f"a{i}", name=f"a{i}", workspace=a_workspace()) for i in range(n + 2)]
+    harness_drills.start_drill(r, agents[:-1])
+    queued = list(Turn.objects.filter(status=Turn.QUEUED).order_by("created_at"))
+    assert harness_drills.hold_back_drills(r, queued) == queued
+    Turn.objects.filter(pk__in=[t.pk for t in queued[:n]]).update(status=Turn.RUNNING, claimed_by=r)
+
+    other, _ = services.enqueue_turn(agent=agents[-1], origin=Turn.ORIGIN_API, idempotency_key="w", prompt="hi",
+                                     pinned_runner=r)
+    assert harness_drills.hold_back_drills(r, [queued[n], other]) == [other]
+    Turn.objects.filter(pk=queued[0].pk).update(status=Turn.DONE)
+    assert harness_drills.hold_back_drills(r, [queued[n], other]) == [queued[n], other]
+
+
+def test_the_checks_command_names_no_secret(django_user_model):
+    # An agent's own rules may block any command that names one of its secrets.
+    u = django_user_model.objects.create_user(username="o", password="x")
+    r = Runner.objects.create(name="s", kind=Runner.EMDASH, capabilities={}, owner=u,
+                              last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
+    has, none = (Agent.objects.create(slug=s, name=s, workspace=a_workspace(), runtime_secrets=names)
+                 for s, names in (("has", ["LABS_TOKEN"]), ("none", [])))
+    harness_drills.start_drill(r, [has, none])
+    command = {t.agent.slug: next(line for line in t.prompt.splitlines() if "--facts" in line)
+               for t in Turn.objects.select_related("agent")}
+    assert "LABS_TOKEN" not in command["has"] and '"secrets"' not in command["has"]
+    assert '"secrets": []' in command["none"]
