@@ -153,6 +153,10 @@ and ignored files never travel.
   restored under `.canopy-clones/` in the target's folder. One that cannot be carried (over the size cap, a stash)
   is named in `clones_left`; the restore is then not `ok` and the source's task stays open. Remote URLs never
   travel, only the normalized repo name.
+  On a box where an agent's turns run as its own user, the packing does too, through the turn broker
+  (`cloud_runner._capture_as_turn_user`): a conversation's `/tmp` is that user's alone. When it cannot be asked, the
+  capture fails and says so; it is never `nothing`. A session an agent's turn started, with no message since, worked in that
+  turn's worktree (`work/agents/<agent>/<turn>`), and that is the folder packed (`_handoff_workdir`).
 - **Restore before the agent acts.** The target unpacks into the new worktree, refusing
   over tracked changes or onto a different repo, then checks `git status`, HEAD and the
   diff against the source's. The prompt's first command waits for its report (emdash

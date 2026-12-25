@@ -206,6 +206,20 @@ def capture(worktree: Path, *, transcript: Path | None = None, session_log: Path
     return _with_clones(archive, carried, left, clean, max_bytes)
 
 
+def pack_into(out: str, folder: str, session_log: str, with_transcript: bool) -> None:
+    """`capture` for a caller that is another user: the archive and its manifest, or why there is
+    none, as files in `out`."""
+    log = Path(session_log) if session_log else None
+    try:
+        archive, manifest = capture(Path(folder), transcript=log if with_transcript else None, session_log=log)
+    except (SnapshotError, OSError, subprocess.SubprocessError) as exc:
+        answer = {"error": redact(str(exc))[:1000]}
+    else:
+        (Path(out) / "pack.tar.gz").write_bytes(archive)
+        answer = {"manifest": manifest}
+    (Path(out) / "pack.json").write_text(json.dumps(answer))
+
+
 def clones_with_work(folder: Path, session_log: Path | None) -> list[str]:
     """The paths of the session's clones that hold work on no remote. For a box with no
     folder of the session left to pack: there may still be something to lose."""
