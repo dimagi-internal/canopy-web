@@ -10,6 +10,7 @@ think it speaks — is in test_live_adapter.py, which skips when it isn't
 installed.
 """
 import json
+import os
 import pathlib
 import threading
 
@@ -537,9 +538,9 @@ def _agent_over(conn, **kw):
 @pytest.mark.parametrize("meta", [None, {"claudeCode": {"options": {"settingSources": ["user"]}}}])
 def test_session_meta_rides_session_new_and_load(wired, meta):
     """A caller that starts a session with less than the adapter's defaults (a lean page
-    turn) says so in `_meta`; without one only `held_delete_hook` is sent."""
+    turn) says so in `_meta`; without one only `held_delete_hook` is sent (nothing on Windows)."""
     from canopy_acp.client import with_held_delete_hook
-    sent = with_held_delete_hook(meta, attended=False)
+    sent = meta if os.name == "nt" else with_held_delete_hook(meta, attended=False)
     conn, fake = wired
     agent = _agent_over(conn, session_meta=meta)
     got = []
