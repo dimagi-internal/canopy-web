@@ -636,7 +636,7 @@ def test_the_turn_broker_ships_with_the_shared_env_reader(cloud_runner, monkeypa
     monkeypatch.setattr(cloud_runner, "TURN_BROKER_DIR", tmp_path / "tb")
     monkeypatch.setattr(cloud_runner, "_broker_refs", lambda run: ["abc"])
     shown = {"abc:runner/ec2/turn_broker.py": "#tb\n", "abc:runner/ec2/shared_env.py": "#se\n",
-             "abc:runner/ec2/prune_caches.py": "#pc\n"}
+             "abc:runner/ec2/prune_caches.py": "#pc\n", "abc:runner/ec2/agent_git.py": "#ag\n"}
     monkeypatch.setattr(cloud_runner, "_git_root", lambda op, ref, run=None: subprocess.CompletedProcess(
         [], 0 if ref in shown else 128, shown.get(ref, ""), ""))
     run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", "")  # noqa: E731

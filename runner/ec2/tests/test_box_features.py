@@ -223,7 +223,7 @@ def test_aws_broker_stale_reads_the_code_the_running_unit_was_started_from(cloud
     assert cloud_runner.aws_broker_stale() is False                     # unreadable: leave it
 
 
-@pytest.mark.parametrize("changed", ["turn_broker.py", "shared_env.py", "prune_caches.py"])
+@pytest.mark.parametrize("changed", ["turn_broker.py", "shared_env.py", "prune_caches.py", "agent_git.py"])
 def test_turn_broker_stale_covers_every_file_it_is_made_of(cloud_runner, tb, monkeypatch, tmp_path, changed):
     """The unit `turn_broker.py --install` really writes is what this reads: a helper that changed
     alone left the old one running."""

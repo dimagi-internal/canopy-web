@@ -14,6 +14,7 @@ import tempfile
 import threading
 
 import pytest
+from turn_broker_fakes import a_runner, a_session, fake_host
 
 EC2 = pathlib.Path(__file__).resolve().parent.parent
 T = "0f3c2a1e-1111-4222-8333-444455556666"
@@ -31,6 +32,7 @@ def tb():
 # ── requests ─────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("req", [{"op": "status"}, SPAWN, {"op": "clear", "turn": T},
+                                 {"op": "git", "slug": "ada", "cwd": "/x", "do": "prepare"},
                                  {"op": "signal", "turn": T, "attempt": 1, "sig": "TERM"}])
 def test_good_requests_pass(tb, req):
     assert tb.validate_request(req) == req
@@ -90,20 +92,13 @@ class _Box:
         self.dir = tempfile.mkdtemp(prefix="tb-", dir="/tmp")
         sock = os.path.join(self.dir, "s")
         self.sock = sock
-        me = os.getuid(), os.getgid()
-
-        def run(argv, **_kw):
-            self.calls.append(list(argv))
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        self.server = tb.TurnBroker(sock, root=root, run=run,
-                                    runners=lambda: {runner_uid: {"id": "dimagi", "user": "cu-dimagi"}},
-                                    # The kernel's answer (SO_PEERCRED, Linux only): this process.
-                                    uid_of=lambda conn: os.getuid(),
-                                    ensure=lambda user, home, run: me,
-                                    share=lambda *a, **k: [],
-                                    grant=lambda path, user, run: self.calls.append(["grant", str(path), user]),
-                                    mkdir=lambda d, uid, gid, mode: (d.mkdir(parents=True, exist_ok=True),
-                                                                     os.chmod(d, mode)))
+        tb.plugin_share = lambda *a, **k: []
+        self.broker = tb.TurnBroker(root / "turns", fake_host(tb, calls=self.calls))
+        self.runner = a_runner(root)
+        self.cwd = a_session(tb, self.broker.root, self.runner)
+        # The kernel's answer (SO_PEERCRED, Linux only): this process.
+        self.server = tb.TurnServer(sock, self.broker, runners=lambda: {runner_uid: self.runner},
+                                    uid_of=lambda conn: os.getuid())
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def ask(self, req: dict, body: bytes = b"") -> dict:
@@ -127,7 +122,7 @@ class _Box:
 
 @pytest.fixture
 def box(tb, tmp_path):
-    b = _Box(tb, tmp_path / "turns-root", os.getuid())
+    b = _Box(tb, tmp_path / "box", os.getuid())
     yield b
     b.close()
 
@@ -148,47 +143,67 @@ def test_spawn_runs_the_agents_folder_only(tb, box, tmp_path):
 
 
 def test_spawn_writes_the_attempt_and_starts_the_relay_as_the_agent(tb, box, tmp_path):
-    home = tb.turn_home(box.server.root, "dimagi", "ada")
-    (home / "work").mkdir(parents=True)
     body = json.dumps({"SECRET": "s3", "PATH": "/usr/bin"}).encode()
-    reply = box.ask({**SPAWN, "cwd": str(home / "work"), "size": len(body)}, body)
+    ask = {**SPAWN, "cwd": box.cwd, "size": len(body)}
+    reply = box.ask(ask, body)
     assert reply["ok"] and reply["user"] == "ct-dimagi-ada" and reply["unit"] == f"canopy-turn-{T}-1"
     attempt = pathlib.Path(reply["attempt"])
-    assert attempt == tb.turn_dir(box.server.root, "dimagi", T) / "attempt-1"
+    assert attempt == tb.turn_dir(box.broker.root, "dimagi", T) / "attempt-1"
     env = attempt / "env.json"
     assert json.loads(env.read_text())["SECRET"] == "s3" and (env.stat().st_mode & 0o777) == 0o600
     spec = json.loads((attempt / "spawn.json").read_text())
-    assert spec == {"argv": ["claude", "-p"], "cwd": str(home / "work"), "stdin": True, "turn_user": True}
+    assert spec == {"argv": ["claude", "-p"], "cwd": box.cwd, "stdin": True, "turn_user": True}
     run = next(c for c in box.calls if c[0] == "systemd-run")
     assert "--uid=ct-dimagi-ada" in run and "SECRET" not in " ".join(run)
-    # The runner reads the turn's folders through an ACL, never a group.
-    assert ["grant", str(attempt), "cu-dimagi"] in box.calls
+    # The runner reads the turn's folder through an ACL, never a group; the turn gets it once it is whole.
+    assert box.calls.index(["open_to", str(attempt), "cu-dimagi"]) < box.calls.index(["give", str(attempt), os.getuid()])
     # A second attempt is its own folder and unit.
-    assert box.ask({**SPAWN, "cwd": str(home / "work"), "size": len(body)}, body)["unit"] == f"canopy-turn-{T}-2"
+    assert box.ask(ask, body)["unit"] == f"canopy-turn-{T}-2"
 
 
-def test_a_turn_its_runner_stopped_waiting_for_is_not_started(tb, box):
-    # The runner has run it itself by then: this would be a second copy nobody reads.
-    home = tb.turn_home(box.server.root, "dimagi", "ada")
-    home.mkdir(parents=True)
+def test_a_turns_folder_stays_roots_so_nothing_in_it_can_be_swapped(tb, box):
+    """The turn's user and the runner could both rename an attempt, or the copies mounted from it."""
+    made = []
+    folder = box.broker.host.folder
+    box.broker.host.folder = lambda path, uid, gid, mode: (made.append((str(path), uid)), folder(path, uid, gid, mode))
+    caller = pathlib.Path(box.runner["home"]) / ".canopy" / "caller" / "t.json"
+    caller.parent.mkdir(parents=True)
+    caller.write_text("{}")
+    copied = []
+    tb.snapshot_files = lambda paths, runner, files, *a, **k: copied.append(files) or []
+    body = json.dumps({"CANOPY_CALLER": str(caller)}).encode()
+    reply = box.ask({**SPAWN, "cwd": box.cwd, "size": len(body)}, body)
+    attempt = pathlib.Path(reply["attempt"])
+    assert (str(attempt.parent), 0) in made and (str(attempt), 0) in made
+    assert copied == [attempt.parent / "files-1"], "beside the attempt, not in it"
+
+
+def test_two_agents_turns_start_at_once_and_one_agents_in_turn(tb):
+    locks = tb._Locks()
+    with locks.of("dimagi", "ada"):
+        assert locks.of("dimagi", "eva").acquire(blocking=False)
+        assert locks.of("marshellis", "ada").acquire(blocking=False)
+        assert not locks.of("dimagi", "ada").acquire(blocking=False)
+
+
+def test_a_turn_its_runner_stopped_waiting_for_is_not_started(tb, box, monkeypatch):
+    # Nobody would read it.
     made, hung_up = threading.Event(), threading.Event()
-    share = box.server.share
 
     def slow(*a, **k):
         made.set()
         hung_up.wait(10)
-        return share(*a, **k)
-    box.server.share = slow
+        return []
+    monkeypatch.setattr(tb, "plugin_share", slow)
     c = socket.socket(socket.AF_UNIX)
     c.connect(box.sock)
-    c.sendall(json.dumps({**SPAWN, "cwd": str(home), "size": 2}).encode() + b"\n{}")
+    c.sendall(json.dumps({**SPAWN, "cwd": box.cwd, "size": 2}).encode() + b"\n{}")
     assert made.wait(10)
     c.close()
     hung_up.set()
     # The next request is answered once this one has let go of the lock.
-    box.server.share = share
-    assert box.ask({**SPAWN, "turn": T.replace("0f3c", "1f3c"), "cwd": str(home), "size": 2}, b"{}")["ok"]
-    attempt = tb.turn_dir(box.server.root, "dimagi", T) / "attempt-1"
+    assert box.ask({**SPAWN, "turn": T.replace("0f3c", "1f3c"), "cwd": box.cwd, "size": 2}, b"{}")["ok"]
+    attempt = tb.turn_dir(box.broker.root, "dimagi", T) / "attempt-1"
     for _ in range(100):
         if (attempt / "spawn.json").exists() and not (attempt / "env.json").exists():
             break
@@ -205,13 +220,11 @@ def test_the_runner_waits_longer_for_a_start_than_for_a_signal(cloud_runner):
 
 def test_signal_and_clear_reach_only_this_runners_turn(tb, box):
     assert "isn't this runner's" in box.ask({"op": "signal", "turn": T, "attempt": 1, "sig": "KILL"})["error"]
-    home = tb.turn_home(box.server.root, "dimagi", "ada")
-    home.mkdir(parents=True)
-    box.ask({**SPAWN, "cwd": str(home), "size": 2}, b"{}")
+    box.ask({**SPAWN, "cwd": box.cwd, "size": 2}, b"{}")
     assert box.ask({"op": "signal", "turn": T, "attempt": 1, "sig": "TERM"})["ok"]
     assert ["systemctl", "kill", "--signal=TERM", "--kill-whom=main", f"canopy-turn-{T}-1"] in box.calls
     assert box.ask({"op": "clear", "turn": T})["ok"]
-    assert not tb.turn_dir(box.server.root, "dimagi", T).exists()
+    assert not tb.turn_dir(box.broker.root, "dimagi", T).exists()
 
 
 # ── the runner's half ─────────────────────────────────────────────────────────

@@ -612,6 +612,20 @@ def restore(worktree: Path, archive: bytes, *, env: dict | None = None,
     return report
 
 
+#: The report when the target could not get the snapshot at all.
+NOT_DOWNLOADED = {"ok": False, "restored": False, "notes": [], "mismatch": [],
+                  "error": "could not download the snapshot"}
+
+
+def restore_into(out: str, folder: str, packed: str) -> None:
+    """`restore` and its marker, for a caller that is another user: the snapshot from the file
+    `packed` ("" when it could not be downloaded), with this process's environment for git, and
+    the report as a file in `out`."""
+    report = restore(Path(folder), Path(packed).read_bytes(), env=dict(os.environ)) if packed else dict(NOT_DOWNLOADED)
+    write_marker(Path(folder), report)
+    (Path(out) / "restored.json").write_text(json.dumps(report))
+
+
 def _restore_clones(worktree: Path, archive: bytes, report: dict, env, clone_url) -> None:
     """The session's clones, each into its own folder under CLONES_DIR."""
     members = _members(archive)

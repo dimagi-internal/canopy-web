@@ -223,7 +223,9 @@ makes the agent's user and starts the turn's relay as it in a unit that cannot s
 config or any runner's home; the turn's environment goes to a file only that user can read, which the relay
 removes before it starts anything. The runner reads the turn's folders through an ACL. A runner uses it only
 with `RUNNER_TURN_USERS=1` (`cloud_runner.TURN_USERS`), and `--setup-runners` installs it only on a box whose
-env says so. A spawn the broker refuses runs the turn as the runner's child.
+env says so. On, a turn that cannot run as its agent's own user does not run (`cloud_runner.TurnUserError`): the
+runner waits for a broker that is being replaced (`_ask_turn_broker`), and otherwise fails the turn with the reason
+before any session starts, so canopy-web queues it again.
 
 What a turn leaves in its own attempt is that turn's word. The runner opens only the attempt's own plain file, never
 a link (`cloud_runner._Attempt`), takes whose attempt it is from where it is, stops it only through the broker, and
@@ -234,15 +236,22 @@ A turn user sees a **mirror** of its runner's home (`turn_broker.mirror_binds`):
 the runner's home path, and in it only what is that agent's or that turn's, at the runner's own paths, so a
 worktree's gitdir and a transcript's cwd read the same to both.
 
+- **Two clones of the agent's repo.** Git runs what a repo's config and hooks name, so nobody runs git where another
+  user can write. The runner's clone (`~/agents/<slug>`) is its own: it pulls there, sets the agent up and installs plugins
+  (the agent's own and those other agents load) from there, and a turn sees it read-only at `/run/canopy-agent-clone`. The
+  agent's is on root's side (`turn_broker.own_clone`), mounted in its turns at `~/agents/<slug>`, and takes its commits from
+  the runner's. Every git command in the agent's clone or a turn's worktree is `agent_git.py`, run by the broker's `git` op
+  as the agent's user with no network. A machine that had one clone between them splits it at the next daemon start
+  (`cloud_runner.take_back_agent_clones`).
 - **The agent's folders, adopted** (`turn_broker.adopt`, asked by the runner before the spawn,
-  `cloud_runner.turn_user_adoptions`): its clone, the worktree the turn runs in (a chat's session, or the
+  `cloud_runner.turn_user_adoptions`): the worktree the turn runs in (a chat's session, or the
   turn's own when no chat is behind it), that cwd's Claude transcripts, its gog home, `~/.<slug>`, its lent
   logins, connections and coaching ledger under `~/.canopy`, and the turn's attachments are moved to `/var/lib/canopy-turns/<runner>/agents/<slug>/` (closed to everyone but
   the agent's turn user and its runner), a symlink left where each was (the runner goes on using the same paths), with an ACL for the agent's turn user and the
   runner. Every step opens its folder without following a link, and every mount's source is on root's side,
   so a runner cannot point root, or a mount, into another home. Only this turn's session is mounted, never
-  another of the agent's. The runner's sweeps follow these links and let go of an idle one; root removes the
-  folder a day later. `--release <runner> <slug>` moves them all back. Claude Code makes its files 0600,
+  another of the agent's. The agent's own sweep names its idle chats and root takes their links away
+  (`turn_broker.let_go`) and, a day later, the folders. `--release <runner> <slug>` moves them all back. Claude Code makes its files 0600,
   which masks the ACL, so the turn's relay opens them again (`cloud_runner.open_to_runner`).
 - **`/tmp`** is the conversation's own, kept between its turns (`turn_broker.tmp_binds`, `gc_tmp`).
 - **Read-only:** the box's shared toolchain (below) first on PATH, with a command named by a path in the
@@ -259,9 +268,11 @@ worktree's gitdir and a transcript's cwd read the same to both.
   reach only its runner's proxy, in the broker's own chain (`CANOPY-TURN-EGRESS`), set at each spawn and
   every minute. A rule that will not go in refuses the turn user.
 - **Who:** only an agent's full-profile turns, of the agents in `RUNNER_TURN_USERS_AGENTS` ("" = all). A
-  confined or sensitive-data turn, or one whose Claude login is a folder of the runner's, stays the runner's.
-  Any refusal relays the turn as the runner, exactly as with it off, and shows in the `turn_users` check,
-  which also counts, per agent, the last day's turns that did run as their own user and those left to the runner by design.
+  confined or sensitive-data turn stays the runner's. One whose Claude login is a folder of the runner's fails: that
+  runner's logins must be tokens.
+  A chat that has both kinds of turn gives the runner's a folder of its own (`<session>-r`). The `turn_users` check
+  counts, per agent, the last day's turns that ran as their own user and those left to the runner by design, and turns
+  amber for any that could not run.
   A turn with no plugins to give it is refused (`plugin_share`): canopy's gating guard is one of them.
 
 Before turning it on for a box, `turn_broker.py --self-check <runner>` there must print no FAIL; the order is

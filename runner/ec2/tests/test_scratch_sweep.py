@@ -907,9 +907,9 @@ def agent_home(box, cloud_runner, monkeypatch, tmp_path):
 def test_an_agents_own_old_folders_go_and_its_unsaved_work_and_chats_stay(agent_home, cloud_runner, capsys):
     assert cloud_runner.sweep_home_main() == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert out["freed"] == 1 and len(out["kept"]) == 1 and "uncommitted" in out["kept"][0]
+    assert out["sessions"] == ["chat"] and len(out["kept"]) == 1 and "uncommitted" in out["kept"][0]
     assert sorted(p.name for p in agent_home.iterdir()) == ["fresh", "sessions", "unsaved"]
-    assert (agent_home / "sessions" / "chat" / "f").exists()
+    assert (agent_home / "sessions" / "chat" / "f").exists()          # named for the turn broker, which removes it
 
 
 def test_an_agents_sweep_stops_while_that_user_runs_anything(agent_home, cloud_runner, monkeypatch):

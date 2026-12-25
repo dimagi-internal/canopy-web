@@ -21,6 +21,9 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "canopy_runner"))
 from canopy_runner import handoff  # noqa: E402
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import agent_git  # noqa: E402
+
 
 def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=str(cwd), check=True, capture_output=True,
@@ -355,6 +358,8 @@ def own_user(cloud_runner, box, monkeypatch):
         own_user.ops.append(op)
         if op == "clear":
             shutil.rmtree(turns / "default" / "turns" / f["turn"], ignore_errors=True)
+        if op == "git":
+            return {"ok": True, **agent_git.prepare(agents / "echo", box.tmp / "echos-own", pathlib.Path(f["cwd"]))}
         if op != "spawn":
             return {"ok": True}
         attempt = turns / "default" / "turns" / f["turn"] / "attempt-1"
@@ -415,6 +420,39 @@ def test_a_pack_that_is_a_link_is_not_read(cloud_runner, box, own_user):
     cloud_runner._drain_handoffs("r1")
     said = _captured(box)
     assert said["ok"] is False and not [c for c in box.calls if c[1].endswith("/archive")]
+
+
+@pytest.mark.parametrize("downloaded", [True, False])
+def test_work_is_put_back_by_the_agents_own_user(cloud_runner, box, own_user, monkeypatch, downloaded):
+    """Restoring runs git in the agent's folder, so it is that user's to do, not the runner's."""
+    source = _worktree(box, box.tmp / "source")
+    _dirty(source)
+    archive, _ = handoff.capture(source)
+    monkeypatch.setattr(cloud_runner, "_api_bytes", lambda path: archive if downloaded else None)
+    monkeypatch.setattr(cloud_runner, "ATTACHMENT_DIR", box.tmp / "work" / "attachments")
+    monkeypatch.setattr(handoff, "restore", lambda *a, **k: pytest.fail("restored as the runner"))
+    target = _worktree(box, own_user.wt)
+    cloud_runner._TURN_ENV.own_user = True
+    try:
+        assert cloud_runner._restore_handoff("r1", {"id": HID}, target, {"PATH": os.environ["PATH"]}, "echo") == ""
+    finally:
+        cloud_runner._TURN_ENV.own_user = False
+    [(_, _, body)] = [c for c in box.calls if c[1].endswith("/restored")]
+    assert body["report"]["restored"] is downloaded, (body, own_user.said)
+    assert (target / "app.py").read_text() == ("v3 uncommitted\n" if downloaded else "v1\n")
+    assert json.loads(handoff.marker_path(target).read_text())["restored"] is downloaded
+    assert not list((box.tmp / "work").glob("attachments/*/*"))        # the snapshot is not left behind
+
+
+def test_work_that_cannot_be_put_back_stops_the_turn(cloud_runner, box, own_user, monkeypatch):
+    monkeypatch.setattr(cloud_runner, "_api_bytes", lambda path: None)
+    monkeypatch.setattr(cloud_runner, "_turn_broker", lambda *a, **k: (_ for _ in ()).throw(OSError("full")))
+    cloud_runner._TURN_ENV.own_user = True
+    try:
+        with pytest.raises(cloud_runner.TurnUserError, match="full"):
+            cloud_runner._restore_handoff("r1", {"id": HID}, own_user.wt, {}, "echo")
+    finally:
+        cloud_runner._TURN_ENV.own_user = False
 
 
 def test_a_dispatched_turns_own_folder_is_what_moves(cloud_runner, box):

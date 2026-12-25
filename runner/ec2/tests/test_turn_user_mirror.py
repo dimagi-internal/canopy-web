@@ -10,12 +10,15 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
 import pytest
+from turn_broker_fakes import a_runner as _runner
+from turn_broker_fakes import fake_host
 
 EC2 = pathlib.Path(__file__).resolve().parent.parent
 T = "0f3c2a1e-1111-4222-8333-444455556666"
@@ -27,12 +30,6 @@ def tb():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
-
-
-def _runner(tmp_path) -> dict:
-    home = tmp_path / "home" / "cu-dimagi"
-    home.mkdir(parents=True)
-    return {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
 
 
 def _no_acl(path, turn_user_name, runner_user, run=None):
@@ -190,8 +187,6 @@ def test_a_turn_file_is_copied_as_the_runner_and_handed_to_the_turn(tb, tmp_path
     caller = pathlib.Path(r["home"]) / ".canopy" / "caller" / "t.json"
     caller.parent.mkdir(parents=True)
     caller.write_text('{"who": "x"}')
-    attempt = tmp_path / "attempt"
-    attempt.mkdir()
     calls = []
 
     def run(argv, **kw):
@@ -199,7 +194,7 @@ def test_a_turn_file_is_copied_as_the_runner_and_handed_to_the_turn(tb, tmp_path
         if argv[0] == "setfacl":
             return subprocess.CompletedProcess(argv, 0, "", "")
         return _as_me(argv)
-    [(src, dest)] = tb.snapshot_files([str(caller)], r, attempt, os.getuid(), os.getgid(), run=run)
+    [(src, dest)] = tb.snapshot_files([str(caller)], r, tmp_path / "files-1", os.getuid(), os.getgid(), run=run)
     assert dest == str(caller) and pathlib.Path(src).read_text() == '{"who": "x"}'
     assert (pathlib.Path(src).stat().st_mode & 0o777) == 0o400
     assert any(a[0] == "cp" and u == r["uid"] for a, u in calls)       # copied AS the runner
@@ -220,9 +215,8 @@ def test_a_per_turn_files_folder_is_mounted_so_no_empty_file_is_left_per_turn(tb
 
 def test_a_file_outside_the_runners_own_places_is_refused(tb, tmp_path):
     r = _runner(tmp_path)
-    (tmp_path / "attempt").mkdir()
     with pytest.raises(tb.Refused, match="runner's own"):
-        tb.snapshot_files(["/etc/shadow"], r, tmp_path / "attempt", os.getuid(), os.getgid(), run=_as_me)
+        tb.snapshot_files(["/etc/shadow"], r, tmp_path / "files-1", os.getuid(), os.getgid(), run=_as_me)
 
 
 # ── a locked runner's turn users ─────────────────────────────────────────────
@@ -272,31 +266,22 @@ def test_a_rule_that_wont_go_in_refuses_a_locked_turn(tb, monkeypatch):
 
 # ── through the broker ───────────────────────────────────────────────────────
 
-def test_a_mirror_spawn_mounts_the_agents_folders_and_its_files(tb, tmp_path):
+def test_a_mirror_spawn_mounts_the_agents_folders_and_its_files(tb, tmp_path, monkeypatch):
     root, r, home, cwd = _adopted(tb, tmp_path)
     caller = home / ".canopy" / "caller" / "t.json"
     caller.parent.mkdir(parents=True)
     caller.write_text("{}")
-    calls = []
-
-    def run(argv, **kw):
-        calls.append(list(argv))
-        if argv[0] == "cp":
-            return _as_me(argv)
-        return subprocess.CompletedProcess(argv, 0, "", "")
-    me = os.getuid(), os.getgid()
-    broker = tb.TurnBroker.__new__(tb.TurnBroker)
-    broker.root, broker.run, broker._lock = root, run, __import__("threading").Lock()
-    broker.ensure = lambda user, home, run: me
-    broker.grant = lambda path, user, run: None
-    broker.mkdir = lambda d, uid, gid, mode: (d.mkdir(parents=True, exist_ok=True), os.chmod(d, mode))
-    broker.share = lambda *a, **k: []
-    broker.overlay = tb.shared_overlay
-    broker.egress = lambda *a, **k: None
+    monkeypatch.setattr(tb, "plugin_share", lambda *a, **k: [])
+    (home / "agents" / "ada").unlink()                 # the runner's own clone, beside the agent's
+    (home / "agents" / "ada").mkdir()
+    host = fake_host(tb, run=lambda argv, **kw: _as_me(argv) if argv[0] == "cp"
+                     else subprocess.CompletedProcess(argv, 0, "", ""))
+    calls = host.calls
+    broker = tb.TurnBroker(root, host)
     env = {"CANOPY_CALLER": str(caller), "PATH": "/usr/bin"}
     body = json.dumps(env).encode()
-    reply = broker._op_spawn({"turn": T, "slug": "ada", "argv": ["claude", "-p"], "cwd": cwd, "stdin": True,
-                              "size": len(body)}, body, r)
+    reply = broker.spawn({"turn": T, "slug": "ada", "argv": ["claude", "-p"], "cwd": cwd, "stdin": True,
+                          "size": len(body)}, body, r)
     assert reply["ok"]
     # The turn user's own, or Claude Code runs none of its plugins' hooks.
     assert (tb.turn_home(root, r["id"], "ada") / tb.PLUGIN_DATA_REL).is_dir()
@@ -311,7 +296,9 @@ def test_a_mirror_spawn_mounts_the_agents_folders_and_its_files(tb, tmp_path):
     writable = next(p for p in props if p.startswith("ReadWritePaths="))
     assert f"-{tb.adopted_path(root, r['id'], 'ada', 'agent')}" in writable.split()
     ro = next(p for p in props if p.startswith("BindReadOnlyPaths="))
-    assert f"/files/0:{caller.parent}" in ro.split("=", 1)[1]
+    assert f"/files-1/0:{caller.parent}" in ro.split("=", 1)[1]
+    # What the agent is installed from: there to read, never to write.
+    assert f"-{home / 'agents' / 'ada'}:{tb.CLONE_SOURCE}" in ro.split("=", 1)[1].split()
     written = json.loads((pathlib.Path(reply["attempt"]) / "env.json").read_text())
     assert written["HOME"] == str(home) and written["GIT_CONFIG_KEY_0"] == "safe.directory"
 
@@ -344,12 +331,11 @@ def test_plugin_data_never_follows_a_link_the_turn_left(tb, tmp_path, link):
 
 def test_a_spawn_with_a_runner_login_folder_is_refused(tb, tmp_path):
     root, r, home, cwd = _adopted(tb, tmp_path)
-    broker = tb.TurnBroker.__new__(tb.TurnBroker)
-    broker.root, broker._lock = root, __import__("threading").Lock()
+    broker = tb.TurnBroker(root, fake_host(tb))
     body = json.dumps({"CLAUDE_CONFIG_DIR": str(home / ".claude-logins" / "x")}).encode()
     with pytest.raises(tb.Refused, match="Claude login"):
-        broker._op_spawn({"turn": T, "slug": "ada", "argv": ["claude"], "cwd": cwd, "stdin": False,
-                          "size": len(body)}, body, r)
+        broker.spawn({"turn": T, "slug": "ada", "argv": ["claude"], "cwd": cwd, "stdin": False,
+                      "size": len(body)}, body, r)
 
 
 def test_a_turn_with_no_chat_runs_in_its_own_adopted_worktree(tb, tmp_path):
@@ -633,7 +619,7 @@ def test_a_turn_with_no_chat_and_its_own_folder_are_adopted(cloud_runner, tmp_pa
     for own in (".hal", ".canopy/delegated/hal", ".canopy/coach/hal", ".canopy/delegated/eva"):
         (home / own).mkdir(parents=True)
     got = cloud_runner.turn_user_adoptions("hal", cwd, {}, home=home, work_dir=str(home / "work"))
-    assert got == [("agent", ""), ("worktree", "0f3c2a1e"),
+    assert got == [("worktree", "0f3c2a1e"),
                    ("transcripts", cloud_runner._encode_project_dir(cwd)), ("connections", ""),
                    ("dot", ""), ("delegated", ""), ("coach", "")]
     with pytest.raises(OSError):   # another agent's
@@ -649,6 +635,9 @@ def test_a_worktree_of_another_repo_is_left_to_the_runner(cloud_runner, tmp_path
                                                      work_dir=str(home / "work"))
     (session / ".git").write_text(f"gitdir: {clone}/.git/worktrees/s-1\n")
     assert ("session", "s-1") in adopt()
+    really = f"{cloud_runner.TURN_USERS_ROOT}/{cloud_runner.RUNNER_INSTANCE or 'default'}/agents/hal/agent/_"
+    (session / ".git").write_text(f"gitdir: {really}/.git/worktrees/s-1\n")   # git follows links
+    assert ("session", "s-1") in adopt()
     (session / ".git").write_text(f"gitdir: {home}/work/repos/.clones/canopy-web.git/worktrees/s-1\n")
     with pytest.raises(OSError, match="another repo"):
         adopt()
@@ -663,39 +652,39 @@ def test_a_turns_attachments_are_adopted_and_a_shared_dot_folder_never_stops_it(
             raise OSError("That folder isn't the agent's alone.")
         return {"ok": True, "attempt": str(tmp_path)}
     monkeypatch.setattr(cloud_runner, "_turn_broker", broker)
-    monkeypatch.setattr(cloud_runner, "turn_user_adoptions", lambda *a, **k: [("agent", ""), ("dot", "")])
+    monkeypatch.setattr(cloud_runner, "turn_user_adoptions", lambda *a, **k: [("transcripts", "x"), ("dot", "")])
     monkeypatch.setattr(cloud_runner, "ATTACHMENT_DIR", tmp_path / "attachments")
     (tmp_path / "attachments" / T).mkdir(parents=True)
     assert cloud_runner._turn_user_attempt(T, ["claude"], tmp_path, {}, False) == tmp_path
-    assert asked == [("adopt", "agent"), ("adopt", "dot"), ("adopt", "attachments"), ("spawn", None)]
+    assert asked == [("adopt", "transcripts"), ("adopt", "dot"), ("adopt", "attachments"), ("spawn", None)]
 
 
-def test_a_turn_that_fell_back_to_the_runner_is_counted(cloud_runner, monkeypatch, tmp_path):
+def test_a_turn_that_could_not_run_as_its_own_user_is_counted(cloud_runner, monkeypatch, tmp_path):
     def new_daemon():
-        for name in ("_TURN_USER_FALLBACKS", "_TURN_USER_RUNS", "_TURN_USER_BY_DESIGN"):
+        for name in ("_TURN_USER_FAILURES", "_TURN_USER_RUNS", "_TURN_USER_BY_DESIGN"):
             monkeypatch.setattr(cloud_runner, name, cloud_runner.collections.deque(maxlen=200))
-        monkeypatch.setattr(cloud_runner, "_TURN_USER_FALLBACKS_LOADED", cloud_runner.threading.Event())
-    monkeypatch.setattr(cloud_runner, "TURN_USER_FALLBACKS_FILE", tmp_path / "fallbacks.json")
+        monkeypatch.setattr(cloud_runner, "_TURN_USERS_LOADED", cloud_runner.threading.Event())
+    monkeypatch.setattr(cloud_runner, "TURN_USER_RECORD_FILE", tmp_path / "record.json")
     new_daemon()
     assert cloud_runner._turn_user_tally() == ""
-    cloud_runner._note_turn_user_fallback(T, cloud_runner._RUNS_AS_THE_RUNNER, "eva")     # by design
+    cloud_runner._note_turn_user(T, cloud_runner._TURN_USER_BY_DESIGN, "eva")
     for slug in ("hal", "ada", "hal"):
         cloud_runner._note_turn_user(T, cloud_runner._TURN_USER_RUNS, slug)
-    assert cloud_runner._turn_user_fallback_note() == ""
-    cloud_runner._note_turn_user_fallback(T, "That runner has no home the broker knows.")
-    assert "1 recent turn ran as the runner" in cloud_runner._turn_user_fallback_note()
-    assert cloud_runner._turn_user_fallback_note(now=time.time() + 2 * 86400) == ""
+    assert cloud_runner._turn_user_failure_note() == ""
+    cloud_runner._note_turn_user_failure(T, "That runner has no home the broker knows.")
+    assert "1 recent turn could not run as" in cloud_runner._turn_user_failure_note()
+    assert cloud_runner._turn_user_failure_note(now=time.time() + 2 * 86400) == ""
     new_daemon()                                                  # a release: still said, and added to
-    assert "1 recent turn ran as the runner" in cloud_runner._turn_user_fallback_note()
+    assert "1 recent turn could not run as" in cloud_runner._turn_user_failure_note()
     new_daemon()
-    cloud_runner._note_turn_user_fallback(T, "again")
-    assert "2 recent turns ran as the runner" in cloud_runner._turn_user_fallback_note()
+    cloud_runner._note_turn_user_failure(T, "again")
+    assert "2 recent turns could not run as" in cloud_runner._turn_user_failure_note()
     assert cloud_runner._turn_user_tally() == (
         "as their own user in the last day: ada 1, hal 2; as the runner by design: eva 1")
     assert cloud_runner._turn_user_tally(now=time.time() + 2 * 86400) == ""
-    (tmp_path / "fallbacks.json").write_text('{"fallbacks": [1, ["x"], null]}')
+    (tmp_path / "record.json").write_text('{"failures": [1, ["x"], null]}')
     new_daemon()
-    assert cloud_runner._turn_user_fallback_note() == ""          # an unreadable record is none
+    assert cloud_runner._turn_user_failure_note() == ""          # an unreadable record is none
 
 
 def test_the_runner_can_read_what_a_turn_user_made_private(cloud_runner, tmp_path):
@@ -711,50 +700,67 @@ def test_the_runner_can_read_what_a_turn_user_made_private(cloud_runner, tmp_pat
     assert cloud_runner.open_to_runner(tmp_path / "t") == 0
 
 
-def test_an_adopted_session_is_swept_like_any_other(cloud_runner, monkeypatch, tmp_path):
-    """The broker leaves a link where it adopted a folder. A sweep that skips links would never let
-    go of one, and the disk would fill with every conversation the box ever had."""
+def test_an_adopted_session_is_swept_as_its_agent_and_not_by_the_runner(cloud_runner, monkeypatch, tmp_path, capsys):
+    """Judging one takes git, which runs what a turn left in it. The agent's own sweep names the idle
+    ones, and the disk does not fill with every conversation the box ever had."""
     turns, sessions = tmp_path / "turns", tmp_path / "work" / "sessions"
     monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(turns))
     monkeypatch.setattr(cloud_runner, "WORK_DIR", str(tmp_path / "work"))
     monkeypatch.setattr(cloud_runner, "SCRATCH_ROOT", str(tmp_path / "scratch"))
-    folder, elsewhere = turns / "dimagi" / "agents" / "ada" / "session" / "s-1", tmp_path / "elsewhere"
-    for d in (folder, elsewhere, sessions):
+    folder = turns / "dimagi" / "agents" / "ada" / "session" / "s-1"
+    for d in (folder, sessions):
         d.mkdir(parents=True)
     (folder / "f").write_text("x" * 100)
     (sessions / "s-1").symlink_to(folder)
-    (sessions / "other").symlink_to(elsewhere)
     old = time.time() - 30 * 86400
     for p in (folder / "f", folder):
         os.utime(p, (old, old))
-    assert [p for p, _age in cloud_runner._scratch_candidates(time.time())] == [sessions / "s-1"]
-    link = sessions / "s-1"
-    assert not cloud_runner._touched_since(link, time.time() - 86400) and cloud_runner._entry_bytes(link) == 100
-    assert cloud_runner._reap(link)
-    assert not link.is_symlink() and (folder / "f").exists()        # the broker removes the folder ...
-    assert folder.stat().st_mtime > time.time() - 60                # ... a day from now
+    assert cloud_runner._scratch_candidates(time.time()) == []
+    # In the agent's sandbox the folder itself is mounted there.
+    monkeypatch.setattr(cloud_runner, "WORK_DIR", str(tmp_path / "mounted"))
+    monkeypatch.setattr(cloud_runner, "_another_process_of_mine", lambda *a: False)
+    monkeypatch.setattr(cloud_runner, "_HOME_SWEEP", {"on": False, "sessions": []})
+    (tmp_path / "mounted").mkdir()
+    (sessions / "s-1").unlink()
+    (folder.parent).rename(tmp_path / "mounted" / "sessions")
+    fresh = tmp_path / "mounted" / "sessions" / "s-2"
+    fresh.mkdir()
+    assert cloud_runner.sweep_home_main() == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["sessions"] == ["s-1"]
+    assert (tmp_path / "mounted" / "sessions" / "s-1" / "f").exists()    # the turn broker's to remove
 
 
-def test_a_finished_turns_adopted_worktree_is_released(cloud_runner, monkeypatch, tmp_path):
-    turns, work, clone = tmp_path / "turns", tmp_path / "work", tmp_path / "agents" / "ada"
+def test_an_idle_chat_loses_its_link_unless_a_turn_was_given_it_since(tb, tmp_path):
+    r = _runner(tmp_path)
+    links = {}
+    for name in ("s-1", "s-2"):
+        dest = tb.adopt(tmp_path / "turns", r, "ada", "session", name, grant=_no_acl)
+        links[name] = pathlib.Path(r["home"]) / "work" / "sessions" / name
+        os.utime(dest, (time.time() - 9000,) * 2)
+    began = time.time() - 60
+    os.utime(links["s-2"])                                          # `cloud_runner._mark_used`
+    assert tb.let_go(tmp_path / "turns", r, "ada", ["s-1", "s-2", "../x", "none"], began) == ["s-1"]
+    assert not links["s-1"].is_symlink() and links["s-2"].is_symlink()
+
+
+def test_a_finished_turns_worktree_is_let_go_by_git_run_as_its_agent(cloud_runner, monkeypatch, tmp_path):
+    turns, work = tmp_path / "turns", tmp_path / "work"
     monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(turns))
     monkeypatch.setattr(cloud_runner, "WORK_DIR", str(work))
-    _git("init", "-q", str(clone))
-    _git("-C", str(clone), "commit", "-q", "--allow-empty", "-m", "start")
-    path = work / "agents" / "ada" / "0f3c2a1e"
+    monkeypatch.setattr(cloud_runner, "_git_out", lambda *a, **k: pytest.fail("the runner ran git there"))
+    path, folder = work / "agents" / "ada" / "0f3c2a1e", turns / "dimagi" / "agents" / "ada" / "worktree" / "0f3c2a1e"
     path.parent.mkdir(parents=True)
-    _git("-C", str(clone), "worktree", "add", "-q", "--detach", str(path))
-    folder = turns / "dimagi" / "agents" / "ada" / "worktree" / "0f3c2a1e"
-    folder.parent.mkdir(parents=True)
-    path.rename(folder)
+    folder.mkdir(parents=True)
+    (folder / ".git").write_text("gitdir: /x\n")
     path.symlink_to(folder)
-    assert cloud_runner._is_agent_worktree(path)
-    (folder / "new").write_text("unsaved")
+    said, asked = {"kept": "it has uncommitted changes"}, []
+    monkeypatch.setattr(cloud_runner, "_turn_broker", lambda op, body=b"", **f: asked.append((op, f)) or said)
     assert not cloud_runner._release_agent_worktree(path) and path.is_symlink()
-    (folder / "new").unlink()
+    said = {"kept": ""}
     assert cloud_runner._release_agent_worktree(path)
     assert not path.is_symlink() and folder.is_dir()
-    assert not list((clone / ".git" / "worktrees").glob("*"))
+    assert asked[0] == ("git", {"slug": "ada", "cwd": str(path), "do": "release"})
+
 
 def test_only_listed_agents_run_as_their_own_users(cloud_runner, monkeypatch):
     monkeypatch.setattr(cloud_runner, "TURN_USERS", False)
@@ -770,54 +776,239 @@ def test_what_a_turn_adopts_follows_its_cwd(cloud_runner, tmp_path):
     home, work = tmp_path / "h", str(tmp_path / "h" / "work")
     got = cloud_runner.turn_user_adoptions("hal", home / "work" / "sessions" / "abc" / "sub",
                                            {"GOG_HOME": str(home / ".gog" / "hal")}, home=home, work_dir=work)
-    assert [k for k, _n in got] == ["agent", "session", "transcripts", "gog", "connections"]
-    assert got[1] == ("session", "abc")
-    assert got[2] == ("transcripts", cloud_runner._encode_project_dir(home / "work" / "sessions" / "abc" / "sub"))
-    assert [k for k, _n in cloud_runner.turn_user_adoptions("hal", home / "agents" / "hal", {}, home=home,
-                                                            work_dir=work)] == ["agent", "transcripts",
-                                                                                "connections"]
+    assert [k for k, _n in got] == ["session", "transcripts", "gog", "connections"]
+    assert got[0] == ("session", "abc")
+    assert got[1] == ("transcripts", cloud_runner._encode_project_dir(home / "work" / "sessions" / "abc" / "sub"))
+    with pytest.raises(OSError):                                    # the runner's own clone
+        cloud_runner.turn_user_adoptions("hal", home / "agents" / "hal", {}, home=home, work_dir=work)
     with pytest.raises(OSError):
         cloud_runner.turn_user_adoptions("hal", home / "agents" / "eva", {}, home=home, work_dir=work)
     with pytest.raises(OSError):
         cloud_runner.turn_user_adoptions("hal", tmp_path / "elsewhere", {}, home=home, work_dir=work)
 
 
-def test_a_confined_turn_is_never_handed_to_the_broker(cloud_runner, monkeypatch, tmp_path):
-    asked = []
-    monkeypatch.setattr(cloud_runner, "_turn_broker", lambda op, body=b"", **f: asked.append(op))
-    cloud_runner._TURN_ENV.relay_slug = "hal"
-    try:
-        with pytest.raises(OSError, match="confined"):
-            cloud_runner._turn_user_attempt(T, ["claude"], tmp_path, {"CANOPY_PROFILE": "/x"}, False)
-        with pytest.raises(OSError, match="confined"):
-            cloud_runner._turn_user_attempt(T, ["claude", "--settings", "/s"], tmp_path, {}, False)
-    finally:
-        cloud_runner._TURN_ENV.relay_slug = ""
-    assert asked == []
-
-
-def test_a_refused_turn_user_spawn_is_relayed_as_the_runner(cloud_runner, monkeypatch, tmp_path):
-    """Turning turn users on never costs a turn its relay: a refusal runs it exactly as with it off."""
-    turn2 = "0f3c2a1e-1111-4222-8333-444455556667"
+def test_whose_user_a_turn_runs_as_is_decided_by_what_it_is(cloud_runner, monkeypatch):
     monkeypatch.setattr(cloud_runner, "TURN_USERS", True)
     monkeypatch.setattr(cloud_runner, "TURN_USERS_AGENTS", frozenset())
-    monkeypatch.setattr(cloud_runner, "TURN_STATE_ROOT", pathlib.Path(tempfile.mkdtemp(dir="/tmp")) / "turns")
+    ran = cloud_runner._runs_as_own_user
+    assert ran({"agent_slug": "hal"})
+    assert not ran({}) and not ran({"agent_slug": "hal", "job": {"x": 1}})
+    confined = next(iter(cloud_runner.CONFINED_PROFILES))
+    assert not ran({"agent_slug": "hal", "caller_context": {"profile": confined}})
+    monkeypatch.setattr(cloud_runner, "SENSITIVE_DATA_MODE", True)
+    assert not ran({"agent_slug": "hal"})
 
-    def refuse(op, body=b"", **fields):
-        raise OSError("A turn runs inside a folder of its own agent's.")
-    monkeypatch.setattr(cloud_runner, "_turn_broker", refuse)
-    cloud_runner._TURN_ENV.relay_turn = turn2
-    cloud_runner._TURN_ENV.relay_slug = "ada"
-    try:
-        proc, err = cloud_runner._spawn_cli(turn2, [sys.executable, "-c", "print('hi')"], tmp_path,
-                                            dict(os.environ), tmp_path / "stderr.log")
-        assert isinstance(proc, cloud_runner.RelayProc) and not proc.turn_user
-        assert proc.wait(timeout=30) == 0
-        if err:
-            err.close()
-    finally:
-        cloud_runner._TURN_ENV.relay_turn = ""
-        cloud_runner._TURN_ENV.relay_slug = ""
+
+@pytest.fixture
+def own(cloud_runner, monkeypatch, tmp_path):
+    """This thread is running a turn as agent `hal`'s own user."""
+    monkeypatch.setattr(cloud_runner, "TURN_STATE_ROOT", pathlib.Path(tempfile.mkdtemp(dir="/tmp")) / "turns")
+    monkeypatch.setattr(cloud_runner, "TURN_USER_RECORD_FILE", tmp_path / "record.json")
+    monkeypatch.setattr(cloud_runner, "TURN_BROKER_PATIENCE", 0.0)
+    env = {"relay_turn": T, "relay_slug": "hal", "own_user": True}
+    for k, v in env.items():
+        setattr(cloud_runner._TURN_ENV, k, v)
+    yield cloud_runner
+    for k in env:
+        setattr(cloud_runner._TURN_ENV, k, "")
+
+
+@pytest.mark.parametrize("start", ["cli", "acp"])
+def test_a_turn_its_own_user_cannot_run_does_not_run(own, monkeypatch, tmp_path, start):
+    """Never as the runner, whose user holds the box's vault key, by either way of starting a CLI."""
+    monkeypatch.setattr(own.subprocess, "Popen", lambda *a, **k: pytest.fail("started as the runner"))
+    monkeypatch.setattr(own, "_turn_user_attempt", lambda *a, **k: (_ for _ in ()).throw(OSError("no")))
+    asked = []
+    monkeypatch.setattr(own, "_turn_broker", lambda op, body=b"", **f: asked.append((op, f)) or {"ok": True})
+    with pytest.raises(own.TurnUserError, match="hal's own user"):
+        if start == "cli":
+            own._spawn_cli(T, ["claude"], tmp_path, {}, tmp_path / "err")
+        else:
+            own._acp_spawn_for(T)(["claude"], cwd=tmp_path, env={})
+    assert asked == [("clear", {"turn": T})]                          # nothing it started lives on
+    own._TURN_ENV.relay_turn = ""                                     # nor when there is no relay at all
+    with pytest.raises(own.TurnUserError):
+        own._spawn_cli(T, ["claude"], tmp_path, {}, tmp_path / "err")
+
+
+def test_a_relay_that_never_starts_is_stopped_and_the_turn_fails(own, monkeypatch, tmp_path):
+    monkeypatch.setattr(own, "RELAY_START_TIMEOUT", 0.3)
+    silent = tmp_path / "broker-attempt"
+    silent.mkdir()                                     # no host.json the runner can read, ever
+    monkeypatch.setattr(own, "_turn_user_attempt", lambda *a, **k: silent)
+    asked = []
+    monkeypatch.setattr(own, "_turn_broker", lambda op, body=b"", **f: asked.append((op, f)) or {"ok": True})
+    with pytest.raises(own.TurnUserError):
+        own.RelayProc.spawn(T, ["claude"], cwd=tmp_path, env={}, stdin=False, executor="acp")
+    assert asked == [("clear", {"turn": T})]
+
+
+def test_a_broker_being_replaced_is_waited_for_and_a_refusal_is_not(own, monkeypatch):
+    answers = [own.TurnBrokerAway("gone"), own.TurnBrokerAway("old"), {"ok": True}]
+
+    def broker(op, body=b"", **f):
+        got = answers.pop(0)
+        if isinstance(got, Exception):
+            raise got
+        return got
+    monkeypatch.setattr(own, "_turn_broker", broker)
+    monkeypatch.setattr(own.time, "sleep", lambda s: None)
+    monkeypatch.setattr(own, "TURN_BROKER_PATIENCE", 30.0)
+    assert own._ask_turn_broker("adopt") == {"ok": True}
+    answers[:] = [OSError("refused"), {"ok": True}]
+    with pytest.raises(OSError, match="refused"):
+        own._ask_turn_broker("adopt")
+
+
+def test_no_broker_and_an_old_one_are_both_away(cloud_runner, monkeypatch, tmp_path):
+    import socket  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+    path = pathlib.Path(tempfile.mkdtemp(dir="/tmp")) / "s"
+    monkeypatch.setattr(cloud_runner, "TURN_BROKER_SOCKET", str(path))
+    with pytest.raises(cloud_runner.TurnBrokerAway):
+        cloud_runner._turn_broker("git")
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(str(path))
+    srv.listen()
+
+    def old():
+        for text in ("That isn't something the turn broker does.", "That isn't an agent's name."):
+            conn, _ = srv.accept()
+            conn.recv(4096)
+            conn.sendall(json.dumps({"error": text}).encode() + b"\n")
+            conn.close()
+    threading.Thread(target=old, daemon=True).start()
+    with pytest.raises(cloud_runner.TurnBrokerAway):
+        cloud_runner._turn_broker("git")
+    with pytest.raises(OSError) as refused:
+        cloud_runner._turn_broker("git")
+    assert not isinstance(refused.value, cloud_runner.TurnBrokerAway)
+    srv.close()
+
+
+# ── whose folder a turn is given ─────────────────────────────────────────────
+
+@pytest.fixture
+def box(cloud_runner, monkeypatch, tmp_path):
+    """Agent hal's clone here, and what the runner asked the turn broker for."""
+    monkeypatch.setattr(cloud_runner, "WORK_DIR", str(tmp_path / "work"))
+    monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(tmp_path / "agents"))
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(tmp_path / "turns"))
+    _git("init", "-q", "-b", "main", str(tmp_path / "agents" / "hal"))
+    _git("-C", str(tmp_path / "agents" / "hal"), "commit", "-q", "--allow-empty", "-m", "start")
+    for name in ("_ensure_agent_clone", "_refresh_agent_plugin"):
+        monkeypatch.setattr(cloud_runner, name, lambda *a, **k: None)
+    monkeypatch.setattr(cloud_runner, "_fetch_clone", lambda *a, **k: True)
+    monkeypatch.setattr(cloud_runner, "_clone_refresh_env", lambda slug, env: env)
+    cloud_runner.asked = []
+
+    def broker(op, body=b"", **f):
+        cloud_runner.asked.append((op, f.get("kind") or f.get("do")))
+        if op == "adopt":
+            link = tmp_path / "work" / {"session": "sessions", "worktree": "agents/hal"}[f["kind"]] / f["name"]
+            dest = tmp_path / "turns" / f["kind"] / f["name"]
+            dest.mkdir(parents=True, exist_ok=True)
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if not link.is_symlink():
+                link.symlink_to(dest)
+        return {"ok": True, "folder": "made", "commit": "a" * 40}
+    monkeypatch.setattr(cloud_runner, "_turn_broker", broker)
+    yield cloud_runner
+    cloud_runner._TURN_ENV.own_user = False
+
+
+def test_a_turn_of_the_agents_own_user_gets_a_folder_the_runner_runs_no_git_in(box, monkeypatch, tmp_path):
+    monkeypatch.setattr(box, "_ensure_session_worktree", lambda *a, **k: pytest.fail("the runner's git"))
+    box._TURN_ENV.own_user = True
+    turn = {"agent_slug": "hal", "chat_session_id": "s-1"}
+    monkeypatch.setattr(box, "_chat_session_id", lambda t: t.get("chat_session_id") or "")
+    assert box._turn_cwd(turn, T) == tmp_path / "work" / "sessions" / "s-1"
+    assert box._turn_cwd({"agent_slug": "hal"}, T) == tmp_path / "work" / "agents" / "hal" / T[:8]
+    assert box.asked == [("adopt", "session"), ("git", "prepare"), ("adopt", "worktree"), ("git", "prepare")]
+    monkeypatch.setattr(box, "_turn_broker", lambda *a, **k: (_ for _ in ()).throw(OSError("full")))
+    with pytest.raises(box.TurnUserError, match="full"):              # never the shared clone instead
+        box._turn_cwd({"agent_slug": "hal"}, T)
+
+
+def test_a_turn_the_runner_runs_never_works_in_the_agents_own_folder(box, monkeypatch, tmp_path):
+    monkeypatch.setattr(box, "_chat_session_id", lambda t: "s-1")
+    turn = {"agent_slug": "hal"}
+    assert box._turn_cwd(turn, T).name == "s-1"                      # nobody's yet: its own
+    shutil.rmtree(tmp_path / "work" / "sessions" / "s-1")
+    _git("-C", str(tmp_path / "agents" / "hal"), "worktree", "prune")
+    box._turn_broker("adopt", kind="session", name="s-1")
+    got = box._turn_cwd(turn, T)
+    assert got.name == "s-1-r" and (got / ".git").exists() and not got.is_symlink()
+    assert not list((tmp_path / "turns" / "session" / "s-1").iterdir())
+
+
+# ── the runner's own clone, on a machine whose agents had one between them ───
+
+def test_the_runner_takes_a_clone_of_its_own_and_only_the_commits(cloud_runner, monkeypatch, tmp_path):
+    agents, theirs = tmp_path / "agents", tmp_path / "turns" / "dimagi" / "agents" / "hal" / "agent" / "_"
+    monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(agents))
+    monkeypatch.setattr(cloud_runner, "WORK_DIR", str(tmp_path / "work"))
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(tmp_path / "turns"))
+    origin, link = tmp_path / "origin", agents / "hal"
+    _git("init", "-q", "-b", "main", str(origin))
+    for n in ("one", "two"):
+        (origin / "f").write_text(n)
+        _git("-C", str(origin), "add", "f")
+        _git("-C", str(origin), "commit", "-q", "-m", n)
+    theirs.parent.mkdir(parents=True)
+    _git("clone", "-q", "--depth", "1", f"file://{origin}", str(theirs))
+    agents.mkdir()
+    link.symlink_to(theirs)
+    trap = f"touch {tmp_path}/ran"
+    kept, gone = tmp_path / "work" / "sessions" / "s-1", tmp_path / "work" / "agents" / "hal" / "0f3c2a1e"
+    for folder in (kept, gone):
+        folder.parent.mkdir(parents=True)
+        _git("-C", str(link), "worktree", "add", "-q", "--detach", str(folder))
+    (kept / "f").write_text("unsaved")
+    # What a turn could leave for git to run, and commits of its own on its `main`.
+    (theirs / "loose").write_text("x")
+    _git("-C", str(theirs), "commit", "-q", "--allow-empty", "-m", "the turn's own")
+    _git("-C", str(theirs), "config", "remote.origin.url", "https://github.com/dimagi/hal.git")
+    _git("-C", str(theirs), "config", "core.fsmonitor", trap)
+    _git("-C", str(theirs), "config", "uploadpack.packObjectsHook", trap)
+    (theirs / ".git" / "hooks" / "post-checkout").write_text(f"#!/bin/sh\n{trap}\n")
+    (theirs / ".git" / "hooks" / "post-checkout").chmod(0o755)
+
+    assert cloud_runner.take_back_agent_clones() == ["hal"]
+    assert not link.is_symlink() and (link / "f").read_text() == "two" and not (link / "loose").exists()
+    log = cloud_runner._git_out("-C", str(link), "log", "--format=%s")
+    assert log.split() == ["two"]
+    assert cloud_runner._git_out("-C", str(link), "remote", "get-url", "origin").strip().endswith("dimagi/hal.git")
+    assert not (tmp_path / "ran").exists()
+    assert theirs.is_dir()                                            # the agent's turns keep theirs
+    assert cloud_runner._git_out("-C", str(kept), "status", "--porcelain").strip() == "M f"
+    assert cloud_runner._git_out("-C", str(gone), "status", "--porcelain") == ""
+    assert cloud_runner.take_back_agent_clones() == []
+
+
+def test_a_clone_that_is_not_githubs_is_made_again_not_copied(cloud_runner, monkeypatch, tmp_path):
+    agents, theirs = tmp_path / "agents", tmp_path / "turns" / "x"
+    monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(agents))
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(tmp_path / "turns"))
+    agents.mkdir()
+    _git("init", "-q", str(theirs))
+    _git("-C", str(theirs), "config", "remote.origin.url", "ext::sh -c true")
+    (agents / "hal").symlink_to(theirs)
+    assert cloud_runner.take_back_agent_clones() == ["hal"]
+    assert not list(agents.iterdir()) and theirs.is_dir()
+
+
+def test_a_conversations_record_never_lands_through_a_link(cloud_runner, tmp_path):
+    mine, there = tmp_path / "mine", tmp_path / "t" / "s.jsonl"
+    mine.write_text("keep")
+    there.parent.mkdir()
+    there.symlink_to(mine)
+    cloud_runner._place_transcript(there, b"new")
+    assert mine.read_text() == "keep" and there.read_text() == "new" and not there.is_symlink()
+    there.unlink()
+    there.symlink_to(mine)
+    with pytest.raises(OSError):
+        cloud_runner._read_plain(there)
 
 
 def test_the_box_turns_turn_users_on_per_runner(cloud_runner):
@@ -875,30 +1066,3 @@ def test_a_turn_users_relay_leaves_its_state_readable_by_the_runner(cloud_runner
     assert (attempt / "exit.json").stat().st_mode & 0o777 == 0o660
     assert "o\techo:ping" in (attempt / "wire.log").read_text()
     assert not (attempt / "env.json").exists()
-
-
-def test_a_turn_user_relay_that_never_starts_is_stopped_and_relayed_as_the_runner(cloud_runner, monkeypatch, tmp_path):
-    """The broker started the attempt but the runner never saw its CLI start: the attempt is
-    cleared (so no copy of the turn lives on as the agent's own user) and the turn is relayed as the
-    runner, still adoptable."""
-    turn3 = "0f3c2a1e-1111-4222-8333-444455556668"
-    monkeypatch.setattr(cloud_runner, "TURN_USERS", True)
-    monkeypatch.setattr(cloud_runner, "TURN_USERS_AGENTS", frozenset())
-    monkeypatch.setattr(cloud_runner, "RELAY_START_TIMEOUT", 0.5)
-    monkeypatch.setattr(cloud_runner, "TURN_STATE_ROOT", pathlib.Path(tempfile.mkdtemp(dir="/tmp")) / "turns")
-    silent = tmp_path / "broker-attempt"
-    silent.mkdir()                                     # no host.json the runner can read, ever
-    monkeypatch.setattr(cloud_runner, "_turn_user_attempt", lambda *a, **k: silent)
-    asked = []
-    monkeypatch.setattr(cloud_runner, "_turn_broker", lambda op, body=b"", **f: asked.append((op, f)) or {"ok": True})
-    cloud_runner._TURN_ENV.relay_turn = turn3
-    cloud_runner._TURN_ENV.relay_slug = "hal"
-    try:
-        proc = cloud_runner.RelayProc.spawn(turn3, [sys.executable, "-c", "print('hi')"], cwd=tmp_path,
-                                            env=dict(os.environ), stdin=False, executor="acp")
-        assert isinstance(proc, cloud_runner.RelayProc) and not proc.turn_user
-        assert proc.wait(timeout=30) == 0
-    finally:
-        cloud_runner._TURN_ENV.relay_turn = ""
-        cloud_runner._TURN_ENV.relay_slug = ""
-    assert asked == [("clear", {"turn": turn3})]
