@@ -2,10 +2,11 @@
 
 A trigger fires with its creator's authority on the agent, never more
 (`triggers.refusal`). When that person leaves the workspace, is deactivated, or
-loses the right the trigger needs (an agent admin for an inbound_mail or auto
+does not hold the right the trigger needs (an agent admin for an inbound_mail or auto
 trigger; `agent.work` for a cron one), every firing path refuses it — and this is
 what makes that loud: one `action` alert per stopped trigger, on the agent's
-Triggers tab, to whoever may set such a trigger up there.
+Triggers tab, to whoever may set such a trigger up there. In a workspace with no steward
+agent it is put to the agent's owner, who is told once.
 
 It resolves when the condition goes: the creator's right returns, or the trigger
 is paused or deleted. Editing does not take a trigger over (its creator stays), so
@@ -23,6 +24,8 @@ from ..models import AgentSchedule
 KIND = "trigger_stopped"
 SEVERITY = "action"
 HANDLER = "agent"
+#: It misses every slot until somebody acts: with no steward, its agent's owner is told.
+PERSON_WITHOUT_STEWARD = True
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("triggers",)
 
@@ -43,8 +46,8 @@ def reconcile(now) -> list[Raise]:
         out.append(Raise(
             subject_key=f"trigger:{trigger.pk}",
             workspace=agent.workspace_id,
-            title=f"{agent.name}'s “{trigger.name}” no longer starts by itself",
-            body=f"It runs on behalf of the person who set it up, and {reason}. Give them access again, or set it "
+            title=f"{agent.name}'s “{trigger.name}” is not starting by itself",
+            body=f"It runs on behalf of the person who set it up, and {reason}. Give them that access, or set it "
                  "up again yourself.",
             url=triggers_path(agent.workspace_id, agent.slug),
             scopes=(f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"),
@@ -73,7 +76,7 @@ def actions(alert, user) -> list[Action]:
     if trigger is None:
         return []
     if triggers.may_set_up(user, trigger.agent, kind=trigger.kind,
-                           turn_mode=trigger.turn_mode) is not None:
+                           turn_mode=trigger.turn_mode, job=bool(trigger.job)) is not None:
         return []
     return [Action("triggers", "Open it", True,
                    href=triggers_path(trigger.agent.workspace_id, trigger.agent.slug))]

@@ -33,7 +33,8 @@ the `Alert` / `AlertEvent` docstrings in `models.py`.
   debugger where its login is a member), `people` is for what only a person can do (a passkey, a
   login, a yes) and for anything `blocking`, `source` names the agent or person itself. A steward
   that finds only a person can finish one hands it over with the one thing it asks of them
-  (`hand_off_alert`), and it stays with them across ticks. With no steward, the people who can close it have it.
+  (`hand_off_alert`), and it stays with them across ticks. With no steward, the people who can close it have it and nobody is told, except a source with
+  `PERSON_WITHOUT_STEWARD`, which hands it to its `default_person`.
 - **An agent that has an alert is made to look, and cannot sit on it.** `alert_work.start_waiting`
   (on the tick) starts one batched turn per agent for the alerts nothing has started on; its docstring
   has the caps. One not started in `START_WITHIN`, or not closed or handed on in `FINISH_WITHIN`, is

@@ -12,6 +12,7 @@ Reuses apps.harness.services for the turn-lifecycle operations
 """
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import re
 from zoneinfo import ZoneInfo
@@ -252,6 +253,22 @@ def _check_may_set_up(user, agent, *, kind: str, turn_mode: str, job: bool = Fal
         raise ScheduleForbidden(agent.slug, required=needed, job=job and needed == "agent admin")
 
 
+def _check_creator_may(schedule: AgentSchedule, fields: dict) -> None:
+    """Refuse a change that asks for more (auto, a job, or switching it on) than the trigger's
+    creator may have. Its creator stays who it was, and it fires with their authority, not the
+    editor's: saved, it would be refused at every firing (`triggers.refusal`). Any other change
+    to a trigger that is refused already goes through, so it can be paused, renamed or mended."""
+    after = copy.copy(schedule)
+    for key, value in fields.items():
+        setattr(after, key, value)
+    asks_more = ((after.turn_mode == "auto" and schedule.turn_mode != "auto")
+                 or (bool(after.job) and not schedule.job)
+                 or (after.enabled and not schedule.enabled))
+    if asks_more and (why := triggers.refusal(after)) is not None:
+        raise InvalidSchedule(f"this trigger would never start: {why}. It runs on behalf of the person who set it "
+                              "up, whoever edits it. An admin of the agent can set it up again as their own")
+
+
 # Every trigger WRITE is gated by `triggers.may_set_up` (`_check_may_set_up`): a
 # cron trigger is prompt text the runner later executes as the agent — the
 # reshaping tier, `agent.work`, as apps/agents/gates.py::agent_for_work; an
@@ -476,6 +493,7 @@ def update_schedule(
     _check_may_set_up(user, schedule.agent, kind=schedule.kind,
                       turn_mode=fields.get("turn_mode", schedule.turn_mode) or "",
                       job=bool(fields.get("job", schedule.job)))
+    _check_creator_may(schedule, fields)
     _check_cli(schedule.agent, fields)
     for key, value in fields.items():
         setattr(schedule, key, value)
