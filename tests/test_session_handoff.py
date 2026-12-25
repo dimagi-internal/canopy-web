@@ -842,3 +842,49 @@ def test_a_plain_folder_snapshot_is_described_as_files_not_a_branch():
     assert "--absolute-git-dir" in handoff.WAIT_COMMAND
     # It waits up to 180 s, so the prompt says to raise the Bash timeout past the sleep-cap.
     assert "seq 180" in handoff.WAIT_COMMAND and "200000" in handoff.WAIT_TIMEOUT_NOTE
+
+
+CLONE = {"path": "/tmp/s/canopy", "name": "canopy", "member": "clones/0.tar.gz", "repo": "github.com/o/canopy",
+         "branch": "fix", "local_commits": 3, "staged_files": [], "unstaged_files": ["a.py"],
+         "untracked_files": [], "skipped": [], "branches": ["side"]}
+LEFT = {"path": "/tmp/s/huge", "repo": "github.com/o/huge", "why": "its work is 40 MB packed"}
+
+
+def test_the_session_s_clones_are_described_and_counted_as_its_work():
+    m = _manifest(**CLEAN, clones=[CLONE], clones_left=[LEFT], clones_clean=[{"path": "/tmp/s/ref"}])
+    text = handoff.describe_work(m)
+    assert "`/tmp/s/canopy`" in text and "3 unpushed commit(s)" in text and "`side`" in text
+    assert "`.canopy-clones/canopy`" in text and "**LEFT BEHIND:** the clone `/tmp/s/huge`" in text
+    assert "`/tmp/s/ref`" in text
+    assert handoff.own_work({"clones": [CLONE]}) and handoff.own_work({"clones_left": [LEFT]})
+    assert not handoff.own_work({"clones": [], "clones_left": [], "clones_clean": [{"path": "x"}]})
+
+
+def _captured(ctx, **over):
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    return _upload(ctx, s.handoffs.get(), manifest=_manifest(**{**CLEAN, **over}))
+
+
+def test_a_restore_that_left_a_clone_behind_keeps_the_source_open(ctx):
+    h = _captured(ctx, clones_left=[LEFT])
+    h = handoff.record_restore(h, {"ok": False, "restored": True, "clones_left": [LEFT], "mismatch": [
+        {"what": "clones whose work was left behind", "paths": [LEFT["path"]]}]})
+    assert (h.restore_status, h.close_status) == (SessionHandoff.MISMATCH, SessionHandoff.KEPT)
+    assert LEFT["path"] in h.close_error and _due(ctx) == []
+
+
+def test_an_older_runner_that_ignores_the_clones_does_not_count_as_a_restore(ctx):
+    h = handoff.record_restore(_captured(ctx, clones=[CLONE]), {"ok": True, "restored": True, "mismatch": []})
+    assert h.restore_status == SessionHandoff.MISMATCH and h.close_status == SessionHandoff.KEPT
+    assert "too old" in h.close_error
+
+
+def test_a_late_pack_that_left_a_clone_behind_keeps_the_source_open(ctx):
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+    SessionHandoff.objects.filter(pk=h.pk).update(settled_at=timezone.now(),
+                                                  capture_status=SessionHandoff.TIMED_OUT)
+    h = _upload(ctx, h, manifest=_manifest(**CLEAN, clones_left=[LEFT]))
+    assert h.close_status == SessionHandoff.KEPT and LEFT["path"] in h.close_error and _due(ctx) == []

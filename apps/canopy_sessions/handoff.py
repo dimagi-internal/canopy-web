@@ -70,6 +70,8 @@ SUPPRESS_FOR = dt.timedelta(days=14)
 #: The most canopy-web holds for one snapshot (the runner caps itself the same).
 MAX_ARCHIVE_BYTES = 24 * 1024 * 1024
 MAX_PARTS = 32
+#: Where the runner restores the session's clones (`canopy_runner.handoff.CLONES_DIR`).
+CLONES_DIR = ".canopy-clones"
 
 #: The agent's first command on the target: wait for the runner's restore report.
 WAIT_COMMAND = (
@@ -251,6 +253,30 @@ def _names(paths, limit: int = 12) -> str:
 
 def describe_work(manifest: dict) -> str:
     """What the snapshot holds, in sentences — the target agent reads this."""
+    return "\n".join([_describe_folder(manifest), *_describe_clones(manifest)])
+
+
+def _describe_clones(manifest: dict) -> list[str]:
+    """The git clones the session made outside its folder: which came, which did not and why."""
+    lines = []
+    for c in manifest.get("clones") or []:
+        files = sum(len(c.get(k) or []) for k in ("staged_files", "unstaged_files", "untracked_files"))
+        more = f", and its branches {_names(c['branches'])}" if c.get("branches") else ""
+        lines.append(f"- A clone you made at `{c.get('path')}` ({c.get('repo') or 'no origin'}), on "
+                     f"`{c.get('branch') or 'a detached HEAD'}` with {c.get('local_commits') or 0} unpushed commit(s) "
+                     f"and {files} changed file(s){more}. It is now at `{CLONES_DIR}/{c.get('name')}` in your folder.")
+        for s in c.get("skipped") or []:
+            lines.append(f"  - Left behind on purpose: `{s.get('path')}` ({s.get('why')}).")
+    for c in manifest.get("clones_left") or []:
+        lines.append(f"- **LEFT BEHIND:** the clone `{c.get('path')}` ({c.get('repo') or 'no origin'}): {c.get('why')}. "
+                     "Its work is only on the old machine.")
+    if clean := manifest.get("clones_clean"):
+        lines.append(f"- Clones with nothing unpushed did not travel; clone them again if you need them: "
+                     f"{_names(c.get('path') for c in clean)}.")
+    return lines
+
+
+def _describe_folder(manifest: dict) -> str:
     if manifest.get("kind") == "folder":
         files = sorted(manifest.get("files") or {})
         lines = ["- A plain folder (not a git checkout)"
@@ -770,7 +796,8 @@ def held_here_q() -> Q:
     """KEPT tasks whose work canopy-web holds whole: packed too late to ride the move, still
     stored, nothing named as left behind, and no restore of it has gone wrong. Their machine may go; the person who decides about the work restores it from
     here (`restore_late`) as long as `KEPT_KEEP`."""
-    whole = Q(manifest__skipped__isnull=True) | Q(manifest__skipped=[])
+    whole = ((Q(manifest__skipped__isnull=True) | Q(manifest__skipped=[]))
+             & (Q(manifest__clones_left__isnull=True) | Q(manifest__clones_left=[])))
     return Q(close_status=SessionHandoff.KEPT, capture_status=SessionHandoff.CAPTURED,
              restore_status="", archive__isnull=False) & whole
 
@@ -781,15 +808,17 @@ def sizes(h: SessionHandoff) -> dict:
     m = h.manifest
     if not m:
         return {"commits": None, "files": None, "snapshot_bytes": None}
-    return {"commits": m.get("local_commits") or 0,
-            "files": sum(len(m.get(k) or []) for k in ("staged_files", "unstaged_files", "untracked_files")),
+    parts = [m, *(m.get("clones") or [])]
+    return {"commits": sum(p.get("local_commits") or 0 for p in parts),
+            "files": sum(len(p.get(k) or []) for p in parts
+                         for k in ("staged_files", "unstaged_files", "untracked_files")),
             "snapshot_bytes": m.get("bytes")}
 
 
 def own_work(manifest: dict) -> bool:
     """Does the snapshot hold, or name as left behind, anything that is not on origin?"""
     return any(manifest.get(k) for k in ("local_commits", "staged_files", "unstaged_files",
-                                         "untracked_files", "files", "skipped"))
+                                         "untracked_files", "files", "skipped", "clones", "clones_left"))
 
 
 def due_for(runner) -> list[dict]:
@@ -896,6 +925,9 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
                                      "now: restore it into the session, or close it if it is not needed")
                 else:
                     h.close_status, h.close_error = SessionHandoff.PENDING, ""
+            elif late and h.close_status == SessionHandoff.PENDING and (manifest or {}).get("clones_left"):
+                # No restore will say so (`close_due`): what was left is only on the source.
+                h.close_status, h.close_error = SessionHandoff.KEPT, _left_note(manifest)
         else:
             HandoffArchive.objects.filter(handoff=h).delete()
             h.pack_failed_at = now
@@ -911,6 +943,11 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
     if not h.settled_at:
         h = settle(h)
     return h
+
+
+def _left_note(manifest: dict) -> str:
+    left = [str(c.get("path")) for c in manifest.get("clones_left") or []]
+    return f"left open: work in git clones the session made was not carried ({', '.join(left)})"[:500]
 
 
 def record_close(h: SessionHandoff, *, ok: bool, error: str) -> SessionHandoff:
@@ -930,6 +967,10 @@ def record_restore(h: SessionHandoff, report: dict) -> SessionHandoff:
     other outcome keeps it open, because it still holds the work. A verified restore
     that comes after one that failed (`restore_late`) puts a task KEPT for that back to
     pending, so the source closes it and its machine is no longer held."""
+    if report.get("ok") and (h.manifest or {}).get("clones") and "clones" not in report:
+        # A runner from before clones were carried does not know they are in there.
+        report = {**report, "ok": False, "mismatch": [*(report.get("mismatch") or []), {
+            "what": "clones", "why": "this machine's runner is too old to restore the session's clones"}]}
     ok = bool(report.get("ok"))
     if ok:
         status = SessionHandoff.RESTORED

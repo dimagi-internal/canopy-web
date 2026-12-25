@@ -16627,7 +16627,14 @@ def _act_on_handoffs(runner_id: str, hc, items: list) -> None:
 def _capture_handoff(runner_id: str, hc, item: dict) -> None:
     hid = item["id"]
     wt = _session_workdir(item.get("session_id") or "")
+    log = _session_transcript_path(item.get("session_id") or "", item.get("session_key") or "",
+                                   item.get("project") or "")
     if not wt.exists():
+        if lost := hc.clones_with_work(wt, log):
+            _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
+                 {"ok": False, "error": ("the session's folder is gone, but clones it made hold work that was never "
+                                         f"pushed: {', '.join(lost)}")[:1000]})
+            return
         # No directory at all (the session never ran here, or its last stay was set
         # aside when it moved on): there is nothing this box could lose, so the
         # source's task need not be kept as the only copy (`nothing`).
@@ -16635,7 +16642,7 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
              {"ok": False, "nothing": True,
               "error": f"no worktree for this session on {socket.gethostname()}"})
         return
-    if not (wt / ".git").exists() and not any(wt.iterdir()):
+    if not (wt / ".git").exists() and not any(wt.iterdir()) and not hc.clones_with_work(wt, log):
         # A plain folder with nothing in it: no work to lose either.
         _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
              {"ok": False, "nothing": True,
@@ -16643,11 +16650,8 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
         return
     # A folder that is not a git worktree (an agent that works in a plain folder)
     # is packed as its files (`handoff.capture_folder`).
-    transcript = (_session_transcript_path(item.get("session_id") or "", item.get("session_key") or "",
-                                           item.get("project") or "")
-                  if item.get("transcript") else None)
     try:
-        archive, manifest = hc.capture(wt, transcript=transcript)
+        archive, manifest = hc.capture(wt, transcript=log if item.get("transcript") else None, session_log=log)
     except hc.SnapshotError as exc:
         _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
              {"ok": False, "error": str(exc)[:1000]})

@@ -146,6 +146,13 @@ and ignored files never travel.
   is `nothing`. A git snapshot whose target folder is not a checkout (the target has no
   clone of the agent's repo) makes it one from the snapshot's GitHub origin, and undoes
   that if the restore fails.
+- **The session's clones travel too** (`runner/canopy_runner/canopy_runner/clones.py`): git clones and added
+  worktrees inside its folder, in the Claude CLI's scratch folder for it, or made by a command in its transcript
+  after it began (one only mentioned, or older, is another session's). One holding commits, changes or untracked
+  files that are on no remote is packed like the session's own checkout, its other unpushed branches included, and
+  restored under `.canopy-clones/` in the target's folder. One that cannot be carried (over the size cap, a stash)
+  is named in `clones_left`; the restore is then not `ok` and the source's task stays open. Remote URLs never
+  travel, only the normalized repo name.
 - **Restore before the agent acts.** The target unpacks into the new worktree, refusing
   over tracked changes or onto a different repo, then checks `git status`, HEAD and the
   diff against the source's. The prompt's first command waits for its report (emdash
