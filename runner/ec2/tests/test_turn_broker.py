@@ -373,3 +373,16 @@ def test_the_turn_broker_is_installed_only_where_turned_on(cloud_runner):
         return subprocess.CompletedProcess(argv, 0, "", "")
     assert cloud_runner.install_turn_broker({}, run=run) is False
     assert ran == [["systemctl", "disable", "--now", "canopy-turn-broker.service"]]
+
+
+def test_an_option_it_does_not_know_never_starts_a_second_broker(tb, monkeypatch):
+    """A second one would take the first one's socket: a unit of an older release still passes one."""
+    monkeypatch.setattr(tb.os, "geteuid", lambda: 0)
+    served = []
+    monkeypatch.setattr(tb, "serve", lambda: served.append(1))
+    for argv in (["--self-check-due"], ["--release", "dimagi"]):
+        with pytest.raises(SystemExit, match="usage"):
+            tb.main(argv)
+    assert not served
+    tb.main([])
+    assert served

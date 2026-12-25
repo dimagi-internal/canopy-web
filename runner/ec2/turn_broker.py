@@ -646,17 +646,23 @@ def install(*, run=subprocess.run, unit_path: pathlib.Path | None = None) -> boo
     return install_daemon(unit_path, UNIT.format(here=HERE, code=bundle_code(HERE, BUNDLE)), run)
 
 
-if __name__ == "__main__":
+def main(argv: list) -> None:
     if os.geteuid() != 0:
         sys.exit("canopy-turn-broker runs as root (it makes users and starts units)")
-    if sys.argv[1:2] == ["--install"]:
+    if not argv:
+        serve()
+    elif argv == ["--install"]:
         install()
-        sys.exit(0)
-    if sys.argv[1:2] == ["--release"] and len(sys.argv) == 4:
-        # Rollback: one agent's adopted folders back into the runner's home.
-        r = {x["id"]: x for x in load_runners().values()}.get(sys.argv[2])
-        if r is None:
-            sys.exit(f"no runner {sys.argv[2]!r}")
-        print("\n".join(release(TURNS_ROOT, r, sys.argv[3])) or "nothing adopted")
-        sys.exit(0)
-    serve()
+    elif argv[0] == "--release" and len(argv) == 3:
+        # One agent's adopted folders back into the runner's home.
+        runner = {x["id"]: x for x in load_runners().values()}.get(argv[1])
+        if runner is None:
+            sys.exit(f"no runner {argv[1]!r}")
+        print("\n".join(release(TURNS_ROOT, runner, argv[2])) or "nothing adopted")
+    else:
+        # Never `serve` for something it doesn't know: a second broker takes the first one's socket.
+        sys.exit("usage: turn_broker.py [--install | --release <runner-id> <agent>]")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
