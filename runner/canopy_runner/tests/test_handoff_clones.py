@@ -99,7 +99,7 @@ def test_a_clone_that_cannot_be_carried_is_named_and_the_restore_is_not_ok(sessi
     [left] = m["clones_left"]
     assert left["path"] == str(c) and "cap" in left["why"]
     assert report["restored"] is True and report["ok"] is False
-    assert str(c) in json.dumps(report["mismatch"])
+    assert any(str(c) in p for x in report["mismatch"] for p in x["paths"])
 
 
 def test_a_clone_that_does_not_restore_makes_the_report_not_ok(session, origin, tmp_path):  # noqa: F811
