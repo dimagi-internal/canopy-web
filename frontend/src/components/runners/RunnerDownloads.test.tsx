@@ -48,7 +48,7 @@ describe('RunnerDownloads', () => {
           href: '/download/runner/windows-x86_64' },
       ],
     })
-    render(<RunnerDownloads authed />)
+    render(<RunnerDownloads authed developerCommand={DEV} />)
     expect(await screen.findByText(/^Signed\. .*check the publisher is Dimagi/)).toBeTruthy()
   })
 
