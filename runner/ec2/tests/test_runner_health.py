@@ -9,6 +9,7 @@ and no ACP.
 from __future__ import annotations
 
 import subprocess
+import sys
 
 import pytest
 
@@ -30,6 +31,23 @@ def origin(tmp_path):
     _git("-c", "user.email=t@t", "-c", "user.name=t", "add", "-A", cwd=src)
     _git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init", cwd=src)
     return src
+
+
+TURN_PACKAGES = ("canopy_acp", "canopy_transcript")
+
+
+@pytest.fixture(autouse=True)
+def _the_real_packages_come_back(cloud_runner):
+    """A sync that moves the clone drops these modules; other tests hold the real ones."""
+    def held():
+        return {m: v for m, v in sys.modules.items() if m.partition(".")[0] in TURN_PACKAGES}
+    modules, lazy = held(), dict(cloud_runner._LAZY_MODULES)
+    yield
+    for name in held():
+        del sys.modules[name]
+    sys.modules.update(modules)
+    cloud_runner._LAZY_MODULES.clear()
+    cloud_runner._LAZY_MODULES.update(lazy)
 
 
 def _point_at(cr, monkeypatch, origin, dest, *, stamp_sha: str | None = None):
@@ -84,6 +102,27 @@ def test_a_rollback_rolls_the_clone_back_too(cloud_runner, monkeypatch, origin, 
     _point_at(cloud_runner, monkeypatch, origin, dest, stamp_sha=older)   # redeployed older
     assert cloud_runner.sync_runner_src() is True
     assert _head(dest) == older and not (dest / "v2.txt").exists()
+
+
+def test_an_update_reaches_new_turns_though_the_old_code_was_already_loaded(
+        cloud_runner, monkeypatch, origin, tmp_path):
+    """A daemon that adopts running turns imports canopy_acp before it syncs the clone.
+    Kept, that copy ran every new turn too, so a fix to it did nothing until the next
+    deploy (2026-12-25: #3848 was installed and not in force)."""
+    module = "runner/canopy_acp/canopy_acp/__init__.py"
+    old = _commit(origin, module, "V = 1\n")
+    dest = tmp_path / "src"
+    _point_at(cloud_runner, monkeypatch, origin, dest, stamp_sha=old)
+    cloud_runner._forget_turn_packages()
+    cloud_runner.sync_runner_src()
+    adopted = cloud_runner._acp_core()
+    assert adopted.V == 1
+    assert cloud_runner.sync_runner_src() and cloud_runner._acp_core() is adopted, "nothing moved"
+
+    _point_at(cloud_runner, monkeypatch, origin, dest, stamp_sha=_commit(origin, module, "V = 1 + 1\n"))
+    cloud_runner.sync_runner_src()
+    assert cloud_runner._acp_core().V == 2
+    assert adopted.V == 1, "a running turn keeps the copy it holds"
 
 
 def test_a_sha_that_is_not_on_main_is_refused_and_the_clone_kept(
