@@ -15,10 +15,11 @@ from apps.canopy_sessions.models import RunnerBinding
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import browser_of_owner, canopy_of_owner, owner_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(owner_signs_up)
+owner = built_once(owner_signs_up)
 canopy = pytest.fixture(canopy_of_owner)
 
 

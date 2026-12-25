@@ -12,14 +12,15 @@ from django.test import Client
 
 from apps.harness.models import Runner, RunnerMint
 from tests.fixtures.accounts import browser_of_owner, owner_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(owner_signs_up)
-client = pytest.fixture(browser_of_owner)
+owner = built_once(owner_signs_up)
+client = built_once(browser_of_owner)
 
 
-@pytest.fixture()
+@built_once
 def runner(owner):
     return Runner.objects.create(name="cloud-1", kind=Runner.CLOUD, owner=owner)
 

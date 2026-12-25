@@ -12,6 +12,7 @@ from apps.account_menu.models import AccountMenu
 from apps.workspace_apps.models import AppInstallation, AppRoleGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.workspace_apps import _client
 
 pytestmark = pytest.mark.django_db
@@ -20,7 +21,7 @@ M = "/api/account-menu/"
 FAMILY, DIMAGI = "workspace:family:hiring", "workspace:dimagi:hiring"
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner, viewer, outsider = _user("owner"), _user("viewer"), _user("outsider")
     for slug, name in (("dimagi", "Dimagi"), ("family", "Family")):

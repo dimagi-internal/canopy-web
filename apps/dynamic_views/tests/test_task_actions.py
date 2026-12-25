@@ -15,6 +15,7 @@ from apps.harness.models import Turn
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -22,7 +23,7 @@ J = "application/json"
 CODE = "function View({ canopy }) { return <button onClick={() => canopy.tasks.act('X-1', 'done')}>Done</button>; }"
 
 
-@pytest.fixture()
+@built_once
 def world():
     ws = a_workspace("family")
     owner = a_member(ws, email="jj@dimagi.com", role=M.OWNER)

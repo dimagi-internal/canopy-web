@@ -25,6 +25,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.access_helpers import editors_run
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 from tests.fixtures.turns import asked_turn
 
@@ -32,7 +33,7 @@ pytestmark = pytest.mark.django_db
 JJ = "jj@dimagi.com"
 
 
-@pytest.fixture
+@built_once
 def world():
     ws = a_workspace()
     jj = User.objects.create_user("jj", JJ, "pw")

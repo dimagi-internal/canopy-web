@@ -28,12 +28,13 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.agents import operator_of_agent
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def agent():
     owner = User.objects.create_user("olive", "olive@dimagi.com", "pw")
     ws = a_workspace()
@@ -42,7 +43,7 @@ def agent():
     return Agent.objects.create(slug="echo", name="Echo", workspace=ws, owner=owner, user=login)
 
 
-operator = pytest.fixture(operator_of_agent)
+operator = built_once(operator_of_agent)
 
 
 def _runner(operator, agent, name="cloud-ec2-1"):
@@ -51,7 +52,7 @@ def _runner(operator, agent, name="cloud-ec2-1"):
     return r
 
 
-@pytest.fixture
+@built_once
 def runner(operator, agent):
     return _runner(operator, agent)
 

@@ -41,6 +41,7 @@ from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.accounts import stepped_up as _client
 from tests.fixtures.agents import operator_of_agent
+from tests.fixtures.built_once import built_once
 from tests.fixtures.device_proof import accept_device_proof
 from tests.fixtures.fake_github import FakeGitHub
 from tests.fixtures.machines import a_machine
@@ -56,12 +57,12 @@ def github():
         yield fake
 
 
-@pytest.fixture
+@built_once
 def owner():
     return User.objects.create_user("olive", "olive@dimagi.com", "pw", first_name="Olive")
 
 
-@pytest.fixture
+@built_once
 def agent(owner):
     ws = a_workspace()
     wsvc.ensure_member(ws, owner, WorkspaceMembership.OWNER)
@@ -80,10 +81,10 @@ def opened(entry, ecdh, key) -> str:
     return ref.open_sealed_value(entry.value_zk, str(entry.agent_id), entry.name, "device", key.ecdh_jkt, ecdh)
 
 
-operator = pytest.fixture(operator_of_agent)
+operator = built_once(operator_of_agent)
 
 
-@pytest.fixture
+@built_once
 def runner(operator, agent):
     # Enrolled where the agent lives, as pairing does: a box serves only the
     # workspaces it is enrolled in, and readiness lists the agents it runs.
@@ -94,7 +95,7 @@ def runner(operator, agent):
     return r
 
 
-@pytest.fixture
+@built_once
 def machine(runner, operator):
     """The box's approved device key — the one machine that runs the agent."""
     return a_machine(runner, operator)

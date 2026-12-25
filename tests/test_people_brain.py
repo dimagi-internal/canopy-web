@@ -29,6 +29,7 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.people_brain import _agent, _fact, _finish, _human_turn, _member
 
 # These tests pin what canopy does for a person with agent memory ON; the off state (the
@@ -39,7 +40,7 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("agents_granted")]
 # --- fixtures -----------------------------------------------------------------------
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw", first_name="Jonathan")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)

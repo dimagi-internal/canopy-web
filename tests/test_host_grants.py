@@ -33,6 +33,7 @@ from apps.host_grants import client_identity, host_grants, outbound
 from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import AppCredential, AppCredentialAgent, HostGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.keys import ed25519_pem_pair as _keypair
 
 pytestmark = pytest.mark.django_db
@@ -42,7 +43,7 @@ RESOURCE = "https://host.test/mcp/"
 TOKEN_ENDPOINT = "https://host.test/o/token/"
 
 
-@pytest.fixture()
+@built_once
 def site():
     owner = User.objects.create_user("boss", "boss@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=owner)

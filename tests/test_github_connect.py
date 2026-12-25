@@ -30,6 +30,7 @@ from apps.common.encryption import decrypt_secret, encrypt_secret
 from apps.github_connect import github_app
 from apps.github_connect.models import GitHubConnection
 from tests.fixtures.accounts import browser_of_user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -40,12 +41,12 @@ CONFIGURED = {
 }
 
 
-@pytest.fixture
+@built_once
 def user():
     return get_user_model().objects.create_user(username="gh", email="gh@dimagi.com")
 
 
-client = pytest.fixture(browser_of_user)
+client = built_once(browser_of_user)
 
 
 @pytest.fixture

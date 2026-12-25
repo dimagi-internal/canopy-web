@@ -9,13 +9,14 @@ from django.contrib.auth.models import User
 from apps.agents.models import Agent
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 URL = "/api/w/canopy/agents/paul-graham-ai/general-purpose"
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     editor = User.objects.create_user("ed", "ed@dimagi.com", "pw")

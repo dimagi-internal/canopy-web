@@ -9,6 +9,7 @@ from apps.brain import emit, findings, reading, sources, targets
 from apps.brain.models import BrainOutput, OutputLineage
 from apps.canopy_sessions.models import Message, Session
 from tests.fixtures.brain_findings import LINES, finding_world, start_run
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 KEY = "deploy:ecs-role"
@@ -16,7 +17,7 @@ TOOL = "mcp__plugin_canopy_canopy-web__"
 SAID = "The deploy failed: permission denied on the ECS role, says the finding"
 
 
-@pytest.fixture()
+@built_once
 def w():
     return finding_world()
 
@@ -28,7 +29,7 @@ def _emit(run, *evidence, **kw):
                                                              for s, i, q in evidence]})
 
 
-@pytest.fixture()
+@built_once
 def first(w):
     run, [src] = start_run(w)
     out = _emit(run, (src, 1, "permission denied"))

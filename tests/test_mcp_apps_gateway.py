@@ -28,6 +28,7 @@ from apps.mcp_apps_host import mcp_apps
 from apps.tokens.models import AppCredential, AppCredentialAgent, HostGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 from tests.fixtures.site_gateway import call
 from tests.mcp_apps_host import VIEW_URI, FakeLabs
 
@@ -48,7 +49,7 @@ def labs(monkeypatch):
     return fake
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("op", "op@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)

@@ -16,6 +16,7 @@ from apps.harness import services as hsvc
 from apps.harness import schedule_turns
 from apps.agents.models import AgentTask, AgentTaskAction
 from apps.harness.models import AgentSchedule, Turn
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -41,12 +42,12 @@ def _open_nags(agent) -> list:
     )
 
 
-@pytest.fixture()
+@built_once
 def agent(default_workspace):
     return Agent.objects.create(slug="eva", name="Eva", workspace=default_workspace)
 
 
-@pytest.fixture()
+@built_once
 def schedule(agent):
     return AgentSchedule.objects.create(
         agent=agent, name="Goal review", prompt="/eva:goal-review",

@@ -31,6 +31,7 @@ from apps.connections.providers.salesforce import SalesforceProvider
 from apps.events.models import Event
 from apps.harness.models import RunnerAssignment
 from apps.passkeys.testing import grant_step_up
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connection_calls import TokensWorld, lease, machine_write, reseal_body
 from tests.fixtures.connection_calls import write_back as route_write_back
 from tests.fixtures.connections import (
@@ -61,7 +62,7 @@ NO_ROTATION = {"token": [_resp(body=_token_body(access_token="00D!new", refresh_
 key = pytest.fixture(software_server_key)
 
 
-@pytest.fixture
+@built_once
 def w(key):
     """eva's connection, shared with eva, the statement naming canopy-web; eva's boxes hold it."""
     world = TokensWorld()
@@ -1100,7 +1101,7 @@ def test_remove_app_calls_no_provider_in_the_admins_request(w):
 
 # ---- a revoke that can never work ------------------------------------------------------
 
-@pytest.fixture
+@built_once
 def no_box(key):
     """A person's connection sealed to them and canopy-web: no machine could ever revoke it."""
     world = TokensWorld()

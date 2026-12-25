@@ -14,6 +14,7 @@ from django.test import Client
 
 from config import public_site
 from config.static_middleware import CanopyWhiteNoiseMiddleware
+from tests.fixtures.built_once import built_once
 
 SITE_HOME = "<html>the public site home</html>"
 SITE_PAGE = "<html>how it works</html>"
@@ -50,7 +51,7 @@ def _body(resp) -> str:
     return b"".join(resp.streaming_content).decode() if resp.streaming else resp.content.decode()
 
 
-@pytest.fixture
+@built_once
 def member(db):
     return get_user_model().objects.create_user(username="m", email="m@dimagi.com", password="x")
 

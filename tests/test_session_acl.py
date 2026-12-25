@@ -250,7 +250,8 @@ ALLOWED_GRANTERS = {
 
 def test_only_explicit_acts_grant_participation():
     offenders = []
-    for src in iter_app_sources(("apps",), exclude=ALLOWED_GRANTERS):
+    for src in iter_app_sources(("apps",), exclude=ALLOWED_GRANTERS,
+                                mentioning=("ensure_participant", "SessionParticipant")):
         rel = src.rel
         for node in ast.walk(src.tree):
             if not isinstance(node, ast.Call):

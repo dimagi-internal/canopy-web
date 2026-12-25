@@ -23,6 +23,7 @@ from apps.agents.models import AgentProject, EngagementEvent
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.people_brain import _agent, _member
 
 pytestmark = pytest.mark.django_db
@@ -30,7 +31,7 @@ pytestmark = pytest.mark.django_db
 VIEW = "/api/engagement/view"
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)

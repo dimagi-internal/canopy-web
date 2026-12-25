@@ -26,6 +26,9 @@ import socket
 
 import pytest
 
+from tests.fixtures.built_once import browser, built_once
+from tests.fixtures.process_state import forget_process_state
+
 # No test reaches the real canopy, whatever address its environment names: an agent's turn carries
 # production's, and a test that forgot to fake a call sent it there (seen as 401s in production's log).
 _REAL_LOOKUP = socket.getaddrinfo
@@ -47,6 +50,7 @@ socket.getaddrinfo = _no_production
 # never moves here — a suite that wants one asks for it by name
 # (`pytest.mark.usefixtures`), so it cannot quietly apply to every test.
 pytest_plugins = [
+    "tests.fixtures.built_once",
     "tests.fixtures.aws_proof",
     "tests.fixtures.connections",
     "tests.fixtures.people_brain",
@@ -57,7 +61,11 @@ pytest_plugins = [
 ]
 
 
-@pytest.fixture
+#: pytest-django's, as one a `@built_once` world may sign in.
+client = built_once(browser)
+
+
+@built_once
 def default_workspace(db):
     """The default (`dimagi`) workspace, created the way the app creates it.
 
@@ -90,26 +98,38 @@ def _settings_are_restored():
         "don't mix @override_settings with writes through the `settings` fixture")
 
 
-@pytest.fixture(autouse=True)
-def _no_live_dns(monkeypatch):
+@pytest.fixture(scope="session")
+def _for_the_whole_run():
+    """A patch that holds for the run, not a test: a `@built_once` world is built between tests."""
+    with pytest.MonkeyPatch.context() as patch:
+        yield patch
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_live_dns(_for_the_whole_run):
     """No test reaches a real DNS resolver. The interface's mail-domain warning
     (apps/contacts/domain_proof.py) asks `_dmarc.<domain>` on every interface
     read; here every lookup answers "unknown", which raises no warning. Tests of
-    that warning patch `_lookup_dmarc` themselves."""
+    that warning patch `_lookup_dmarc` themselves, and a test of the lookup calls the
+    stub's `.real`."""
     try:
         from apps.contacts import domain_proof
     except Exception:  # a suite with no Django (runner/*) has nothing to patch
         return
-    monkeypatch.setattr(domain_proof, "_lookup_dmarc", lambda domain: "unknown")
+    unknown = lambda domain: "unknown"  # noqa: E731
+    unknown.real = domain_proof._lookup_dmarc
+    _for_the_whole_run.setattr(domain_proof, "_lookup_dmarc", unknown)
     try:
         from apps.mail import dns as mail_dns
     except Exception:
         return
-    monkeypatch.setattr(mail_dns, "_resolve", lambda name, rtype: [])
+    nothing = lambda name, rtype: []  # noqa: E731
+    nothing.real = mail_dns._resolve
+    _for_the_whole_run.setattr(mail_dns, "_resolve", nothing)
 
 
-@pytest.fixture(autouse=True)
-def _requests_leave_the_tests_transaction_open(monkeypatch):
+@pytest.fixture(autouse=True, scope="session")
+def _requests_leave_the_tests_transaction_open(_for_the_whole_run):
     """A request served in-process on the test's own thread must not close the test's
     connection. Django's `close_old_connections` runs at every request's start and end, and
     inside a test's transaction it closes (autocommit is off). The test Client disconnects it
@@ -129,7 +149,7 @@ def _requests_leave_the_tests_transaction_open(monkeypatch):
         if not self.in_atomic_block:
             original(self)
 
-    monkeypatch.setattr(BaseDatabaseWrapper, "close_if_unusable_or_obsolete", close_unless_in_a_transaction)
+    _for_the_whole_run.setattr(BaseDatabaseWrapper, "close_if_unusable_or_obsolete", close_unless_in_a_transaction)
 
 
 #: Tables a transactional test's clean-up leaves alone: the schema's own rows, the same for every test.
@@ -213,33 +233,21 @@ def _fresh_process_state():
     earlier test left there answers for this one (`mcp:write:<pk>` budgets, release and
     manifest reads). Clearing it here makes isolation the default; a suite never clears the
     cache itself. Module-level memos with no cache behind them are dropped the same way: a new
-    one that keys by row id or wall time belongs in this list."""
-    try:
-        from django.core.cache import caches
-    except Exception:  # a suite with no Django (runner/*) has nothing to clear
-        yield
-        return
-    for cache in caches.all(initialized_only=True):
-        cache.clear()
-    from apps.connections import server_tokens
-    from apps.harness.alerts import unclaimable as alerts_unclaimable
-    from apps.host_grants import host_gateway
-
-    alerts_unclaimable.forget()  # the fleet-wide unclaimable diagnosis, memoised for 30 s
-    server_tokens._forget_all()  # access tokens by connection id, which the next test reuses
-    host_gateway._VISIBILITY.clear()  # a host's tool visibility, by resource
+    one that keys by row id or wall time belongs in `tests/fixtures/process_state.py`."""
+    forget_process_state()
     yield
 
 
-@pytest.fixture(autouse=True)
-def _runner_owners_use_canopy_everywhere(request):
+#: False while a test marked `explicit_opt_in` runs.
+_runner_owners_opt_in = True
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _runner_owners_use_canopy_everywhere():
     """A runner's owner opts every repo into canopy (`ProjectOptIn.everything`),
     as migration 0104 did for every runner owner who existed — so a suite about
     routing or sessions is not also about the opt-in. The real default is
     nothing; a test of the opt-in itself marks `explicit_opt_in` to see it."""
-    if request.node.get_closest_marker("explicit_opt_in"):
-        yield
-        return
     try:
         from django.db.models.signals import post_save
 
@@ -249,12 +257,20 @@ def _runner_owners_use_canopy_everywhere(request):
         return
 
     def _opt_in(sender, instance, created, **kwargs):
-        if created and instance.owner_id:
+        if _runner_owners_opt_in and created and instance.owner_id:
             ProjectOptIn.objects.get_or_create(user_id=instance.owner_id, defaults={"everything": True})
 
     post_save.connect(_opt_in, sender=Runner, dispatch_uid="test-runner-owner-opt-in")
     yield
     post_save.disconnect(sender=Runner, dispatch_uid="test-runner-owner-opt-in")
+
+
+@pytest.fixture(autouse=True)
+def _explicit_opt_in(request):
+    global _runner_owners_opt_in
+    _runner_owners_opt_in = not request.node.get_closest_marker("explicit_opt_in")
+    yield
+    _runner_owners_opt_in = True
 
 
 @pytest.fixture(autouse=True)
@@ -276,8 +292,8 @@ def _migration_tests_leave_the_schema_whole(request):
         executor.migrate(executor.loader.graph.leaf_nodes())
 
 
-@pytest.fixture(autouse=True)
-def _no_live_plugin_json(monkeypatch):
+@pytest.fixture(autouse=True, scope="session")
+def _no_live_plugin_json(_for_the_whole_run):
     """No test reaches GitHub for a plugin.json name (apps/plugins/services.py):
     the agents API names each agent's plugin, so every agent list would. Here
     every repo reads as private (404 -> the repo name). The catalog tests patch
@@ -290,11 +306,11 @@ def _no_live_plugin_json(monkeypatch):
     class _NotFound:
         status_code = 404
 
-    monkeypatch.setattr(plugin_services, "_raw_get", lambda url: _NotFound())
+    _for_the_whole_run.setattr(plugin_services, "_raw_get", lambda url: _NotFound())
 
 
-@pytest.fixture(autouse=True)
-def _no_live_canopy_release(monkeypatch):
+@pytest.fixture(autouse=True, scope="session")
+def _no_live_canopy_release(_for_the_whole_run):
     """No test reaches GitHub for the canopy release (apps/harness/canopy_release.py):
     every runner read and heartbeat reply asks for it. Here it is unknown (404); the
     cached answer is gone with the cache (`_fresh_process_state`). The release tests
@@ -307,11 +323,11 @@ def _no_live_canopy_release(monkeypatch):
     class _NotFound:
         status_code = 404
 
-    monkeypatch.setattr(canopy_release, "_raw_get", lambda url: _NotFound())
+    _for_the_whole_run.setattr(canopy_release, "_raw_get", lambda url: _NotFound())
 
 
-@pytest.fixture(autouse=True)
-def _site_calls_do_not_wait_for_a_passkey(monkeypatch):
+@pytest.fixture(autouse=True, scope="session")
+def _site_calls_do_not_wait_for_a_passkey(_for_the_whole_run):
     """A `site_tools` / `site_call` whose page permission waits for the person's passkey
     holds its request open while they are asked (`host_gateway.resolve_waiting`). No test
     holds one open in real time: here one call waits not at all and says it asked. The
@@ -320,7 +336,7 @@ def _site_calls_do_not_wait_for_a_passkey(monkeypatch):
         from apps.host_grants import host_gateway
     except Exception:
         return
-    monkeypatch.setattr(host_gateway, "CALL_WAIT_SECONDS", 0)
+    _for_the_whole_run.setattr(host_gateway, "CALL_WAIT_SECONDS", 0)
 
 
 @pytest.fixture()

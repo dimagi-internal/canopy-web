@@ -9,11 +9,12 @@ from django.core.management.base import CommandError
 
 from apps.storyboards.models import Act, Entry, Storyboard
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def ws():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     return Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

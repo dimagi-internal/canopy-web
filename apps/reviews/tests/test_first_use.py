@@ -17,6 +17,7 @@ from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.services import ensure_member
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 User = get_user_model()
 BASE = "/api/reviews"
@@ -45,12 +46,12 @@ def _user(email, role=None):
     return u
 
 
-@pytest.fixture
+@built_once
 def owner(db):
     return _user("ace@dimagi-ai.com", WorkspaceMembership.EDITOR)
 
 
-@pytest.fixture
+@built_once
 def review(owner):
     r = ReviewRequest.objects.create(
         owner=owner, run_id=REQ["run_id"], gate="concept_change", request_json=REQ,
@@ -154,7 +155,7 @@ def test_non_member_without_token_still_refused(review):
 # --- a suggestion is emailed to ACE, the submitter cc'd ---------------------------
 
 
-@pytest.fixture
+@built_once
 def jj_review(db):
     """Posted by someone OTHER than ACE — the email still goes to ACE (the setting),
     not to whoever owns the review."""

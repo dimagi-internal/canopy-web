@@ -14,13 +14,14 @@ from apps.agents import access, member_access, roles, turn_context
 from apps.agents.models import Agent, AgentAdmin, AgentGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M, G = WorkspaceMembership, AgentGrant
 URL = "/api/agents/hal/access-list"
 
 
-@pytest.fixture()
+@built_once
 def w():
     mk = get_user_model().objects.create_user
     u = {n: mk(n, f"{n}@dimagi.com", "pw") for n in ("boss", "halowner", "haladmin", "out", "look", "sib", "ed")}

@@ -26,6 +26,7 @@ from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey, Turn,
 from apps.harness.runners import backfill_machine_ids, set_runner_machine
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -39,7 +40,7 @@ def _runner(owner, name, ws, *, serves=None, machine="", kind=Runner.CLOUD, **ca
     return online_runner(name, owner, kind=kind, host=name, workspace=ws, capabilities=caps, machine_id=machine)
 
 
-@pytest.fixture
+@built_once
 def box():
     """One machine (cloud-ec2-2) with two runners: the dimagi tree, and eva on her own."""
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")

@@ -17,11 +17,12 @@ from apps.contacts.models import Contact
 from apps.harness.models import Turn
 from tests.fixtures.brain_world import agree, brain_world
 from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.built_once import built_once
 
 pytestmark = [pytest.mark.django_db, pytest.mark.guard]
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = brain_world()
     agree(out["alice"], "project")

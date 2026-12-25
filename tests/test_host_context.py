@@ -19,12 +19,13 @@ from django.test import Client
 from apps.embedding import assertions
 from apps.harness import caller_context
 from apps.harness.models import Turn
+from tests.fixtures.built_once import built_once
 from tests.fixtures.contact_websocket import _keypair, _world
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner, ws, app, priv = _world()
     token = _arrive(priv)

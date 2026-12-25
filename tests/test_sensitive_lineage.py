@@ -16,6 +16,7 @@ import uuid
 
 import pytest
 
+from tests.fixtures.built_once import built_once
 from tests.fixtures.sensitive import vault_key
 from django.contrib.auth.models import User
 from django.db import transaction
@@ -48,7 +49,7 @@ LOOSE = {"capabilities": {"ask": {"data": "sensitive", "callers": ["contact", "m
                                   "sites": ["labs"], "tools": ["mcp__*canopy-web__*"]}}}
 
 
-@pytest.fixture()
+@built_once
 def w():
     user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     vault_key(user)  # a sensitive conversation is sealed to its people's vault keys

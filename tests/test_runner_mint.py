@@ -19,15 +19,16 @@ from django.test import Client
 
 from apps.harness.models import Runner, RunnerMint
 from tests.fixtures.accounts import browser_of_owner, owner_signs_up
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(owner_signs_up)
-client = pytest.fixture(browser_of_owner)
+owner = built_once(owner_signs_up)
+client = built_once(browser_of_owner)
 
 
-@pytest.fixture()
+@built_once
 def runner(owner):
     return Runner.objects.create(name="cloud-ec2-1", kind=Runner.CLOUD, owner=owner)
 
@@ -35,7 +36,7 @@ def runner(owner):
 ZK = "zk1:" + "A" * 60
 
 
-@pytest.fixture()
+@built_once
 def vaulted(owner):
     """A cloud runner with its own vault, keyed — where its tokens' values live."""
     from apps.agents.credentials import workspace_vaults

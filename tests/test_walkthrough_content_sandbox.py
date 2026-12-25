@@ -17,9 +17,10 @@ from django.test import Client, override_settings
 from apps.walkthroughs.models import Walkthrough
 from apps.workspaces.testing import a_workspace
 from apps.walkthroughs.streaming import SANDBOX_CSP
+from tests.fixtures.built_once import built_once
 
 
-@pytest.fixture
+@built_once
 def owner(db):
     return get_user_model().objects.create_user(
         username="sbx@dimagi.com", email="sbx@dimagi.com",

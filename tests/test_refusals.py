@@ -24,13 +24,14 @@ from apps.harness.models import Turn
 from apps.tokens.models import PersonalToken
 
 from .fixtures.turn_context import _chat, make_world
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 Code = refusals.Code
 _keys = iter(range(10**6))
 
 
-@pytest.fixture()
+@built_once
 def w():
     return make_world()
 

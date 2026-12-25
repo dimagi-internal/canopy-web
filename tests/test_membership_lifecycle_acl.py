@@ -27,6 +27,7 @@ from apps.workspaces import invites as wsinvites
 from apps.workspaces.models import Workspace, WorkspaceInvite, WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -39,7 +40,7 @@ def _runner(user, name, ws=WS) -> Runner:
     return online_runner(name, user, workspace_id=ws, capabilities={})
 
 
-@pytest.fixture
+@built_once
 def life():
     ws = a_workspace(WS, access_request_domains=["dimagi.com"])
     owner = a_member(ws, email="life-owner@dimagi.com", role=M.OWNER)
@@ -244,7 +245,7 @@ def test_a_non_owner_sees_invites_without_their_tokens(life):
 
 # --- 5. owners of a parent workspace are listed where they own ---------------
 
-@pytest.fixture
+@built_once
 def tree(life):
     org = a_workspace("life-org")
     life["ws"].parent = org

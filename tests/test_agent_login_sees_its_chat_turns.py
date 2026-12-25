@@ -27,12 +27,13 @@ from apps.contacts import services as contacts
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.people_brain import _agent, _member
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("agents_granted")]
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner = User.objects.create_user("jj", "jj@example.org", "pw")
     ws = Workspace.objects.create(slug="household", display_name="Household", created_by=owner)

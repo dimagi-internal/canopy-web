@@ -6,6 +6,7 @@ from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
 
 from apps.realtime.presence_consumer import PresenceConsumer
+from tests.fixtures.built_once import built_once
 
 # How long a "nothing was sent" check listens. A broadcast through the in-memory
 # channel layer lands in milliseconds, so a quarter second is still a wide margin
@@ -27,7 +28,7 @@ def fake_redis(monkeypatch):
     return client
 
 
-@pytest.fixture
+@built_once
 def member_user(db):
     """A user who is a member of the workspace slug 'test-ws'.
 
@@ -47,7 +48,7 @@ def member_user(db):
     return user
 
 
-@pytest.fixture
+@built_once
 def second_member_user(member_user):
     """A second member of the SAME 'test-ws' workspace, for multi-viewer tests."""
     from apps.workspaces.models import Workspace, WorkspaceMembership

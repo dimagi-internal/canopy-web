@@ -10,6 +10,7 @@ from apps.agents.models import Agent, AgentProject, ProjectService, ProjectShare
 from apps.mcp.project_gateway import _openable
 from apps.mcp.projects import readable_project
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.project_gateway import _text, run_sessions
 from tests.token_helpers import pat_token as _token
 
@@ -17,7 +18,7 @@ from tests.token_helpers import pat_token as _token
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     dimagi = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

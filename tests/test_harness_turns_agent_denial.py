@@ -30,15 +30,16 @@ from apps.harness.models import Turn
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.accounts import connect_of_owner, dimagi_of_owner, outside_owner_signs_up
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(outside_owner_signs_up)
-other_ws = pytest.fixture(dimagi_of_owner)
-home_ws = pytest.fixture(connect_of_owner)
+owner = built_once(outside_owner_signs_up)
+other_ws = built_once(dimagi_of_owner)
+home_ws = built_once(connect_of_owner)
 
 
-@pytest.fixture()
+@built_once
 def eva(other_ws):
     """An agent homed in a tenant the outsider is not a member of."""
     agent = Agent.objects.create(slug="eva", name="Eva", workspace=other_ws)
@@ -46,7 +47,7 @@ def eva(other_ws):
     return agent
 
 
-@pytest.fixture()
+@built_once
 def outsider(home_ws):
     """A member of `connect` only — the shape of every non-eva agent identity."""
     user = User.objects.create_user("hal", "hal@example.org", "pw")

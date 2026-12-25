@@ -27,6 +27,7 @@ from apps.canopy_sessions.models import HandoffArchive, Message, RunnerBinding, 
 from apps.harness.models import Runner, Turn
 from apps.harness.session_sync import replace_reported_sessions
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -47,7 +48,7 @@ def _manifest(**over):
     return m
 
 
-@pytest.fixture
+@built_once
 def ctx():
     user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)

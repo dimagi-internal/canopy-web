@@ -10,11 +10,12 @@ from apps.mcp.audit import _write_audit_sync
 from apps.mcp.models import MCPAuditLog
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def logs():
     ws, other = a_workspace("aud-ws"), a_workspace("aud-other")
     people = {

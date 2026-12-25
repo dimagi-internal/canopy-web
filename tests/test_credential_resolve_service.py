@@ -18,21 +18,22 @@ from apps.harness.models import Runner, RunnerAssignment
 from apps.tokens import kinds
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.accounts import connect_of_owner
+from tests.fixtures.built_once import built_once
 from tests.fixtures.device_proof import accept_device_proof
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def owner():
     return get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
 
 
-ws = pytest.fixture(connect_of_owner)
+ws = built_once(connect_of_owner)
 
 
-@pytest.fixture
+@built_once
 def agent(ws, owner):
     return Agent.objects.create(slug="eva", name="Eva", workspace=ws, owner=owner,
                                 runtime_secrets=["canopy-pat", "api-key"])

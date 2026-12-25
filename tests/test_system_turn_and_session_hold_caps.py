@@ -22,6 +22,7 @@ from apps.harness import claim, schedule_turns
 from apps.harness import turn_mode as modes
 from apps.harness.models import AgentSchedule, Runner, RunnerAssignment, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -33,7 +34,7 @@ def _slot():
     return timezone.now().replace(microsecond=0)
 
 
-@pytest.fixture
+@built_once
 def world():
     users = get_user_model().objects
     jj = users.create_user(username="jj", email="jj@dimagi.com")

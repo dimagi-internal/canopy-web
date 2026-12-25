@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.fixtures.built_once import built_once
 from tests.fixtures.sensitive import vault_key
 from django.contrib.auth import get_user_model
 from django.dispatch import receiver
@@ -24,7 +25,7 @@ pytestmark = pytest.mark.django_db
 SECRET = "Amina Bello, 3 years, MUAC 11.2 cm"
 
 
-@pytest.fixture
+@built_once
 def ctx():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     vault_key(jj)  # a sensitive conversation is sealed to its people's vault keys

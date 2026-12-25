@@ -21,6 +21,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -28,7 +29,7 @@ pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
 
 
-@pytest.fixture()
+@built_once
 def tree():
     jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     coo = User.objects.create_user("coo", "coo@dimagi.com", "pw")

@@ -59,6 +59,7 @@ from apps.harness.models import (
 )
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 from tests.fixtures.session_world import grant_coaching
 from tests.token_helpers import pat_token
 
@@ -68,7 +69,7 @@ KEY = "the-task"
 FILE = "11111111-2222-3333-4444-555555555555"
 
 
-@pytest.fixture()
+@built_once
 def w():
     lili = User.objects.create_user("lili", "lili@dimagi.com", "pw")
     bo = User.objects.create_user("bo", "bo@dimagi.com", "pw")

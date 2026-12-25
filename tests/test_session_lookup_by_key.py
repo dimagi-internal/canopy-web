@@ -19,11 +19,12 @@ from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def world():
     owner = User.objects.create_user("owner", "owner@dimagi.com", "pw")
     other = User.objects.create_user("other", "other@dimagi.com", "pw")

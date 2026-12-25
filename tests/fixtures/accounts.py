@@ -3,7 +3,7 @@ name (a suite that wants its own short name imports `as` it:
 `from tests.fixtures.accounts import logged_in as _client`).
 
 The second half is fixture bodies. A suite makes its fixture from one, under the name its
-tests ask for: `owner = pytest.fixture(jj_signs_up)`. The arguments of such a body
+tests ask for: `owner = built_once(jj_signs_up)`. The arguments of such a body
 (`owner`, `user`) are the fixtures it needs from that suite.
 
 For the default tenant and an idempotent member, see `apps.workspaces.testing`; for small

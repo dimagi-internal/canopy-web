@@ -32,6 +32,7 @@ from apps.harness.models import (
 )
 from apps.harness.runner_vault_diagnosis import diagnose
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -56,7 +57,7 @@ def test_every_table_pointing_at_a_runner_or_its_key_has_a_rule():
 
 # ── fixtures ─────────────────────────────────────────────────────────────────
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

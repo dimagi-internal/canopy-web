@@ -14,12 +14,13 @@ from django.contrib.auth import get_user_model
 from apps.agents.models import Agent
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
 
-@pytest.fixture
+@built_once
 def world():
     ws_owner = User.objects.create_user(username="o", email="o@dimagi.com", first_name="Olu")
     editor = User.objects.create_user(username="e", email="e@dimagi.com")

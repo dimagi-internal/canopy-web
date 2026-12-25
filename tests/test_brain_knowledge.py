@@ -20,13 +20,14 @@ from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.accounts import logged_in as _client
 from tests.fixtures.brain_world import member, user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 TITLE = "Version bumps collide when two canopy PRs merge"
 
 
-@pytest.fixture()
+@built_once
 def w():
     registry.ensure_builtin()
     jj, alice, pat = user("jj"), user("alice"), user("pat")

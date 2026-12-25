@@ -14,6 +14,7 @@ from apps.events.models import SessionUsage
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.brain_world import aim, brain_world, member, reads, start_target as _start, user
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
@@ -26,7 +27,7 @@ def _chat(ws, who, text):
     return s
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = brain_world()
     out.pop("session").delete()

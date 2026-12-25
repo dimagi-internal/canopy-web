@@ -33,6 +33,7 @@ from tests.access_helpers import editors_run
 from tests.fixtures.accounts import join as _member
 from tests.fixtures.accounts import stepped_up as _client
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -40,7 +41,7 @@ J = "application/json"
 JWK = {"kty": "EC", "crv": "P-256", "x": "x", "y": "y"}
 
 
-@pytest.fixture
+@built_once
 def w():
     class W:
         pass

@@ -31,6 +31,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 from tests.fixtures.session_world import grant_coaching
 from tests.fixtures.turns import box_login as _login
 from tests.fixtures.turns import coach_turn as _turn
@@ -38,7 +39,7 @@ from tests.fixtures.turns import coach_turn as _turn
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def w():
     ws = a_workspace()
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")

@@ -19,12 +19,13 @@ from apps.contacts import services as contacts
 from apps.contacts.hcp import v2
 from apps.contacts.models import EntryConfirmation, EntryRelationship, PersonAuditEvent, PersonFact
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import send_json as _json
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w(agent_memory_on):
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)

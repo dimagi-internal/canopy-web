@@ -21,6 +21,7 @@ from apps.harness import initiator as _initiator
 from apps.harness import services
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import get_as as _get
 
 pytestmark = pytest.mark.django_db
@@ -32,7 +33,7 @@ def _user(email, name=""):
     return User.objects.create(username=email, email=email, first_name=first, last_name=last)
 
 
-@pytest.fixture
+@built_once
 def tree():
     ceo, staff, builder = (_user("ceo@dimagi.com", "Cee Oh"), _user("staff@dimagi.com"),
                            _user("b@dimagi.com", "Bea Builder"))
@@ -63,7 +64,7 @@ def _network(user, slug="dimagi", query=""):
     return _get(user, f"/api/workspaces/{slug}/network?days=7{query}")
 
 
-@pytest.fixture
+@built_once
 def traffic(tree):
     """A shared chat with Hal (Bea and staff both write), Cee's own chat with Eva, an
     email thread a contact started with Hal, and Eva asking Hal in Hal's chat."""

@@ -12,26 +12,27 @@ from django.test import Client
 from apps.agents.models import Agent, AgentProject, AgentTask
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import browser_of_owner, dimagi_of_owner, jj_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 J = "application/json"
 
-owner = pytest.fixture(jj_signs_up)
-ws = pytest.fixture(dimagi_of_owner)
+owner = built_once(jj_signs_up)
+ws = built_once(dimagi_of_owner)
 
 
-@pytest.fixture()
+@built_once
 def eva(ws, owner):
     return Agent.objects.create(slug="eva", name="Eva", workspace=ws, owner=owner)
 
 
-@pytest.fixture()
+@built_once
 def ace(ws, owner):
     return Agent.objects.create(slug="ace", name="ACE", workspace=ws, owner=owner)
 
 
-client = pytest.fixture(browser_of_owner)
+client = built_once(browser_of_owner)
 
 
 def _agent_project(client, slug="eva", **body):
@@ -232,12 +233,12 @@ def test_its_counts_include_every_agents_tasks(client, eva, ace):
 # ---- a project of a workspace below its steward's (dimagi's Eva keeps connect's KB) ----
 
 
-@pytest.fixture()
+@built_once
 def connect(ws, owner):
     return Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner, parent=ws)
 
 
-@pytest.fixture()
+@built_once
 def ace_in_connect(connect, owner):
     return Agent.objects.create(slug="ace", name="ACE", workspace=connect, owner=owner)
 

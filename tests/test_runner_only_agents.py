@@ -20,11 +20,12 @@ from apps.harness import claim, routing
 from apps.harness.models import Runner, RunnerAdmin, RunnerAssignment, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def fleet():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     dimagi = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)

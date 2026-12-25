@@ -47,6 +47,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 from tests.fixtures.passkey_confirm import give_passkey
 from tests.fixtures.route_views import route_views
 from tests.token_helpers import bearer_headers
@@ -61,7 +62,7 @@ REQUESTS = "/api/me/act-as-requests/"
 APPROVALS = "/api/approvals/"
 
 
-@pytest.fixture
+@built_once
 def w():
     ws = a_workspace()
     jj = User.objects.create_user("jj", JJ, "pw")

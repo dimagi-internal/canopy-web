@@ -22,14 +22,15 @@ from apps.oauth_server.models import OAuthGrant
 from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from tests.fixtures.accounts import jj_signs_up, stepped_up_browser_of_user
+from tests.fixtures.built_once import built_once
 
 User = get_user_model()
 pytestmark = pytest.mark.django_db
 
 REDIRECT = "http://127.0.0.1:33418/callback"
 
-user = pytest.fixture(jj_signs_up)
-browser = pytest.fixture(stepped_up_browser_of_user)
+user = built_once(jj_signs_up)
+browser = built_once(stepped_up_browser_of_user)
 
 
 def _pkce():

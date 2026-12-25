@@ -40,9 +40,9 @@ Start a test from these rather than writing a local copy:
 
 A suite that wants its own short name imports one under it
 (`from tests.fixtures.accounts import logged_in as _client`). A suite makes its own fixture from a
-shared body, under the name its tests ask for: `owner = pytest.fixture(jj_signs_up)`. The body is a
+shared body, under the name its tests ask for: `owner = built_once(jj_signs_up)`. The body is a
 plain function whose arguments are the fixtures it needs from that suite; assigning it needs no
-`# noqa`, and it applies to that suite alone. A helper whose body differs stays local.
+`# noqa`, and it applies to that suite alone. One that makes no rows is `pytest.fixture(body)`. A helper whose body differs stays local.
 
 ### Isolation
 
@@ -62,10 +62,14 @@ in-memory SQLite database by default on your machine (`config/settings/test.py`)
 - **No network:** DNS, GitHub plugin and release reads and passkey waits are stubbed for every test
   (the `_no_live_*` fixtures in `conftest.py`); a test of one of those patches its own seam.
 - **A migration test puts the schema back** after walking the graph (`needs_migrations`).
-- **A world built once per module still starts every test fresh.** The two-tenant sweep builds its
-  world once per module and worker inside a transaction (`_shared_world` in
-  `tests/test_two_tenant_isolation.py`); each test runs in its own savepoint over it, rolled back
-  at the end. Use that shape only for a world no test changes outside its own transaction.
+- **A file's world is built once, and still every test starts from it fresh.** A fixture that sets up
+  rows is written `@built_once` (`tests/fixtures/built_once.py`), not `@pytest.fixture`. Its rows are
+  made once per file and worker, inside a transaction that stays open; each test runs in its own
+  savepoint over them and gets its own copy of the objects, so a test may change both. Building a world
+  per test was a quarter of the suite's time. It may ask for `db`, `client`, other `@built_once`
+  fixtures, and fixtures that only switch a setting or patch on; it returns its rows and changes
+  nothing else. Keep `@pytest.fixture` for one that hands each test a fake (an AWS or Slack stand-in),
+  and for one that yields: the decorator refuses both with the reason.
 - Patch a clock, `time.sleep` or a module attribute with `monkeypatch`, so it is undone at
   teardown. A fake that a background thread could also call acts only on the test's own thread.
 

@@ -28,6 +28,7 @@ from apps.tokens.models import DelegatedToken, PersonalToken
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures import site_gateway as sg
 from tests.fixtures.agent_test_key import passphrase_keyset as _passphrase_keyset
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import sealed_to_owner, sf_app
 from tests.fixtures.sensitive import SENSITIVE, world
 from tests.token_helpers import bearer_client
@@ -37,7 +38,7 @@ pytestmark = pytest.mark.django_db
 URL = "/api/vault/test-key"
 
 
-@pytest.fixture()
+@built_once
 def w():
     x = world()
     login = User.objects.create_user("labsdata-login", "labsdata@dimagi-ai.com", "pw")

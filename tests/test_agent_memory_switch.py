@@ -27,6 +27,7 @@ from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
 from tests.fixtures.accounts import member_named as _member
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import send_json as _json
 from tests.fixtures.people_brain import chat_of as _session
 
@@ -35,7 +36,7 @@ from tests.fixtures.people_brain import chat_of as _session
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("grants_on_turn")]
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)

@@ -32,13 +32,14 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
 from tests.fixtures.accounts import logged_in as _client
 from tests.fixtures.accounts import outside_owner_signs_up, stranger_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(outside_owner_signs_up)
+owner = built_once(outside_owner_signs_up)
 
 
-@pytest.fixture()
+@built_once
 def teammate():
     """A second member of the same workspace who paired NOTHING — the agent
     identity (hal@dimagi-ai.com) whose preflight went blind."""
@@ -48,7 +49,7 @@ def teammate():
 stranger = pytest.fixture(stranger_signs_up)
 
 
-@pytest.fixture()
+@built_once
 def workspace(owner, teammate):
     ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=owner)
     WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
@@ -56,7 +57,7 @@ def workspace(owner, teammate):
     return ws
 
 
-@pytest.fixture()
+@built_once
 def runner(owner, workspace):
     """Owned by `owner`, homed to the shared workspace — the laptop."""
     return Runner.objects.create(

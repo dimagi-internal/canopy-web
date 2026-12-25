@@ -16,6 +16,7 @@ from apps.harness import schedule_clock
 from apps.harness import schedule_turns
 from apps.harness.models import AgentSchedule, Turn
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -24,7 +25,7 @@ SLOT = dt.datetime(2026, 7, 10, 13, tzinfo=dt.UTC)
 NOW = SLOT + dt.timedelta(minutes=2)
 
 
-@pytest.fixture()
+@built_once
 def agent():
     return Agent.objects.create(slug="echo", name="Echo", workspace=a_workspace())
 

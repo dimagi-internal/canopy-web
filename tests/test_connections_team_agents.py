@@ -18,12 +18,13 @@ from apps.connections import services, sharing
 from apps.events.models import Event
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import ShareWorld, browser_share, refused, sf_app
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def world():
     w = ShareWorld()
     w.app.shared_with_children = True

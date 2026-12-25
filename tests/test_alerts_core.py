@@ -20,16 +20,17 @@ from apps.attention.models import Alert, AlertEvent
 from apps.events.models import Event
 from apps.workspaces.models import Workspace
 from tests.fixtures.accounts import owner_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 FAKE = "tests._fake_alert_source"
 KIND = "fake_kind"
 
-owner = pytest.fixture(owner_signs_up)
+owner = built_once(owner_signs_up)
 
 
-@pytest.fixture()
+@built_once
 def ws(owner):
     return Workspace.objects.create(slug="acme", display_name="Acme", created_by=owner)
 

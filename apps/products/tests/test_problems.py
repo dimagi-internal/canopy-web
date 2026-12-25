@@ -26,6 +26,7 @@ from apps.products import canopy_usage
 from apps.products.models import ErrorFeed, Product, ProductArea, ProductKey, ProductProblem
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as as_user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import post_json as post
 
 User = get_user_model()
@@ -33,7 +34,7 @@ Inv = FailureInvestigation
 HERE = Path(__file__).resolve().parent
 
 
-@pytest.fixture
+@built_once
 def world(db):
     owner = User.objects.create(username="owner", email="owner@x.org")
     viewer = User.objects.create(username="viewer", email="viewer@x.org")

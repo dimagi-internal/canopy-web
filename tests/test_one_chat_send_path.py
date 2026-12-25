@@ -25,7 +25,7 @@ def _calls(tree, name):
 
 def test_only_send_paths_call_send_message():
     offenders = [f"{src.rel}:{call.lineno}"
-                 for src in iter_app_sources(("apps", "config"), exclude=ALLOWED)
+                 for src in iter_app_sources(("apps", "config"), exclude=ALLOWED, mentioning=("send_message",))
                  for call in _calls(src.tree, "send_message")]
     assert not offenders, (
         "send through apps.canopy_sessions.send_paths.send_from, not services.send_message: "
@@ -36,7 +36,7 @@ def test_every_send_path_is_declared():
     from apps.canopy_sessions import send_paths
 
     used = {call.args[0].value
-            for src in iter_app_sources(("apps", "config"))
+            for src in iter_app_sources(("apps", "config"), mentioning=("send_from",))
             for call in _calls(src.tree, "send_from")
             if call.args and isinstance(call.args[0], ast.Constant)}
     assert used, "no send path sends through send_from"

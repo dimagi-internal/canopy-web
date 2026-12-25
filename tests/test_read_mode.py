@@ -22,12 +22,13 @@ from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
 from .access_helpers import allow
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
 
 
-@pytest.fixture()
+@built_once
 def w():
     mk = get_user_model().objects.create_user
     owner, vw, ed = mk("own", "own@dimagi.com", "pw"), mk("vw", "vw@dimagi.com", "pw"), mk("ed", "ed@dimagi.com", "pw")

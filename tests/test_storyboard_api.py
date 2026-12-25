@@ -11,25 +11,26 @@ from apps.feedback.models import Feedback
 from apps.storyboards.models import Act, Entry, Storyboard
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import browser_of_owner, jj_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(jj_signs_up)
+owner = built_once(jj_signs_up)
 
 
-@pytest.fixture()
+@built_once
 def outsider():
     return User.objects.create_user("nope", "nope@example.org", "pw")
 
 
-@pytest.fixture()
+@built_once
 def ws(owner):
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
     WorkspaceMembership.objects.create(workspace=ws, user=owner, role="owner")
     return ws
 
 
-@pytest.fixture()
+@built_once
 def board(ws):
     b = Storyboard.objects.create(
         slug="ecf-supply", title="What the money bought", workspace=ws
@@ -39,7 +40,7 @@ def board(ws):
     return b
 
 
-member = pytest.fixture(browser_of_owner)
+member = built_once(browser_of_owner)
 
 
 def _post(client, url, payload):

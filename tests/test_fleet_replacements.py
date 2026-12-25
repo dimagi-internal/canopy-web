@@ -557,7 +557,7 @@ def test_a_due_machine_nobody_needs_goes_before_an_older_one_that_works(w, aws):
 
 
 def test_a_held_runner_fleet_starts_nothing(w, aws):
-    FleetHold.objects.update_or_create(defaults={"held": True})
+    FleetHold.objects.update_or_create(pk=FleetHold.SINGLETON_PK, defaults={"held": True})
     w.ask()
     w.tick()
     assert "held" in w.row().note and aws.calls == []

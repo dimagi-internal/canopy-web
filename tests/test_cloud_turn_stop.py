@@ -25,6 +25,7 @@ from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness import services as harness
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.realtime import group_messages
 
 pytestmark = pytest.mark.django_db
@@ -32,7 +33,7 @@ pytestmark = pytest.mark.django_db
 CLAUDE_SID = "f988d1eb-02be-44c9-b301-2f87232da936"
 
 
-@pytest.fixture
+@built_once
 def cloud():
     owner = User.objects.create_user("ada", "ada@dimagi-ai.com", "pw")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

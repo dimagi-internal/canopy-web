@@ -24,6 +24,7 @@ from apps.harness.models import RunnerAssignment, Turn
 from apps.mcp.server import mcp
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.agent_helpers import admit_contacts
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_user
 from tests.fixtures.small_worlds import jj_canopy_and_a_contacted_ace
 
@@ -33,7 +34,7 @@ PASS_ALL = ("mx.google.com; dkim=pass header.i=@llo-foo.org; spf=pass "
             "smtp.mailfrom=llo-foo.org; dmarc=pass header.from=llo-foo.org")
 HDRS = [{"name": "Authentication-Results", "value": PASS_ALL}]
 
-ctx = pytest.fixture(jj_canopy_and_a_contacted_ace)
+ctx = built_once(jj_canopy_and_a_contacted_ace)
 
 
 def _email(agent, key="e-1", thread="", **ref):
@@ -337,7 +338,7 @@ def _widget_turn(agent, contact, state, key="w-1"):
     return turn, session
 
 
-@pytest.fixture()
+@built_once
 def visitor(ctx):
     _owner, ws, agent = ctx
     contact = contacts.record_inbound_sender(workspace=ws, address="visitor@partner.org")
@@ -594,7 +595,7 @@ def test_a_plain_user_on_the_owners_runner_is_still_a_contact(ctx):
 from apps.agents.models import AgentAdmin  # noqa: E402
 
 
-@pytest.fixture()
+@built_once
 def fleet(ctx):
     """`ace` (the target, with a repo) and `ada` (a sibling agent whose login dispatches)."""
     owner, ws, ace = ctx
@@ -730,7 +731,7 @@ DKIM_ONLY = [{"name": "Authentication-Results",
                         "spf=pass smtp.mailfrom=llo-foo.org")}]
 
 
-@pytest.fixture()
+@built_once
 def editor(ctx):
     from allauth.account.models import EmailAddress
 

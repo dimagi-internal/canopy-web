@@ -10,14 +10,15 @@ from django.test import Client
 from apps.canopy_sessions import services as chat
 from apps.harness.session_sync import _title_is_derived
 from tests.fixtures.accounts import canopy_of_user, jj_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-user = pytest.fixture(jj_signs_up)
-workspace = pytest.fixture(canopy_of_user)
+user = built_once(jj_signs_up)
+workspace = built_once(canopy_of_user)
 
 
-@pytest.fixture()
+@built_once
 def session(workspace, user):
     return chat.create_session(workspace=workspace, created_by=user, project="canopy-web", title="")
 

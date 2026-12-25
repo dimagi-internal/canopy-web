@@ -20,6 +20,7 @@ from apps.connections import providers, services
 from apps.connections.models import Connection
 from apps.connections.providers.google import AUTHORIZE_URL, TOKEN_URL, USERINFO_URL, GoogleProvider
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import FakeGoogle, _stored, jj_with_a_vault_key
 
 pytestmark = pytest.mark.django_db
@@ -35,10 +36,10 @@ def google():
         yield fake
 
 
-user = pytest.fixture(jj_with_a_vault_key)
+user = built_once(jj_with_a_vault_key)
 
 
-@pytest.fixture
+@built_once
 def ws(user):
     """The workspace with Google set up, mail and calendar read chosen, no domain rule."""
     w = Workspace.objects.create(slug="w", display_name="W", created_by=user)

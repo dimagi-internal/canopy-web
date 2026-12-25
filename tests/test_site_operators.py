@@ -10,16 +10,17 @@ import pytest
 from django.contrib.auth.models import User
 
 from tests.fixtures.accounts import stepped_up as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def jj():
     return User.objects.create_user("jj", "jj@dimagi.com", "pw", is_superuser=True)
 
 
-@pytest.fixture()
+@built_once
 def lucina():
     return User.objects.create_user("lucina", "lucina@dimagi.com", "pw")
 

@@ -20,6 +20,7 @@ from apps.harness.models import Runner, RunnerAssignment, RunnerProjectRequest
 from apps.harness.schemas import RunnerHeartbeatSlimOut
 from apps.harness.testing import enrolled
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -38,7 +39,7 @@ CLOUD_READS = {"paused", "paused_note", "expected_canopy_version", "refresh_pend
                "sync_version"}
 
 
-@pytest.fixture
+@built_once
 def box():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)

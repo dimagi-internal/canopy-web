@@ -18,6 +18,7 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 
 from .fixtures.turn_context import make_world
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -27,7 +28,7 @@ MAILBOX = "agent@dimagi-ai.com"
 _keys = iter(range(10**6))
 
 
-@pytest.fixture()
+@built_once
 def w():
     world = make_world()
     world.agent.email = MAILBOX

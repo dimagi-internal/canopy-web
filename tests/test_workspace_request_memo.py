@@ -20,12 +20,13 @@ from apps.workspaces import request_memo
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, ancestor_chains
 from apps.workspaces.models import WorkspaceMembership as M
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
 
-@pytest.fixture
+@built_once
 def tree():
     jj = User.objects.create(username="jj", email="jj@dimagi.com")
     root = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)

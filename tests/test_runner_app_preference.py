@@ -4,11 +4,12 @@ import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import Client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def user(client):
     u = get_user_model().objects.create_user(username="r@x.com", email="r@x.com")
     client.force_login(u)

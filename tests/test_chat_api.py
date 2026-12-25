@@ -11,14 +11,15 @@ from django.utils import timezone
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.small_worlds import jj_canopy_and_echo
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-ctx = pytest.fixture(jj_canopy_and_echo)
+ctx = built_once(jj_canopy_and_echo)
 
 
-@pytest.fixture()
+@built_once
 def client(ctx):
     c = Client()
     c.force_login(ctx[0])

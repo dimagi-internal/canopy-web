@@ -18,11 +18,12 @@ from apps.events.models import Activity
 from apps.pulse import measures, weeks
 from apps.pulse.counts import count
 from tests.fixtures.brain_world import brain_world, member, user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def w():
     out = brain_world()
     login = user("ada-login")

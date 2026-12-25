@@ -14,6 +14,7 @@ from apps.agents.models import Agent, AgentProject, AgentTask, AgentTaskHumanWhy
 from apps.contacts.models import Person
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import browser_of_owner
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -21,13 +22,13 @@ URL = "/api/agents/hal/tasks/"
 DOC = "https://docs.google.com/document/d/X/edit"
 
 
-@pytest.fixture()
+@built_once
 def owner():
     return User.objects.create_user("jj", "jj@dimagi.com", "pw", first_name="Jonathan",
                                     last_name="Jackson")
 
 
-@pytest.fixture()
+@built_once
 def agent(owner):
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)
     WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
@@ -36,12 +37,12 @@ def agent(owner):
     return a
 
 
-@pytest.fixture()
+@built_once
 def jonathan(owner):
     return Person.objects.create(email="jj@dimagi.com", user=owner)
 
 
-client = pytest.fixture(browser_of_owner)
+client = built_once(browser_of_owner)
 
 
 def _why(quote="store in tasks what a human had an opinion on directly", **who):

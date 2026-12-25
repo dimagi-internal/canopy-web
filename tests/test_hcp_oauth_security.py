@@ -26,6 +26,7 @@ from django.utils import timezone
 
 from apps.contacts import hcp, hcp_oauth
 from apps.contacts.models import HcpClient, PersonAuditEvent, PersonFact, PersonGrant
+from tests.fixtures.built_once import built_once
 from tests.fixtures.hcp_oauth import (
     READ,
     REDIRECT,
@@ -49,14 +50,14 @@ AUTHORIZE = "/api/hcp/oauth/authorize"
 _on = pytest.fixture(autouse=True)(production_footing)
 
 
-@pytest.fixture()
+@built_once
 def admin():
     from django.contrib.auth.models import User
 
     return User.objects.create_superuser("root", "root@dimagi.com", "pw")
 
 
-@pytest.fixture()
+@built_once
 def lili():
     from django.contrib.auth.models import User
 
@@ -72,18 +73,18 @@ def _register(admin, name="Recipe Planner"):
     return r.json()["client_id"]
 
 
-@pytest.fixture()
+@built_once
 def client_id(admin):
     return _register(admin)
 
 
-@pytest.fixture()
+@built_once
 def other_client_id(admin):
     """A second registered app, so one client can be told apart from another."""
     return _register(admin)
 
 
-@pytest.fixture()
+@built_once
 def bob():
     from django.contrib.auth.models import User
 

@@ -10,12 +10,13 @@ from django.utils import timezone
 
 from apps.harness import machine_samples
 from apps.harness.models import MachineSample, Runner, RunnerAccountList, RunnerFleet, Turn
+from tests.fixtures.built_once import built_once
 from tests.fixtures.midturn import midturn_ctx, running_turn
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.fixture
+@built_once
 def cloud():
     user, ws, agent, session, runner = midturn_ctx()
     Runner.objects.filter(pk=runner.pk).update(kind=Runner.CLOUD)

@@ -21,6 +21,7 @@ from apps.harness.routing import ENVELOPE_VERSION, PROFILES_VERSION
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -30,7 +31,7 @@ PASS_ALL = ("mx.google.com; dkim=pass header.i=@dimagi.com; spf=pass "
 CAPS = {"sessions": True, "profiles": PROFILES_VERSION, "envelope": ENVELOPE_VERSION}
 
 
-@pytest.fixture
+@built_once
 def fleet():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

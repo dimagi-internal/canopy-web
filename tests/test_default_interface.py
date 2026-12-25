@@ -18,6 +18,7 @@ from apps.agents.models import Agent
 from apps.harness import services
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -30,7 +31,7 @@ ACE = {"capabilities": {
     for name, cap in _ACE_OLD["capabilities"].items()}}
 
 
-@pytest.fixture()
+@built_once
 def w():
     op = User.objects.create_user("op", "op@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=op)

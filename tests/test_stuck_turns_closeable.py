@@ -20,11 +20,12 @@ from apps.harness import drills, claim
 from apps.harness.drills import DRILL_EXPIRY, expire_stale_drills
 from apps.harness.models import Runner, RunnerDrill, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def fleet():
     jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=jj)

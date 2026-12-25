@@ -18,6 +18,7 @@ from apps.harness.models import ProjectOptIn, Runner, RunnerAdmin, RunnerEnrollm
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import join as _member, logged_in as _client, user_named as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -53,7 +54,7 @@ def _chat_turn(ws, user, key):
                                idempotency_key=key, prompt="hi", enqueued_by=user)
 
 
-@pytest.fixture()
+@built_once
 def family():
     """Jonathan owns `dimagi` and the separate root `marshellis`."""
     jj = _user("jj")

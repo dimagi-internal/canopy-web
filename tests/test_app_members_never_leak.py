@@ -28,6 +28,7 @@ from apps.workspace_apps.models import AppInstallation
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceInvite, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.personal_project_world import (
     MARK,
     _body,
@@ -60,7 +61,7 @@ def _manifest(key: str, name: str, role: str, collection: str) -> dict:
     }
 
 
-@pytest.fixture()
+@built_once
 def world() -> dict:
     w = _make_world()
     ws, admin = w["ws"], w["wsadmin"]

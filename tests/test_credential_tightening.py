@@ -25,11 +25,12 @@ from apps.tokens.models import (
 from tests.fixtures.accounts import jj_signs_up
 from tests.site_tenant import host_workspace
 from tests.token_helpers import bearer_client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
-user = pytest.fixture(jj_signs_up)
+user = built_once(jj_signs_up)
 
 
 def _oauth_token(user):

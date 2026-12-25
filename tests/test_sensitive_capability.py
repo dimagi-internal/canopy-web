@@ -23,6 +23,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
 from tests.fixtures.accounts import stepped_up as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -40,7 +41,7 @@ KEY = "connect_labs"
 SAFE = {"tools": DATA["tools"], "sensitive": True}
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     admin = User.objects.create_user("ad", "ad@dimagi.com", "pw")

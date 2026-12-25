@@ -40,6 +40,7 @@ from apps.harness import initiator as _initiator
 from apps.harness.testing import enrolled
 from tests.fixtures.accounts import user_named as _user
 from tests.fixtures.agents import agent_in as _agent
+from tests.fixtures.built_once import built_once
 
 # Queued by canopy itself: these tests are about the queue, not about who asked.
 _BY_CANOPY = _initiator.system(via="test")
@@ -94,7 +95,7 @@ def _syncable_agent_slugs(runner) -> set[str]:
     return {s.agent.slug for s in _runner_schedule_qs(runner)}
 
 
-@pytest.fixture
+@built_once
 def fleet():
     """One runner, one owner, three tenants — the production shape that broke.
 

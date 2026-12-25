@@ -12,6 +12,7 @@ from apps.canopy_sessions.models import Session
 from apps.harness.models import Runner, RunnerFlag
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 from tests.fixtures.sensitive import reports_sensitive as _reports_sensitive
 from tests.fixtures.sensitive import vault_key
 
@@ -28,7 +29,7 @@ def _capable(r):
     return r
 
 
-@pytest.fixture
+@built_once
 def fleet():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     vault_key(jj)  # a sensitive conversation is sealed to its people's vault keys

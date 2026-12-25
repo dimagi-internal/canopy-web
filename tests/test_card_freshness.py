@@ -16,11 +16,12 @@ from apps.agents.models import Agent, AgentTask, AgentTaskAction, TaskEvent
 from apps.agents.services import freshness
 from apps.harness import services as harness
 from apps.harness.models import Turn
+from tests.fixtures.built_once import built_once
 from tests.fixtures.small_worlds import jj_connect_and_eva
 
 pytestmark = pytest.mark.django_db
 
-world = pytest.fixture(jj_connect_and_eva)
+world = built_once(jj_connect_and_eva)
 
 
 def _card(agent, **over):

@@ -39,6 +39,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
 from tests.fixtures import site_gateway as sg
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -53,7 +54,7 @@ IFACE = {
 host = pytest.fixture(sg.host_mcp)
 
 
-@pytest.fixture()
+@built_once
 def w():
     w = sg.world()
     declare(w["agent"], IFACE)

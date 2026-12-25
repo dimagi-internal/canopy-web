@@ -25,6 +25,7 @@ from apps.session_sharing.models import Session, ShareToken
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member
 from tests.fixtures.accounts import logged_in as _member
+from tests.fixtures.built_once import built_once
 from tests.fixtures.public_address import at_public_address
 
 pytestmark = pytest.mark.django_db
@@ -69,7 +70,7 @@ def _unscoped(body) -> list[str]:
     return bad
 
 
-@pytest.fixture
+@built_once
 def seeded():
     """One of each artifact in `connect`: a narrative version with a public cut,
     a run with a hero video, a shared session."""

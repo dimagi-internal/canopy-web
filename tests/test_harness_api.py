@@ -11,11 +11,12 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.harness.models import HEARTBEAT_ONLINE_WINDOW, Runner, RunnerAssignment
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def client():
     user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     # Pairing requires a resolvable workspace tenant (a workspace-less runner
@@ -28,7 +29,7 @@ def client():
     return c
 
 
-@pytest.fixture()
+@built_once
 def agent(client):
     # Homed to the same "dimagi" workspace `client`'s user owns (see that
     # fixture) — a workspace-less agent 404s at _agent_or_404 (that gate fails

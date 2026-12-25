@@ -13,20 +13,21 @@ from django.test import Client
 from apps.agents.models import Agent, AgentProject, AgentTask
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import browser_of_owner, jj_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(jj_signs_up)
+owner = built_once(jj_signs_up)
 
 
-@pytest.fixture()
+@built_once
 def agent(owner):
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)
     WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
     return Agent.objects.create(slug="eva", name="Eva", workspace=ws, owner=owner)
 
 
-client = pytest.fixture(browser_of_owner)
+client = built_once(browser_of_owner)
 
 
 def _create(client, **body):

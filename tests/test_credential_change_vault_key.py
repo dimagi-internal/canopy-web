@@ -24,6 +24,7 @@ from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.accounts import logged_in as _browser
+from tests.fixtures.built_once import built_once
 from tests.fixtures.passkey_confirm import approve_approval
 from tests.fixtures.vault_zk import ref
 from tests.token_helpers import pat_client
@@ -40,7 +41,7 @@ def _wrap(w, user, priv):
         ec.generate_private_key(ec.SECP256R1()), os.urandom(12)))
 
 
-@pytest.fixture()
+@built_once
 def w():
     w = SimpleNamespace()
     ws = a_workspace("dimagi")

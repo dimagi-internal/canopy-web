@@ -11,10 +11,11 @@ from apps.contacts.models import Contact
 from apps.harness import runner_requirements as rr
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.brain_world import agree, brain_world, capability, member, user
+from tests.fixtures.built_once import built_once
 
 pytestmark = [pytest.mark.django_db, pytest.mark.guard]
 
-w = pytest.fixture(brain_world)
+w = built_once(brain_world)
 
 
 def ok(w, cap, purpose, subject=None):

@@ -26,6 +26,7 @@ from apps.workspace_apps import manifest as mf
 from apps.workspace_apps import overlay, template_diff
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import bearer_headers as _bearer
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -51,7 +52,7 @@ OTHER = {**copy.deepcopy(APP), "key": "other", "name": "Other"}
 OTHER.pop("host_events")
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner = User.objects.create_user("owner", "owner@dimagi.com", "pw")
     viewer = User.objects.create_user("viewer", "viewer@dimagi.com", "pw")
@@ -271,7 +272,7 @@ def test_a_site_registered_elsewhere_is_refused(world):
 # --- what the app token reaches -----------------------------------------------------------------
 
 
-@pytest.fixture()
+@built_once
 def app_token(world):
     r = _exchange(_site_token(world))
     assert r.status_code == 200, r.content

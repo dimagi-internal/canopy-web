@@ -40,6 +40,7 @@ from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey
 from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.device_proof import accept_device_proof
 from tests.fixtures.vault_mint import a_machine
 from tests.fixtures.aws_proof import ASSUMED, BODY, ENROLL, ENROLL_HTU, HTU, RESOLVE, ROLE, _active_role, _enroll, _proof
@@ -68,7 +69,7 @@ def proven_box(fleet, monkeypatch):
     accept_device_proof(monkeypatch)
 
 
-@pytest.fixture
+@built_once
 def fleet(fleet):
     """The shared fleet, its CANOPY_WEB_PAT re-sealed to a vault key this module holds
     the private half of, so a test can open what was stored."""
@@ -693,7 +694,7 @@ def test_an_alert_failure_never_denies_a_runner(proven_box, fleet, monkeypatch):
 
 # ---- canopy-pat rotation --------------------------------------------------------------
 
-@pytest.fixture
+@built_once
 def agent_login(fleet):
     """Eva's own canopy login, holding a live PAT that is her stored canopy-pat."""
     login = get_user_model().objects.create_user(username="eva@dimagi-ai.com",

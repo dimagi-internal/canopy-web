@@ -24,6 +24,7 @@ from apps.contacts import services as contacts
 from apps.contacts.models import Person, PersonAccess
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.people_brain import _agent, _human_turn, _member
 
 pytestmark = pytest.mark.django_db
@@ -31,7 +32,7 @@ pytestmark = pytest.mark.django_db
 BASE = "/agents/hal/projects/P1/contributors/"
 
 
-@pytest.fixture()
+@built_once
 def world(agents_granted):
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw", first_name="Jonathan",
                                      last_name="Jackson")

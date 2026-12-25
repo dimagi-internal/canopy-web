@@ -29,6 +29,7 @@ from apps.connections.models import Connection, ConnectionGrant
 from apps.harness import canopy_release, fleet_charters
 from apps.harness.models import FleetCharter, Runner, RunnerAccountList, RunnerAssignment, RunnerFleet
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import ShareWorld, browser_share, refused, vault_key
 from tests.fixtures.vault_zk import ref as zk_ref
 
@@ -69,7 +70,7 @@ def _p1363(priv, msg: str) -> bytes:
     return r.to_bytes(32, "big") + s.to_bytes(32, "big")
 
 
-@pytest.fixture
+@built_once
 def world():
     """ShareWorld plus a fleet machine that runs echo, which nobody vouched for, and every runner on
     a canopy that reads charters."""

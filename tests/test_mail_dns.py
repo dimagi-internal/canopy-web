@@ -68,11 +68,10 @@ class _Rdata:
 
 def test_resolve_joins_multi_string_txt(monkeypatch):
     import dns.resolver
-    monkeypatch.undo()  # the autouse fixture stubbed _resolve; use the real one
     monkeypatch.setattr(dns.resolver, "resolve", lambda *a, **k: [_Rdata([b"v=spf1 include:a.com ", b"-all"])])
     from importlib import reload  # noqa: F401
     import apps.mail.dns as mod
-    assert mod._resolve("x.com", "TXT") == ["v=spf1 include:a.com -all"]
+    assert mod._resolve.real("x.com", "TXT") == ["v=spf1 include:a.com -all"]
 
 
 def test_long_multipart_spf_is_merged_whole(monkeypatch):

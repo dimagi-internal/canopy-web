@@ -19,6 +19,7 @@ from apps.passkeys import services
 from apps.passkeys.models import Passkey, UserVaultKeyset
 from apps.passkeys.testing import SoftAuthenticator
 from tests.fixtures.accounts import only_dimagi_signs_in
+from tests.fixtures.built_once import built_once
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("_allowlist")]
 User = get_user_model()
@@ -29,7 +30,7 @@ USERS = "/admin/auth/user/"
 _allowlist = pytest.fixture(only_dimagi_signs_in)
 
 
-@pytest.fixture()
+@built_once
 def staff():
     c = Client()
     c.force_login(User.objects.create_superuser("root", "root@dimagi.com", "a-real-password-1"))

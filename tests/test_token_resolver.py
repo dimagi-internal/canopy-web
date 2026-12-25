@@ -14,22 +14,23 @@ from apps.tokens import principal as P
 from apps.tokens.models import AppCredential, DelegatedToken, PersonalToken
 from tests._source import ROOT
 from tests.site_tenant import host_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def user():
     return User.objects.create_user("u", "u@dimagi.com", "pw")
 
 
-@pytest.fixture()
+@built_once
 def pat(user):
     raw, token = PersonalToken.create_for_user(user=user, label="cli")
     return raw, token
 
 
-@pytest.fixture()
+@built_once
 def delegated(user):
     cred = AppCredential.create_credential(name="a", created_by=user, workspace=host_workspace())
     raw, token = DelegatedToken.issue(app=cred, user=user, ttl_seconds=600)

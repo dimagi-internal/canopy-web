@@ -18,11 +18,12 @@ from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness.models import Runner, RunnerAdmin, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def box():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw", first_name="Jonathan",
                                      last_name="Jackson")

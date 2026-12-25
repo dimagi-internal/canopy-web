@@ -24,6 +24,7 @@ from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_named as _person
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -35,7 +36,7 @@ def _public_base_url(settings):
     settings.CANOPY_PUBLIC_BASE_URL = "https://canopy.example.org"
 
 
-@pytest.fixture
+@built_once
 def org():
     jj = _person("jj")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

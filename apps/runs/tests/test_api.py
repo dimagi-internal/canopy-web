@@ -6,18 +6,19 @@ import pytest
 from tests.fixtures.accounts import browser_of_owner
 
 from .factories import make_review, make_user, make_walkthrough
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 BASE = "/api/ddd"
 
 
-@pytest.fixture
+@built_once
 def owner(db):
     return make_user()
 
 
-client = pytest.fixture(browser_of_owner)
+client = built_once(browser_of_owner)
 
 
 def test_list_narratives(client, owner):

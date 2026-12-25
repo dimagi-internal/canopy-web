@@ -24,6 +24,7 @@ from apps.harness.channels import email as email_channel
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import verified_person as _person
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -34,7 +35,7 @@ def _hdr(result: str, domain: str = "dimagi.com"):
              "value": f"mx.google.com; dkim=pass; spf=pass; dmarc={result} header.from={domain}"}]
 
 
-@pytest.fixture()
+@built_once
 def w():
     op = User.objects.create_user("op", "op@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=op)

@@ -1,5 +1,4 @@
 """Narrative-level visibility cascade + computed aggregate field."""
-import pytest
 from django.test import Client, override_settings
 
 from apps.reviews.models import ReviewRequest
@@ -7,8 +6,9 @@ from apps.runs import aggregate
 from apps.walkthroughs.models import Walkthrough
 from apps.workspaces.models import Workspace
 from tests.fixtures.accounts import owner_of_dimagi
+from tests.fixtures.built_once import built_once
 
-owner = pytest.fixture(owner_of_dimagi)
+owner = built_once(owner_of_dimagi)
 
 
 def _ws():

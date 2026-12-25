@@ -17,11 +17,12 @@ from apps.events.models import Event
 from apps.workspaces import teams
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import browser_share, refused, share_world_with_a_team
 
 pytestmark = pytest.mark.django_db
 
-world = pytest.fixture(share_world_with_a_team)
+world = built_once(share_world_with_a_team)
 
 
 def _delete(world, user, conn, what: str):

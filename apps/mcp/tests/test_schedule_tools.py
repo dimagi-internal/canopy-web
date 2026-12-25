@@ -14,13 +14,14 @@ from apps.mcp.models import MCPAuditLog
 from apps.mcp.server import mcp
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_user
 
 User = get_user_model()
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def member():
     u = User.objects.create_user(username="jj", email="jj@dimagi.com")
     w = Workspace.objects.create(slug="dimagi", display_name="D", created_by=u, access_request_domains=[])

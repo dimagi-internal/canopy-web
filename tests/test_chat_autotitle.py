@@ -18,11 +18,12 @@ from apps.harness import ledger
 from apps.harness.models import Turn
 from apps.realtime import groups
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.small_worlds import jj_canopy_and_echo
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-ctx = pytest.fixture(jj_canopy_and_echo)
+ctx = built_once(jj_canopy_and_echo)
 
 
 def test_autotitle_from_first_user_message(ctx):

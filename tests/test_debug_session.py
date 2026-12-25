@@ -6,8 +6,9 @@ from django.contrib.auth import get_user_model
 from django.test import Client, override_settings
 
 from tests.fixtures.accounts import browser_of_a_tester
+from tests.fixtures.built_once import built_once
 
-auth_client = pytest.fixture(browser_of_a_tester)
+auth_client = built_once(browser_of_a_tester)
 
 
 @pytest.fixture

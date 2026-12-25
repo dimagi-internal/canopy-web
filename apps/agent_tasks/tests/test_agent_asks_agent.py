@@ -31,6 +31,7 @@ from tests.access_helpers import allow
 from tests.token_helpers import bearer_client, pat_client
 
 from .helpers import GOOD, INPUT, SCHEMA, _post
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -43,7 +44,7 @@ def _agent(slug, ws, owner, email):
     return Agent.objects.create(slug=slug, name=slug.title(), workspace=ws, owner=owner, user=login, email=email)
 
 
-@pytest.fixture()
+@built_once
 def w(db):
     dimagi = a_workspace("dimagi-org")
     connect = a_workspace("connect-team", parent=dimagi)
@@ -68,7 +69,7 @@ def _ask(user, **extra):
         "agent": "eva", "name": "question", "input": INPUT, "output_schema": SCHEMA, **extra})
 
 
-@pytest.fixture()
+@built_once
 def task(w):
     r = _ask(w["otto"].user)
     assert r.status_code == 201, r.content

@@ -13,24 +13,25 @@ from apps.harness.models import Runner, RunnerAssignment
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import browser_of_owner, canopy_of_owner, owner_signs_up
 from tests.fixtures.agents import echo_in_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(owner_signs_up)
-workspace = pytest.fixture(canopy_of_owner)
-client = pytest.fixture(browser_of_owner)
-agent = pytest.fixture(echo_in_workspace)
+owner = built_once(owner_signs_up)
+workspace = built_once(canopy_of_owner)
+client = built_once(browser_of_owner)
+agent = built_once(echo_in_workspace)
 
 
 # Owned by the agent's admin (the workspace owner): a box on an agent's list
 # holds the agent, so an unpaired one is refused (`runner_may_hold_agent`).
-@pytest.fixture()
+@built_once
 def runner_a(owner, workspace):
     return Runner.objects.create(name="runner-a", kind=Runner.EMDASH, owner=owner,
                                  workspace=workspace)
 
 
-@pytest.fixture()
+@built_once
 def runner_b(owner, workspace):
     return Runner.objects.create(name="runner-b", kind=Runner.CLOUD, owner=owner,
                                  workspace=workspace)

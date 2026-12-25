@@ -24,6 +24,7 @@ from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.brain_world import fire, member, reads, user
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 GROUPS = "/api/brain/workspaces/connect/groups/"
@@ -41,7 +42,7 @@ def _session(w, who, *projects):
     return s
 
 
-@pytest.fixture()
+@built_once
 def w():
     registry.ensure_builtin()
     jj, lead, other, editor, alice, quiet = (user(n) for n in ("jj", "lead", "other", "editor", "alice", "quiet"))

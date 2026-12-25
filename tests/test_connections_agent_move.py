@@ -22,12 +22,13 @@ from apps.connections import services, sharing
 from apps.connections.models import Connection, ConnectionGrant
 from apps.harness.models import Runner, RunnerAccessToken, RunnerAssignment, RunnerDeviceKey, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import _stored, browser_share, in_force, sealed_to_owner, sf_app, vault_key
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def user():
     return get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
 
@@ -38,12 +39,12 @@ def _ws(user, slug):
     return w
 
 
-@pytest.fixture
+@built_once
 def dimagi(user):
     return _ws(user, "dimagi")
 
 
-@pytest.fixture
+@built_once
 def x(user):
     return _ws(user, "x")
 

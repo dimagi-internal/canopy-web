@@ -21,6 +21,7 @@ from apps.harness import initiator as who
 from apps.harness import services
 from apps.harness.models import Turn
 from apps.tokens.models import PersonalToken
+from tests.fixtures.built_once import built_once
 from tests.fixtures.small_worlds import jj_canopy_and_a_contacted_ace
 
 pytestmark = pytest.mark.django_db
@@ -29,7 +30,7 @@ PASS_ALL = ("mx.google.com; dkim=pass header.i=@llo-foo.org; spf=pass "
             "smtp.mailfrom=llo-foo.org; dmarc=pass (p=NONE) header.from=llo-foo.org")
 
 
-ctx = pytest.fixture(jj_canopy_and_a_contacted_ace)
+ctx = built_once(jj_canopy_and_a_contacted_ace)
 
 
 def _email(agent, key="e-1", **ref):

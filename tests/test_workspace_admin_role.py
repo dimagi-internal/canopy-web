@@ -23,13 +23,14 @@ from apps.workspaces import permissions as perms
 from apps.workspaces.models import WorkspaceInvite, WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 WS = "adm-ws"
 
 
-@pytest.fixture
+@built_once
 def adm():
     ws = a_workspace(WS)
     people = {

@@ -21,6 +21,7 @@ from apps.harness.models import Runner, Turn, TurnEvent, TurnTranscript
 from apps.retention import services as retention
 from apps.retention.models import RetentionSweep
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.sensitive import (
     ASKED,
     REPLY,
@@ -39,7 +40,7 @@ from tests.fixtures.sensitive import (
 
 pytestmark = pytest.mark.django_db
 
-w = pytest.fixture(world)
+w = built_once(world)
 
 
 # --- the predicate ----------------------------------------------------------------------

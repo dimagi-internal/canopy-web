@@ -18,12 +18,13 @@ from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness.models import Turn
 from tests.access_helpers import allow
+from tests.fixtures.built_once import built_once
 from tests.fixtures.contact_websocket import _contact_token, _world
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner, ws, app, priv = _world()
     allow(Agent.objects.get(slug="echo"), role=roles.EDITOR, contact=True)   # any contact drives the whole agent

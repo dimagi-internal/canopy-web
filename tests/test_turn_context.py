@@ -26,13 +26,14 @@ from apps.workspaces.models import WorkspaceMembership
 
 from .access_helpers import declare
 from .fixtures.turn_context import CAPS, _chat, make_world
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 M = WorkspaceMembership
 
 
-@pytest.fixture()
+@built_once
 def w():
     return make_world()
 

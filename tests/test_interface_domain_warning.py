@@ -61,8 +61,6 @@ def test_the_real_lookup_reads_the_dmarc_txt(monkeypatch):
     import dns.exception
     import dns.resolver
 
-    monkeypatch.undo()   # the autouse fixture stubbed _lookup_dmarc itself
-
     class R:
         def __init__(self, s):
             self.strings = [s]
@@ -79,4 +77,4 @@ def test_the_real_lookup_reads_the_dmarc_txt(monkeypatch):
              (dns.resolver.NXDOMAIN(), "missing"), (dns.exception.Timeout(), "unknown")]
     for answer, want in cases:
         monkeypatch.setattr(dns.resolver, "resolve", fake(answer))
-        assert domain_proof._lookup_dmarc("x.org") == want
+        assert domain_proof._lookup_dmarc.real("x.org") == want

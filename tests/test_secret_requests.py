@@ -25,6 +25,7 @@ from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey
 from apps.passkeys.models import Passkey, UserVaultKeyset
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.vault_zk import VECTORS, ref
 from tests.token_helpers import bearer_headers, pat_token
 
@@ -38,7 +39,7 @@ class F:
     pass
 
 
-@pytest.fixture
+@built_once
 def f(client):
     """bailey, born zero-knowledge (kv 0): its owner jj (with a vault key), one
     approved device, its own login, a chat with it that sam may write to and

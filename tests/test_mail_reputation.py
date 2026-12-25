@@ -11,11 +11,12 @@ from django.utils import timezone
 from apps.mail import reputation, sns
 from apps.mail.models import MailDomain, MailEvent, MailMessage, MailRoute, MailThread
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def d():
     u = User.objects.create_user("jj", "jj@x.com", "pw")
     ws = Workspace.objects.create(slug="m", display_name="M", created_by=u)

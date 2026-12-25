@@ -15,13 +15,14 @@ from apps.agents.models import Agent
 from apps.harness.models import AgentSchedule, Runner, Turn
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 SLOT = dt.datetime(2026, 7, 17, 13, tzinfo=dt.UTC)
 
 
-@pytest.fixture()
+@built_once
 def founder():
     """Workspace.created_by is a non-nullable PROTECT FK, so every Workspace needs
     an author. Deliberately NOT either party below, and never made a member:
@@ -30,7 +31,7 @@ def founder():
     return User.objects.create_user("founder", "founder@example.org", "pw")
 
 
-@pytest.fixture()
+@built_once
 def victim_ws(founder):
     # access_request_domains=[] keeps this workspace reachable only by an explicit
     # membership row — there is no more auto-join to silently make the
@@ -41,19 +42,19 @@ def victim_ws(founder):
     )
 
 
-@pytest.fixture()
+@built_once
 def attacker_ws(founder):
     return Workspace.objects.create(
         slug="evilcorp", display_name="Evil Corp", access_request_domains=[], created_by=founder
     )
 
 
-@pytest.fixture()
+@built_once
 def victim_agent(victim_ws):
     return Agent.objects.create(slug="echo", name="Echo", workspace=victim_ws)
 
 
-@pytest.fixture()
+@built_once
 def victim_schedule(victim_agent):
     return AgentSchedule.objects.create(
         agent=victim_agent, name="Weekly manager report",
@@ -62,7 +63,7 @@ def victim_schedule(victim_agent):
     )
 
 
-@pytest.fixture()
+@built_once
 def attacker_client(attacker_ws, victim_ws):
     user = User.objects.create_user("mallory", "mallory@dimagi.com", "pw")
     wsvc.ensure_member(attacker_ws, user, WorkspaceMembership.OWNER)
@@ -122,7 +123,7 @@ def test_cross_tenant_fire_404s(attacker_client, attacker_ws, victim_schedule):
     assert Turn.objects.count() == 0  # and no turn was materialized
 
 
-@pytest.fixture()
+@built_once
 def victim_runner(victim_ws):
     """A runner legitimately owned by a member of the victim's tenant."""
     user = User.objects.create_user("jj", "jj@dimagi.com", "pw")

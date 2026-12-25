@@ -8,11 +8,12 @@ from django.db import IntegrityError, transaction
 from apps.agents.models import Agent
 from apps.mail.models import MailDomain, MailMessage, MailRoute, MailThread
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def ws():
     u = User.objects.create_user("jj", "jjackson@dimagi.com", "pw")
     return Workspace.objects.create(slug="marshellis", display_name="M", created_by=u)

@@ -27,6 +27,7 @@ from apps.harness.models import Runner, RunnerAdmin, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
 from .access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -63,7 +64,7 @@ def _dmarc(domain):
              "value": f"mx.google.com; dkim=pass; spf=pass; dmarc=pass header.from={domain}"}]
 
 
-@pytest.fixture()
+@built_once
 def w():
     boss = User.objects.create_user("boss", "boss@dimagi.com", "pw")      # workspace owner
     op = User.objects.create_user("op", "op@dimagi.com", "pw")            # agent owner

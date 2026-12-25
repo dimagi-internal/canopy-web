@@ -21,6 +21,7 @@ from apps.agents import services, setup
 from apps.agents.models import Agent, AgentCredential, AgentCredentialChange
 from apps.approvals import services as approvals
 from apps.tokens.models import PersonalToken
+from tests.fixtures.built_once import built_once
 from tests.fixtures.passkey_confirm import approve_approval
 from apps.passkeys.models import Passkey, UserVaultKeyset
 from apps.passkeys.testing import grant_step_up
@@ -51,17 +52,17 @@ def _keyset(user):
     return UserVaultKeyset.objects.create(user=user, public_jwk=ref.jwk(priv.public_key()), seals=[seal])
 
 
-@pytest.fixture
+@built_once
 def ws():
     return a_workspace("family")
 
 
-@pytest.fixture
+@built_once
 def owner(ws):
     return a_member(ws, email="mom@example.com", role=WorkspaceMembership.ADMIN)
 
 
-@pytest.fixture
+@built_once
 def agent(ws, owner):
     class _In:  # the shape upsert_agent reads
         slug, name, description, persona = "scout", "Scout", "", ""

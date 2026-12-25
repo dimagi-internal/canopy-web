@@ -29,6 +29,7 @@ from apps.workspace_apps.models import AppInstallation, AppRoleGrant
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import sf_app
 from tests.fixtures.personal_project_world import (
     MARK,
@@ -49,7 +50,7 @@ R = WorkspaceMembership
 OUTSIDERS = ["owner", "admin", "superuser", "editor", "operator"]
 
 
-@pytest.fixture()
+@built_once
 def world() -> dict:
     w = _make_world()
     team = w["ws"]

@@ -32,6 +32,7 @@ from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.services import remove_member, set_member_role
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.built_once import built_once
 from tests.fixtures.fake_drive import use_fake_drive
 
 pytestmark = pytest.mark.django_db
@@ -40,7 +41,7 @@ WS = "pa-ws"
 OTHER = "pa-other"
 
 
-@pytest.fixture
+@built_once
 def acl():
     ws = a_workspace(WS)
     other = a_workspace(OTHER)

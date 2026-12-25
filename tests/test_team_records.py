@@ -23,6 +23,7 @@ from apps.mcp.models import MCPAuditLog
 from apps.workspaces import services as wsvc
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.personal_project_world import _client
 
 pytestmark = pytest.mark.django_db
@@ -33,7 +34,7 @@ LOGS = ["/api/events/setting-changes", "/api/w/org/events/setting-changes", "/ap
         "/api/events/mcp-calls", "/api/w/org/events/mcp-calls"]
 
 
-@pytest.fixture()
+@built_once
 def w():
     """boss and other own `org`; boss makes a team in it with one agent; ed is an editor of `org`."""
     boss, other, ed = (User.objects.create_user(n, f"{n}@dimagi.com", "pw") for n in ("boss", "other", "ed"))

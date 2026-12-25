@@ -8,6 +8,7 @@ from django.test import Client
 
 from apps.push.models import PushSubscription
 from tests.fixtures.accounts import browser_of_user, jj_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -19,8 +20,8 @@ SUB = {
 }
 
 
-user = pytest.fixture(jj_signs_up)
-client = pytest.fixture(browser_of_user)
+user = built_once(jj_signs_up)
+client = built_once(browser_of_user)
 
 
 @pytest.fixture(autouse=True)

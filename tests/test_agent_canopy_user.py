@@ -16,6 +16,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -24,19 +25,19 @@ def _user(name, email=None):
     return get_user_model().objects.create_user(name, email or f"{name}@x.org", "pw")
 
 
-@pytest.fixture
+@built_once
 def ws():
     return a_workspace("tenant")
 
 
-@pytest.fixture
+@built_once
 def owner(ws):
     u = _user("olive", "olive@dimagi.com")
     wsvc.ensure_member(ws, u, WorkspaceMembership.OWNER)
     return u
 
 
-@pytest.fixture
+@built_once
 def ace_user(ws):
     """An account at ace's email that someone has signed in to: it may be a person's."""
     from django.utils import timezone

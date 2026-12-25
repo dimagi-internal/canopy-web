@@ -15,6 +15,7 @@ from apps.attention import alerts
 from apps.attention.models import Alert, AlertEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import owner_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -23,10 +24,10 @@ KIND = "fake_tick_kind"
 FIX = alerts.Action("fix", "Fix it", closes=True)
 LOOK = alerts.Action("look", "Look", closes=False, href="/x")
 
-owner = pytest.fixture(owner_signs_up)
+owner = built_once(owner_signs_up)
 
 
-@pytest.fixture()
+@built_once
 def ws(owner):
     w = Workspace.objects.create(slug="acme", display_name="Acme", created_by=owner)
     WorkspaceMembership.objects.get_or_create(workspace=w, user=owner, defaults={"role": WorkspaceMembership.OWNER})

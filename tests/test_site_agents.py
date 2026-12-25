@@ -29,6 +29,7 @@ from apps.tokens.models import AppCredential, AppCredentialAgent
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -54,7 +55,7 @@ def _plain(agent):
     editors_run(agent)
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = get_user_model().objects.create_user("jo", "jo@dimagi.com", "pw", first_name="Jo",
                                                  last_name="Owner")

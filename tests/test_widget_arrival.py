@@ -20,13 +20,14 @@ from apps.contacts.models import Contact
 from apps.embedding import assertions
 from apps.tokens.models import AppCredential, DelegatedToken
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.contact_websocket import _world
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner, ws, app, priv = _world()
     # A site canopy trusts for email, so its members' verified addresses resolve them.

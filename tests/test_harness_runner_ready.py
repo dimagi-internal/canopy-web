@@ -7,6 +7,7 @@ from django.test import Client
 
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -16,12 +17,12 @@ def _runner(user, ws):
     return online_runner("mbp", user, host="h", workspace=ws)
 
 
-@pytest.fixture
+@built_once
 def user(db):
     return User.objects.create_user("jj", "jj@dimagi.com", "pw")
 
 
-@pytest.fixture
+@built_once
 def ws(db, user):
     w = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=user)
     WorkspaceMembership.objects.create(user=user, workspace=w, role=WorkspaceMembership.OWNER)

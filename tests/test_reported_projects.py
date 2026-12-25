@@ -21,15 +21,16 @@ import pytest
 
 from apps.harness.models import Runner
 from tests.fixtures.accounts import browser_of_owner, dimagi_of_owner, outside_owner_signs_up
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import heartbeat as _beat
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(outside_owner_signs_up)
-workspace = pytest.fixture(dimagi_of_owner)
+owner = built_once(outside_owner_signs_up)
+workspace = built_once(dimagi_of_owner)
 
 
-@pytest.fixture()
+@built_once
 def runner(owner, workspace):
     return Runner.objects.create(
         name="jj-mbp-cdp", kind=Runner.EMDASH, owner=owner, workspace=workspace,
@@ -37,7 +38,7 @@ def runner(owner, workspace):
     )
 
 
-client = pytest.fixture(browser_of_owner)
+client = built_once(browser_of_owner)
 
 
 def _projects(runner) -> list[str]:

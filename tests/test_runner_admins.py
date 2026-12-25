@@ -19,26 +19,27 @@ from apps.harness.models import Runner, RunnerAdmin
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as client_for
 from tests.fixtures.accounts import owner_signs_up
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db
 
-runner_owner = pytest.fixture(owner_signs_up)
+runner_owner = built_once(owner_signs_up)
 
 
-@pytest.fixture()
+@built_once
 def agent_identity():
     """The identity the box actually runs as — a member, never the owner."""
     return User.objects.create_user("ace", "ace@dimagi-ai.com", "pw")
 
 
-@pytest.fixture()
+@built_once
 def bystander():
     """Auto-joined by domain. Exactly who must NOT inherit credentials."""
     return User.objects.create_user("someone", "someone@dimagi.com", "pw")
 
 
-@pytest.fixture()
+@built_once
 def workspace(runner_owner, agent_identity, bystander):
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=runner_owner)
     WorkspaceMembership.objects.create(user=runner_owner, workspace=ws, role=WorkspaceMembership.OWNER)
@@ -47,7 +48,7 @@ def workspace(runner_owner, agent_identity, bystander):
     return ws
 
 
-@pytest.fixture()
+@built_once
 def runner(runner_owner, workspace):
     return Runner.objects.create(name="cloud-ec2-1", kind=Runner.CLOUD,
                                  owner=runner_owner, workspace=workspace)
@@ -112,7 +113,7 @@ def test_an_administrator_cannot_speak_as_the_runner(runner, runner_owner, agent
 
 # ── readiness drills: a runner-ADMIN feature ────
 
-@pytest.fixture()
+@built_once
 def drilled_agent(runner, workspace):
     from apps.agents.models import Agent
     from apps.harness.models import RunnerAssignment

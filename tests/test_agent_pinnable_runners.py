@@ -16,6 +16,7 @@ from apps.harness.models import Runner, RunnerAdmin, RunnerAssignment
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -28,7 +29,7 @@ def _runner(owner, name, *, kind=Runner.EMDASH, projects=("ace",), sessions=True
     ))
 
 
-@pytest.fixture
+@built_once
 def world():
     jj, mt = _user("jj"), _user("mt")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

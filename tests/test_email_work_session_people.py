@@ -20,6 +20,7 @@ from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.accounts import verified_person as _person
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -27,7 +28,7 @@ THREAD = "1a2b3c4d5e6f7a8b"
 ALIGNED = sorted(Contact.EMAIL_ALIGNED)[0]
 
 
-@pytest.fixture
+@built_once
 def w():
     op = _person("op")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=op)

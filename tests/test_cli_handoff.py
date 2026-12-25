@@ -18,13 +18,14 @@ from apps.canopy_sessions.models import Message, RunnerBinding, Session
 from apps.harness import clis
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 CONFINING = {"signed_in": True, "profiles": 3, "envelope": 2}
 
 
-@pytest.fixture
+@built_once
 def ctx():
     user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)

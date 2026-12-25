@@ -21,6 +21,7 @@ from apps.connections.models import Connection
 from apps.passkeys.models import UserVaultKeyset
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import REVOKE_URL, FakeSF, ShareWorld, browser_share, sealed_to_owner, vault_key
 from tests.token_helpers import bearer_client
 from tests.fixtures.accounts import logged_in as _browser
@@ -31,7 +32,7 @@ pytestmark = pytest.mark.django_db
 key = pytest.fixture(software_server_key)
 
 
-@pytest.fixture
+@built_once
 def w():
     world = ShareWorld()
     login = User.objects.create_user("eva-login", "eva@dimagi-ai.com", "pw")

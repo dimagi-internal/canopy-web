@@ -18,11 +18,12 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 
 from .access_helpers import editors_run
 from tests.fixtures.accounts import logged_in as _client, user_named as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def world():
     jj = _user("jj")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

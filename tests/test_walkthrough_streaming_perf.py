@@ -15,9 +15,10 @@ from django.test import Client, override_settings
 
 from apps.walkthroughs.models import Walkthrough
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 
 
-@pytest.fixture
+@built_once
 def owner(db):
     return get_user_model().objects.create_user(
         username="perf@dimagi.com", email="perf@dimagi.com",

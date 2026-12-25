@@ -24,6 +24,7 @@ from apps.agents.models import (
 from apps.harness.models import Runner, RunnerAssignment
 from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.token_helpers import pat_token
 
 RESOLVE = "/api/agents/eva/credentials/resolve"
@@ -102,7 +103,7 @@ def _proof(htu=HTU, *, iat=None, url="https://sts.amazonaws.com/", signed_extra=
     return base64.b64encode(json.dumps(obj).encode()).decode()
 
 
-@pytest.fixture
+@built_once
 def fleet(client):
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

@@ -14,13 +14,14 @@ from django.utils import timezone
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness import claim
 from apps.harness.models import Runner, RunnerAssignment, Turn
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import past_unclaimable_grace as _age
 from tests.fixtures.runners import workspace_owner_of as _creator
 from tests.fixtures.small_worlds import jj_with_a_laptop_and_a_cloud_box
 
 pytestmark = pytest.mark.django_db
 
-fleet = pytest.fixture(jj_with_a_laptop_and_a_cloud_box)
+fleet = built_once(jj_with_a_laptop_and_a_cloud_box)
 
 
 def _stuck_turn(agent, origin, key):

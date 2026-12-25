@@ -16,6 +16,7 @@ from apps.agents.credentials import accounts
 from apps.agents.models import Agent, AgentCredential, VaultEntryAccount
 from apps.harness import device_keys
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -56,7 +57,7 @@ def _entry(agent, until, name="github-token"):
                                           identity={"session_until": until} if until is not None else {})
 
 
-@pytest.fixture
+@built_once
 def agent():
     owner = get_user_model().objects.create_user(username="o", email="o@dimagi.com")
     return Agent.objects.create(slug="eva", name="Eva", workspace=a_workspace(), owner=owner)

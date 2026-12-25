@@ -24,6 +24,7 @@ from apps.push import services as push_services
 from apps.push.models import AgentWaitingSnapshot, PushSubscription
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.accounts import canopy_of_user, jj_signs_up
+from tests.fixtures.built_once import built_once
 
 
 _EXT = iter(range(1, 10_000))
@@ -64,16 +65,16 @@ def _vapid_configured(settings):
     settings.VAPID_SUBJECT = "mailto:test@example.com"
 
 
-user = pytest.fixture(jj_signs_up)
-workspace = pytest.fixture(canopy_of_user)
+user = built_once(jj_signs_up)
+workspace = built_once(canopy_of_user)
 
 
-@pytest.fixture()
+@built_once
 def agent(workspace, user):
     return Agent.objects.create(slug="echo", name="Echo", workspace=workspace, owner=user)
 
 
-@pytest.fixture()
+@built_once
 def sub(user):
     return PushSubscription.objects.create(
         user=user, endpoint="https://fcm.googleapis.com/fcm/send/AAA", p256dh="k", auth="a"

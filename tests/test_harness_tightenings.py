@@ -25,6 +25,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.token_helpers import pat_client
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db
@@ -33,7 +34,7 @@ PASS_ALL = ("mx.google.com; dkim=pass header.i=@dimagi.com; spf=pass "
             "smtp.mailfrom=dimagi.com; dmarc=pass (p=NONE) header.from=dimagi.com")
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     editor = User.objects.create_user("ed", "ed@dimagi.com", "pw")

@@ -7,18 +7,19 @@ from django.test import Client
 
 from apps.feedback.models import Feedback
 from tests.fixtures.accounts import browser_of_user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def user():
     from apps.workspaces.testing import a_member, a_workspace
 
     return a_member(a_workspace("fb-api-ws"), email="jj@dimagi.com")
 
 
-client = pytest.fixture(browser_of_user)
+client = built_once(browser_of_user)
 
 
 def _batch(**over):

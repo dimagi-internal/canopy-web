@@ -24,6 +24,7 @@ from apps.agents.models import Agent, AgentVaultWrap
 from apps.harness import fleets
 from apps.harness.models import Runner, RunnerAssignment, RunnerFleet
 from apps.passkeys.models import UserVaultKeyset
+from tests.fixtures.built_once import built_once
 from tests.fixtures.fleet_charters import _member
 from tests.fixtures.runner_fleets import ECDH, FLEETS, approved_fleet, fake_aws
 from tests.fixtures.runner_invitations import make_org
@@ -45,7 +46,7 @@ def _wrap() -> dict:
     return {"alg": "ecdh-es", "epk": _b64(65, b"\x04"), "n": _b64(12), "ct": _b64(48)}
 
 
-org = pytest.fixture(make_org)
+org = built_once(make_org)
 aws = pytest.fixture(fake_aws)
 
 

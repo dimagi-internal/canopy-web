@@ -24,6 +24,7 @@ from apps.harness.models import Turn
 from apps.tokens.models import AppCredential
 from tests.access_helpers import declare
 from tests.fixtures import site_gateway as sg
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -68,7 +69,7 @@ def host(monkeypatch):
     return h
 
 
-@pytest.fixture()
+@built_once
 def w():
     """The world's conversation, as one of the site's own contacts: Gillian, `u-42` at the site."""
     w = sg.world()

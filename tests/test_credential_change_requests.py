@@ -31,6 +31,7 @@ from apps.harness import act_as
 from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.built_once import built_once
 from tests.fixtures.passkey_confirm import approve_approval
 from tests.token_helpers import pat_client
 
@@ -41,7 +42,7 @@ SECRET = "sk-live-0123456789abcdef"
 NEW_PIN = "2.65.0"
 
 
-@pytest.fixture()
+@built_once
 def w():
     class W:
         pass
