@@ -21,6 +21,7 @@ from apps.inbound.models import InboundMailbox, InboundPushConfig
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import browser_of_owner, dimagi_of_owner, outside_owner_signs_up
 from tests.fixtures.agents import eva_in_workspace
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import heartbeat as _beat
 from tests.fixtures.runners import online_runner
 
@@ -28,12 +29,12 @@ pytestmark = pytest.mark.django_db
 
 ADDRESS = "eva@dimagi-ai.com"
 
-owner = pytest.fixture(outside_owner_signs_up)
-workspace = pytest.fixture(dimagi_of_owner)
-agent = pytest.fixture(eva_in_workspace)
+owner = built_once(outside_owner_signs_up)
+workspace = built_once(dimagi_of_owner)
+agent = built_once(eva_in_workspace)
 
 
-@pytest.fixture()
+@built_once
 def mailbox(agent):
     return InboundMailbox.objects.create(address=ADDRESS, agent=agent)
 
@@ -42,7 +43,7 @@ def _runner(owner, workspace, name="jj-mbp-cdp", **kw):
     return online_runner(name, owner, workspace=workspace, ready=True, **kw)
 
 
-client = pytest.fixture(browser_of_owner)
+client = built_once(browser_of_owner)
 
 
 # ── the heartbeat report ─────────────────────────────────────────────────────

@@ -25,6 +25,7 @@ from apps.mcp.server import mcp
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_token
 from tests.fixtures.mcp_calls import call_tool as _call
 
@@ -33,7 +34,7 @@ M = WorkspaceMembership
 PRIVATE_QUESTION = "Lilianna's private question about the Q3 figures"
 
 
-@pytest.fixture()
+@built_once
 def w():
     op = User.objects.create_user("op", "op@dimagi.com", "pw")           # the runner's owner
     matt = User.objects.create_user("matt", "matt@dimagi.com", "pw")

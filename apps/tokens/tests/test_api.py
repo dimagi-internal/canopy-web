@@ -7,10 +7,11 @@ from django.contrib.auth import get_user_model
 from apps.tokens.models import PersonalToken
 from apps.tokens.schemas import PersonalTokenCreatedOut, PersonalTokenOut
 from tests.fixtures.accounts import alice_and_her_browser
+from tests.fixtures.built_once import built_once
 
 User = get_user_model()
 
-authed = pytest.fixture(alice_and_her_browser)
+authed = built_once(alice_and_her_browser)
 
 
 @pytest.mark.django_db

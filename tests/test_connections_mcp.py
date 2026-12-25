@@ -14,6 +14,7 @@ from django.test import Client
 
 from apps.connections import mcp_catalog, mcp_manifest, providers
 from apps.connections.models import ConnectionGrant
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import ShareWorld, sealed_to_owner, sf_app
 
 pytestmark = pytest.mark.django_db
@@ -80,7 +81,7 @@ def test_the_check_command_fails_on_drift_and_passes_when_equal():
 
 # ---- lends and the manifest -----------------------------------------------------------------------------------------
 
-@pytest.fixture
+@built_once
 def world():
     w = ShareWorld()
     w.gapp = sf_app(w.ws, provider="google", audience="agents")

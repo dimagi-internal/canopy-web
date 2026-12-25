@@ -16,22 +16,23 @@ from apps.connections import keeper, services
 from apps.connections.models import Connection
 from apps.harness import initiator as who
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import _stored, in_force, sf_app
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def gina():
     return get_user_model().objects.create_user(username="gina", email="gina@example.com")
 
 
-@pytest.fixture
+@built_once
 def other():
     return get_user_model().objects.create_user(username="ellis", email="ellis@example.com")
 
 
-@pytest.fixture
+@built_once
 def bailey(gina, other):
     ws = Workspace.objects.create(slug="family", display_name="Family", created_by=gina)
     for person in (gina, other):

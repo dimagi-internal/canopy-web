@@ -16,12 +16,13 @@ from apps.canopy_sessions import join_requests
 from apps.canopy_sessions.models import JoinRequest, Session, SessionParticipant
 from apps.realtime.groups import session_group
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.sensitive import ASKED, REPLY, ROW, _converse, rewrap_for, vault_key, world
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w():
     w = world()
     w["user"].first_name, w["user"].last_name = "Jonathan", "Jackson"

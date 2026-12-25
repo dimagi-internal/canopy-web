@@ -6,6 +6,8 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 
+from types import SimpleNamespace
+
 import pytest
 from django.contrib.auth.models import User
 from django.utils import timezone
@@ -16,13 +18,14 @@ from apps.harness.models import Turn
 from apps.retention.models import RetentionRule
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as as_
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 BASE = "/api/workspaces/connect/retention"
 
 
-@pytest.fixture
+@built_once
 def world():
     owner = User.objects.create_user("own", "own@dimagi.com", "pw")
     org = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
@@ -35,7 +38,7 @@ def world():
     hal = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=owner)
     other = Workspace.objects.create(slug="other", display_name="Other", created_by=owner)
     stranger_agent = Agent.objects.create(slug="eve", name="Eve", workspace=other, owner=owner)
-    return type("W", (), dict(ws=ws, org=org, hal=hal, people=people, stranger_agent=stranger_agent))
+    return SimpleNamespace(ws=ws, org=org, hal=hal, people=people, stranger_agent=stranger_agent)
 
 
 def test_any_member_reads_the_policy_including_inherited(world):

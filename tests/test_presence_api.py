@@ -5,11 +5,12 @@ auth — see apps/common/api.py.
 """
 import pytest
 from django.contrib.auth import get_user_model
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def user(client):
     u = get_user_model().objects.create_user(username="p@x.com", email="p@x.com")
     client.force_login(u)

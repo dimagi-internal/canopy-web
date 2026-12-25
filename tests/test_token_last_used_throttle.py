@@ -12,11 +12,12 @@ from django.utils import timezone
 
 from apps.tokens import principal as P
 from apps.tokens.models import LAST_USED_RESOLUTION_S, PersonalToken, note_used, stamp_last_used
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def pat():
     user = User.objects.create_user("u", "u@dimagi.com", "pw")
     return PersonalToken.create_for_user(user=user, label="cli")

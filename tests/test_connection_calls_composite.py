@@ -18,6 +18,7 @@ from apps.connections.calls import NotAllowed
 from apps.connections.models import ConnectionOperation
 from apps.dynamic_views import services as view_services
 from apps.events.models import Event
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import FakeSF, sealed_to_owner
 from tests.fixtures.http_calls import error_of
@@ -259,8 +260,8 @@ def test_a_collection_read_is_one_read_per_id():
 key = pytest.fixture(software_server_key)
 
 
-@pytest.fixture
-def w(key, db):
+@built_once
+def w(db, key):
     world = TokensWorld()
     world.conn = world.shared(sealed_to_owner({"user": world.person}, world.person, app=world.app, server_use=True),
                               canopy_web=server_key.thumbprint())

@@ -10,6 +10,7 @@ from django.test import Client
 
 from apps.products.models import AreaChange, AreaWeek, Product, ProductArea, ProductKey
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 User = get_user_model()
 
@@ -27,7 +28,7 @@ REPORT = {"product": "connect-labs", "week_start": "2026-12-14", "source": ["aud
           "unmapped": {"requests": 3, "top_prefixes": [{"prefix": "/foo/{id}/*", "requests": 3}]}}
 
 
-@pytest.fixture
+@built_once
 def world(db):
     owner = User.objects.create(username="owner", email="owner@x.org")
     viewer = User.objects.create(username="viewer", email="viewer@x.org")

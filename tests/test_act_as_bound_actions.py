@@ -36,6 +36,7 @@ from apps.passkeys.testing import give_vault_key
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 from tests.fixtures.passkey_confirm import give_passkey
 from tests.token_helpers import bearer_headers
 from tests.fixtures.accounts import logged_in as _browser
@@ -95,7 +96,7 @@ SECRET = "s3cret-value-never-logged-9f8e7d"
 ADD = {"kind": "agent_credentials_add", "agent": "hal", "keys": KEYS}
 
 
-@pytest.fixture
+@built_once
 def w():
     """The same world as `tests/test_act_as_you_on_canopy.py::w`: Jonathan owns the workspace,
     Hal and Eva are agents on his box, and he has a passkey."""
@@ -115,7 +116,7 @@ def w():
     return {"ws": ws, "jj": jj, "hal": hal, "eva": eva, "box": box, "passkey": give_passkey(jj)}
 
 
-@pytest.fixture
+@built_once
 def vault(w):
     give_vault_key(w["jj"])  # someone to seal a value to: every agent vault write is zero-knowledge
     return w

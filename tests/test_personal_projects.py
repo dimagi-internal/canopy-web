@@ -28,6 +28,7 @@ from apps.huddles.models import ProjectCheckin
 from apps.storyboards.models import Storyboard
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client, member_named as _member
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -35,7 +36,7 @@ J = "application/json"
 LIST = "/api/workspace-projects/"
 
 
-@pytest.fixture()
+@built_once
 def w():
     wsowner = User.objects.create_user("wsowner", "wsowner@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="acme", display_name="Acme", created_by=wsowner)
@@ -375,7 +376,7 @@ def test_no_action_or_relation_reaches_it(w):
 # ---- a turn's log -----------------------------------------------------------------
 
 
-@pytest.fixture()
+@built_once
 def turn(w):
     return Turn.objects.create(agent=w["lead"], origin=Turn.ORIGIN_API, prompt="Work the secret plan", raised_from_task=w["task"],
                                report_title="About the secret plan", initiator_user=w["boss"], enqueued_by=w["boss"])

@@ -8,13 +8,14 @@ from django.test import Client
 from apps.canopy_sessions import transcript_read as tr
 from apps.canopy_sessions.models import Message, Session
 from tests.fixtures.brain_world import member, user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 SECRET = "ghp_" + "0123456789abcdefABCDEF" + "0123456789abcd"
 
 
-@pytest.fixture()
+@built_once
 def s():
     from apps.workspaces.models import Workspace
 

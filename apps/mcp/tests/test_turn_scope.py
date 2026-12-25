@@ -19,6 +19,7 @@ from apps.mcp.auth import CanopyPATVerifier
 from apps.mcp.server import mcp
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_token
 
 pytestmark = pytest.mark.django_db
@@ -28,7 +29,7 @@ DMARC = [{"name": "Authentication-Results",
 IFACE = {"capabilities": {"ask": {"tools": ["Read", "mcp__*canopy-web__who_is_asking"]}}}
 
 
-@pytest.fixture()
+@built_once
 def w():
     op = User.objects.create_user("op", "op@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=op)

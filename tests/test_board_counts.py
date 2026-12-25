@@ -15,11 +15,12 @@ from django.test.utils import CaptureQueriesContext
 from apps.agents import services
 from apps.agents.models import Agent, AgentProject, AgentTask
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def world():
     u = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     root = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=u)

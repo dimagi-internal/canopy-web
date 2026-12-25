@@ -22,6 +22,7 @@ from apps.harness import initiator as who
 from apps.harness.models import CallerToken, Turn
 from apps.mcp.auth import CanopyPATVerifier
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_token
 from tests.fixtures.mcp_calls import call_tool as _call
 from tests.fixtures.small_worlds import jj_lili_and_a_project_chat
@@ -30,7 +31,7 @@ pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
 PRIVATE = "a private question in someone else's chat"
 
-w = pytest.fixture(jj_lili_and_a_project_chat)
+w = built_once(jj_lili_and_a_project_chat)
 
 
 def _chat_turn(w, user=None, *, assurance=who.SESSION, key=None):

@@ -17,12 +17,13 @@ from apps.agents.models import Agent, AgentProject, AgentTask, TaskEvent, TaskSe
 from apps.events.models import SettingChange
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
@@ -401,7 +402,7 @@ def test_moving_a_task_into_another_workspaces_project_gives_it_a_new_key(w):
 # ---- projects: milestones, updates, health ----------------------------------------
 
 
-@pytest.fixture()
+@built_once
 def project(w):
     return AgentProject.objects.create(agent=w["eva"], ext_id="P1", name="UNGA", handle="unga")
 

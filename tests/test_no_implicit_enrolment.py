@@ -38,11 +38,12 @@ from django.test import Client
 
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def outsider(default_workspace):
     """An authenticated user who belongs to NO workspace.
 
@@ -249,7 +250,7 @@ def test_ensure_member_is_no_longer_called_from_any_create_path():
         "apps/agents/agent_login.py",
     }
     offenders = []
-    for src in iter_app_sources(("apps",), exclude=allowed):
+    for src in iter_app_sources(("apps",), exclude=allowed, mentioning=("ensure_member",)):
         rel = src.rel
         # Parsed, not grepped. A regex over source text also matches the word
         # inside a comment or docstring — and the comments explaining why this

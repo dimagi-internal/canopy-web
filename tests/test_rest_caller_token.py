@@ -26,6 +26,7 @@ from apps.harness.models import CallerToken, Turn
 from apps.mcp import api_tools
 from apps.tokens.middleware import BearerTokenAuthMiddleware
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.small_worlds import jj_lili_and_a_project_chat
 from tests.token_helpers import bearer_headers
 
@@ -37,7 +38,7 @@ DMARC = [{"name": "Authentication-Results",
           "value": "mx.google.com; dkim=pass; dmarc=pass header.from=llo-foo.org"}]
 
 
-w = pytest.fixture(jj_lili_and_a_project_chat)
+w = built_once(jj_lili_and_a_project_chat)
 
 
 def _chat_turn(w, user, *, assurance=who.SESSION, session=None):

@@ -15,11 +15,12 @@ from apps.products.models import AreaReport, AreaWeek, Product, ProductArea
 from apps.pulse import weeks
 from apps.pulse import products as pulse_products
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 User = get_user_model()
 
 
-@pytest.fixture
+@built_once
 def world(db):
     owner = User.objects.create(username="owner", email="owner@x.org")
     viewer = User.objects.create(username="viewer", email="viewer@x.org")

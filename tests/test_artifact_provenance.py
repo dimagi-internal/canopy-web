@@ -29,6 +29,7 @@ from apps.storyboards.models import Storyboard
 from apps.walkthroughs import storage
 from apps.walkthroughs.models import Walkthrough
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.fake_drive import FakeDriveClient
 
 pytestmark = pytest.mark.django_db
@@ -49,7 +50,7 @@ def fake_drive(monkeypatch):
     return inst
 
 
-@pytest.fixture()
+@built_once
 def world():
     """Jonathan owns workspace `connect` and agent `hal`; hal has its own login,
     a project P5 and a task T76 in it; a chat session and a turn dispatched from

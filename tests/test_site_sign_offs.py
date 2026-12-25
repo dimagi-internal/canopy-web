@@ -27,6 +27,7 @@ from apps.host_grants import client_identity
 from apps.tokens.models import AppCredential, SiteSignOff
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import stepped_up as _browser
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -42,7 +43,7 @@ def _person(username, email, ws=None, role=WorkspaceMembership.EDITOR):
     return user
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = _person("jo", "jo@dimagi.com")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)

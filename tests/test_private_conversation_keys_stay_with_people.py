@@ -25,12 +25,13 @@ from apps.canopy_sessions.models import Attachment, Message, SessionKey, Session
 from apps.common import ecdh_es
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.sensitive import ASKED, REPLY, _converse, browser_said, rewrap_for, unwrap, vault_key, world
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = world()
     # As every conversation started through `create_session`: its starter is its owner.

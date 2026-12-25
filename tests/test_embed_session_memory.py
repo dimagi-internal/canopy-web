@@ -18,6 +18,7 @@ from django.test import Client
 from apps.agents.models import Agent
 from apps.tokens.models import AppCredential, AppCredentialAgent
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.people_brain import chat_of as _session
 from tests.token_helpers import delegated_headers
 
@@ -26,7 +27,7 @@ from tests.token_helpers import delegated_headers
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("grants_on_turn")]
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)

@@ -12,6 +12,7 @@ from apps.canopy_sessions.models import Message, Session
 from apps.events.models import Event
 from tests.fixtures.accounts import logged_in as _as
 from tests.fixtures.brain_world import brain_world
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 NOW = timezone.now()
@@ -22,7 +23,7 @@ def _days(n: int) -> dt.datetime:
     return NOW - dt.timedelta(days=n)
 
 
-@pytest.fixture()
+@built_once
 def w():
     return brain_world()
 

@@ -25,12 +25,13 @@ from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness import claim, routing
 from apps.harness.models import Runner, RunnerAdmin, Turn, WorkspaceRunnerOrder
 from apps.harness.testing import enrolled
+from tests.fixtures.built_once import built_once
 from tests.fixtures.small_worlds import alice_bob_and_canopy
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
-team = pytest.fixture(alice_bob_and_canopy)
+team = built_once(alice_bob_and_canopy)
 
 
 def _box(owner, name, projects=("canopy-web",), **caps):

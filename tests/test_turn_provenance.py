@@ -27,12 +27,13 @@ from apps.harness.models import AgentSchedule, Runner, Turn
 from apps.mcp.server import mcp
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_claims as _as_claims
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def ctx():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     workspace = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=owner)

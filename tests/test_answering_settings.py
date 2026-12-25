@@ -26,6 +26,7 @@ from apps.mcp import api_tools
 from apps.tokens.models import AppCredential, PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import put_json as _put
 
 pytestmark = pytest.mark.django_db
@@ -39,7 +40,7 @@ def _fixture():
     return {row["slug"]: row for row in [*data["agents"], *data["corner_cases"]]}
 
 
-@pytest.fixture()
+@built_once
 def w():
     user_model = get_user_model()
     owner = user_model.objects.create_user("own", "own@dimagi.com", "pw")

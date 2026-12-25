@@ -13,11 +13,12 @@ from apps.agents.credentials import vault_members, workspace_vaults
 from apps.agents.models import Agent, AgentCredentialRead, Vault
 from apps.events.models import SettingChange
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = [pytest.mark.django_db]
 
 
-@pytest.fixture
+@built_once
 def setup():
     User = get_user_model()
     owner = User.objects.create_user(username="own", email="own@example.com", password="x")

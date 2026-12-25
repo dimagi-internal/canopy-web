@@ -15,11 +15,12 @@ from django.contrib.auth.models import User
 from apps.realtime import channels_auth
 from apps.tokens.models import AppCredential, DelegatedToken, PersonalToken
 from tests.site_tenant import host_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def delegated():
     user = User.objects.create_user("u", "u@dimagi.com", "pw")
     cred = AppCredential.create_credential(name="a", created_by=user, workspace=host_workspace())

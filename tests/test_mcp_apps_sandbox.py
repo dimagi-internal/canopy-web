@@ -15,6 +15,7 @@ from django.test import Client
 from apps.mcp_apps_host import mcp_apps
 from apps.tokens.models import AppCredential
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -87,7 +88,7 @@ def test_a_dedicated_sandbox_origin_is_config_only(settings):
 # --- the proxy page ----------------------------------------------------------------------
 
 
-@pytest.fixture()
+@built_once
 def site():
     owner = User.objects.create_user("op", "op@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)

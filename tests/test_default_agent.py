@@ -17,13 +17,14 @@ from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import AppCredential, AppCredentialAgent
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import delegated_headers
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 LABS = "https://labs.connect.dimagi.com"
 
 
-@pytest.fixture
+@built_once
 def site():
     owner = User.objects.create_user("owner", "owner@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=owner)

@@ -43,6 +43,7 @@ from apps.harness.models import (
     WorkspaceRunnerOrder,
 )
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runner_fleets import (
     CURRENT_SHA,
     ECDH,
@@ -68,7 +69,7 @@ aws = pytest.fixture(fake_aws)
 I1, I2 = "i-0123456789abcdef0", "i-0fedcba9876543210"
 SESSIONS = "/api/runner-sessions/"
 
-org = pytest.fixture(make_org)
+org = built_once(make_org)
 
 
 def _ask(org, **extra):

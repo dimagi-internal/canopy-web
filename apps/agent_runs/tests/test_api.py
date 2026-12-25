@@ -16,6 +16,7 @@ from django.test import Client
 from apps.agent_runs.models import AgentRun, AgentRunStep
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.agents import echo_in_workspace
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import post_json as _post
 
 User = get_user_model()
@@ -44,7 +45,7 @@ def _auth_client(user=None):
     return c
 
 
-@pytest.fixture
+@built_once
 def workspace():
     # apps.agent_runs.api._get_agent_or_404 now fails CLOSED on an unhomed
     # agent (an agent.workspace_id IS NULL never short-circuits the tenant
@@ -62,7 +63,7 @@ def workspace():
     )
 
 
-agent = pytest.fixture(echo_in_workspace)
+agent = built_once(echo_in_workspace)
 
 
 def _base(slug="echo"):

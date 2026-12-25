@@ -20,6 +20,7 @@ from apps.mcp import situational
 from apps.mcp.server import mcp
 from apps.slack.services import SLACK_THREAD_KEY
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_token as _as_bearer
 
 pytestmark = pytest.mark.django_db
@@ -43,7 +44,7 @@ def test_every_registry_entry_names_known_situations_and_one_trigger_line():
 
 # ---- resolution --------------------------------------------------------------------
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

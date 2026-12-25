@@ -24,6 +24,7 @@ from apps.runs.tests.factories import (
 from apps.walkthroughs.models import NarrativeSource
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.fake_drive import use_fake_drive
 
 pytestmark = pytest.mark.django_db
@@ -36,12 +37,12 @@ RECIPE = b"style: recorded\ncuts:\n  - id: cut1\n    scenes: [c1-a]\n"
 drive = pytest.fixture(use_fake_drive)
 
 
-@pytest.fixture
+@built_once
 def ws(db):
     return make_workspace("connect")
 
 
-@pytest.fixture
+@built_once
 def editor(ws):
     u = make_user("editor@dimagi.com")
     add_member(ws, u)

@@ -21,13 +21,14 @@ from apps.agents.services import recurrence
 from apps.common import ticks
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
 UTC = dt.UTC
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="home", display_name="Home", created_by=owner)

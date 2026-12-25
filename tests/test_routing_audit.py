@@ -20,12 +20,13 @@ from apps.events.models import SettingChange
 from apps.harness.models import Runner, RunnerAssignment
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import put_json as _put
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def fleet():
     User = get_user_model()
     jj = User.objects.create_user(username="jj", email="jj@dimagi.com")

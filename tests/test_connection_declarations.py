@@ -15,6 +15,7 @@ from apps.workspace_apps import services as app_services
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 J = "application/json"
 LEAD = "00Q5g00000AbCdEFGH"
@@ -25,7 +26,7 @@ WRITE_LEAD = {"method": "PATCH", "path": "sobjects/Lead/*"}
 DECL = {"provider": "salesforce", "as": "viewer", "reads": [READ_QUERY], "writes": [WRITE_LEAD]}
 
 
-@pytest.fixture()
+@built_once
 def world(db):
     ws = a_workspace("family")
     owner = a_member(ws, email="jj@dimagi.com", role=M.OWNER)

@@ -16,11 +16,12 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as client
 from tests.fixtures.brain_project_leg import project_leg_world
 from tests.fixtures.brain_world import member, reads, user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = project_leg_world()
     out["home"] = Workspace.objects.create(slug="home", display_name="Home", created_by=out["alice"])

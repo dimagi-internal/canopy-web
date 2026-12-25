@@ -9,12 +9,13 @@ from apps.feedback import rounds
 from apps.feedback import services as fsvc
 from apps.feedback.models import Feedback, FeedbackRound
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 T = {"target_kind": "storyboard", "target_ref": "supply"}
 
 
-@pytest.fixture()
+@built_once
 def ws():
     u = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     return Workspace.objects.create(slug="connect", display_name="Connect", created_by=u)

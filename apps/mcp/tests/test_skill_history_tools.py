@@ -13,6 +13,7 @@ from apps.agents import skill_history
 from apps.agents.models import Agent, SkillHistoryCommit, SkillHistorySync, SkillRevision
 from apps.mcp.server import mcp
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_user
 
 pytestmark = pytest.mark.django_db
@@ -30,7 +31,7 @@ def _refused(name, **kw) -> str:
     return str(exc.value)
 
 
-@pytest.fixture
+@built_once
 def world():
     owner = User.objects.create_user(username="o", email="o@dimagi.com")
     outsider = User.objects.create_user(username="x", email="x@dimagi.com")

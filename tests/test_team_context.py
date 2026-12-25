@@ -13,13 +13,14 @@ from apps.harness.models import Turn
 from apps.workspaces import services as wsvc
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.personal_project_world import _client
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
 
 
-@pytest.fixture()
+@built_once
 def world():
     boss = User.objects.create_user("boss", "boss@dimagi.com", "pw", first_name="Bo", last_name="Ss")
     above = User.objects.create_user("above", "above@dimagi.com", "pw")

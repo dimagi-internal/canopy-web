@@ -48,6 +48,7 @@ from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
+from tests.fixtures.built_once import built_once
 from tests.fixtures.crypto_agility import header_jwk as _jwk
 from tests.fixtures.vault_zk import VECTORS, ref
 from tests.token_helpers import pat_token
@@ -80,7 +81,7 @@ def _make_keyset(user, cred_id: str):
     return priv, ks
 
 
-@pytest.fixture
+@built_once
 def fleet(client):
     f = Fleet()
     f.user = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")

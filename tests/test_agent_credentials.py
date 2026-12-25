@@ -23,6 +23,7 @@ from apps.harness.models import Runner, RunnerAssignment
 from apps.passkeys.testing import give_vault_key
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.agents import put_ace_credentials as _put
+from tests.fixtures.built_once import built_once
 from tests.fixtures.device_proof import accept_device_proof
 from tests.token_helpers import pat_token as _pat_for
 
@@ -31,7 +32,7 @@ pytestmark = pytest.mark.django_db
 SECRET = "op-style-value-not-a-real-token"
 
 
-@pytest.fixture
+@built_once
 def fleet(client):
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

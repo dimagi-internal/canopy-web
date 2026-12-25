@@ -18,6 +18,7 @@ from apps.harness import caller_tokens
 from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.session_world import grant_coaching
 from tests.token_helpers import bearer_headers
 
@@ -26,7 +27,7 @@ M = WorkspaceMembership
 URL = "/api/people/me/session-reviewers/"
 
 
-@pytest.fixture()
+@built_once
 def w():
     jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     lili = User.objects.create_user("lili", "lili@dimagi.com", "pw")

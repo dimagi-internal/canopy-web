@@ -19,38 +19,39 @@ from apps.harness.models import Runner, RunnerAccessToken, RunnerAdmin, RunnerDe
 from apps.harness.runner_requirements import UNSATISFIABLE
 from apps.tokens.models import PersonalToken
 from tests.fixtures.accounts import dimagi_with_two_editors, jj_signs_up, stepped_up as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(jj_signs_up)
+owner = built_once(jj_signs_up)
 
 
-@pytest.fixture()
+@built_once
 def admin():
     return User.objects.create_user("adm", "adm@dimagi.com", "pw")
 
 
-@pytest.fixture()
+@built_once
 def stranger():
     return User.objects.create_user("str", "str@dimagi.com", "pw")
 
 
-workspace = pytest.fixture(dimagi_with_two_editors)
+workspace = built_once(dimagi_with_two_editors)
 
 
-@pytest.fixture()
+@built_once
 def runner(owner, admin, workspace):
     r = Runner.objects.create(name="cloud-1", kind=Runner.CLOUD, owner=owner, workspace=workspace)
     RunnerAdmin.objects.create(runner=r, user=admin, granted_by=owner)
     return r
 
 
-@pytest.fixture()
+@built_once
 def owner_client(owner):
     return _client(owner)
 
 
-@pytest.fixture()
+@built_once
 def admin_client(admin):
     return _client(admin)
 

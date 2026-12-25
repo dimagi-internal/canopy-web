@@ -17,6 +17,7 @@ from django.test import Client
 from apps.connections import choices
 from apps.connections.models import ConnectionChoices
 from apps.events.models import SettingChange
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -24,12 +25,12 @@ URL = "/api/connections/choices"
 J = "application/json"
 
 
-@pytest.fixture
+@built_once
 def person():
     return get_user_model().objects.create_user(username="jj", email="jj@example.org", password="x")
 
 
-@pytest.fixture
+@built_once
 def client(person):
     c = Client()
     c.force_login(person)

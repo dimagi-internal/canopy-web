@@ -14,6 +14,7 @@ from apps.mcp.api_tools import EXCLUDED
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
 from tests.token_helpers import pat_client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -45,7 +46,7 @@ def sts(monkeypatch, settings):
     return fake
 
 
-@pytest.fixture()
+@built_once
 def tenancy():
     ws = a_workspace("dimagi")
     owner = a_member(ws, email="jj@dimagi.com", role=M.OWNER)

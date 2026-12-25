@@ -21,6 +21,7 @@ from apps.products import canopy_usage, page_routes, scheduler, services
 from apps.products import manifest as mf
 from apps.products.models import AreaReport, AreaWeek, Product, ProductArea
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 User = get_user_model()
 ROOT = Path(settings.BASE_DIR)
@@ -57,7 +58,7 @@ def test_the_page_list_is_the_spas_page_registry():
 
 # ---- counting canopy's weeks ------------------------------------------------------------------------------------
 
-@pytest.fixture
+@built_once
 def canopy(db):
     owner = User.objects.create(username="owner", email="owner@x.org")
     people = [User.objects.create(username=f"p{i}", email=f"p{i}@x.org") for i in range(3)]

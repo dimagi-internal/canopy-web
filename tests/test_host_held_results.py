@@ -50,6 +50,7 @@ from apps.tokens.models import HostGrant, PersonalToken
 from apps.workspaces.models import WorkspaceMembership
 from tests.access_helpers import declare
 from tests.fixtures import site_gateway as sg
+from tests.fixtures.built_once import built_once
 from tests.fixtures.host_results import META_KEY, ResultStore, facts
 from tests.fixtures.sensitive import vault_key
 from tests.fixtures.accounts import logged_in as client_for
@@ -171,7 +172,7 @@ def _grant(app, token, user):
         expires_at=timezone.now() + timedelta(minutes=10), confirmed_at=timezone.now()))
 
 
-@pytest.fixture()
+@built_once
 def w():
     """sg.world (a visitor's conversation, for `site_read`) plus a member's own
     conversation on the same site with two colleagues, each with their own grant."""

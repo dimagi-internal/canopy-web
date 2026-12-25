@@ -22,6 +22,7 @@ from apps.canopy_sessions import placement as session_placement
 from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
 from apps.harness.models import Runner, RunnerAdmin, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -29,7 +30,7 @@ URL = "/api/canopy-sessions/handoff-report"
 CAPS = {"sessions": True, "projects": ["canopy-web"]}
 
 
-@pytest.fixture
+@built_once
 def ctx():
     user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)

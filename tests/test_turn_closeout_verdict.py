@@ -14,6 +14,7 @@ from django.test import Client
 from apps.agents.models import Agent
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -22,7 +23,7 @@ ASK = ("⏸ Session paused — waiting on you for: @jjackson: run `aws sso login
        "[closeout: NEEDS_YOU]")
 
 
-@pytest.fixture
+@built_once
 def hal():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)

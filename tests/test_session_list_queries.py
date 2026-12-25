@@ -21,11 +21,12 @@ from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def world():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)

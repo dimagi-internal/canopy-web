@@ -24,13 +24,14 @@ from apps.canopy_sessions.models import Message, Session, SessionParticipant
 from apps.harness import caller_context, claim, isolation, services, turn_agent_tokens
 from apps.harness.models import Runner, Turn
 from tests.fixtures.brain_world import brain_world, member, user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import with_bearer as _rest
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = brain_world()
     ws, owner = out["ws"], out["owner"]

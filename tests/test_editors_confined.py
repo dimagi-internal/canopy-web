@@ -13,6 +13,7 @@ from apps.agents.models import Agent, AgentAdmin, AgentGrant
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 
 READ_MODE_DOC = {"ask": {"tools": ["Read"]}}
 
@@ -24,7 +25,7 @@ def test_the_editors_setting_is_retired_and_points_at_the_access_list(value):
     assert "access list" in str(exc.value)
 
 
-@pytest.fixture()
+@built_once
 def w(db):
     op = User.objects.create_user("op", "op@dimagi.com", "pw")
     adm = User.objects.create_user("adm", "adm@dimagi.com", "pw")

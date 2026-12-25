@@ -18,16 +18,17 @@ from apps.passkeys import stepup
 from apps.passkeys.models import Passkey
 from apps.passkeys.testing import SoftAuthenticator, grant_step_up
 from tests.token_helpers import pat_token
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def jj():
     return get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
 
 
-@pytest.fixture
+@built_once
 def browser(jj):
     c = Client()
     c.force_login(jj)

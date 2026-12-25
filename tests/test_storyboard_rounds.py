@@ -11,11 +11,12 @@ from apps.harness.models import Turn
 from apps.storyboards import rounds as board_rounds
 from apps.storyboards.models import Act, Entry, Storyboard
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def world():
     jj = User.objects.create_user("jj", "jj@dimagi.com", "pw", first_name="Jonathan")
     ace_user = User.objects.create_user("ace", "ace@dimagi-ai.com", "pw")
@@ -177,6 +178,7 @@ def test_round_payload_never_exposes_a_members_email(world):
 # --- Task 4: decision edits inside a round are staged ---
 
 from apps.storyboards import decisions as dsvc  # noqa: E402
+from tests.fixtures.built_once import built_once
 
 ROW = {"id": "banner", "question": "Rename?", "options": ["Rename and re-record", "Keep as is"],
        "recommended": "Rename and re-record", "review_ask": "required-before",

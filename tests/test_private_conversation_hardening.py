@@ -33,6 +33,7 @@ from apps.harness import ledger, sensitivity, session_sync
 from apps.harness.models import Runner, Turn, TurnEvent, TurnTranscript
 from apps.workspaces.models import WorkspaceMembership
 from canopy_transcript import BLOCK_STRIDE as S
+from tests.fixtures.built_once import built_once
 from tests.fixtures.sensitive import (
     ASKED,
     REPLY,
@@ -48,7 +49,7 @@ from tests.fixtures.sensitive import (
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w(db):
     return world()
 

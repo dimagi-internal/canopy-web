@@ -17,6 +17,7 @@ from apps.products import vocabulary as v
 from apps.products.models import AreaChange, AreaReport, AreaWeek, Product, ProductArea
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.built_once import built_once
 
 User = get_user_model()
 
@@ -36,7 +37,7 @@ areas:
 """
 
 
-@pytest.fixture
+@built_once
 def world(db):
     owner = User.objects.create(username="owner", email="owner@x.org")
     admin_above = User.objects.create(username="above", email="above@x.org")

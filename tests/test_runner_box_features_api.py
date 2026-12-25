@@ -16,13 +16,14 @@ from apps.harness import aws_iam_proof
 from apps.harness.models import Runner, RunnerAccountList, RunnerAdmin, RunnerFlag, RunnerFleet, RunnerFleetTree
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 ON = {"shared_env": True, "turn_users": True}
 ROLE = "arn:aws:iam::858923557655:role/canopy-fleet-dimagi-fleet-1"
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     admin = User.objects.create_user("adm", "adm@dimagi.com", "pw")
@@ -100,7 +101,7 @@ def test_a_sensitive_box_is_told_no_features_whatever_is_stored(w, monkeypatch):
 # ── a fleet's setting, for every machine of it ───────────────────────────────
 
 
-@pytest.fixture()
+@built_once
 def fleet(w):
     alist = RunnerAccountList.objects.create(name="fleet accounts", workspace=w["ws"], owner=w["owner"])
     fleet = RunnerFleet.objects.create(name="f1", workspace=w["ws"], owner=w["owner"], role_arn=ROLE, role_jkt="j",
@@ -140,7 +141,7 @@ def test_another_trees_runner_on_the_machine_does_not_take_the_fleets_features(w
     assert {x["name"]: x["features"] for x in _box_read(monkeypatch).json()["runners"]}["fleet-1-a-marshellis"] == ON
 
 
-@pytest.fixture()
+@built_once
 def tree(w, fleet):
     root = Workspace.objects.create(slug="marshellis", display_name="M", created_by=w["owner"])
     WorkspaceMembership.objects.create(user=w["stranger"], workspace=root, role=WorkspaceMembership.EDITOR)

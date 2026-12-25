@@ -29,6 +29,7 @@ from apps.harness.routing import ENVELOPE_VERSION, PROFILES_VERSION
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -60,7 +61,7 @@ def _runner(name, kind, owner):
     return enrolled(online_runner(name, owner, kind=kind, capabilities=CAPS))
 
 
-@pytest.fixture
+@built_once
 def fleet():
     User = get_user_model()
     jj = User.objects.create_user(username="jj", email="jj@dimagi.com", first_name="Jonathan",

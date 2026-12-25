@@ -23,6 +23,7 @@ from apps.events.models import Event
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.brain_world import brain_world, member, reads, user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -34,7 +35,7 @@ def _chat(ws, who, text):
     return s
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = brain_world()
     out.pop("session").delete()
@@ -89,7 +90,7 @@ def _proposed(viewer, slugs=("acme",)):
     return [e for e in g["edges"] if e["proposed"]]
 
 
-@pytest.fixture()
+@built_once
 def linked(w):
     from apps.agents.models import AgentProject
     from apps.brain.models import ProjectSignature

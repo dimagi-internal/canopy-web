@@ -27,13 +27,14 @@ from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from tests.access_helpers import editors_run
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 WS = "turn-acl-ws"
 
 
-@pytest.fixture
+@built_once
 def fleet():
     ws = a_workspace(WS)  # named slug -> no access_request_domains
     agent = Agent.objects.create(slug="runbot", name="Run Bot", workspace=ws)

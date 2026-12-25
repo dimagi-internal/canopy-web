@@ -13,6 +13,7 @@ from django.test import Client
 from apps.workspaces import notifications
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
 from tests.fixtures.accounts import user_at as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -23,7 +24,7 @@ def _public_base(settings):
     settings.CANOPY_PUBLIC_BASE_URL = "https://canopy.example"
 
 
-@pytest.fixture
+@built_once
 def org():
     owner = _user("owner@dimagi.com")
     ws = Workspace.objects.create(slug="org", display_name="Org", created_by=owner,

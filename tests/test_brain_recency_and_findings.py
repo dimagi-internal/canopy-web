@@ -16,6 +16,7 @@ from apps.events.models import Event
 from tests.fixtures.brain_world import ago as _ago, read_page, start_target as _start
 from tests.fixtures.accounts import logged_in as _c
 from tests.fixtures.brain_findings import finding_world
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
@@ -40,7 +41,7 @@ def _grow(s, who, n, *, age=None):
                                author={"user_id": who.pk})
 
 
-w = pytest.fixture(finding_world)
+w = built_once(finding_world)
 
 
 def _titles(page):

@@ -16,6 +16,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import join as _join
 from tests.fixtures.accounts import logged_in as _client
 from tests.fixtures.accounts import user_at as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -25,7 +26,7 @@ def _ws(slug, parent, by):
     return Workspace.objects.create(slug=slug, display_name=slug.title(), parent=parent, created_by=by)
 
 
-@pytest.fixture
+@built_once
 def tree():
     """org ─┬─ connect ── field
             └─ labs

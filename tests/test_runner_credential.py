@@ -18,16 +18,17 @@ from apps.harness import runners
 from apps.harness.models import Runner, RunnerCredential, RunnerLogin
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import browser_of_owner, owner_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 ZK = "zk1:" + "A" * 60
 
-owner = pytest.fixture(owner_signs_up)
-client = pytest.fixture(browser_of_owner)
+owner = built_once(owner_signs_up)
+client = built_once(browser_of_owner)
 
 
-@pytest.fixture()
+@built_once
 def runner(owner):
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
     WorkspaceMembership.objects.create(workspace=ws, user=owner, role=WorkspaceMembership.OWNER)

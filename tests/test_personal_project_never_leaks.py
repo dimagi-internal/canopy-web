@@ -38,6 +38,7 @@ from tests._source import iter_app_sources
 
 pytestmark = [pytest.mark.guard, pytest.mark.django_db]
 
+from tests.fixtures.built_once import built_once
 from tests.fixtures.personal_project_world import (
     _REQUIRED_QUERY,
     MARK,
@@ -52,7 +53,7 @@ from tests.fixtures.personal_project_world import (
 )
 
 
-@pytest.fixture()
+@built_once
 def world() -> dict:
     return _make_world()
 
@@ -309,7 +310,7 @@ def _board_model_names(tree: ast.Module, rel: str) -> set[str]:
 def _query_sites() -> list[tuple[str, str, int]]:
     """(file, enclosing function, line) of every query that does not ask the read rule."""
     out = []
-    for src in iter_app_sources(("apps",)):
+    for src in iter_app_sources(("apps",), mentioning=("AgentProject", "AgentTask")):
         if src.rel.startswith("apps/agent_tasks/") or "/migrations/" in src.rel:
             continue
         names = _board_model_names(src.tree, src.rel)

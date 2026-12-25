@@ -11,13 +11,14 @@ from django.test import Client
 from apps.brain import cascade, consent
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.brain_world import agree, brain_world, member
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 URL = "/api/me/learning/"
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = brain_world()
     out["other"] = Workspace.objects.create(slug="other", display_name="Other", created_by=out["owner"])

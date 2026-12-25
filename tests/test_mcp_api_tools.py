@@ -25,6 +25,7 @@ from apps.mcp.server import mcp
 from apps.tokens.middleware import BearerTokenAuthMiddleware
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_claims
 from tests.fixtures.mcp_calls import tools_by_name as _tools
 from tests.fixtures.personal_project_world import _schema
@@ -46,7 +47,7 @@ def _operation_ids():
     return {op["operationId"] for item in _schema()["paths"].values() for op in item.values()}
 
 
-@pytest.fixture()
+@built_once
 def tenancy(db):
     jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     other = User.objects.create_user("other", "other@dimagi.com", "pw")

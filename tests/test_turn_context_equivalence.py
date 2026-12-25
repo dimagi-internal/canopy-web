@@ -40,6 +40,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 
 from . import legacy_decide as reference  # the rule that was replaced, frozen as it was deleted
 from .access_helpers import allow, declare, editors_run
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -74,7 +75,7 @@ def _new_answer(ctx) -> dict:
     return _outcome(answering_snapshot.answer_of(ctx))
 
 
-@pytest.fixture()
+@built_once
 def people():
     make = lambda name: get_user_model().objects.create_user(name, f"{name}@dimagi.com", "pw")  # noqa: E731
     return SimpleNamespace(

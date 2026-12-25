@@ -14,13 +14,14 @@ import pytest
 
 from tests.fixtures.accounts import browser_of_user, canopy_of_user, jj_signs_up
 from tests.fixtures.agents import echo_in_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-user = pytest.fixture(jj_signs_up)
-workspace = pytest.fixture(canopy_of_user)
-client = pytest.fixture(browser_of_user)
-agent = pytest.fixture(echo_in_workspace)
+user = built_once(jj_signs_up)
+workspace = built_once(canopy_of_user)
+client = built_once(browser_of_user)
+agent = built_once(echo_in_workspace)
 
 
 # One case per distinct clamp shape across the paginated surface: the 500-cap

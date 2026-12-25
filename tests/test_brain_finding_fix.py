@@ -13,6 +13,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
 from tests.fixtures.brain_world import brain_world, member, user
 from tests.token_helpers import bearer_headers, pat_token
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -21,7 +22,7 @@ BODY = {"severity": "high", "what_happened": "Cards keep coming back.", "suggest
         "evidence": [{"source": 1, "index": 3, "quote": "it kept surfacing"}]}
 
 
-@pytest.fixture()
+@built_once
 def w():
     out = brain_world()
     login = user("ada-login")

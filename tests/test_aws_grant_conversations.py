@@ -30,6 +30,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
 from tests.access_helpers import allow
+from tests.fixtures.built_once import built_once
 from tests.fixtures.passkey_confirm import approve_approval
 from tests.token_helpers import bearer_client, pat_client
 
@@ -94,7 +95,7 @@ class World:
         return self.login(self.turn(chat=self.chat(title), by=by or self.owner))
 
 
-@pytest.fixture()
+@built_once
 def w():
     return World()
 

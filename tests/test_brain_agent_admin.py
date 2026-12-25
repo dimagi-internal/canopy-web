@@ -36,6 +36,7 @@ from apps.mcp.server import mcp
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.brain_world import aim, member, reads, user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_token as _mcp_as
 from tests.fixtures.turns import asked_turn
 from tests.token_helpers import bearer_headers, pat_token
@@ -44,7 +45,7 @@ pytestmark = pytest.mark.django_db
 J = "application/json"
 
 
-@pytest.fixture()
+@built_once
 def w():
     registry.ensure_builtin()
     registry.ensure_learners()

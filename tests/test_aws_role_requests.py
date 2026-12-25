@@ -21,6 +21,7 @@ from apps.agents.models import Agent, AgentAdmin, AgentAwsRoleRequest
 from apps.approvals import kinds, services
 from apps.approvals.models import ApprovalRequest
 from apps.passkeys.testing import grant_step_up
+from tests.fixtures.built_once import built_once
 from tests.fixtures.passkey_confirm import approve_approval
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
@@ -57,7 +58,7 @@ def sts(monkeypatch, settings):
     return fake
 
 
-@pytest.fixture()
+@built_once
 def w():
     class W:
         pass

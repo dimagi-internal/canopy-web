@@ -26,6 +26,7 @@ from apps.events.models import Event, SettingChange
 from apps.workspaces.links import base_url
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import stepped_up as _browser
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import (
     CLIENT_SECRET,
     FakeSF,
@@ -55,17 +56,17 @@ def _ws(slug, name, **members):
     return w
 
 
-@pytest.fixture
+@built_once
 def admin():
     return _mk("ad")
 
 
-@pytest.fixture
+@built_once
 def editor():
     return _mk("ed")
 
 
-@pytest.fixture
+@built_once
 def ws(admin, editor):
     return _ws("w", "Dimagi", admin=[admin], editor=[editor])
 

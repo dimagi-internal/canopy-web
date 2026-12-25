@@ -34,6 +34,7 @@ from apps.mcp.turn_scope import LEAN_PAGE_TOOLS, lean_page_tool
 from apps.tokens.models import PersonalToken
 from tests.access_helpers import declare
 from tests.fixtures import site_gateway as sg
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -47,7 +48,7 @@ LEAN = {
 host = pytest.fixture(sg.host_mcp)
 
 
-@pytest.fixture()
+@built_once
 def w():
     w = sg.world()
     declare(w["agent"], LEAN)

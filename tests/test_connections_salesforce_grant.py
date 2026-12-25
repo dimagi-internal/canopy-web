@@ -28,6 +28,7 @@ from apps.connections.models import Connection, TemporaryAccess
 from apps.dynamic_views import services as view_services
 from apps.events.models import Event
 from apps.workspace_apps.models import AppInstallation, AppTemplate
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import (
     REVOKE_URL,
@@ -52,7 +53,7 @@ LEAD = "00Q5g00000AbCdEFGH"
 key = pytest.fixture(software_server_key)
 
 
-@pytest.fixture
+@built_once
 def w(key):
     """jj, a member of `w` whose Salesforce app is set up, with a view that reads their own Salesforce,
     and nothing connected or allowed yet."""

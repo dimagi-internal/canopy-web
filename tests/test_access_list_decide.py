@@ -17,6 +17,7 @@ from apps.agents.models import Agent, AgentAdmin, AgentGrant
 from apps.contacts.models import Contact
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M, G = WorkspaceMembership, AgentGrant
@@ -29,7 +30,7 @@ IFACE = {"capabilities": {
 }}
 
 
-@pytest.fixture()
+@built_once
 def w():
     mk = get_user_model().objects.create_user
     boss, op, ed, vw, out = (mk(n, f"{n}@dimagi.com", "pw") for n in ("boss", "op", "ed", "vw", "out"))

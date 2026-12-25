@@ -30,6 +30,7 @@ from apps.harness.models import Runner, RunnerAccessToken, RunnerAssignment
 from apps.mcp import api_tools
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connection_calls import (
     TokensWorld,
     _runner_of,
@@ -47,12 +48,12 @@ from tests.fixtures.vault_zk import ref as zk_ref
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def world():
     return TokensWorld()
 
 
-@pytest.fixture
+@built_once
 def shared(world):
     """eva's own Salesforce, shared to every machine that runs eva."""
     world.conn = world.shared(world.evas(), agents=[world.eva])

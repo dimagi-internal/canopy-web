@@ -27,13 +27,14 @@ from apps.harness import initiator as who
 from apps.harness import services
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("agents_granted")]
 
 BASE = "/api/hcp"
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     org = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

@@ -24,6 +24,7 @@ from apps.tokens.models import AgentStoredLoginUse, PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -74,7 +75,7 @@ class World:
         return r.json()["token"]
 
 
-@pytest.fixture
+@built_once
 def world():
     return World()
 

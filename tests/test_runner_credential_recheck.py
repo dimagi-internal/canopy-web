@@ -22,6 +22,7 @@ from apps.harness import services
 from apps.harness.models import Runner, RunnerCredential, RunnerAccountList, RunnerLogin
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -29,7 +30,7 @@ pytestmark = pytest.mark.django_db
 REPO = Path(__file__).resolve().parent.parent
 
 
-@pytest.fixture
+@built_once
 def ctx():
     user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)

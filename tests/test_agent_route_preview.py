@@ -13,6 +13,7 @@ from apps.harness.models import Runner, RunnerAssignment, WorkspaceRunnerOrder
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -24,7 +25,7 @@ def _runner(owner, name, *, kind=Runner.EMDASH, status=Runner.ONLINE):
     ))
 
 
-@pytest.fixture
+@built_once
 def world():
     """ACE as it was found: ordered onto the cloud box alone, with a person route
     that puts jj's laptops first (the first of them offline), not strict."""

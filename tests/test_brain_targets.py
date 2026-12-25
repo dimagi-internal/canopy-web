@@ -24,11 +24,12 @@ from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.brain_world import aim, fire, member, reads, user
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def w():
     registry.ensure_builtin()
     jj, ca, ce, la, alice, bob = (user(n) for n in ("jj", "connect_admin", "connect_editor", "labs_admin", "alice",

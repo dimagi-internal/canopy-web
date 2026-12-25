@@ -12,11 +12,12 @@ from apps.canopy_sessions.models import Session, SessionParticipant
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def world():
     agent_login, jj, mate, watcher, outsider = (_user(n) for n in ("ace", "jj", "mate", "watcher", "outsider"))
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)

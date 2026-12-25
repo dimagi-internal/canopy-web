@@ -11,6 +11,7 @@ from django.urls import reverse
 from apps.tokens.cli_authorize_views import _validate_callback, cli_authorize
 from apps.tokens.models import PersonalToken
 from tests.fixtures.accounts import alice_and_her_browser
+from tests.fixtures.built_once import built_once
 
 User = get_user_model()
 
@@ -66,7 +67,7 @@ def _qs(**overrides) -> dict:
     return base
 
 
-authed_client = pytest.fixture(alice_and_her_browser)
+authed_client = built_once(alice_and_her_browser)
 
 
 @override_settings(REQUIRE_AUTH=False)  # bypass LoginRequiredMiddleware

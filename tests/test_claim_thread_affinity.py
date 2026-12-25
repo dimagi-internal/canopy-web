@@ -17,13 +17,14 @@ from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness import claim
 from apps.harness.models import Runner, RunnerAssignment, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 THREAD = "1a2b3c4d5e6f7081"
 
 
-@pytest.fixture
+@built_once
 def fleet():
     owner = get_user_model().objects.create_user(username="owner", email="owner@example.com")
     ws = Workspace.objects.create(slug="acme", display_name="Acme", created_by=owner)

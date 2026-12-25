@@ -17,38 +17,39 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import stepped_up_browser_of_user
 from tests.fixtures.accounts import user_named as _mk
 from tests.fixtures.agents import eva_of_user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import FakeSF, _stored, home, sf_app
 from tests.token_helpers import pat_headers
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def user():
     return _mk("jj")
 
 
-@pytest.fixture
+@built_once
 def other():
     return _mk("other")
 
 
-@pytest.fixture
+@built_once
 def ws(user):
     w = Workspace.objects.create(slug="w", display_name="W", created_by=user)
     WorkspaceMembership.objects.create(workspace=w, user=user, role=WorkspaceMembership.EDITOR)
     return w
 
 
-eva = pytest.fixture(eva_of_user)
+eva = built_once(eva_of_user)
 
 
-@pytest.fixture
+@built_once
 def echo(ws, user):
     return Agent.objects.create(slug="echo", name="Echo", workspace=ws, owner=user)
 
 
-client = pytest.fixture(stepped_up_browser_of_user)
+client = built_once(stepped_up_browser_of_user)
 
 
 # ---- list / disconnect (mine) ---------------------------------------------------

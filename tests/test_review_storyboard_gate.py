@@ -19,6 +19,7 @@ from apps.reviews.models import ReviewRequest
 from apps.storyboards import review_gate
 from apps.storyboards.models import Act, Entry, Storyboard, StoryboardDecision
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -47,7 +48,7 @@ def _request_json(slug="supply-phones-every-adult", run_id="supply-phones-every-
     }
 
 
-@pytest.fixture()
+@built_once
 def world():
     jj = User.objects.create_user("jj", "jj@dimagi.com", "pw", first_name="Jonathan")
     viewer = User.objects.create_user("lily", "lily@dimagi.com", "pw", first_name="Lily")

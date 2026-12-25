@@ -39,6 +39,7 @@ def _offenders() -> list[str]:
         if here == TARGET:
             continue
         tree = ast.parse(path.read_text(), filename=str(path))
+        aliases = _api_aliases(tree, here)
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and _resolve(node, here) == TARGET:
                 for alias in node.names:
@@ -46,7 +47,7 @@ def _offenders() -> list[str]:
                         found.append(f"{path.relative_to(ROOT)}:{node.lineno} imports {alias.name}")
             elif isinstance(node, ast.Attribute) and node.attr.startswith("_") and not node.attr.startswith("__"):
                 # `from apps.agents import api as agents_api; agents_api._helper(...)`
-                if isinstance(node.value, ast.Name) and node.value.id in _api_aliases(tree, here):
+                if isinstance(node.value, ast.Name) and node.value.id in aliases:
                     found.append(f"{path.relative_to(ROOT)}:{node.lineno} uses api.{node.attr}")
     return found
 

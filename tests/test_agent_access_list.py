@@ -14,6 +14,7 @@ from apps.agents import grants, roles
 from apps.agents.grants import Identity
 from apps.agents.models import Agent, AgentGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -84,7 +85,7 @@ def test_no_role_may_do_nothing_and_a_typo_is_loud():
 
 # --- the access list -----------------------------------------------------------------
 
-@pytest.fixture()
+@built_once
 def w():
     mk = get_user_model().objects.create_user
     boss, ed, vw, ada, out = (mk(n, f"{n}@dimagi.com", "pw") for n in ("boss", "ed", "vw", "ada", "out"))
@@ -330,7 +331,7 @@ def test_a_line_must_name_exactly_one_of_role_and_host_site(w):
 
 # --- "...or any workspace below it" -------------------------------------------------------
 
-@pytest.fixture()
+@built_once
 def tree(w):
     """dimagi > connect, ops; and a second organisation that must never be reached."""
     mk = get_user_model().objects.create_user

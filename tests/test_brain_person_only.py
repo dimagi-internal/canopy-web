@@ -15,11 +15,12 @@ from apps.oauth_server.models import OAuthClient, OAuthGrant
 from apps.tokens.models import PersonalToken
 from tests.fixtures.brain_world import agree, brain_world
 from tests.token_helpers import bearer_headers as _as
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
 
-w = pytest.fixture(brain_world)
+w = built_once(brain_world)
 
 
 def _oauth(user) -> str:

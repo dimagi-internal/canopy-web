@@ -18,12 +18,13 @@ from apps.canopy_sessions.models import Attachment, RunnerBinding, Session, Sess
 from apps.harness import caller_context, sensitivity
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.keys import ed25519_public_pem as _keypair_pub
 from tests.fixtures.sensitive import ASKED, REPLY, SENSITIVE, _converse, _socket, _turn, _unowned_thread, minted, world
 
 pytestmark = pytest.mark.django_db
 
-w = pytest.fixture(world)
+w = built_once(world)
 
 QUESTION = "Which of Amina's visits should I flag?"
 MENU = {"question": QUESTION, "title": "Amina", "body": "", "selected": None,

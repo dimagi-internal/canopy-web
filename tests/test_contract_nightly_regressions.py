@@ -35,13 +35,14 @@ from apps.harness.models import Runner
 from apps.harness.schemas.runners import RunnerIn
 from apps.tokens.schemas import MAX_TTL_DAYS
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 User = get_user_model()
 
 BIGGER_THAN_INT64 = 2**63
 
 
-@pytest.fixture
+@built_once
 def client(db):
     user = User.objects.create_user(username="fuzz", email="fuzz@dimagi.com", password="pw")
     c = Client()

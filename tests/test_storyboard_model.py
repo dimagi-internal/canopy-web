@@ -7,13 +7,14 @@ import pytest
 from apps.storyboards.models import Act, Entry, Storyboard
 from apps.workspaces.models import Workspace
 from tests.fixtures.accounts import jj_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-owner = pytest.fixture(jj_signs_up)
+owner = built_once(jj_signs_up)
 
 
-@pytest.fixture()
+@built_once
 def ws(owner):
     return Workspace.objects.create(
         slug="dimagi", display_name="Dimagi", created_by=owner

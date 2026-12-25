@@ -18,22 +18,23 @@ from apps.agents.models import Agent, AgentAdmin
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 URL = "/api/agents/scout/canopy-token"
 
 
-@pytest.fixture
+@built_once
 def ws():
     return a_workspace("scouts")
 
 
-@pytest.fixture
+@built_once
 def owner(ws):  # the AGENT's owner — a workspace admin (may invite), not a workspace owner
     return a_member(ws, email="olive@dimagi.com", role=WorkspaceMembership.ADMIN)
 
 
-@pytest.fixture
+@built_once
 def agent(ws, owner):
     return Agent.objects.create(slug="scout", name="Scout", workspace=ws, owner=owner,
                                 email="scout@dimagi-ai.com")

@@ -10,11 +10,12 @@ from apps.harness import runners as harness_runners
 from apps.harness.models import Runner, RunnerLogin
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def world():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     editor = User.objects.create_user("ed", "ed@dimagi.com", "pw")

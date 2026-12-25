@@ -16,6 +16,7 @@ from apps.events import activity
 from apps.pulse import counts, measures, service, trends
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.brain_world import brain_world, member, user
+from tests.fixtures.built_once import built_once
 
 User = get_user_model()
 
@@ -68,7 +69,7 @@ def test_a_lens_opens_with_a_headline_that_has_a_trend_to_tell():
 NOW = dt.datetime(2026, 12, 17, 15, 0, tzinfo=dt.UTC)
 
 
-@pytest.fixture
+@built_once
 def org(db):
     boss, lead_ = (User.objects.create(username=e, email=e) for e in ("boss@x.org", "lead@x.org"))
     root = Workspace.objects.create(slug="acme", display_name="Acme", created_by=boss)
@@ -144,7 +145,7 @@ def test_brains_history_is_read_only_where_the_learning_lens_is_shown(org, monke
 
 # ---- what to do next ----------------------------------------------------------------------------------------------
 
-@pytest.fixture
+@built_once
 def world(db):
     return brain_world()
 

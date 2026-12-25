@@ -10,18 +10,19 @@ from django.contrib.auth import get_user_model
 
 from apps.agents.models import Agent, AgentSkill
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def user(db):
     return get_user_model().objects.create_user(
         username="sup@dimagi.com", email="sup@dimagi.com", password="x"
     )
 
 
-@pytest.fixture
+@built_once
 def agent(db, user):
     ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=user)
     WorkspaceMembership.objects.create(
@@ -30,7 +31,7 @@ def agent(db, user):
     return Agent.objects.create(slug="echo", name="Echo", workspace=ws)
 
 
-@pytest.fixture
+@built_once
 def client_in(client, user):
     client.force_login(user)
     return client

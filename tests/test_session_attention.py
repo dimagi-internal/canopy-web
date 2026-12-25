@@ -24,6 +24,7 @@ from apps.canopy_sessions.models import Message, RunnerBinding, Session, Session
 from apps.harness.models import Runner, Turn
 from apps.harness.testing import enrolled
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 NOW = dt.datetime(2027, 1, 5, 12, 0, tzinfo=dt.UTC)
 AGO = lambda **kw: NOW - dt.timedelta(**kw)  # noqa: E731
@@ -194,7 +195,7 @@ def test_unseen_is_agent_output_newer_than_the_viewers_last_look():
 # --- the list read ------------------------------------------------------------------
 
 
-@pytest.fixture
+@built_once
 def world():
     jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=jj)

@@ -15,13 +15,14 @@ from apps.contacts import hcp, people
 from apps.contacts.hcp import purposes
 from apps.contacts.models import PersonAuditEvent, PersonFact, PersonGrant
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import send_json as _json
 from tests.fixtures.people_brain import lilis_metrics_turn as _turn
 from tests.fixtures.small_worlds import lili_and_ada
 
 pytestmark = pytest.mark.django_db
 
-w = pytest.fixture(lili_and_ada)
+w = built_once(lili_and_ada)
 
 
 def _session(w):

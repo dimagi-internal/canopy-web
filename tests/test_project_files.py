@@ -23,6 +23,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import bearer_headers
 from tests.fixtures.accounts import stepped_up as _client, user_named as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 BASE = "/api/workspace-projects/dimagi/intacct/files"
@@ -35,7 +36,7 @@ def _pat(user):
     return bearer_headers(raw)
 
 
-@pytest.fixture
+@built_once
 def w():
     class W:
         pass

@@ -21,6 +21,7 @@ from apps.canopy_sessions.models import Session
 from apps.harness.models import RunnerAssignment, Turn
 from tests.fixtures.accounts import dimagi_of_owner
 from tests.fixtures.agents import echo_in_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -46,21 +47,21 @@ def _hb(client, rid):
     assert resp.status_code == 200, resp.content
 
 
-@pytest.fixture()
+@built_once
 def owner():
     return User.objects.create_user("jj", "jj@dimagi.com", "pw", first_name="Jonathan")
 
 
-workspace = pytest.fixture(dimagi_of_owner)
-agent = pytest.fixture(echo_in_workspace)
+workspace = built_once(dimagi_of_owner)
+agent = built_once(echo_in_workspace)
 
 
-@pytest.fixture()
+@built_once
 def chat_session_with_agent(workspace, agent, owner):
     return Session.objects.create(workspace=workspace, agent=agent, created_by=owner, title="t")
 
 
-@pytest.fixture()
+@built_once
 def paired_runner_client(owner, agent):
     client = Client()
     client.force_login(owner)

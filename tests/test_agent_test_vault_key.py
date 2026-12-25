@@ -28,13 +28,14 @@ from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.agent_test_key import passphrase_keyset as _passphrase_keyset
+from tests.fixtures.built_once import built_once
 from tests.fixtures.sensitive import SENSITIVE, rewrap_for, unwrap, world
 from tests.fixtures.vault_zk import ref
 from tests.token_helpers import bearer_headers
 
 pytestmark = pytest.mark.django_db
 
-@pytest.fixture()
+@built_once
 def w():
     x = world()
     login = User.objects.create_user("labsdata-login", "labsdata@dimagi-ai.com", "pw")

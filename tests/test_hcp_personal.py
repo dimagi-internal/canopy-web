@@ -21,6 +21,7 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -31,7 +32,7 @@ def _post(c, path, body):
     return c.post(BASE + path, data=json.dumps(body), content_type="application/json")
 
 
-@pytest.fixture()
+@built_once
 def loner():
     """Signed in, a member of nothing."""
     return User.objects.create_user("solo", "solo@dimagi.com", "pw")

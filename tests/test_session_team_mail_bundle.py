@@ -11,12 +11,13 @@ from apps.canopy_sessions.models import Message, Session
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import pat_headers
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 VIA = "virtual-board@dimagi.ai"
 
 
-@pytest.fixture()
+@built_once
 def w():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="board", display_name="Virtual board", created_by=owner)

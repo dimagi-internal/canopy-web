@@ -17,6 +17,7 @@ from apps.harness.models import FailureInvestigation, Runner, Turn
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_user, a_workspace
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -37,7 +38,7 @@ def ace(ws):
     return Agent.objects.create(slug="ace", name="ACE", workspace=ws, user=a_user("ace@dimagi-ai.com"))
 
 
-@pytest.fixture
+@built_once
 def runner():
     return Runner.objects.create(name="cloud-ec2-2", kind=Runner.EMDASH, owner=a_member())
 

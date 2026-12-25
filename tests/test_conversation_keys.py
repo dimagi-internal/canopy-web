@@ -26,6 +26,7 @@ from apps.harness import sensitivity
 from apps.harness.models import Runner
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.sensitive import (
     ASKED,
     REPLY,
@@ -44,7 +45,7 @@ pytestmark = pytest.mark.django_db
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VECTORS = ROOT / "docs/vault/chat-v1/chat_v1_vectors.json"
 
-w = pytest.fixture(world)
+w = built_once(world)
 
 
 def _peer(w, name="peer", *, key=True):

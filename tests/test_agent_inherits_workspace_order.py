@@ -22,6 +22,7 @@ from apps.harness.models import Runner, RunnerAssignment, Turn, WorkspaceRunnerO
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -47,7 +48,7 @@ def _enqueue(agent, key="t1", origin=Turn.ORIGIN_API, age_seconds=0):
     return turn
 
 
-@pytest.fixture
+@built_once
 def tree():
     """Dimagi (owned by jj) with Connect below it; jj's three boxes."""
     jj = _user("jj")

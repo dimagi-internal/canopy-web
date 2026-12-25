@@ -35,6 +35,7 @@ from apps.connections.providers.salesforce import SalesforceProvider
 from apps.events.models import Event
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import (
     REDIRECT,
     REVOKE_URL,
@@ -75,7 +76,7 @@ class World:
                                    options={"allowed_domains": allowed}, by=self.person)
 
 
-@pytest.fixture
+@built_once
 def world():
     return World()
 

@@ -10,6 +10,7 @@ from apps.agents.models import Agent, AgentAdmin
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
 from tests.fixtures.accounts import user_at as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -22,7 +23,7 @@ def _get(user, slug="dimagi"):
     return c.get(f"/api/workspaces/{slug}/agent-topology")
 
 
-@pytest.fixture
+@built_once
 def fleet():
     """Ada (dimagi) and Hal (connect, a division). Hal's interface gives members
     only read mode — exactly the shape that made every Ada→Hal dispatch fail."""

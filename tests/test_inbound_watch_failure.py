@@ -17,16 +17,17 @@ from apps.events.models import Event
 from apps.inbound import services
 from apps.inbound.models import InboundMailbox, InboundPushConfig
 from tests.fixtures.accounts import browser_of_user, dimagi_of_user, jj_signs_up
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 ERROR = "https://oauth2.googleapis.com/token -> 401: unauthorized_client"
 
-user = pytest.fixture(jj_signs_up)
-workspace = pytest.fixture(dimagi_of_user)
+user = built_once(jj_signs_up)
+workspace = built_once(dimagi_of_user)
 
 
-@pytest.fixture()
+@built_once
 def mailbox(workspace, user):
     agent = Agent.objects.create(slug="echo", name="Echo", workspace=workspace)
     InboundPushConfig.objects.create(workspace=workspace, audience="a", service_account="s")

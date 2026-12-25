@@ -24,18 +24,19 @@ from apps.tokens.models import AppCredential, AppCredentialAgent, ContactToken, 
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
 from tests.token_helpers import bearer_client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 IFACE = {"capabilities": {"connect": {"tools": ["mcp__*canopy-web__who_is_asking"]}}}
 
 
-@pytest.fixture()
+@built_once
 def key():
     return generate_private_key("EdDSA")
 
 
-@pytest.fixture()
+@built_once
 def site(key):
     owner = User.objects.create_user("op", "op@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)

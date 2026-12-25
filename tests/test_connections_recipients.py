@@ -23,6 +23,7 @@ from apps.harness import device_keys
 from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import (
     ShareWorld,
     endorse,
@@ -36,7 +37,7 @@ from tests.fixtures.vault_zk import ref as zk_ref
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def world():
     return ShareWorld()
 
@@ -215,7 +216,7 @@ def _statement(world, *agents, endorsers=()):
     return {"agents": sorted(str(a.pk) for a in agents), "my_computers": [], "endorsers": sorted(endorsers)}
 
 
-vouched = pytest.fixture(eva_endorsed_by_an_admin)
+vouched = built_once(eva_endorsed_by_an_admin)
 
 
 def test_a_machine_counts_only_through_the_owner_or_a_listed_endorser(vouched):

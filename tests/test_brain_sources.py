@@ -19,11 +19,12 @@ from apps.contacts.models import Contact
 from apps.harness import runner_requirements as rr
 from apps.harness.models import Runner
 from tests.fixtures.brain_world import brain_world, user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 copy = importlib.import_module("apps.brain.migrations.0002_copy_coaching_opt_ins").copy
 
-w = pytest.fixture(brain_world)
+w = built_once(brain_world)
 
 
 def who(src):

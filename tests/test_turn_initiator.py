@@ -305,7 +305,7 @@ ENTRY_POINTS = {"enqueue_turn", "send_message", "transfer_session"}
 
 def _calls_missing_initiator() -> list[str]:
     missing = []
-    for rel, tree in ((src.rel, src.tree) for src in iter_app_sources(("apps",))):
+    for rel, tree in ((src.rel, src.tree) for src in iter_app_sources(("apps",), mentioning=ENTRY_POINTS)):
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue

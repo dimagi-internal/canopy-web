@@ -22,6 +22,7 @@ from apps.harness import device_keys
 from apps.harness.models import Runner, RunnerDeviceKey
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -29,7 +30,7 @@ URL = "/api/runner-device-key-requests/"
 HTU = f"http://testserver{URL}"
 
 
-@pytest.fixture
+@built_once
 def box():
     jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)

@@ -18,13 +18,14 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
 from tests.fixtures.accounts import join as _member
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 JWK = {"kty": "EC", "crv": "P-256", "x": "x", "y": "y"}
 
 
-@pytest.fixture
+@built_once
 def world():
     class W:
         pass

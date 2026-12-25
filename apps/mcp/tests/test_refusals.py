@@ -16,6 +16,7 @@ from apps.host_grants import host_gateway
 from apps.mcp.refusals import Refusal, as_tool_error
 from apps.mcp.server import mcp
 from tests.fixtures import site_gateway as sg
+from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_user
 
 
@@ -28,7 +29,7 @@ def counted(monkeypatch):
     sdk.uninstall()
 
 
-@pytest.fixture()
+@built_once
 def person(db):
     return get_user_model().objects.create_user(username="p", email="p@dimagi.com")
 

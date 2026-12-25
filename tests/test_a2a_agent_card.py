@@ -17,6 +17,7 @@ from apps.agents.models import Agent, AgentAdmin
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare
 from tests.token_helpers import pat_client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -65,7 +66,7 @@ def _ext_url(slug):
     return f"/api/a2a/agents/{slug}/extendedAgentCard"
 
 
-@pytest.fixture()
+@built_once
 def w():
     op = User.objects.create_user("op", "op@dimagi.com", "pw")
     mem = User.objects.create_user("mem", "mem@elsewhere.org", "pw")

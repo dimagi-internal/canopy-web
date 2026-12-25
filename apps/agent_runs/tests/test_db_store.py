@@ -14,16 +14,17 @@ from apps.agent_runs.models import (
 )
 from apps.agent_runs.stores import DbRunStore, RunStore
 from apps.agents.models import Agent
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def agent(default_workspace):
     return Agent.objects.create(slug="echo", name="Echo", workspace=default_workspace)
 
 
-@pytest.fixture
+@built_once
 def run(agent):
     run = AgentRun.objects.create(
         agent=agent, label="demo", mode=AgentRun.REVIEW,

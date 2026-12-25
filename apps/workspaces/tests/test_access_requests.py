@@ -20,6 +20,7 @@ from apps.workspaces import access_requests
 from apps.workspaces.models import Workspace, WorkspaceAccessRequest, WorkspaceMembership as M
 from tests._source import iter_app_sources
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db
@@ -37,7 +38,7 @@ def _user(email, name=""):
     return User.objects.create(username=email, email=email, first_name=first, last_name=last)
 
 
-@pytest.fixture
+@built_once
 def org():
     """A dimagi-like org workspace: owner + admin + editor, takes requests from
     dimagi.com, auto-approve OFF (each test turns it on where it wants it)."""
@@ -338,7 +339,7 @@ def test_only_invite_acceptance_approval_and_creation_create_memberships():
     }
     creating = {"create", "get_or_create", "update_or_create", "bulk_create"}
     offenders = []
-    for src in iter_app_sources(("apps",)):
+    for src in iter_app_sources(("apps",), mentioning=("WorkspaceMembership", "memberships")):
         rel = src.rel
         if rel.endswith("testing.py"):
             continue

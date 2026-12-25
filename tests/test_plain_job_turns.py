@@ -27,6 +27,7 @@ from apps.harness.routing_orders import CASCADE_GRACE_SECONDS
 from apps.harness.models import AgentSchedule, Runner, RunnerAssignment, Turn
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -36,7 +37,7 @@ SLOT = dt.datetime(2026, 11, 4, 9, tzinfo=dt.UTC)
 WINDOW = dt.timedelta(minutes=schedule_turns.LATE_SLOT_WINDOW_MINUTES)
 
 
-@pytest.fixture()
+@built_once
 def w():
     user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user,
@@ -440,7 +441,7 @@ def test_a_job_lost_with_its_box_is_not_run_again(w):
 # --- review fixes ------------------------------------------------------------------------
 
 
-@pytest.fixture()
+@built_once
 def editor(w):
     ed = User.objects.create_user("ed", "ed@dimagi.com", "pw")
     wsvc.ensure_member(w["ws"], ed, WorkspaceMembership.EDITOR)

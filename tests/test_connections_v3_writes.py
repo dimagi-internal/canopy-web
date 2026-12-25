@@ -24,6 +24,7 @@ from apps.connections.wire import WireError
 from apps.harness import canopy_release, device_keys
 from apps.harness.models import RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
+from tests.fixtures.built_once import built_once
 from tests.fixtures.connection_calls import TokensWorld, lease, machine_write, material_for, runner_call
 from tests.fixtures.connection_calls import write_back as route_write_back
 from tests.fixtures.connections import _refresh_plain, refused
@@ -69,7 +70,7 @@ def rsa_keys():
     server_key_rsa.use_software_keys_for_tests(recipient=CW, signer=CW_SIGNER)
 
 
-@pytest.fixture
+@built_once
 def world():
     """TokensWorld, where jj has the owner RSA key, eva-cloud holds the machine RSA key (approved, a
     CLI that reads v3, endorsed v3 by jj), and `conn` is eva's connection as connect left it."""
@@ -86,7 +87,7 @@ def share_v3(world, conn=None, **kw) -> Connection:
     return sharing.share(conn, user=world.person, **v3_share(conn, world.person, **kw))
 
 
-@pytest.fixture
+@built_once
 def shared(world):
     """eva's connection shared as v3 to eva: sealed to jj's RSA key and eva-cloud's."""
     world.conn = share_v3(world, agents=[world.eva])

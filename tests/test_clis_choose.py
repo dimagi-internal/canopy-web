@@ -11,6 +11,7 @@ from apps.harness import clis
 from apps.harness import runner_requirements as rr
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -19,7 +20,7 @@ User = get_user_model()
 CONFINING = {"signed_in": True, "profiles": 3, "envelope": 2}
 
 
-@pytest.fixture
+@built_once
 def ws():
     owner = User.objects.create_user(username="o", email="o@dimagi.com")
     return Workspace.objects.create(slug="w", display_name="W", created_by=owner,

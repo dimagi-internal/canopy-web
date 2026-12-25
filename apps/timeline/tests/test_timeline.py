@@ -19,18 +19,19 @@ from apps.runs.tests.factories import (
 from apps.shareouts.models import Shareout
 from apps.shareouts.timeline import _period_slug
 from tests.fixtures.accounts import browser_of_owner
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 BASE = "/api/timeline/"
 
 
-@pytest.fixture
+@built_once
 def owner(db):
     return make_user()
 
 
-@pytest.fixture
+@built_once
 def ws(owner):
     """The owner's tenant. Workspace-scoped sources (walkthroughs, shareouts,
     agents) only surface rows in a workspace the caller belongs to, so
@@ -41,7 +42,7 @@ def ws(owner):
     return w
 
 
-client = pytest.fixture(browser_of_owner)
+client = built_once(browser_of_owner)
 
 
 def _at(model_cls, pk, when, field="created_at"):

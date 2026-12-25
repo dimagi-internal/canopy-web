@@ -21,6 +21,7 @@ from apps.harness import schedule_turns
 from apps.harness.models import AgentSchedule, Turn
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -32,14 +33,14 @@ def _next_week_9am_denver() -> dt.datetime:
     return dt.datetime(day.year, day.month, day.day, 9, 0, tzinfo=DENVER)
 
 
-@pytest.fixture()
+@built_once
 def owner(default_workspace):
     user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     wsvc.ensure_member(default_workspace, user, WorkspaceMembership.OWNER)
     return user
 
 
-@pytest.fixture()
+@built_once
 def agent(default_workspace):
     return Agent.objects.create(slug="ace", name="ACE", workspace=default_workspace)
 

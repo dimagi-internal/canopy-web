@@ -19,6 +19,7 @@ from .factories import (
     make_workspace,
 )
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -34,7 +35,7 @@ A_RUN = "alpha-2026-06-01-001"
 B_RUN = "bravo-2026-06-01-001"
 
 
-@pytest.fixture
+@built_once
 def two_tenants(db):
     ua = make_user("a@dimagi.com")
     ub = make_user("b@dimagi.com")

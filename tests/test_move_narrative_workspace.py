@@ -8,12 +8,13 @@ from django.core.management.base import CommandError
 
 from apps.reviews.models import ReviewRequest
 from apps.workspaces.models import Workspace
+from tests.fixtures.built_once import built_once
 from tests.fixtures.narrative_reviews import narrative_review as _review
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture()
+@built_once
 def workspaces():
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)

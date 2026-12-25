@@ -25,6 +25,7 @@ from apps.recipes.models import Recipe, RecipeRun, RecipeVersion
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import patch_json as _patch
 from tests.fixtures.http_calls import post_json as _post
 
@@ -40,7 +41,7 @@ def _user(ws, role, name):
     return u
 
 
-@pytest.fixture
+@built_once
 def w():
     ws = a_workspace("labs", access_request_domains=[])
     people = {

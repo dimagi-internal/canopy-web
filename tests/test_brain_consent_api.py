@@ -19,12 +19,13 @@ from apps.mcp.api_tools import excluded_reason
 from apps.tokens.models import PersonalToken
 from tests.fixtures.brain_world import brain_world, user
 from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 URL = "/api/me/learning/"
 
-w = pytest.fixture(brain_world)
+w = built_once(brain_world)
 
 
 def put(c, body, url=URL, **extra):

@@ -20,30 +20,31 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import dimagi_of_user, jj_signs_up
 from tests.fixtures.accounts import logged_in as _authed
 from tests.fixtures.agents import eva_in_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
 AUDIENCE = "https://labs.example/canopy/api/inbound/gmail/dimagi/"
 SIGNER = "push@project.iam.gserviceaccount.com"
 
-user = pytest.fixture(jj_signs_up)
-workspace = pytest.fixture(dimagi_of_user)
-agent = pytest.fixture(eva_in_workspace)
+user = built_once(jj_signs_up)
+workspace = built_once(dimagi_of_user)
+agent = built_once(eva_in_workspace)
 
 
-@pytest.fixture()
+@built_once
 def push_config(workspace):
     return InboundPushConfig.objects.create(
         workspace=workspace, audience=AUDIENCE, service_account=SIGNER
     )
 
 
-@pytest.fixture()
+@built_once
 def mailbox(agent, push_config):
     return InboundMailbox.objects.create(address="eva@dimagi-ai.com", agent=agent)
 
 
-@pytest.fixture()
+@built_once
 def runner(user, workspace):
     return Runner.objects.create(
         name="acedimagi-mbp-cdp",

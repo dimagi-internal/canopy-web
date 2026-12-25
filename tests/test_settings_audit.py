@@ -20,12 +20,13 @@ from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import pat_client
 from tests.fixtures.accounts import logged_in as _session
+from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import patch_json as _patch, put_json as _put
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def fleet():
     User = get_user_model()
     jj = User.objects.create_user(username="jj", email="jj@dimagi.com")

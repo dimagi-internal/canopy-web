@@ -18,6 +18,7 @@ from apps.harness import auto_debug, turn_abort
 from apps.harness.models import AgentSchedule, FailureInvestigation, Runner, Turn
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_user, a_workspace
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
@@ -46,7 +47,7 @@ def iris(ws, ada):
     return Agent.objects.create(slug="iris", name="Iris", workspace=ws, owner=a_user())
 
 
-@pytest.fixture
+@built_once
 def box():
     return Runner.objects.create(name="cloud-ec2-2", kind=Runner.EMDASH, owner=a_member())
 

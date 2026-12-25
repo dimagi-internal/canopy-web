@@ -19,6 +19,7 @@ from apps.agent_runs.schemas import Decision, Run, Step
 from apps.agent_runs.stores import DbRunStore, InMemoryRunStore
 from apps.agents.models import Agent
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.built_once import built_once
 
 
 # --------------------------------------------------------------------------
@@ -115,7 +116,7 @@ def test_inmem_fork_rejects_unknown_mode_and_step():
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
+@built_once
 def db_run():
     agent = Agent.objects.create(slug="echo", name="Echo", workspace=a_workspace())
     run = AgentRun.objects.create(agent=agent, label="demo", mode=AgentRun.REVIEW, current_step="build")

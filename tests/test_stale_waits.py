@@ -15,12 +15,13 @@ from apps.agents.services import stale_waits
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 DAY = dt.timedelta(days=1)
 
 
-@pytest.fixture()
+@built_once
 def w():
     ann = User.objects.create_user("ann", "ann@dimagi.com", "pw")
     login = User.objects.create_user("eva", "eva@dimagi-ai.com", "pw")

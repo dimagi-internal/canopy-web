@@ -23,6 +23,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_named as _user
 from tests.token_helpers import bearer_headers
+from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 OWN = "/api/workspace-projects/home/programmer/"
@@ -37,7 +38,7 @@ def _call(user, method, url, body=None):
     return getattr(Client(), method)(url, data=body, content_type="application/json", **bearer_headers(raw))
 
 
-@pytest.fixture
+@built_once
 def w():
     w = SimpleNamespace()
     w.admin, w.editor, w.there, w.member, w.both = (
