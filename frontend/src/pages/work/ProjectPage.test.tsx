@@ -13,6 +13,7 @@ import type * as CheckinsApi from '@/api/checkins'
 import type * as AgentsApi from '@/api/agents'
 import type * as WorkspacesApi from '@/api/workspaces'
 import type { ProjectDetail, Task } from '@/api/work'
+import { openMenu as openTrigger } from '@/testing/interact'
 import { partial, type DeepPartial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
@@ -165,9 +166,8 @@ function show(at = '') {
 const tabs = () => within(screen.getByRole('navigation', { name: /^(Project|Specialty)$/ })).getAllByRole('link').map((l) => l.textContent)
 const sections = () => Array.from(document.querySelectorAll('[data-testid="project-page"] section[id]')).map((s) => s.id)
 
-/** Open a Base UI menu in jsdom: it opens on pointer down, then the click. */
 async function openMenu(trigger: HTMLElement) {
-  fireEvent.click(trigger)
+  await openTrigger(trigger)
   return screen.findByRole('menu')
 }
 
