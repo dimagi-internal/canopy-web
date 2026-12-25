@@ -2,6 +2,14 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.54.0 — 2026-12-25
+
+**`canopy_sdk.testing.built_once`: database set-up built once per test file.**
+
+- `@built_once` in place of `@pytest.fixture` on a fixture that makes rows: they are built once for the file, each test
+  runs in its own savepoint over them, and gets its own copy of what the fixture returned. For a project's own suite
+  (Django, pytest-django); nothing else in the SDK uses it. `configure()` takes a project's own arrangements.
+
 ## 0.53.0 — 2026-12-25
 
 **`canopy_sdk.fetch` can be used for any guarded request.**

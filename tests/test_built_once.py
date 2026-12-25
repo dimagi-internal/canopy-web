@@ -1,10 +1,10 @@
-"""`@built_once` (tests/fixtures/built_once.py): built once, and still nothing passes from test to test."""
+"""`@built_once` (canopy_sdk/testing/built_once.py): built once, and still nothing passes from test to test."""
 import pytest
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.test import Client
 
-from tests.fixtures import built_once as machinery
+from canopy_sdk.testing import built_once as machinery
 from tests.fixtures.accounts import user_named
 from tests.fixtures.built_once import built_once
 
@@ -109,6 +109,23 @@ def test_what_one_test_owns_is_refused(request, django_db_blocker, asks):
     with pytest.raises(pytest.UsageError, match=asks):
         with machinery._switched_on(request.node, [asks], django_db_blocker):
             pass
+
+
+@pytest.fixture
+def by_marker(request, settings):
+    settings.CANOPY_BUILT_ONCE_FLAVOUR = "sweet" if request.node.get_closest_marker("filterwarnings") else "sour"
+
+
+@built_once
+def marked(by_marker):
+    from django.conf import settings
+
+    return user_named(settings.CANOPY_BUILT_ONCE_FLAVOUR)
+
+
+@pytest.mark.parametrize("taste", ["sour", pytest.param("sweet", marks=pytest.mark.filterwarnings("default")), "sour"])
+def test_a_world_built_for_a_test_with_other_markers_is_not_this_ones(marked, taste):
+    assert marked.username == User.objects.get().username == taste
 
 
 # ---- a world built on another --------------------------------------------------------------------
