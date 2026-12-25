@@ -1,6 +1,8 @@
 """scripts/guards.py finds every guard: a file it missed would pass locally by not running."""
 from __future__ import annotations
 
+import pytest
+
 from scripts import guards
 
 
@@ -18,3 +20,21 @@ def test_the_run_is_only_guards_with_each_file_on_one_worker():
     cmd = guards.command(["-x"], 4)
     assert cmd[cmd.index("-m", 3) + 1] == "guard" and cmd[cmd.index("--dist") + 1] == "loadfile"
     assert set(guards.guard_files()) < set(cmd) and cmd[-1] == "-x"
+
+
+def test_the_parts_together_run_every_guard_file_once():
+    files = [f"tests/test_{i}.py" for i in range(10)]
+    parts = [guards.part_of(files, f"{n}/4") for n in range(1, 5)]
+    assert sorted(f for p in parts for f in p) == sorted(files)
+    assert max(map(len, parts)) - min(map(len, parts)) <= 1
+
+
+@pytest.mark.parametrize("bad", ["0/4", "5/4", "1", "a/b", "1/0"])
+def test_a_part_that_does_not_exist_is_refused_not_run_as_nothing(bad):
+    with pytest.raises(SystemExit):
+        guards.part_of(["tests/test_a.py"], bad)
+
+
+def test_part_is_ours_and_the_rest_goes_to_pytest():
+    assert guards.split_args(["--part", "2/4", "-k", "tenancy"]) == ("2/4", ["-k", "tenancy"])
+    assert guards.split_args(["-x"]) == ("1/1", ["-x"])
