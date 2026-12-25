@@ -128,6 +128,7 @@ const OUTPUTS = [
         { source: 41, index: 31, quote: 'fourth quote' },
       ],
       proof: 'proven', not_checked: 'whether it is fixed on main', nested: { x: 1 }, extra_note: ['a', 'b'],
+      uncounted: [{ source: 9, why: 'it only reviewed this', at: '2026-11-01T00:00:00Z', through: 4 }],
       merged_from: [{ id: 8, key: 'canopy:x', seen: 1, title: 'An earlier duplicate' }],
     },
     sessions: [{ session_id: 's1', workspace: 'dimagi', title: 'runner debugging' }], hidden_sessions: 2,
@@ -411,6 +412,7 @@ describe('BrainPage', () => {
     // The rest is behind one disclosure, in words: never a raw record.
     expect(within(card).getByText('How sure: proven')).toBeTruthy()
     expect(within(card).getByText('Merged from: An earlier duplicate')).toBeTruthy()
+    expect(within(card).getByText('A session no longer counted: it only reviewed this')).toBeTruthy()
     expect(card.textContent).not.toMatch(/Key: canopy:x|Id: 8/)
     expect(within(card).getByText(/Found by system-learning in 3 sessions/)).toBeTruthy()
     expect(within(card).getByText('Not checked: whether it is fixed on main')).toBeTruthy()

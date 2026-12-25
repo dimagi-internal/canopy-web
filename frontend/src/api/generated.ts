@@ -25088,6 +25088,31 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/outputs/{output_id}/uncount": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Take a session out of a finding's count
+         * @description A session was counted as this finding's problem happening and it was not (it only went through the finding, say):
+         *     stop counting it. It leaves the finding's sessions and people, and its quotes leave the evidence. A sighting (`seen`,
+         *     `sightings`, `last_seen_at`) goes only when nothing else is behind it; one that stays is named in `left` with why. A
+         *     removal of that session still reaches the finding. Any status; not a merged one, nor its only session (dismiss it
+         *     instead). Its title and words stay: correct those with `restate_output`. Yours by the rule that sets a status
+         *     (`set_output_status`), and recorded in its workspace's log.
+         */
+        readonly post: operations["uncount_output"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/workspaces/{slug}/projects/{handle}/learning/": {
         readonly parameters: {
             readonly query?: never;
@@ -69739,6 +69764,52 @@ export interface components {
              */
             readonly link: string;
         };
+        /** BrainSightingLeftOut */
+        readonly BrainSightingLeftOut: {
+            /**
+             * At
+             * @description When it was seen, as in the finding's `sightings`.
+             */
+            readonly at: string;
+            /**
+             * Why
+             * @description quotes_another: the run that saw it quoted another session too. may_rest_on_another: that run had read another session the finding counts, and which it cited is not known. run_unknown: which run saw it is not known.
+             */
+            readonly why: string;
+        };
+        /** BrainUncountOut */
+        readonly BrainUncountOut: {
+            readonly output: components["schemas"]["BrainOutputOut"];
+            /**
+             * Changed
+             * @description False when the session was taken out before.
+             */
+            readonly changed: boolean;
+            /**
+             * Dropped
+             * @description How many sightings went: those with nothing but this session behind them.
+             */
+            readonly dropped: number;
+            /**
+             * Left
+             * @description Sightings that involve this session, or may, and stay.
+             */
+            readonly left: readonly components["schemas"]["BrainSightingLeftOut"][];
+        };
+        /** BrainUncountIn */
+        readonly BrainUncountIn: {
+            /**
+             * Session Id
+             * Format: uuid
+             * @description The session that was counted and is not the problem happening.
+             */
+            readonly session_id: string;
+            /**
+             * Why
+             * @description Why not, in your own words (it only reviewed the finding, say). Kept on the finding.
+             */
+            readonly why: string;
+        };
         /** BrainBudgetToday */
         readonly BrainBudgetToday: {
             /** Runs */
@@ -106866,6 +106937,59 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainOutputOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly uncount_output: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly output_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainUncountIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainUncountOut"];
                 };
             };
             /** @description Forbidden */

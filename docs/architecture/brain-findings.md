@@ -82,6 +82,16 @@ was asked to fix one, says the problem's words without having the problem. An em
 a done one) and cites such a session is refused, naming it: the words quoted come after the session first opened that
 finding, or their own line names it. What the session went through before it opened the finding still counts.
 
+**Taking a session back out of the count** (`apps/brain/uncount.py`,
+`POST /api/w/<ws>/brain/outputs/{id}/uncount` with `session_id` and `why`, the `uncount_output` tool). One counted before
+that, or wrongly, is taken out by the people who set the finding's status. It stops being cited and its quotes leave the
+evidence, so reach, `happened_at` and rank follow; its lineage row stays, so its removal still reaches the finding. A
+sighting goes only when the run that made it had read no other session the finding cites; one that may rest on another,
+or whose run is not known, stays and the answer names it (`left`). Refused: a merged finding (take it out of the one it
+went into) and a finding's only session (dismiss it). It changes no status and no words: correct those with a
+restatement. A note stays on the body (`uncounted`), and a later run is refused the words the session held by then; what
+is said in it afterwards may count. An `output.uncounted` event records it, without the reason's words.
+
 A run is told the open findings its learner already holds for its subject and workspace (`findings.open_for`, in the
 run context's `open_findings`: id, key, title, sightings, most recently seen first, capped) and told to reuse a key for
 the same problem; it may also name the finding outright (`brain_emit`'s `same_as`, `findings.match_id`). It is told

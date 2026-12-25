@@ -43,6 +43,7 @@ from . import (
     review,
     scope,
     targets,
+    uncount,
 )
 from .models import AGGREGATE, BrainAudit, BrainCapability, BrainOutput, OutputLineage, SourceLink
 from .schemas import (
@@ -51,13 +52,15 @@ from .schemas import (
     BrainAuditsOut,
     BrainOutputFixIn,
     BrainOutputFixOut,
-    BrainOutputRefsIn,
     BrainOutputFixPlanOut,
     BrainOutputMergeIn,
     BrainOutputOut,
+    BrainOutputRefsIn,
     BrainOutputStatusIn,
     BrainRestateIn,
     BrainReviewOut,
+    BrainUncountIn,
+    BrainUncountOut,
     CapabilityIn,
     CapabilityOut,
     CapabilityPatch,
@@ -597,6 +600,28 @@ def restate_output(request: HttpRequest, output_id: int, payload: BrainRestateIn
     findings.record_restated(out, was, by=user, acting=actor.record() if actor.is_agent else None,
                              fields=sorted(payload.body), titled=bool(payload.title.strip()))
     return outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
+
+
+@router.post("/brain/outputs/{output_id}/uncount", response={200: BrainUncountOut, **refusals(403, 404, 422)},
+             summary="Take a session out of a finding's count")
+@gate("brain.manage", "self", kind="action")  # its audience's actors (findings.actor_may_set, actor.of)
+def uncount_output(request: HttpRequest, output_id: int, payload: BrainUncountIn) -> dict:
+    """A session was counted as this finding's problem happening and it was not (it only went through the finding, say):
+    stop counting it. It leaves the finding's sessions and people, and its quotes leave the evidence. A sighting (`seen`,
+    `sightings`, `last_seen_at`) goes only when nothing else is behind it; one that stays is named in `left` with why. A
+    removal of that session still reaches the finding. Any status; not a merged one, nor its only session (dismiss it
+    instead). Its title and words stay: correct those with `restate_output`. Yours by the rule that sets a status
+    (`set_output_status`), and recorded in its workspace's log."""
+    actor = actor_mod.of(request)
+    acting = actor if actor.is_agent else None
+    out = _settable_or_refuse(request, actor, output_id)
+    try:
+        did = uncount.uncount(out, payload.session_id, why=payload.why, by=actor.user,
+                              acting=actor.record() if actor.is_agent else None)
+    except uncount.UncountRefusedError as e:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
+    return {"output": outputs_out(actor.user, [did.output], as_person=not actor.is_agent, acting=acting)[0],
+            "changed": did.changed, "dropped": did.dropped, "left": did.left}
 
 
 def _cited(user, rows) -> tuple[dict, dict, dict]:
