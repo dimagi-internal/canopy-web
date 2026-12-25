@@ -56,25 +56,26 @@ jobs:
   # is ~7 jobs, so each job here must pay for its runner: no job of its own for a
   # suite that fits in a sibling's setup.
   #
-  # `Backend pytest` is a matrix of 3 shards (conftest.py's PYTEST_SHARD hook: whole
+  # `Backend pytest` is a matrix of 4 shards (conftest.py's PYTEST_SHARD hook: whole
   # files, balanced by measured seconds, union = the whole suite) on PostgreSQL, the engine
   # production runs: SQLite ignores row locks, serializes every writer and is loose about
   # types. No shard replays the migrations: each restores main's migrated database and
   # clones a copy per xdist worker (.github/actions/postgres-test-db, ~20 s). The migrations
   # themselves are proved by `Migrations and packages`, which also runs the repo-wide static gates.
   test-backend:
-    name: Backend pytest (${{ matrix.shard }}/3)
+    name: Backend pytest (${{ matrix.shard }}/4)
     if: github.event_name == 'merge_group'
     # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours.
     # Never for a fork's pull request.
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_HEAVY_RUNNER) || 'ubuntu-latest' }}
-    # Three shards: PostgreSQL costs about a third more test time than SQLite did, and at three
-    # each takes 6-7.5 min against 8-8.5 for the two SQLite shards. Each job pays ~1 min of
-    # set-up and holds one of the org's 20 runners, so add one only with a measurement.
+    # Four shards. GitHub's machines differ by up to half in speed, and the slowest shard sets the
+    # pace: over 39 queue runs at three, the slowest had a median of 7m24s where an even split was
+    # 6m10s. Each job pays ~50 s of set-up and holds one of the org's 20 runners, so add one only
+    # with a measurement.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     timeout-minutes: 25
     services:
       postgres:
@@ -115,7 +116,7 @@ jobs:
         # log); a failure that passes alone reruns with the same PYTEST_SHARD and
         # `-p randomly --randomly-seed=<seed>`. The seed of `random` itself is left alone.
         env:
-          PYTEST_SHARD: ${{ matrix.shard }}/3
+          PYTEST_SHARD: ${{ matrix.shard }}/4
           PYTHONPYCACHEPREFIX: /tmp/pycache
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
           PG_TEST_SOCKET: /tmp/pgsock
@@ -849,9 +850,9 @@ jobs:
   # § Browser suite), in two shards that run side by side, each on its own database:
   # - chat: `e2e/fake_runner.py` answering every send as a production runner does
   #   (the reply arriving once and in order, the view at the newest row, history that
-  #   survives a dropped connection), vault-new-key (a real passkey
-  #   ceremony, a virtual authenticator) and bundle-pages.
-  # - app: every other spec (an agent's pages and connections, tasks and asks, two people in one chat,
+  #   survives a dropped connection), vault-new-key and agent-connect (real passkey
+  #   ceremonies, a virtual authenticator) and bundle-pages.
+  # - app: every other spec (an agent's pages, tasks and asks, two people in one chat,
   #   /supervisor, review, and the phone checks on the `mobile` project). A spec added
   #   to `frontend/e2e/` runs here unless the chat shard names it.
   #
@@ -877,13 +878,13 @@ jobs:
         include:
           - suite: chat
             specs: >-
-              e2e/chat-runner.spec.ts e2e/vault-new-key.spec.ts
+              e2e/chat-runner.spec.ts e2e/vault-new-key.spec.ts e2e/agent-connect.spec.ts
               e2e/bundle-pages.spec.ts --project=desktop
             ignore: ""
           # Everything else: `E2E_IGNORE` (playwright.config.ts) leaves out the chat shard's.
           - suite: app
             specs: --project=desktop --project=mobile
-            ignore: (chat-runner|vault-new-key|bundle-pages)\.spec\.ts
+            ignore: (chat-runner|vault-new-key|agent-connect|bundle-pages)\.spec\.ts
     services:
       postgres:
         image: pgvector/pgvector:pg18

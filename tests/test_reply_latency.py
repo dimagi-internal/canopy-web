@@ -43,8 +43,17 @@ def _send(w, **extra):
     return Turn.objects.get(pk=r.json()["turn_id"])
 
 
+@pytest.fixture(autouse=True)
+def _one_now_per_test(monkeypatch):
+    """`_ago` counts from when the test began, so a slow machine does not stretch the spans."""
+    monkeypatch.setitem(_BEGAN, "at", timezone.now())
+
+
+_BEGAN: dict[str, dt.datetime] = {}
+
+
 def _ago(seconds: float) -> dt.datetime:
-    return timezone.now() - dt.timedelta(seconds=seconds)
+    return _BEGAN["at"] - dt.timedelta(seconds=seconds)
 
 
 def test_the_site_says_when_it_received_the_message(w):
@@ -95,7 +104,8 @@ def test_a_full_turn_is_traced_hop_by_hop(w):
     assert order == ["site_received", "enqueued", "claimed", "started", "prompt_delivered", "first_text",
                      "reply_ready", "finished", "reply_posted", "site_acknowledged"]
     assert t["warm"] is True
-    assert 29 <= t["spans"]["total"] <= 32
+    ran = (timezone.now() - _ago(0)).total_seconds()        # the site answers at the real time
+    assert 30 <= t["spans"]["total"] <= 30 + ran
     assert t["spans"]["answer"] == pytest.approx(3, abs=0.5)
     assert t["spans"]["prepare"] == pytest.approx(8, abs=0.5)
 
