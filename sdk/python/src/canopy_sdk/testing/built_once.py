@@ -354,6 +354,15 @@ def pytest_fixture_setup(fixturedef, request):
                 except Exception as e:   # raised by the fixture itself: pytest cannot unwind an error from here
                     _worlds.drop()
                     _worlds.error = e
+    elif fixturedef.scope != "function" and "django_db_blocker" in fixturedef.argnames \
+            and fixturedef.argname != "django_db_setup":
+        # A class's or module's own rows, in a transaction it opens itself. The two close in turn: no
+        # world may be open under it when it starts, nor over it when it ends.
+        blocker = request.getfixturevalue("django_db_blocker")
+        _close(blocker)
+        result = yield
+        fixturedef.addfinalizer(functools.partial(_close, blocker))
+        return result
     return (yield)
 
 

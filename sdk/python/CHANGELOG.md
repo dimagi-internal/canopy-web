@@ -2,6 +2,13 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.55.1 — 2026-12-25
+
+**`built_once` and a class's or module's own transaction no longer meet.**
+
+- A fixture of wider scope that asks for `django_db_blocker` starts with no shared world open, and any opened over its
+  rows is closed before it ends. They used to clash when a test using the world ran first.
+
 ## 0.55.0 — 2026-12-25
 
 **A product can say which items of an area get used.**
