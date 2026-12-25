@@ -77,6 +77,11 @@ sessions and the distinct people in them across every fold (`OutputLineage.parti
 one session is a `single session`, in two or more a `pattern` (`findings.breadth_label`); a one-off is labelled, never
 refused.
 
+**A review of a finding is not a sighting of it** (`apps/brain/reviewing.py`). A session that goes through findings, or
+was asked to fix one, says the problem's words without having the problem. An emit that repeats a finding (or brings back
+a done one) and cites such a session is refused, naming it: the words quoted come after the session first opened that
+finding, or their own line names it. What the session went through before it opened the finding still counts.
+
 A run is told the open findings its learner already holds for its subject and workspace (`findings.open_for`, in the
 run context's `open_findings`: id, key, title, sightings, most recently seen first, capped) and told to reuse a key for
 the same problem; it may also name the finding outright (`brain_emit`'s `same_as`, `findings.match_id`). It is told
