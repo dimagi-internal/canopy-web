@@ -98,7 +98,7 @@ uv run pytest -n 4 tests/test_agents.py           # the files you touched
 uv run python scripts/guards.py                    # the guards
 uv run pytest -n 4 -m advisory                     # the advisory checks (frontend: npm run test:advisory)
 uv run pytest -n 4 -p randomly tests/test_x.py     # in a random order, as CI runs it
-PYTEST_SHARD=2/3 uv run pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
+PYTEST_SHARD=2/4 uv run pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
 ```
 
 `--nomigrations` is the default (`addopts`): without it every worker would replay the migration
@@ -116,7 +116,7 @@ DATABASE_URL=postgres://postgres:postgres@localhost:5433/postgres \
 
 ### CI
 
-The `Backend pytest` job runs the suite on PostgreSQL in three shards, each with four xdist workers and
+The `Backend pytest` job runs the suite on PostgreSQL in four shards, each with four xdist workers and
 in a fresh random order (`-p randomly`, seed printed at the top of the log). `PYTEST_SHARD=i/N`
 splits by whole files before collection, balanced by each file's measured seconds
 (`tests/fixtures/shard_weights.json`); a file with no measurement weighs the median, so a stale
@@ -313,7 +313,7 @@ refusals, the vault, passkeys or secrets.
 
 The browser suite (`.github/workflows/ci.yml`, job `test-e2e`) runs the Playwright specs in `frontend/e2e/`, which drive a real browser against the real API on Postgres, in two shards side by side, each on its own database:
 
-- **chat**: `chat-runner.spec.ts` (with `frontend/e2e/fake_runner.py` answering turns), `vault-new-key.spec.ts` and `bundle-pages.spec.ts`, on the `desktop` project.
+- **chat**: `chat-runner.spec.ts` (with `frontend/e2e/fake_runner.py` answering turns), `vault-new-key.spec.ts`, `agent-connect.spec.ts` and `bundle-pages.spec.ts`, on the `desktop` project.
 - **app**: every other spec, on `desktop` and on `mobile` (a Pixel 7: `supervisor`, `mobile-a11y`, `phone-lists` and `phone-chat-header` run there). A new spec in `frontend/e2e/` runs in this shard unless the chat shard names it: `E2E_IGNORE` (read by `frontend/playwright.config.ts`) leaves the chat shard's files out.
 
 The suite runs only in the merge queue. `Backend tests`, the one check the `main protection` ruleset requires, passes only when both shards pass, so the suite decides whether a PR merges. What each spec covers and how its stand-ins work: `frontend/e2e/README.md`. `mp-shot.spec.ts` is a screenshot harness that asserts nothing and never runs in CI.
@@ -368,7 +368,7 @@ python3 e2e/ci_report.py e2e-report/results.json                                
 ```
 
 ```bash
-E2E_IGNORE='(chat-runner|vault-new-key|bundle-pages)\.spec\.ts' \
+E2E_IGNORE='(chat-runner|vault-new-key|agent-connect|bundle-pages)\.spec\.ts' \
   CI=1 npx playwright test --project=desktop --project=mobile                     # the app shard, as CI runs it
 ```
 
