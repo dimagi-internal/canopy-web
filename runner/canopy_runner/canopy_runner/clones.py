@@ -65,6 +65,16 @@ def _scratch(folder: Path) -> list[Path]:
     return [p for r in roots if (p := r / name / encoded).is_dir()]
 
 
+def scratchpads(folder: Path) -> list[tuple[str, Path]]:
+    """(Claude session id, its `scratchpad`) of each session of `folder` that has one."""
+    out = []
+    for root in _scratch(Path(os.path.realpath(folder))):
+        for p in sorted(root.glob("*/scratchpad")):
+            if p.is_dir() and not p.is_symlink() and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", p.parent.name):
+                out.append((p.parent.name, p))
+    return out
+
+
 def _inside(root: Path) -> set[Path]:
     out, seen, level = set(), 0, [root]
     for _ in range(DEPTH):

@@ -22,7 +22,9 @@ runner the person administers that can take each session (`_target`). From then:
   target carries on with the work (`carry_on.py`). A stop that does not take is asked
   for again every `STOP_RETRY`, and after `STOP_GIVE_UP` the session is refused with the
   reason: the box stays. Only a session that can move now is stopped, so no run is cut
-  off for nothing; one that then cannot move carries on where it is (`_resume_here`).
+  off for nothing; one that then cannot move carries on where it is (`_resume_here`). And
+  only once the box has tried and could pack its files whole (`pack_checks.py`): work that
+  would not survive the move is left to finish.
 * **Waiting for a person is not work in progress.** A session whose run is blocked on a
   question (`carry_on.question_of`) is cut off and moved at once, whatever the limit,
   and asks the question again on the target.
@@ -87,6 +89,7 @@ from . import (
     housekeeping,
     lifecycle,
     ownership,
+    pack_checks,
     placement,
     reaper,
     services,
@@ -166,6 +169,7 @@ def start(*, runner: Runner, to_runner: Runner | None, user, note: str = "",
             "note": (note or "")[:300], "outcomes": {}, "last_drained_at": None,
             # A run stopped before the retry still carries on where it lands; what is
             # forgotten is how long the box was given to stop it.
+            "checks": {},
             "stops": {sid: {**s, "asks": 0} for sid, s in ((was.stops if was else None) or {}).items()},
             **limit,
         })
@@ -242,7 +246,7 @@ def drain(runner_id, *, session_ids=None) -> dict | None:
             if result is not None:
                 outcomes[str(session.pk)] = {**result, "at": timezone.now().isoformat()}
         leave.outcomes, leave.last_drained_at = outcomes, timezone.now()
-        leave.save(update_fields=["outcomes", "stops", "last_drained_at"])
+        leave.save(update_fields=["outcomes", "stops", "checks", "last_drained_at"])
         unpin(leave)
     # After the commit: a box can report the run stopped at once, and the drain that
     # starts then must find this row free and the stop recorded.
@@ -409,6 +413,7 @@ def drain_one(leave: RunnerLeave, session: Session) -> dict | None:
         _resume_here(leave, session)
         return _refused(f"waiting on an administrator of {target.name} to approve the move")
     leave.stops.pop(sid, None)
+    (leave.checks or {}).pop(sid, None)
     # A message pinned to the leaving box (`placement="wait"`) follows the session.
     Turn.objects.filter(chat_session=session, status=Turn.QUEUED,
                         pinned_runner=source).update(pinned_runner=target)
@@ -551,6 +556,8 @@ def _cut_off(leave: RunnerLeave, session: Session) -> dict | None:
                 f"its run is not stopped yet: {target.name} is {target.live_status}, so nothing "
                 "would carry on with it")}
         if not stop:
+            if held := pack_checks.hold(leave, session):
+                return {"outcome": WAITING, "to": "", "why": held}
             turn = _driving(session)
             stop = {"turn": str(turn.pk) if turn is not None else "", "asks": 0,
                     **({"question": question} if question is not None else {})}

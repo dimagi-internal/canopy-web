@@ -19216,6 +19216,27 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/pack-checks": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Post Pack Check
+         * @description The answer to a `check` in `/handoffs`: could this session's files be packed whole now?
+         *     Its run is stopped, to move it off a machine that is leaving, only once they could.
+         */
+        readonly post: operations["post_pack_check"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/handoffs/{handoff_id}/archive": {
         readonly parameters: {
             readonly query?: never;
@@ -59149,6 +59170,11 @@ export interface components {
              */
             readonly midturn: number;
             /**
+             * Pack Check
+             * @default 0
+             */
+            readonly pack_check: number;
+            /**
              * Isolated
              * @default 0
              */
@@ -60565,6 +60591,11 @@ export interface components {
              * @default
              */
             readonly close_error: string;
+            /**
+             * Check
+             * @default false
+             */
+            readonly check: boolean;
         };
         /** HandoffSyncOut */
         readonly HandoffSyncOut: {
@@ -60573,6 +60604,26 @@ export interface components {
              * @default []
              */
             readonly handoffs: readonly components["schemas"]["HandoffDueOut"][];
+        };
+        /** PackCheckOut */
+        readonly PackCheckOut: {
+            /** Recorded */
+            readonly recorded: boolean;
+        };
+        /** PackCheckIn */
+        readonly PackCheckIn: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            readonly session_id: string;
+            /** Ok */
+            readonly ok: boolean;
+            /**
+             * Why
+             * @default
+             */
+            readonly why: string;
         };
         /** HandoffPartOut */
         readonly HandoffPartOut: {
@@ -65793,6 +65844,7 @@ export interface components {
             };
             readonly time_to_settle: components["schemas"]["HandoffLatencyOut"];
             readonly time_to_restore: components["schemas"]["HandoffLatencyOut"];
+            readonly stopped: components["schemas"]["StoppedMovesOut"];
             /** Problem Total */
             readonly problem_total: number;
             /** Problem Counts */
@@ -65806,6 +65858,21 @@ export interface components {
              * @default false
              */
             readonly problems_truncated: boolean;
+        };
+        /**
+         * StoppedMovesOut
+         * @description Moves of runs that were stopped part way, and how many lost nothing: every file, scratch files
+         *     too, or none to bring.
+         */
+        readonly StoppedMovesOut: {
+            /** Total */
+            readonly total: number;
+            /** Whole */
+            readonly whole: number;
+            /** Whole In A Row */
+            readonly whole_in_a_row: number;
+            /** Trusted After */
+            readonly trusted_after: number;
         };
         /**
          * AskedSessionPageOut
@@ -99452,6 +99519,32 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["HandoffSyncOut"];
+                };
+            };
+        };
+    };
+    readonly post_pack_check: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PackCheckIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PackCheckOut"];
                 };
             };
         };

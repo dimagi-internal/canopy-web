@@ -31,6 +31,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.utils import timezone
 
 from apps.harness import sensitivity
@@ -39,6 +40,9 @@ from .models import SessionHandoff
 
 #: A restore still pending this long after its transfer settled is stuck, not slow.
 RESTORE_STUCK_AFTER = dt.timedelta(hours=1)
+#: How many stopped runs in a row must have moved with nothing lost before stopping one only to
+#: free a machine is worth its risk (docs/architecture/runner-fleets.md).
+TRUSTED_AFTER = 50
 
 #: Why a transfer went with NO SNAPSHOT. `sensitive`, `no_open_session`, `not_on_runner`
 #: and `no_worktree` are by design; the rest lost a chance to carry the work.
@@ -56,7 +60,7 @@ FIELDS = ("id", "session", "session__workspace", "session__title", "session__met
           "source_runner", "source_runner__name", "target_runner", "target_runner__name",
           "source_session_key", "capture_status", "capture_note", "created_at", "settled_at", "turn", "parked_at",
           "restore_status", "restore_report", "restored_at",
-          "close_status", "close_error", "closed_at")
+          "close_status", "close_error", "closed_at", "carry_on")
 
 
 def is_superseded(h: SessionHandoff) -> bool:
@@ -113,6 +117,27 @@ def problems_of(h: SessionHandoff, now) -> list[str]:
     return out
 
 
+def stopped_moves(rows) -> dict:
+    """How the moves of runs stopped part way went (`rows`, newest first, as (what `problems_of`
+    said, the handoff)): how many, how many lost nothing, and how many of those in a row up to
+    now. One lost nothing when its work was restored exactly, or there was none, and no
+    scratch file stayed behind. One still under way is not counted."""
+    out = {"total": 0, "whole": 0, "whole_in_a_row": 0, "trusted_after": TRUSTED_AFTER}
+    unbroken = True
+    for kinds, h in rows:
+        if not h.carry_on or is_superseded(h):
+            continue
+        if not kinds and h.restore_status != SessionHandoff.RESTORED and h.capture_status != SessionHandoff.NOTHING:
+            continue
+        # No count at all: a runner that did not look at the scratch files, so nobody knows.
+        whole = not kinds and (h.capture_status == SessionHandoff.NOTHING or str(h.scratch_left) == "0")
+        out["total"] += 1
+        out["whole"] += whole
+        unbroken = unbroken and whole
+        out["whole_in_a_row"] += unbroken
+    return out
+
+
 def reason_text(h: SessionHandoff, problems: list[str]) -> str:
     """What the rows say about each problem, in the runners' and canopy's own words."""
     parts = []
@@ -166,8 +191,10 @@ def build(handoffs, *, now=None, problem_limit: int = 100) -> dict:
     problem_counts = dict.fromkeys(PROBLEM_KINDS, 0)
     to_settled, to_restored, problems = [], [], []
     total = problem_total = 0
+    stopped = []
 
     rows = (handoffs.select_related("session", "source_runner", "target_runner")
+            .annotate(scratch_left=KeyTextTransform("left_count", KeyTransform("scratch", "manifest")))
             .only(*FIELDS).order_by("-created_at"))
     for h in rows.iterator(chunk_size=500):
         total += 1
@@ -197,6 +224,7 @@ def build(handoffs, *, now=None, problem_limit: int = 100) -> dict:
             to_restored.append((h.restored_at - h.created_at).total_seconds())
 
         kinds = problems_of(h, now)
+        stopped.append((kinds, h))
         if kinds:
             problem_total += 1
             for k in kinds:
@@ -217,6 +245,7 @@ def build(handoffs, *, now=None, problem_limit: int = 100) -> dict:
         "total": total, "capture": capture, "no_snapshot_reasons": no_snapshot,
         "restore": restore, "close": close,
         "time_to_settle": _percentiles(to_settled), "time_to_restore": _percentiles(to_restored),
+        "stopped": stopped_moves(stopped),
         "problem_total": problem_total, "problem_counts": problem_counts,
         "problems": problems, "problems_truncated": problem_total > len(problems),
     }

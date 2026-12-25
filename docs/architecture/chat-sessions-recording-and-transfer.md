@@ -134,7 +134,8 @@ and ignored files never travel.
 - **A source is asked if it is reachable, and PAUSED counts** (`Runner.is_reachable`): a
   box whose account is out of tokens still runs its daemon, and the pack is plain git.
   The transfer turn is enqueued when it answers, or after `handoff.CAPTURE_WAIT`
-  (`canopy_sessions.settle_handoffs`). An unreachable source transfers at once with
+  (`canopy_sessions.settle_handoffs`); a move nobody waits for (a quiet one, a run stopped to be moved) gives a
+  source that still answers `handoff.PATIENT_WAIT`. An unreachable source transfers at once with
   **NO SNAPSHOT**, said in the prompt with the reason; so does a **sensitive**
   conversation, whose work canopy-web never holds in the clear.
 - **A plain folder travels as its files.** An agent that works in a folder that is not a
@@ -157,6 +158,11 @@ and ignored files never travel.
   (`cloud_runner._capture_as_turn_user`): a conversation's `/tmp` is that user's alone. When it cannot be asked, the
   capture fails and says so; it is never `nothing`. A session an agent's turn started, with no message since, worked in that
   turn's worktree (`work/agents/<agent>/<turn>`), and that is the folder packed (`_handoff_workdir`).
+- **So do its scratch files** (`handoff.scratch_files`): the loose files of the Claude CLI's scratchpad for the
+  session, a clone with no commit yet included, checked and restored under `.canopy-scratch/<Claude session>/`.
+  They are working files: they give way to the work and the transcript under the size cap, and one that stays
+  behind is named to the agent (`scratch.left`) without making the restore less than `ok`. Files written elsewhere
+  under `/tmp` do not travel, and the agent is told so.
 - **Restore before the agent acts.** The target unpacks into the new worktree, refusing
   over tracked changes or onto a different repo, then checks `git status`, HEAD and the
   diff against the source's. The prompt's first command waits for its report (emdash

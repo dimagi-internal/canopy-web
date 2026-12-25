@@ -36,13 +36,16 @@ The git CLONES a session made outside its checkout (`clones.py`) travel too: the
 holding work that is on no remote (commits on any branch, changes, untracked files) are
 packed the same way and restored under CLONES_DIR in the session's folder. One that could
 not be carried is named (`clones_left`), and then the restore is not `ok`: the box it left
-still holds the only copy. No remote URL is ever packed or reported, only the normalized repo.
+still holds the only copy. The loose files of its scratch folder travel as well, under
+SCRATCH_DIR: they are working files, so one that stays is named (`scratch.left`) and the
+restore is `ok` without it. No remote URL is ever packed or reported, only the normalized repo.
 
 Stdlib only, and imported by BOTH runners (the cloud box puts this package on its
 path, `_expose_repo_packages`), so the two cannot disagree about the format.
 """
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import hashlib
 import io
@@ -54,6 +57,7 @@ import subprocess
 import tarfile
 import tempfile
 import time
+import zlib
 from pathlib import Path, PurePosixPath
 
 from . import clones, platform_jobs
@@ -101,6 +105,20 @@ CLONES_DIR = ".canopy-clones"
 MAX_CLONES = 30
 CLONES_SECONDS = 60.0
 
+#: Where a move puts the loose files of the session's scratch folder (`clones.scratchpads`), by the
+#: Claude session they are of; hidden and found again as CLONES_DIR is.
+SCRATCH_DIR = ".canopy-scratch"
+#: The most scratch files one move takes, their size before packing, and the seconds they may take.
+MAX_SCRATCH_FILES = 2000
+MAX_SCRATCH_BYTES = 64 * 1024 * 1024
+SCRATCH_SECONDS = 20.0
+#: Scratch files named one by one as left behind; the rest are counted.
+MAX_LEFT_NAMED = 40
+
+#: Reported on every heartbeat as `pack_check`: this code answers a `check` in `/handoffs`, which
+#: asks whether a session could be packed whole now, while its run goes on.
+PACK_CHECK_VERSION = 1
+
 #: How long the agent's first command waits for the marker before giving up.
 WAIT_SECONDS = 180
 
@@ -117,6 +135,8 @@ def redact(text: str) -> str:
 
 def _git(cwd: Path, *args: str, env: dict | None = None, timeout: float = 120,
          check: bool = True, text: bool = True, input=None):
+    # Never take the index's lock only to refresh it: the session's own git may want it (`check`).
+    env = {**(os.environ if env is None else env), "GIT_OPTIONAL_LOCKS": "0"}
     proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=text,
                           timeout=timeout, env=env, input=input, **no_window())
     if check and proc.returncode != 0:
@@ -198,12 +218,152 @@ def capture(worktree: Path, *, transcript: Path | None = None, session_log: Path
     except Exception as exc:  # noqa: BLE001 — the session's own work still travels, and this is said
         found, trouble = [], f"could not look for the clones this session made ({redact(str(exc))[:200]})"
     archive, manifest = _capture_one(worktree, transcript=transcript, max_bytes=max_bytes)
-    carried, left, clean = _capture_clones(found, max_bytes)
+    carried, left, clean = _capture_clones(found, max_bytes, _scratch_roots(worktree))
     if trouble:
         left.append({"path": str(worktree), "repo": "", "why": trouble})
-    if not (carried or left or clean):
+    if carried or left or clean:
+        archive, manifest = _with_clones(archive, carried, left, clean, max_bytes)
+    try:
+        return _with_scratch(archive, manifest, *scratch_files(worktree), max_bytes)
+    except (OSError, tarfile.TarError) as exc:   # working files never cost the work itself
+        manifest["scratch"] = {"files": {}, "left_count": 1, "left": [
+            {"path": "all of it", "why": f"could not be packed ({redact(str(exc))[:200]})"}]}
         return archive, manifest
-    return _with_clones(archive, carried, left, clean, max_bytes)
+
+
+def check(folder: Path, session_log: Path | None) -> str:
+    """Why the session of `folder` could not be packed whole now, "" when it could. Its run may
+    be writing meanwhile, so a pack that broke on a file that changed is tried again."""
+    for left in (2, 1, 0):
+        try:
+            _, manifest = capture(folder, session_log=session_log)
+        except SnapshotError as exc:
+            return redact(str(exc))
+        except (OSError, subprocess.SubprocessError) as exc:
+            if not left:
+                return f"its files could not be read ({redact(str(exc))[:200]})"
+        else:
+            return why_not_whole(manifest)
+    return ""
+
+
+def why_not_whole(manifest: dict) -> str:
+    """What a snapshot leaves behind that is nowhere else, without naming it: "" for nothing."""
+    left = manifest.get("clones_left") or []
+    return f"{len(left)} git clone(s) it made hold work that cannot be carried: {left[0]['why']}" if left else ""
+
+
+def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
+    """The loose files of the session's scratch folders, as {`<Claude session>/<path>`: file}, and
+    what stays with why. A clone in there travels as a clone, but one with no commit yet has
+    nothing to pack it against: its files are loose ones. What an earlier move brought is taken on;
+    of a file in both places, the one written last."""
+    folder = Path(folder)
+    found: dict[str, Path] = {}
+    left: list[dict] = []
+    until = time.monotonic() + SCRATCH_SECONDS
+    roots = [(p.name, p) for p in sorted((folder / SCRATCH_DIR).glob("*")) if p.is_dir() and not p.is_symlink()]
+    size = 0
+    for sid, root in (*roots, *clones.scratchpads(folder)):
+        def unread(exc, sid=sid) -> None:
+            left.append({"path": sid, "why": f"could not be read ({type(exc).__name__})"})
+
+        for at, dirs, names in os.walk(root, onerror=unread):
+            here = Path(at)
+            rel_dir = PurePosixPath(sid) / here.relative_to(root).as_posix()
+            keep = []
+            for d in sorted(dirs):
+                p = here / d
+                if p.is_symlink() or d == ".git" or (clones.is_checkout(p) and _has_a_commit(p)):
+                    continue
+                if d in FOLDER_SKIP_DIRS:
+                    left.append({"path": f"{rel_dir / d}/", "why": "dependencies, caches or build output"})
+                else:
+                    keep.append(d)
+            dirs[:] = keep
+            for name in sorted(names):
+                p, rel = here / name, str(rel_dir / name)
+                try:
+                    if p.is_symlink() or not p.is_file():
+                        continue
+                    st = p.stat()
+                except OSError:
+                    continue   # gone since it was listed
+                if is_secret_name(name):
+                    why = "its name says it holds a secret"
+                elif st.st_size > MAX_FILE_BYTES:
+                    why = f"over {MAX_FILE_BYTES // (1024 * 1024)} MB"
+                elif rel in found:
+                    if st.st_mtime > found[rel].stat().st_mtime:
+                        found[rel] = p
+                    continue
+                elif (len(found) >= MAX_SCRATCH_FILES or size + st.st_size > MAX_SCRATCH_BYTES
+                      or time.monotonic() > until):
+                    why = "there was more than one move takes"
+                else:
+                    found[rel], size = p, size + st.st_size
+                    continue
+                left.append({"path": rel, "why": why})
+    return found, left
+
+
+def _has_a_commit(checkout: Path) -> bool:
+    return _git(checkout, "rev-parse", "-q", "--verify", "HEAD", check=False).returncode == 0
+
+
+def _with_scratch(archive: bytes, manifest: dict, found: dict[str, Path], left: list[dict],
+                  max_bytes: int) -> tuple[bytes, dict]:
+    """`archive` with the scratch files that still fit in it, the smallest first."""
+    if not (found or left):
+        return archive, {**manifest, "scratch": {"files": {}, "left": [], "left_count": 0}}   # it was looked at
+    left, files = list(left), {}
+    buf = io.BytesIO()
+    room = max_bytes - len(archive) - 64 * 1024     # what is left for them, and their names
+    sized = []
+    for rel, p in found.items():
+        with contextlib.suppress(OSError):          # gone since: it was a working file
+            sized.append((p.stat().st_size, rel, p))
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for _, rel, p in sorted(sized):
+            try:
+                data, st = p.read_bytes(), p.stat()
+            except OSError:
+                continue
+            # Counted as it will be packed, and its names here and in the manifest.
+            cost = len(zlib.compress(data, 6)) + 2 * len(rel) + 200
+            if cost > room:
+                left.append({"path": rel, "why": f"no room for its {len(data) / 1048576:.1f} MB under the "
+                                                 f"{max_bytes / 1048576:.1f} MB cap"})
+                continue
+            room -= cost
+            info = tarfile.TarInfo(rel)
+            info.size, info.mode, info.mtime = len(data), st.st_mode & 0o777, int(st.st_mtime)
+            tar.addfile(info, io.BytesIO(data))
+            files[rel] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+    manifest["scratch"] = {"files": files, "left": left[:MAX_LEFT_NAMED], "left_count": len(left)}
+    out = _repack(archive, set(_members(archive)) - {"manifest.json"}, manifest,
+                  [("scratch.tar.gz", buf.getvalue())] if files else [])
+    if len(out) > max_bytes:
+        # Hardly any room was left at all. The one canopy-web is sent still names them.
+        left += [{"path": rel, "why": f"no room under the {max_bytes / 1048576:.1f} MB cap"} for rel in files]
+        return archive, {**manifest, "scratch": {"files": {}, "left": left[:MAX_LEFT_NAMED], "left_count": len(left)}}
+    manifest["bytes"], manifest["sha256"] = len(out), hashlib.sha256(out).hexdigest()
+    return out, manifest
+
+
+def _repack(archive: bytes, keep, manifest: dict, more: list[tuple[str, bytes]]) -> bytes:
+    """`archive` with only the members in `keep`, this manifest, and `more`."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as src, \
+            tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for info in src.getmembers():   # keeps each file's own mode
+            if info.name in keep:
+                tar.addfile(info, src.extractfile(info))
+        for name, data in (("manifest.json", json.dumps(manifest, indent=1).encode()), *more):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
 
 
 def pack_into(out: str, folder: str, session_log: str, with_transcript: bool) -> None:
@@ -220,15 +380,27 @@ def pack_into(out: str, folder: str, session_log: str, with_transcript: bool) ->
     (Path(out) / "pack.json").write_text(json.dumps(answer))
 
 
+def nothing_to_lose(folder: Path, session_log: Path | None) -> bool:
+    """For a folder that is gone, or a plain one with nothing in it: no clone of the session
+    holds work, and its scratch folder has no file."""
+    return not clones_with_work(folder, session_log) and not scratch_files(folder)[0]
+
+
 def clones_with_work(folder: Path, session_log: Path | None) -> list[str]:
     """The paths of the session's clones that hold work on no remote. For a box with no
     folder of the session left to pack: there may still be something to lose."""
-    carried, left, _ = _capture_clones(clones.find(folder, session_log), MAX_ARCHIVE_BYTES)
+    carried, left, _ = _capture_clones(clones.find(folder, session_log), MAX_ARCHIVE_BYTES, _scratch_roots(folder))
     return [row["path"] for _, row in carried] + [row["path"] for row in left]
 
 
-def _capture_clones(found: list[Path], max_bytes: int) -> tuple[list[tuple[bytes, dict]], list[dict], list[dict]]:
-    """(carried as (archive, its manifest row), left behind with why, clean) of `found`."""
+def _scratch_roots(folder: Path) -> list[Path]:
+    return [Path(os.path.realpath(p)) for _, p in clones.scratchpads(folder)]
+
+
+def _capture_clones(found: list[Path], max_bytes: int, scratch=()
+                    ) -> tuple[list[tuple[bytes, dict]], list[dict], list[dict]]:
+    """(carried as (archive, its manifest row), left behind with why, clean) of `found`. One
+    under `scratch` with no commit yet is left to `scratch_files`."""
     carried, left, clean = [], [], []
     until = time.monotonic() + CLONES_SECONDS
     for n, path in enumerate(found):
@@ -238,8 +410,8 @@ def _capture_clones(found: list[Path], max_bytes: int) -> tuple[list[tuple[bytes
             continue
         try:
             row["repo"] = normalize_remote(_out(path, "remote", "get-url", "origin", check=False))
-            if _git(path, "rev-parse", "-q", "--verify", "HEAD", check=False).returncode != 0:
-                if status_entries(path):
+            if not _has_a_commit(path):
+                if status_entries(path) and not any(path.is_relative_to(r) for r in scratch):
                     left.append({**row, "why": "it has no commit yet, so there is nothing to pack it against"})
                 continue
             archive, m = _capture_one(path, max_bytes=max_bytes, clone=True)
@@ -276,17 +448,7 @@ def _with_clones(archive: bytes, carried, left, clean, max_bytes: int) -> tuple[
             rows.append({**row, "name": name, "member": f"clones/{n}.tar.gz"})
             packed.append((f"clones/{n}.tar.gz", data))
         manifest.update(clones=rows, clones_left=left, clones_clean=clean)
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as src, \
-                tarfile.open(fileobj=buf, mode="w:gz") as tar:
-            for info in src.getmembers():   # keeps each file's own mode
-                if info.name in members:
-                    tar.addfile(info, src.extractfile(info))
-            for name, data in (("manifest.json", json.dumps(manifest, indent=1).encode()), *packed):
-                info = tarfile.TarInfo(name)
-                info.size, info.mode = len(data), 0o644
-                tar.addfile(info, io.BytesIO(data))
-        out = buf.getvalue()
+        out = _repack(archive, members, manifest, packed)
         if len(out) <= max_bytes:
             break
         if members.pop("transcript.jsonl", None) is not None:
@@ -479,8 +641,8 @@ def _folder_files(folder: Path) -> tuple[list[str], list[dict]]:
             rel = (rel_dir / d).as_posix()
             if (here / d).is_symlink():
                 skipped.append({"path": rel, "why": "not a regular file"})
-            elif d == CLONES_DIR and here == folder:
-                continue   # clones an earlier move brought: packed as clones
+            elif d in (CLONES_DIR, SCRATCH_DIR) and here == folder:
+                continue   # what an earlier move brought: packed as clones and as scratch files
             elif d in FOLDER_SKIP_DIRS:
                 if d != ".git":
                     skipped.append({"path": rel + "/", "why": "dependencies, caches or build "
@@ -609,6 +771,7 @@ def restore(worktree: Path, archive: bytes, *, env: dict | None = None,
     report = _restore_one(worktree, archive, env=env, origin_url=origin_url)
     if report["restored"]:
         _restore_clones(Path(worktree), archive, report, env, clone_url or origin_url_for)
+        _restore_scratch(Path(worktree), archive, report)
     return report
 
 
@@ -620,7 +783,7 @@ def _restore_clones(worktree: Path, archive: bytes, report: dict, env, clone_url
     if rows:
         report["clones"] = []
         try:
-            _exclude_clones(worktree)
+            _exclude(worktree, CLONES_DIR)
         except (SnapshotError, OSError) as exc:
             report["notes"].append(f"could not hide {CLONES_DIR} from git status: {redact(str(exc))[:200]}")
     for row in rows:
@@ -647,12 +810,52 @@ def _restore_clones(worktree: Path, archive: bytes, report: dict, env, clone_url
     report["ok"] = report["ok"] and not report["mismatch"]
 
 
-def _exclude_clones(worktree: Path) -> None:
+def _restore_scratch(worktree: Path, archive: bytes, report: dict) -> None:
+    """The session's scratch files, under SCRATCH_DIR, each checked. Nothing already there is
+    written over. What did not travel is said, and does not make the restore less than `ok`."""
+    members = _members(archive)
+    scratch = json.loads(members["manifest.json"]).get("scratch")
+    if not scratch:
+        return
+    files = scratch.get("files") or {}
+    said = report["scratch"] = {"to": str(worktree / SCRATCH_DIR), "files": 0,
+                                "left": scratch.get("left") or [], "left_count": scratch.get("left_count") or 0}
+    if not files:
+        return
+    bad = []
+    try:
+        _exclude(worktree, SCRATCH_DIR)
+        with tarfile.open(fileobj=io.BytesIO(members["scratch.tar.gz"]), mode="r:gz") as tar:
+            for info in tar.getmembers():
+                want = files.get(info.name)
+                dest = worktree / SCRATCH_DIR / info.name
+                if want is None or not info.isfile() or not _safe_rel(info.name):
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if not (dest.exists() or dest.is_symlink()):
+                    dest.write_bytes(tar.extractfile(info).read())
+                    os.chmod(dest, info.mode & 0o777 | 0o600)
+                    os.utime(dest, (info.mtime, info.mtime))
+        for rel, want in files.items():
+            p = worktree / SCRATCH_DIR / rel
+            if _safe_rel(rel) and p.is_file() and not p.is_symlink() and _sha256_file(p) == want.get("sha256"):
+                said["files"] += 1
+            else:
+                bad.append(rel)
+    except (SnapshotError, OSError, KeyError, tarfile.TarError) as exc:
+        bad = bad or [redact(str(exc))[:200]]
+    if bad:
+        report["mismatch"].append({"what": "scratch files", "files": bad[:20]})
+        report["ok"] = False
+
+
+def _exclude(worktree: Path, folder: str) -> None:
+    """Keep `folder`, which a move made in `worktree`, out of `git status`."""
     if not (worktree / ".git").exists():
         return
     path = Path(os.path.join(worktree, _out(worktree, "rev-parse", "--git-path", "info/exclude")))
     have = path.read_text() if path.exists() else ""
-    line = f"/{CLONES_DIR}/"
+    line = f"/{folder}/"
     if line not in have.splitlines():
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a") as fh:
@@ -976,6 +1179,9 @@ def summary(report: dict) -> str:
         said += f"; {good} of {len(rows)} clone{'s' if len(rows) > 1 else ''} restored"
     if left:
         said += f"; {len(left)} left behind"
+    if scratch := report.get("scratch"):
+        said += f"; {scratch['files']} scratch file(s)" + (
+            f", {scratch['left_count']} left behind" if scratch["left_count"] else "")
     return said
 
 

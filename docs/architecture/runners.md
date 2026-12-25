@@ -485,11 +485,15 @@ not break:
   has reported the run stopped: its files are never packed while the agent writes, and a run that ended
   only because its lease lapsed is refused until a person retries. A stop is asked again every
   `STOP_RETRY` and refused after `STOP_GIVE_UP`; if that run ends later the session still moves. Only a
-  session that can move right now is stopped, and one that then stays (the leave is cancelled, its target
+  session that can move right now is stopped, and only once the box, asked while the run goes on
+  (`apps/canopy_sessions/pack_checks.py`, `POST /runners/{id}/pack-checks`), could pack its files whole: a run
+  whose work would not survive the move is left to finish, and asked about again. A box whose code does not
+  answer (`capabilities.pack_check`) is not asked. One that then stays (the leave is cancelled, its target
   went away) carries on where it is.
 - **A session that was cut off carries on, for whoever it was for** (`apps/canopy_sessions/carry_on.py`,
   `SessionHandoff.carry_on`): its turn on the target says the run was stopped part way and to check what
-  was already done before repeating an outside step. It keeps the stopped run's asker, access profile,
+  was already done before repeating an outside step. It names what stopped with it (steps, background commands,
+  subagents: `carry_on.under_way`), and that no person refused the last step, as the CLI records a stop. It keeps the stopped run's asker, access profile,
   trigger and agent task (`carry_on.as_run`), never the authority of whoever started the leave. It is not
   another occurrence of a schedule, a stopped run raises no failure and no debugger, and what ends with a
   turn must ask `harness.services.cut_off_for_move` first (an agent task and a brain run do). An idle

@@ -586,7 +586,7 @@ def heartbeat(
     projects: list[str] | None = None, profiles: int = 0,
     health: dict | None = None, mailboxes_readable: list[str] | None = None,
     envelope: int = 0, midturn: int = 0, isolated: int = 0, stored_projects: int = 0,
-    sync: int = 0, agents_unprepared: list[str] | None = None,
+    sync: int = 0, pack_check: int = 0, agents_unprepared: list[str] | None = None,
     data_mode: str = "", data_mode_hash: str = "", claude_model: str = "",
     clis: dict | None = None,
 ) -> Runner:
@@ -708,6 +708,11 @@ def heartbeat(
     # Reported, same contract as `isolated`: absent = 0.
     if int(runner.capabilities.get("stored_projects") or 0) != int(stored_projects or 0):
         runner.capabilities = {**runner.capabilities, "stored_projects": int(stored_projects or 0)}
+        if "capabilities" not in fields:
+            fields.append("capabilities")
+    # Whether this runner's CODE answers a pack check (`HeartbeatIn.pack_check`). Same contract.
+    if int(runner.capabilities.get("pack_check") or 0) != int(pack_check or 0):
+        runner.capabilities = {**runner.capabilities, "pack_check": int(pack_check or 0)}
         if "capabilities" not in fields:
             fields.append("capabilities")
     # Whether this runner's CODE reads its work through `/sync` (`HeartbeatIn.sync`).

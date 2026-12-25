@@ -204,6 +204,9 @@ class HandoffDueOut(Schema):
     #: Close the task: the target restored the work, or the snapshot is held here.
     close: bool = False
     close_error: str = ""
+    #: Say whether the session could be packed whole now, while its run goes on
+    #: (`/pack-checks`): nothing is moved, and `id` names no transfer.
+    check: bool = False
 
 
 class HandoffSyncOut(Schema):
@@ -239,6 +242,18 @@ class HandoffCloseIn(Schema):
 class HandoffRestoredIn(Schema):
     #: `handoff.restore`'s report: ok, restored, branch, head, counts, mismatch, notes, error.
     report: dict
+
+
+class PackCheckIn(Schema):
+    session_id: uuid.UUID
+    ok: bool
+    #: Why it could not, without naming its files.
+    why: str = Field(default="", max_length=300)
+
+
+class PackCheckOut(Schema):
+    #: False: nobody was asking any more.
+    recorded: bool
 
 
 class HandoffAckOut(Schema):

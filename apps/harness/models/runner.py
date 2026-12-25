@@ -1025,6 +1025,10 @@ class RunnerLeave(models.Model):
     #: session has moved (and across starting the leave again): what makes the move
     #: carry on with the work.
     stops = models.JSONField(default=dict, blank=True, db_default={})
+    #: {session id: {"asked_at", "answered_at": iso times, "asks": n, "ok": bool, "why": str}}:
+    #: whether its files could be packed whole, asked before its run is stopped
+    #: (`apps/canopy_sessions/pack_checks.py`).
+    checks = models.JSONField(default=dict, blank=True, db_default={})
     last_drained_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

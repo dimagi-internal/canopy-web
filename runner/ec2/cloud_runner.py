@@ -1055,6 +1055,9 @@ def _heartbeat_body(active_turn_ids: list[str], **extra) -> dict:
         "isolated": ISOLATED_VERSION,
         # Whether this box delivers a follow-up into a running turn (`deliver_rider`).
         "midturn": midturn_version(),
+        # This code says, while a run goes on, whether its files could be packed whole
+        # (`_check_pack`); canopy-web asks before it stops a run to move it.
+        "pack_check": getattr(_handoff_core(), "PACK_CHECK_VERSION", 0),
         # A REST beat's reply is the slim one (`RunnerHeartbeatSlimOut`): this box
         # reads only `paused`, `paused_note`, `expected_canopy_version`,
         # `refresh_pending` and `cancel_turn_ids` off it (`_observe_beat`,
@@ -16617,6 +16620,8 @@ def _act_on_handoffs(runner_id: str, hc, items: list) -> None:
                     _capture_handoff(runner_id, hc, item)
                 elif item.get("close"):
                     _close_handoff(runner_id, item)
+                elif item.get("check"):
+                    _check_pack(runner_id, hc, item)
             except Exception as exc:  # noqa: BLE001 — tried again after HANDOFF_AGAIN_SECONDS
                 _log(f"handoff {str(item.get('id'))[:8]} failed: {exc}")
                 sync_again_in(HANDOFF_AGAIN_SECONDS)
@@ -16723,6 +16728,9 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
     own_user = _as_turn_user(wt)
     if own_user:
         pass    # only that user can say what is there
+    elif not wt.exists() and hc.scratch_files(wt)[0]:
+        # Its folder was tidied away and its scratch files were not: they are packed as an empty folder's.
+        wt.mkdir(parents=True, exist_ok=True)
     elif not wt.exists():
         if lost := hc.clones_with_work(wt, log):
             _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
@@ -16736,7 +16744,7 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
              {"ok": False, "nothing": True,
               "error": f"no worktree for this session on {socket.gethostname()}"})
         return
-    elif not (wt / ".git").exists() and not any(wt.iterdir()) and not hc.clones_with_work(wt, log):
+    elif not (wt / ".git").exists() and not any(wt.iterdir()) and hc.nothing_to_lose(wt, log):
         # A plain folder with nothing in it: no work to lose either.
         _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
              {"ok": False, "nothing": True,
@@ -16768,6 +16776,28 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
     what = ("a plain folder" if manifest.get("kind") == "folder"
             else manifest.get("branch") or "detached")
     _log(f"handoff {hid[:8]}: packed {wt.name} ({what}, {len(archive)} bytes)")
+
+
+def _check_pack(runner_id: str, hc, item: dict) -> None:
+    """Could this session, whose run goes on, be packed whole now? Nothing is sent but the answer."""
+    log = _session_transcript_path(item.get("session_id") or "", item.get("session_key") or "",
+                                   item.get("project") or "")
+    wt = _handoff_workdir(item, log)
+    why = ""
+    if _as_turn_user(wt):
+        for left in (1, 0):     # a file can change under a pack: once more
+            try:
+                why = hc.why_not_whole(_capture_as_turn_user(hc, {**item, "id": str(uuid.uuid4())}, wt, log)[1])
+                break
+            except hc.SnapshotError as exc:
+                why = str(exc)
+                if not left:
+                    break
+    elif wt.exists():
+        why = hc.check(wt, log)
+    _while_away(lambda: _post_handoff(f"/runners/{runner_id}/pack-checks", {
+        "session_id": item["session_id"], "ok": not why, "why": why[:300]}, "pack check"))
+    _log(f"session {item['session_id'][:8]}: {'could be packed now' if not why else f'cannot be packed whole ({why})'}")
 
 
 def _close_handoff(runner_id: str, item: dict) -> None:
