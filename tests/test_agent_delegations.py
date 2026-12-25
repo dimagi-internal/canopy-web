@@ -692,6 +692,7 @@ def test_readiness_reports_each_agent_this_runner_serves(agent, owner, github, r
     assert r.status_code == 200
     [row] = r.json()
     assert row["agent_slug"] == "echo" and row["status"] == "fail"
+    assert row["repo"] == "dimagi-internal/echo"
     assert "nor an admin has delegated" in row["detail"]
 
     _lend(agent, owner, github)

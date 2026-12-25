@@ -3,6 +3,9 @@ stops handing it their turns (routing.cannot_serve), rather than a turn running 
 bare scratch dir with no plugin and no credentials."""
 from __future__ import annotations
 
+import json
+import os
+
 import pytest
 
 
@@ -158,3 +161,35 @@ def test_every_clone_outcome_is_a_health_check_not_only_a_log_line(cloud_runner,
                         lambda *a, **k: types.SimpleNamespace(returncode=0, stderr="", stdout=""))
     cloud_runner._clone_agent_repo("fizzy", {"GH_TOKEN": "t", **repo})
     assert cloud_runner._HEALTH["clone.fizzy"]["status"] == "ok"
+
+
+def test_an_installed_agent_whose_clone_is_gone_is_cloned_again_at_start(cloud_runner, tmp_path, monkeypatch):
+    """Else every other agent's turn loads its plugin empty until its own next turn."""
+    root, plugins = tmp_path / "agents", tmp_path / ".claude" / "plugins"
+    monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(root))
+    monkeypatch.setattr(cloud_runner.pathlib.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(cloud_runner, "_turn_values", lambda *a, **k: {})
+    monkeypatch.setitem(cloud_runner._AGENT_DELEGATED, "fizzy", {"github-token": "lent"})
+    monkeypatch.setattr(cloud_runner, "_RUNNER_ID", "r-1")
+    plugins.mkdir(parents=True)
+    known = plugins / "known_marketplaces.json"
+    known.write_text(json.dumps({s: {"installLocation": str(root / s)} for s in ("fizzy", "hal", "odd")}))
+    os.utime(known, (1, 1))
+    _clone(root, "hal")
+    rows = [{"agent_slug": s, "status": "ok", "repo": r} for s, r in (
+        ("fizzy", "dimagi-internal/fizzy"), ("hal", "dimagi-internal/hal"),
+        ("echo", "dimagi-internal/echo"), ("odd", "../evil"))]
+    monkeypatch.setattr(cloud_runner, "_api", lambda *a, **k: (200, rows))
+    seen = []
+
+    def clone(slug, env):
+        seen.append((slug, env["GH_TOKEN"], env[cloud_runner.AGENT_REPO_ENV]))
+        _clone(root, slug)
+
+    monkeypatch.setattr(cloud_runner, "_LAZY_CLONER", clone)
+    cloud_runner._github_readiness()
+    assert seen == [("fizzy", "lent", "dimagi-internal/fizzy")]   # not hal's (here), echo's (not installed)
+    moved = known.stat().st_mtime_ns
+    assert moved > 10**9                                          # so turns get a new copy of the plugins
+    cloud_runner._github_readiness()
+    assert len(seen) == 1 and known.stat().st_mtime_ns == moved

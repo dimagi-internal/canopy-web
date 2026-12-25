@@ -486,6 +486,8 @@ class RunnerGitHubReadinessOut(Schema):
     detail: str = ""
     login: str = ""
     expires_at: dt.datetime | None = None
+    #: The agent's GitHub repo (`owner/name`), for a box that has to clone it again; "" for a stored one.
+    repo: str = ""
 
 
 # ---------------------------------------------------------------------------

@@ -151,7 +151,7 @@ def test_github_readiness_reports_a_stored_agent_as_having_nothing_to_check(flee
     assert r.status_code == 200, r.content
     rows = {row["agent_slug"]: row for row in r.json()}
     assert rows["connect-helper"]["status"] == "ok"
-    assert "stored agent" in rows["connect-helper"]["detail"]
+    assert "stored agent" in rows["connect-helper"]["detail"] and rows["connect-helper"]["repo"] == ""
 
 
 def test_a_stored_agent_has_no_github_row_in_the_runners_health(fleet, stored):
