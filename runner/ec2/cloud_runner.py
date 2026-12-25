@@ -11918,8 +11918,11 @@ def sync_runner_src() -> bool:
             refused = not on_main
             target = pinned
         if not refused:
+            before = git("rev-parse", "HEAD", timeout=10).stdout.strip()
             git("checkout", "--quiet", "--force", "--detach", target, check=True, timeout=60)
             synced = True
+            if git("rev-parse", "HEAD", timeout=10).stdout.strip() != before:
+                _forget_turn_packages()
     except Exception as exc:  # noqa: BLE001
         _log(f"warn: could not sync {repo_dir} to {label}: {exc}")
         _set_check("code_clone", "fail" if not (repo_dir / ".git").is_dir() else "warn",
@@ -11985,6 +11988,22 @@ def _expose_repo_package(
     if entry not in sys.path:
         sys.path.insert(0, entry)
     _log(f"exposed {name} from {pkg}")
+
+
+def _forget_turn_packages() -> None:
+    """The clone moved: the next turn imports the packages turns run on afresh.
+
+    A daemon that takes over running turns imports them for those turns BEFORE the
+    clone is synced, and Python would keep that copy until the next restart, so on a
+    busy box every change to them took effect one deploy late. A turn already running
+    keeps the modules it holds; none starts meanwhile (`_run_bootstrap` holds claims)."""
+    names = ("canopy_acp", "canopy_transcript")
+    with _LAZY_LOCK:
+        for name in names:
+            _LAZY_MODULES.pop(name, None)
+        for module in [m for m in sys.modules if m.partition(".")[0] in names]:
+            sys.modules.pop(module, None)
+    importlib.invalidate_caches()
 
 
 def _install_transcript_core(repo_dir: pathlib.Path) -> None:
@@ -12066,7 +12085,7 @@ _ACP_STEERING: bool | None = None
 #: claude-agent-acp's steering request (`canopy_acp.client.STEER_METHOD`). Named here
 #: too because the canopy_acp this daemon imported can be a start older than this file:
 #: a new daemon imports it for the turns it adopts BEFORE its bootstrap moves the clone
-#: to the deployed sha, so the module it holds is the previous deploy's until it restarts.
+#: to the deployed sha (`_forget_turn_packages`), and those turns keep that copy.
 STEER_METHOD = "_session/steering"
 
 
