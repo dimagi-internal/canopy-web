@@ -20,14 +20,18 @@ must never cost an agent a turn.
 from __future__ import annotations
 
 import collections
+import copy
 import json
 import logging
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import threading
 from collections.abc import Callable
+
+from . import held_delete_hook
 
 logger = logging.getLogger("canopy_acp.client")
 
@@ -115,14 +119,46 @@ class Pending:
         return self._value
 
 
+#: How long a held delete waits for `held_delete_hook` to send it back before anyone is
+#: asked. Longer than the hook's own timeout, so the hook cannot win after a person was asked.
+HOLD_SECONDS = 10.0
+HOOK_TIMEOUT_SECONDS = 8
+
+
+def is_held_delete(params: dict) -> bool:
+    """Whether a permission request is about a shell command that deletes."""
+    call = params.get("toolCall") if isinstance(params, dict) else None
+    if not isinstance(call, dict) or not isinstance(call.get("rawInput"), dict):
+        return False
+    return held_delete_hook.is_delete(call.get("name"), call["rawInput"].get("command"))
+
+
+def with_held_delete_hook(meta: dict | None, *, attended: bool) -> dict:
+    """A session's `_meta` with `held_delete_hook` among its Claude Code settings."""
+    out = copy.deepcopy(meta) if meta else {}
+    settings = out.setdefault("claudeCode", {}).setdefault("options", {}).setdefault("settings", {})
+    source = pathlib.Path(held_delete_hook.__file__).read_text(encoding="utf-8")
+    command = shlex.join(["python3", "-I", "-c", source, "attended" if attended else "unattended"])
+    settings.setdefault("hooks", {}).setdefault("PermissionRequest", []).append({
+        "matcher": "|".join(held_delete_hook.TOOLS),
+        "hooks": [{"type": "command", "command": command, "timeout": HOOK_TIMEOUT_SECONDS}]})
+    return out
+
+
 def allow_first_option(params: dict) -> PermissionDecision:
     """Default policy: take the first offered option.
 
     Right for a headless runner, where there is nobody to ask and a blocked turn
     is the failure. An interactive caller (the web chat answering a prompt)
     replaces this rather than editing it.
+
+    The one exception is a delete Claude Code holds back even in bypass: nobody has
+    looked at it, so it is refused (`held_delete_hook` has told the agent what to do).
     """
     options = params.get("options") or []
+    if is_held_delete(params):
+        refuse = [o.get("optionId") for o in options if o.get("kind") in ("reject_once", "reject_always")]
+        return PermissionDecision(refuse[0] if refuse else None)
     for option in options:
         if option.get("kind") in ("allow_always", "allow_once"):
             return PermissionDecision(option.get("optionId"))
@@ -171,6 +207,10 @@ class AcpConnection:
         # answered (an adopted turn's replayed log): never answered twice.
         self._answered = set(answered or ())
         self._pending: dict[int, Pending] = {}
+        # Held deletes waiting on the hook, by request id: set when the agent's side
+        # withdraws the request (`$/cancel_request`) because the hook answered it.
+        self._held: dict = {}
+        self.hold_seconds = HOLD_SECONDS
         self._lock = threading.Lock()
         self._closed = threading.Event()
         # Why the reader stopped, when it was not the stream ending (close()).
@@ -321,6 +361,11 @@ class AcpConnection:
         if method == "session/update":
             self._handle_update(message.get("params") or {})
             return
+        if method == "$/cancel_request":
+            held = self._held.get((message.get("params") or {}).get("requestId"))
+            if held is not None:
+                held.set()
+            return
         if message_id is not None:
             self._handle_agent_request(message_id, method, message.get("params") or {})
 
@@ -347,6 +392,12 @@ class AcpConnection:
     def _handle_agent_request(self, message_id, method: str, params: dict) -> None:
         if message_id in self._answered:
             return  # answered before this connection took the stream over
+        if method == "session/request_permission" and is_held_delete(params):
+            # Registered here, on the reader thread, so a withdrawal cannot come first.
+            self._held[message_id] = threading.Event()
+            threading.Thread(target=self._held_delete, args=(message_id, method, params),
+                             daemon=True, name="acp-held-delete").start()
+            return
         if self.ask_human is not None and method in HUMAN_METHODS:
             # Off the reader thread: a person can take minutes, and meanwhile the
             # agent's updates — and the reply to a stop's cancel — must keep flowing.
@@ -370,6 +421,23 @@ class AcpConnection:
             self._respond_error(message_id, f"{method} is not implemented by this client",
                                 METHOD_NOT_FOUND)
         except Exception as exc:  # noqa: BLE001
+            self._respond_error(message_id, str(exc))
+
+    def _held_delete(self, message_id, method: str, params: dict) -> None:
+        """Give the hook its chance to send the delete back to the agent; only one it
+        lets through reaches a person, or the policy when nobody is there."""
+        try:
+            if self._held[message_id].wait(self.hold_seconds):
+                self._respond(message_id, {"outcome": PermissionDecision(None).outcome()})
+                return
+        finally:
+            self._held.pop(message_id, None)
+        if self.ask_human is not None:
+            self._ask_human(message_id, method, params)
+            return
+        try:
+            self._respond(message_id, {"outcome": self.permission_policy(params).outcome()})
+        except Exception as exc:  # noqa: BLE001 — the agent is blocked on this reply
             self._respond_error(message_id, str(exc))
 
     def _ask_human(self, message_id, method: str, params: dict) -> None:
@@ -757,6 +825,8 @@ class AcpAgent:
 
     def _with_meta(self, params: dict) -> dict:
         meta = getattr(self, "_session_meta", None)
+        if os.name != "nt":   # the hook's command is quoted for a POSIX shell
+            meta = with_held_delete_hook(meta, attended=self._ask_human is not None)
         return {**params, "_meta": meta} if meta else params
 
     def new_session(self, timeout: float = 120) -> str:
