@@ -1,9 +1,10 @@
 """One plain model call, answered by a runner's Claude Code: no turn, no agent, no session.
 
-`answer` offers the call to the workspace's cloud runners over their control channel; the first
-with room takes it (`take`), makes it on its Claude subscription (`canopy_acp.model_call`) and
-sends Anthropic's events back in numbered parts (`pass_on`), which reach the waiting request over
-the channel layer. The frame carries only the call's id.
+`answer` offers the call to the workspace's cloud runners over their control channel, again and
+again until one has room, since a full runner lets an offer go by. The first with room takes it
+(`take`), makes it on its Claude subscription (`canopy_acp.model_call`) and sends Anthropic's
+events back in numbered parts (`pass_on`), which reach the waiting request over the channel layer.
+The frame carries only the call's id.
 
 Nothing is stored: the request waits in the cache until a runner takes it, `OFFER_SECONDS` at
 most, and the answer only passes through. So a lost part or a runner that dies ends the call with
@@ -22,6 +23,8 @@ from django.core.cache import cache
 
 #: How long a call waits for a runner with room.
 OFFER_SECONDS = 10
+#: How often a waiting call is offered again: a runner keeps no list of what it had no room for.
+OFFER_AGAIN_SECONDS = 1
 #: A runner reports at least every 15 s while Claude is quiet; past this it is gone.
 SILENCE_SECONDS = 45
 #: The longest call, Anthropic's SDKs' own default.
@@ -70,19 +73,32 @@ async def answer(workspace_id: str, request: dict) -> AsyncIterator[list[dict]]:
     try:
         await cache.aset(_key(call_id, "request"), {"request": request, "runners": [str(r.pk) for r in runners]},
                          OFFER_SECONDS)
-        for runner in runners:
-            await layer.group_send(groups.runner_group(runner.pk), {"type": "runner.model_call", "call_id": call_id})
-        deadline, wait, expected = time.monotonic() + CALL_SECONDS, OFFER_SECONDS, 0
+
+        async def offer():
+            for runner in runners:
+                await layer.group_send(groups.runner_group(runner.pk),
+                                       {"type": "runner.model_call", "call_id": call_id})
+
+        await offer()
+        started = time.monotonic()
+        deadline, offered_until, expected, taken = started + CALL_SECONDS, started + OFFER_SECONDS, 0, False
         while True:
+            wait = SILENCE_SECONDS if taken else min(OFFER_AGAIN_SECONDS, offered_until - time.monotonic())
             try:
                 part = await asyncio.wait_for(layer.receive(channel), min(wait, deadline - time.monotonic()))
             except TimeoutError:
-                if wait == OFFER_SECONDS:
-                    raise Failed(529, "overloaded_error", "every runner is busy; try again") from None
+                if not taken:
+                    # A runner can have it and not have reported yet, also at the last moment.
+                    taken = await cache.aget(_key(call_id, "runner")) is not None
+                    if not taken and time.monotonic() >= offered_until:
+                        raise Failed(529, "overloaded_error", "every runner is busy; try again") from None
+                    if not taken:
+                        await offer()
+                    continue
                 if time.monotonic() >= deadline:
                     raise Failed(504, "timeout_error", f"no answer in {CALL_SECONDS} seconds") from None
                 raise Failed(502, "api_error", "the runner answering this stopped reporting") from None
-            wait = SILENCE_SECONDS
+            taken = True
             if part["seq"] != expected:
                 raise Failed(502, "api_error", "part of the answer was lost")
             expected += 1
