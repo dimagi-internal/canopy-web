@@ -7,6 +7,7 @@ caller, the tenant and the ACL are the API's own.
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 import pytest
@@ -416,6 +417,27 @@ def test_only_the_file_path_of_that_tool_may_hold_a_slash(tenancy, asked_paths, 
     with as_user(tenancy["jj"]), pytest.raises(ToolError, match="400"):
         _file("skills/turn/SKILL.md", slug="hal/runners")
     assert asked_paths == []
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("get_agent", {"slug": "hal%2Frunners"}),
+    ("get_agent", {"slug": "hal%252Frunners"}),
+    ("get_agent", {"slug": "hal%5Crunners"}),
+    ("get_agent", {"slug": "%2e%2e"}),
+    ("get_agent_definition_file", {"slug": "hal", "number": 1, "path": "skills%2Fturn%2FSKILL.md"}),
+    ("get_agent_definition_file", {"slug": "hal", "number": 1, "path": "skills/%2e%2e/x"}),
+])
+def test_an_encoded_separator_is_the_callers_mistake(tenancy, asked_paths, tool, args):
+    """Refused by canopy, as a `Refusal`: FastMCP's own check would be logged as canopy's failure."""
+    with as_user(tenancy["jj"]), pytest.raises(ToolError, match="may not contain|must be a relative") as caught:
+        _call(tool, args)
+    assert caught.value.log_level == logging.WARNING
+    assert asked_paths == []
+
+
+def test_a_path_argument_may_hold_a_percent_sign():
+    assert not api_tools.bad_path_arg("50% off")
+    assert not api_tools.bad_path_arg("a%20b")
 
 
 @pytest.mark.parametrize("ws", ["connect/../secret", "secret/", "Connect", "a?b", "../api"])
