@@ -155,6 +155,8 @@ MOVE_AGAIN_AFTER = dt.timedelta(minutes=15)
 
 #: After growing, how long before growing again only because no machine has room.
 SETTLE_FOR = dt.timedelta(minutes=5)
+#: How long every machine's processors must have been busy before the fleet grows for that.
+BUSY_FOR = dt.timedelta(minutes=3)
 
 #: How many chats one machine is given in one tick: what they take shows in its next sample.
 MOVES_PER_TARGET = 3
@@ -1570,7 +1572,11 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     # No machine could take a heavy turn: none is removed, and with none on its way one is
     # started now, before work waits. Not twice within SETTLE_FOR: a new machine is busy
     # setting itself up at first.
-    no_room = not FleetHold.is_held() and _no_room(fleet, in_service, room)
+    # Busy processors count only once they have lasted: work there is slow, not stuck, and one
+    # minute's burst is over before a new machine is up. Memory that ran out is at once.
+    short = "" if FleetHold.is_held() else _no_room(fleet, in_service, room)
+    no_room = short == capacity.MEMORY or (
+        short == capacity.PROCESSOR and fleet_minutes.busy_throughout(fleet, now, BUSY_FOR))
     tight = (no_room and not coming and not unjoined
              and not fleet_minutes.grew_since(fleet, now - SETTLE_FOR))
     # 4. replace and remove used machines — first, so that work which wants a machine the
@@ -1595,7 +1601,7 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     try:
         with transaction.atomic():
             fleet_minutes.note(fleet, now, view=view, desired=desired, want=want, coming=len(coming) + unjoined,
-                               starving=starving, stuck=stuck, no_room=no_room, did=did)
+                               starving=starving, stuck=stuck, short=short, no_room=no_room, did=did)
     except Exception:  # noqa: BLE001 — a record that cannot be written never stops the scaler
         logger.exception("fleet %s: could not record the minute", fleet.name)
 
@@ -1616,13 +1622,17 @@ def machine_rooms(live: list[Runner], now: dt.datetime) -> dict:
     return out
 
 
-def _no_room(fleet: RunnerFleet, in_service_: dict, room: dict) -> bool:
-    """Every machine taking work has said how it is, and none has room. One that joined a
-    moment ago has said nothing yet, and may well have room: wait for its first minute."""
+def _no_room(fleet: RunnerFleet, in_service_: dict, room: dict) -> str:
+    """What the fleet is short of when every machine taking work has said how it is and none
+    has room: MEMORY when none has any for a heavy turn, else PROCESSOR; "" when one has room.
+    One that joined a moment ago has said nothing yet, and may well have room: wait for its
+    first minute."""
     out_ = fleet_replacements.emptying(fleet)
     up = [i for i, rs in in_service_.items() if i not in out_
           and any(r.live_status == Runner.ONLINE and not r.paused for r in rs)]
-    return bool(up) and all(room[i].known and not room[i].has for i in up)
+    if not up or any(not room[i].known or room[i].has for i in up):
+        return ""
+    return capacity.PROCESSOR if any(room[i].has_memory for i in up) else capacity.MEMORY
 
 
 def _placed(live: list[Runner], now: dt.datetime) -> tuple[set, set]:

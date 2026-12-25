@@ -56,6 +56,13 @@ export function FleetReport({ fleetId }: { fleetId: string }): JSX.Element | nul
           </table>
         </div>
       )}
+      {(data.holds ?? []).length > 0 && (
+        <ul className="mt-4 flex flex-col gap-1 text-[13px]" aria-label="Why the number of machines stayed the same">
+          {(data.holds ?? []).slice(0, 4).map((h) => (
+            <li key={h.why}><span className="text-muted-foreground">No change, {pct(h.share)}:</span> {h.why}</li>
+          ))}
+        </ul>
+      )}
       {changes.length > 0 && (
         <ul className="mt-4 flex flex-col gap-1 text-[13px]" aria-label="Latest changes">
           {changes.map((c) => (

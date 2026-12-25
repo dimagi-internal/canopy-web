@@ -213,7 +213,7 @@ def test_undecided_work_is_held_for_a_month(ctx):
     assert not _age(31, settled_at=None)
 
 
-@pytest.mark.parametrize(("ref", "wakes"), [({}, False), ({"thread_key": "alarm"}, True), ({"thread_id": "m1"}, True)])
+@pytest.mark.parametrize(("ref", "wakes"), [({}, False), ({"thread_key": "agent-run"}, False), ({"thread_key": "alarm"}, True), ({"thread_id": "m1"}, True)])
 def test_a_one_off_agent_chat_moves_quietly_and_a_thread_that_goes_on_does_not(ctx, ref, wakes):
     """A dispatched task's chat has no later turn but a message in it. A mail thread's next turn
     never touches the chat itself, so nothing would put its saved work in."""
