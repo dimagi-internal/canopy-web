@@ -110,6 +110,17 @@ def test_a_report_says_who_used_it_and_what_it_counted():
     assert body["definitions"] == says and len(body["areas_version"]) == 64 and body["complete"] is False
 
 
+def test_an_areas_items_are_sent_as_a_list_and_only_when_given():
+    sent = []
+    client = products.ProductClient("shop", canopy_url=CANOPY, key="cprk_x",
+                                    send=lambda _m, _u, body, _h: sent.append(json.loads(body)) or (200, b"{}"))
+    client.report_week("2026-12-14", {"templates": {"requests": 3, "items": {"wide-table": {"opened": 3, "blocked": 0}}},
+                                      "cart": {"requests": 1}})
+    assert sent[0]["areas"] == [
+        {"key": "templates", "metrics": {"requests": 3}, "items": [{"key": "wide-table", "opened": 3, "blocked": 0}]},
+        {"key": "cart", "metrics": {"requests": 1}}]
+
+
 def test_the_client_sends_a_product_key_and_names_canopys_refusal():
     def send(method, url, body, headers):
         assert headers["Authorization"] == "Bearer cprk_x"

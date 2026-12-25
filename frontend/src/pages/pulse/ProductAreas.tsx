@@ -35,6 +35,29 @@ export function wasReported(p: PulseProductOut, at: number): boolean {
   return (p.reports[at]?.state ?? 'none') !== 'none'
 }
 
+type Items = NonNullable<Usage>['items'][number]
+
+/** An area's items in one week, the most opened first; a count the product did not report is left out, not shown as 0. */
+function AreaItems({ name, items }: { name: string; items: Items }): JSX.Element | null {
+  const rows = Object.entries(items).sort(([a, x], [b, y]) => (y.opened ?? -1) - (x.opened ?? -1) || a.localeCompare(b))
+  if (rows.length === 0) return null
+  return (
+    <details className="mt-1 text-[11px] text-muted-foreground">
+      <summary className="cursor-pointer">{rows.length} {rows.length === 1 ? 'item' : 'items'}</summary>
+      <ul aria-label={`Items of ${name}`} className="mt-1 max-h-64 overflow-y-auto">
+        {rows.map(([key, n]) => (
+          <li key={key}>
+            <span className="text-foreground">{key}</span>{' '}
+            {ITEM_COUNTS.filter((c) => n[c] != null).map((c) => `${n[c].toLocaleString()} ${c}`).join(', ')}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+const ITEM_COUNTS = ['opened', 'stayed', 'blocked'] as const
+
 interface Column { label: string; width: string; value: (u: Usage, at: number) => string }
 interface Group {
   kind: Kind; title: string; help: string
@@ -153,6 +176,7 @@ function AreaRow({ p, g, a, at, since, onEdit }: Week & {
           )}
         </div>
         <div className="text-[11px] text-muted-foreground">{a.description}</div>
+        <AreaItems name={a.name} items={shown?.items[at] ?? {}} />
         <PhoneLine>
           {g.columns.map((c) => <span key={c.label}>{c.label} {c.value(shown, at)}</span>)}
           {flag && <AreaFlag flag={flag} />}

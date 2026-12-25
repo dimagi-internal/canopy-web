@@ -13,6 +13,7 @@ const WEEKS = [
 const RULE = { baseline_weeks: 4, spike_ratio: 2, min_change: 30, min_people: 1, growth_weeks: 3 }
 const usage = {
   unit: 'requests', work: [142, 11], by_people: [30, null], by_agents: [112, null], people: [4, 1], errors: [3, 0], top_share_pct: [60, 100], error_classes: {},
+  items: [{}, {}],
   sources: ['product'], flags: [{ week: '2026-12-07', kind: 'spike' as const, value: 142, baseline: 25 }],
 }
 const report = (week_start: string, state: 'complete' | 'partial' | 'none') => ({
@@ -121,6 +122,21 @@ describe('ProductsView', () => {
     expect((await screen.findByTestId('pulse-product-area-cea')).textContent).toContain('79%')
     expect(screen.getByText('Web requests and agent calls.')).toBeTruthy()
     expect(screen.getByText(/Different people. Not to be added up/)).toBeTruthy()
+  })
+
+  it('lists what people pick from in an area, the most opened first, and leaves out a count not reported', async () => {
+    const [p] = DATA.products
+    getPulseProducts.mockResolvedValueOnce({ ...DATA, products: [{ ...p, areas: [
+      { ...p.areas[0], usage: { ...usage, items: [
+        { 'plain-letter': { opened: 0 }, 'wide-table': { opened: 1400, stayed: 9, blocked: 0 } }, { other: { opened: 3 } }] } },
+      p.areas[1],
+    ] }] })
+    renderWithRouter(<ProductsView slug="connect" weeks={8} />)
+    const list = await screen.findByLabelText('Items of CEA')
+    expect(within(list).getAllByRole('listitem', { hidden: true }).map((li) => li.textContent)).toEqual([
+      'wide-table 1,400 opened, 9 stayed, 0 blocked', 'plain-letter 0 opened'])
+    expect(screen.getByText('2 items')).toBeTruthy()
+    expect(screen.queryByLabelText('Items of Sign-in')).toBeNull()
   })
 
   it('does not show a week nobody reported as a week of no use', async () => {

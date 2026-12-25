@@ -273,7 +273,8 @@ def import_product_areas(request: HttpRequest, slug: str, payload: ManifestImpor
 def post_area_usage(request: HttpRequest, slug: str, payload: AreaUsageIn) -> dict:
     """One week of the product's area numbers, as its `GET /api/analytics/area-usage` returns them: counts per area
     from the closed metrics (requests, actions, people, sessions, errors, error_classes, p95_ms, views, top_share_pct),
-    and `unmapped.requests`. Anything else is refused: an unknown field or metric, a value that is not a
+    `items` for an area that is a list people pick from (each item's `opened`, `stayed`, `blocked`), and
+    `unmapped.requests`. Anything else is refused: an unknown field or metric, a value that is not a
     non-negative int, an error class that is not a class name. Posting a week again replaces all of it. Areas canopy holds no
     live area for are not stored (`unknown`): import the manifest first."""
     p = _product(request, slug)
@@ -292,7 +293,8 @@ def post_area_usage(request: HttpRequest, slug: str, payload: AreaUsageIn) -> di
 def get_area_usage(request: HttpRequest, slug: str, weeks: int = 8) -> dict:
     """The last `weeks` (1-26) Monday weeks of the product's area numbers, oldest first: every metric it has, per area
     (canopy's own counts or the product's report; the product's own wins where both exist), the part that was people and
-    the part that was agents, and the error classes; with what each metric counts and how each week was counted.
+    the part that was agents, the error classes, and the counts of each item where an area reports them; with what each
+    metric counts and how each week was counted.
     Counts only: no person, no id, no words."""
     p = _product(request, slug)
     return usage.product_usage(p, weeks)

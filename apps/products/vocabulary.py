@@ -2,8 +2,9 @@
 
 Closed on purpose. An area's weekly numbers are counts a product sends canopy and Brain's learners read, so the shapes
 below are what make storing an id, an email or a sentence impossible: a metric is one of `METRICS`, a value is a
-non-negative int, an area key is kebab-case, and the only free-standing word ever stored, an error class, must look
-like a class name (`ERROR_CLASS`). Every writer checks with these, and `AreaWeek.save` checks again. The patterns say
+non-negative int, an area key is kebab-case, and the only free-standing words ever stored are an error class, which
+must look like a class name (`ERROR_CLASS`), and an item of an area, a kebab-case key too short of digits to be an id
+(`is_item_key`). Every writer checks with these, and `AreaWeek.save` checks again. The patterns say
 what the WHOLE word looks like: they are used with `fullmatch`, because `$` lets a final newline through."""
 from __future__ import annotations
 
@@ -38,8 +39,21 @@ MOST_ERROR_CLASSES = 20
 #:   top_share_pct  the share (0-100) of the area's use that came from its busiest person: the power-user signal, no name
 REQUESTS, ACTIONS, PEOPLE, SESSIONS, ERRORS, ERROR_CLASS_METRIC, P95_MS, VIEWS, TOP_SHARE_PCT = (
     "requests", "actions", "people", "sessions", "errors", "error_class", "p95_ms", "views", "top_share_pct")
-METRICS = (REQUESTS, ACTIONS, PEOPLE, SESSIONS, ERRORS, ERROR_CLASS_METRIC, P95_MS, VIEWS, TOP_SHARE_PCT)
-#: The metrics a payload's `metrics` object may name (`error_classes` is its own object).
+#: What is counted of each ITEM of an area, one of the things people pick from there (a template, a report, a lesson):
+#: how many times it was opened, how many times someone was still there three minutes later, and how many times someone
+#: tried something there that is not allowed. Times, never people, so each may be added up.
+OPENED, STAYED, BLOCKED = "opened", "stayed", "blocked"
+ITEM_COUNTS = (OPENED, STAYED, BLOCKED)
+#: The stored metric of each item count (`dim` is the item's key).
+ITEM_METRICS = {f"item_{c}": c for c in ITEM_COUNTS}
+#: Items an area may report, and a whole report.
+MOST_ITEMS, MOST_REPORT_ITEMS = 200, 1000
+#: The digits an item's key may hold: enough for `covid-19` or `plan-2026`, too few for a uuid or a record number.
+ITEM_KEY_DIGITS = 4
+METRICS = (REQUESTS, ACTIONS, PEOPLE, SESSIONS, ERRORS, ERROR_CLASS_METRIC, P95_MS, VIEWS, TOP_SHARE_PCT, *ITEM_METRICS)
+#: The metrics whose rows carry a word (`AreaWeek.dim`).
+DIM_METRICS = (ERROR_CLASS_METRIC, *ITEM_METRICS)
+#: The metrics a payload's `metrics` object may name (`error_classes` is its own object, an area's `items` their own list).
 PAYLOAD_METRICS = (REQUESTS, ACTIONS, PEOPLE, SESSIONS, ERRORS, P95_MS, VIEWS, TOP_SHARE_PCT)
 #: Which way is better, for an outcome signal (`brain.outcomes`) and a screen: errors and slowness down, use up.
 BETTER = {REQUESTS: "up", ACTIONS: "up", PEOPLE: "up", SESSIONS: "up", VIEWS: "up", ERRORS: "down",
@@ -90,6 +104,10 @@ MATCHER = re.compile(r"[A-Za-z0-9_./:*\-{}\[\]?]{1,200}")
 
 def is_key(value: str) -> bool:
     return isinstance(value, str) and len(value) <= KEY_MAX and bool(KEY.fullmatch(value))
+
+
+def is_item_key(value: str) -> bool:
+    return is_key(value) and sum(c.isdecimal() for c in value) <= ITEM_KEY_DIGITS
 
 
 def one_line(value, what: str, most: int, *, required: bool = False) -> str:

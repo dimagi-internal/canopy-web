@@ -24664,7 +24664,10 @@ export interface paths {
          * @description For a turn in a learning run: the products owned by the workspace the run was started for, or by one above it,
          *     with each area's numbers for the last `weeks` (1-26) Monday weeks (requests, actions, people, sessions, errors,
          *     error classes, p95, views, the busiest person's share), and under `by_actor` how much of it was people using it
-         *     themselves and how much agents: a busy area may be agents alone. Before you call a move real, read `reports`: a
+         *     themselves and how much agents: a busy area may be agents alone. An area that is a list people pick from may carry
+         *     `items`, each week's counts per item: times `opened`, times someone `stayed` (still there three minutes later), times
+         *     someone was `blocked` (tried something not allowed). They say which items get used and which do not; an item or a
+         *     count that is missing was not reported, which is not zero. Before you call a move real, read `reports`: a
          *     week that is not `complete` is not a whole week, and weeks whose `versions` of a metric differ were counted
          *     differently. An area whose `kind` is `foundation` (sign-in, agent access) is what the features stand on: judge it by
          *     its errors and speed, and never read its use as interest in it. Add up only a metric whose `adds_up` is true. Counts only: no person, no id. Read them with the
@@ -25590,7 +25593,8 @@ export interface paths {
          * A product's weekly area usage
          * @description The last `weeks` (1-26) Monday weeks of the product's area numbers, oldest first: every metric it has, per area
          *     (canopy's own counts or the product's report; the product's own wins where both exist), the part that was people and
-         *     the part that was agents, and the error classes; with what each metric counts and how each week was counted.
+         *     the part that was agents, the error classes, and the counts of each item where an area reports them; with what each
+         *     metric counts and how each week was counted.
          *     Counts only: no person, no id, no words.
          */
         readonly get: operations["get_area_usage"];
@@ -25599,7 +25603,8 @@ export interface paths {
          * Store a product's weekly area usage (counts only)
          * @description One week of the product's area numbers, as its `GET /api/analytics/area-usage` returns them: counts per area
          *     from the closed metrics (requests, actions, people, sessions, errors, error_classes, p95_ms, views, top_share_pct),
-         *     and `unmapped.requests`. Anything else is refused: an unknown field or metric, a value that is not a
+         *     `items` for an area that is a list people pick from (each item's `opened`, `stayed`, `blocked`), and
+         *     `unmapped.requests`. Anything else is refused: an unknown field or metric, a value that is not a
          *     non-negative int, an error class that is not a class name. Posting a week again replaces all of it. Areas canopy holds no
          *     live area for are not stored (`unknown`): import the manifest first.
          */
@@ -25743,8 +25748,9 @@ export interface paths {
         /**
          * Report one week of this product's area usage (counts only)
          * @description The contract's weekly report for the calling product: counts per area from the closed metrics (split between
-         *     people and agents where it can), `unmapped.requests`, and what the numbers mean. Anything identifying is refused
-         *     whole. Posting a week again replaces all of it.
+         *     people and agents where it can), each item's counts for an area that is a list people pick from,
+         *     `unmapped.requests`, and what the numbers mean. Anything identifying is refused whole. Posting a week again replaces
+         *     all of it.
          */
         readonly post: operations["product_post_area_usage"];
         readonly delete?: never;
@@ -52824,6 +52830,12 @@ export interface components {
             readonly error_classes: {
                 readonly [key: string]: number;
             };
+            /** Items */
+            readonly items: readonly {
+                readonly [key: string]: {
+                    readonly [key: string]: number;
+                };
+            }[];
             /** Sources */
             readonly sources: readonly string[];
             /** Flags */
@@ -69253,6 +69265,12 @@ export interface components {
             readonly error_classes: {
                 readonly [key: string]: number;
             };
+            /** Items */
+            readonly items?: {
+                readonly [key: string]: {
+                    readonly [key: string]: number;
+                };
+            };
         };
         /** ProductUsageOut */
         readonly ProductUsageOut: {
@@ -71887,6 +71905,32 @@ export interface components {
             /** Complete */
             readonly complete?: boolean | null;
         };
+        /**
+         * AreaEntryIn
+         * @description One of the things people pick from in an area, and how many times. A count left out is not reported, never zero.
+         */
+        readonly AreaEntryIn: {
+            /**
+             * Key
+             * @description The item's name in the product's own list, kebab-case, with at most 4 digits: never an id, a person or anything someone typed.
+             */
+            readonly key: string;
+            /**
+             * Opened
+             * @description Times it was opened.
+             */
+            readonly opened?: number | null;
+            /**
+             * Stayed
+             * @description Times someone was still there three minutes after opening it.
+             */
+            readonly stayed?: number | null;
+            /**
+             * Blocked
+             * @description Times someone tried something there that is not allowed.
+             */
+            readonly blocked?: number | null;
+        };
         /** AreaMetricsIn */
         readonly AreaMetricsIn: {
             /** Requests */
@@ -71943,6 +71987,11 @@ export interface components {
             readonly metrics: components["schemas"]["AreaMetricsIn"];
             /** @description How much of the totals was people and how much was agents, for the metrics the product can tell apart. */
             readonly by_actor?: components["schemas"]["AreaSplitIn"] | null;
+            /**
+             * Items
+             * @description For an area that is a list people pick from: each item's own counts. Name every item, with its zeros: one left out is not reported, which is not the same as unused. At most 1000 in a whole report.
+             */
+            readonly items?: readonly components["schemas"]["AreaEntryIn"][] | null;
         };
         /** AreaUsageIn */
         readonly AreaUsageIn: {

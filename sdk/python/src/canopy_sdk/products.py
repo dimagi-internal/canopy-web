@@ -202,6 +202,12 @@ class ProductClient:
         and how much was agents: ``{"person": {...}, "agent": {...}}``, of requests, actions,
         people, sessions, errors and views.
 
+        An area that is a list people pick from may give ``items``: ``{item key: {"opened": n,
+        "stayed": n, "blocked": n}}``, the times each was opened, the times someone was still there
+        three minutes later, and the times someone tried something there that is not allowed. Name
+        every item with its zeros: one left out, or a count left out, is not reported, not zero.
+        A key is the item's name in your own list (kebab-case, at most 4 digits), never an id.
+
         ``definitions`` says what each metric counts here, ``{metric: {"version": 1, "means":
         "..."}}``; raise a version when the way that number is counted changes, and canopy does not
         compare weeks across it. ``areas_version`` is ``manifest_version`` of the list of areas
@@ -269,10 +275,11 @@ class ProductClient:
 
 
 def _area(key: str, given: Mapping) -> dict:
-    metrics = {k: v for k, v in given.items() if k != "by_actor"}
-    split = given.get("by_actor")
+    metrics = {k: v for k, v in given.items() if k not in ("by_actor", "items")}
+    split, items = given.get("by_actor"), given.get("items")
     return {"key": key, "metrics": metrics,
-            **({"by_actor": {who: dict(part) for who, part in split.items()}} if split else {})}
+            **({"by_actor": {who: dict(part) for who, part in split.items()}} if split else {}),
+            **({"items": [{**counts, "key": item} for item, counts in items.items()]} if items else {})}
 
 
 def _send(method: str, url: str, body: bytes, headers: dict) -> tuple[int, bytes]:

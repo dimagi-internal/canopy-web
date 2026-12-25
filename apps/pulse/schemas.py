@@ -185,6 +185,9 @@ class PulseAreaUsageOut(StrictModel):
     top_share_pct: list[int | None]
     # The newest shown week's error classes (class name -> count).
     error_classes: dict[str, int]
+    # One per shown week: item key -> its counts (`opened`, `stayed`, `blocked`), for an area that is a list people pick
+    # from. An item or a count that is missing was not reported, which is not zero.
+    items: list[dict[str, dict[str, int]]]
     # Who counted it: canopy (its own fact log) and/or the product (its report).
     sources: list[str]
     flags: list[PulseAreaFlagOut]

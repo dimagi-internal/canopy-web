@@ -174,11 +174,26 @@ class AreaSplitIn(StrictModel):
                                                        "person included.")
 
 
+class AreaEntryIn(StrictModel):
+    """One of the things people pick from in an area, and how many times. A count left out is not reported, never zero."""
+
+    key: str = Field(max_length=v.KEY_MAX, description="The item's name in the product's own list, kebab-case, with at "
+                                                       "most 4 digits: never an id, a person or anything someone typed.")
+    opened: int | None = Field(None, ge=0, le=v.MAX_VALUE, description="Times it was opened.")
+    stayed: int | None = Field(None, ge=0, le=v.MAX_VALUE,
+                               description="Times someone was still there three minutes after opening it.")
+    blocked: int | None = Field(None, ge=0, le=v.MAX_VALUE,
+                                description="Times someone tried something there that is not allowed.")
+
+
 class AreaUsageAreaIn(StrictModel):
     key: str
     metrics: AreaMetricsIn = Field(description="The area's totals: everyone and everything.")
     by_actor: AreaSplitIn | None = Field(None, description="How much of the totals was people and how much was agents, "
                                                            "for the metrics the product can tell apart.")
+    items: list[AreaEntryIn] | None = Field(None, max_length=v.MOST_ITEMS, description=(
+        "For an area that is a list people pick from: each item's own counts. Name every item, with its zeros: one left "
+        "out is not reported, which is not the same as unused. At most 1000 in a whole report."))
 
 
 class MetricDefinitionIn(StrictModel):
@@ -231,6 +246,9 @@ class AreaWeekOut(StrictModel):
     by_actor: dict[str, dict[str, int]] = Field(default_factory=dict)
     # Error class name -> count.
     error_classes: dict[str, int]
+    # Item key -> its counts (`opened`, `stayed` three minutes later, `blocked`): times, never people, so they add up. An
+    # item or a count that is missing was not reported, which is not zero.
+    items: dict[str, dict[str, int]] = Field(default_factory=dict)
 
 
 class AreaUsageOut(StrictModel):

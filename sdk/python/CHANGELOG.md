@@ -2,6 +2,13 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.55.0 — 2026-12-25
+
+**A product can say which items of an area get used.**
+
+- `ProductClient.report_week` takes `items` in an area: `{item key: {"opened": n, "stayed": n, "blocked": n}}`, for an area
+  that is a list people pick from. Optional; reports without it are sent as before.
+
 ## 0.54.1 — 2026-12-25
 
 **`built_once` fits more test files as they are.**

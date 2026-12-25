@@ -22,7 +22,9 @@ can show which areas are busy. Code: `apps/products/`. Routes: `apps/products/ap
   and after. `save` refuses an update and `delete` refuses always.
 * `AreaWeek`: one number of one area for one week (its Monday, UTC): a metric from the closed list
   `vocabulary.METRICS`, a non-negative int, and its source (`canopy` counting itself, or the `product` reporting).
-  Only `error_class` carries a word, its class name, which must look like one (`vocabulary.is_error_class`). Every
+  Only two kinds of row carry a word (`dim`): `error_class` its class name, which must look like one
+  (`vocabulary.is_error_class`), and an item's counts (`vocabulary.ITEM_METRICS`) the item's key, kebab-case with too few
+  digits to be an id (`vocabulary.is_item_key`). Every
   writer and `AreaWeek.save` ask `models.check_week`, so an id, an email or a sentence cannot be stored. A row's
   `actor` is "" for the area's total, or `person` / `agent` for the part of it that is theirs: people using the product
   themselves, or AI agents and other software calling it (one working for a person included).
@@ -75,6 +77,10 @@ What keeps a number honest when it is read:
 
 * **People and agents.** `metrics` is the total; `by_actor` the parts, never more than it. Pulse shows the agents' share of the two
   sides, each its largest of requests, actions and views (`pulse.products._side`).
+* **Items.** An area that is a list people pick from may report each item's `opened`, `stayed` (still there three minutes
+  later) and `blocked` (tried something not allowed): times, never people. An item or count left out is not reported, never
+  zero, and nothing fills it in. They are stored as given, like every area number (no small count is hidden), and are
+  no outcome signal and raise no flag. Pulse lists them under the area for the week shown.
 * **What may be added up.** `vocabulary.KIND`: only a `sum` (requests, actions, errors, views). Different people or
   sessions, a percentile and a share may not be, across areas or weeks (`metrics[].adds_up`).
 * **How it was counted.** A metric's definition carries a version. Weeks either side of a new version are never compared:
@@ -163,4 +169,4 @@ join the Busy areas card, as kind `area` (`apps/pulse/products.py`).
   compared per whole week, counted the same way, before and after the fix, in the direction that is better for the
   metric (`vocabulary.BETTER`: errors and slowness down, use up).
 * A learning run reads the numbers of the products its workspace or one above it owns with `GET
-  /api/brain/run/area-usage` (`brain_run_area_usage`, the run's caller token only): counts only.
+  /api/brain/run/area-usage` (`brain_run_area_usage`, the run's caller token only): counts only, an area's items included.

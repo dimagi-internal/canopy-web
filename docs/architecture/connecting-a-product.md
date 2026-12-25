@@ -87,7 +87,8 @@ In anything else, HTTPS calls under `https://canopy.dimagi.com/api/product/v1`:
 | `GET /areas` | |
 | `GET /area-usage?weeks=4` | |
 
-Four optional things in the `area-usage` body make the numbers worth comparing. Send them all if you can:
+Four optional things in the `area-usage` body make the numbers worth comparing. Send them all if you can. A fifth, `items`,
+is for an area that is a list people pick from (§ Items of an area):
 
 | Field | What it says |
 |---|---|
@@ -97,6 +98,28 @@ Four optional things in the `area-usage` body make the numbers worth comparing. 
 | `areas_version` | which list of areas you counted with: the hex SHA-256 of the manifest's text (`manifest_version` in the SDK) |
 
 `source` lists where you counted from (`["audit_trail"]`).
+
+### Items of an area
+
+When an area is a list people pick from (templates, reports, lessons), `areas[].items` says which of them get used:
+
+```json
+{"key": "templates", "metrics": {"requests": 120},
+ "items": [{"key": "wide-table", "opened": 14, "stayed": 9, "blocked": 0},
+           {"key": "two-page-letter", "opened": 0, "stayed": 0, "blocked": 0}]}
+```
+
+| Count | |
+|---|---|
+| `opened` | times it was opened |
+| `stayed` | times someone was still there three minutes after opening it |
+| `blocked` | times someone tried something there that is not allowed |
+
+Each is a whole number of times, never of people. **Name every item each week, with its zeros**: an item or a count left out
+(or an empty list) is not reported, which canopy never reads as zero, so an unused item shows only if you send its zeros. An
+item needs at least one count. Its `key` is its name in your own list: kebab-case, at most 64 characters and 4 digits, never
+an id, a person's name or anything someone typed. At most 200 items in an area and 1000 in a report. Any other field
+refuses the whole report. In Python: `"templates": {"requests": 120, "items": {"wide-table": {"opened": 14}}}`.
 
 `unknown` in the answer lists area keys canopy holds no area for: send them, then send the week again. The metrics are
 `requests`, `actions`, `people`, `sessions`, `errors`, `error_classes` (class names to counts), `p95_ms`, `views` and
