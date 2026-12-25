@@ -40,7 +40,7 @@ docker compose up
 Run the tests:
 
 ```bash
-uv run pytest -n 4 --nomigrations tests/test_agents.py  # backend, by file (CI runs the whole suite)
+uv run --extra dev pytest -n 4 --nomigrations tests/test_agents.py  # backend, by file (CI runs the whole suite)
 cd frontend && npm run build                            # frontend type check + build
 ```
 
