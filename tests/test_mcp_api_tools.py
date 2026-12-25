@@ -353,9 +353,11 @@ def test_a_path_argument_cannot_reach_another_route(tenancy, slug):
 @pytest.mark.parametrize("slug", ["hal/runners", "hal?x=1", "hal#x"])
 def test_the_transport_refuses_a_smuggled_path_on_its_own(tenancy, monkeypatch, slug):
     """The second layer: with the argument check out of the way, the encoded
-    path reaching `_django_app` is still refused before Django routes it."""
+    path reaching `_django_app` is still refused before Django routes it. FastMCP
+    refuses a slash before that; `test_only_the_file_path_of_that_tool_may_hold_a_slash`
+    covers our own refusal of one, on the tool whose director lets slashes through."""
     monkeypatch.setattr(api_tools, "bad_path_arg", lambda value: False)
-    with as_user(tenancy["jj"]), pytest.raises(ToolError, match="400"):
+    with as_user(tenancy["jj"]), pytest.raises(ToolError, match="400|cannot contain slashes"):
         _call("get_agent", {"slug": slug})
 
 
