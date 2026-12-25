@@ -1,16 +1,12 @@
 """Schedule MCP tools — run as the authenticated user, audit, rate-limit."""
 from __future__ import annotations
 
-import contextlib
-
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import override_settings
 from fastmcp.exceptions import ToolError
-from fastmcp.server.auth import AccessToken
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.models import Agent
 from apps.harness.models import AgentSchedule, Turn
@@ -18,22 +14,10 @@ from apps.mcp.models import MCPAuditLog
 from apps.mcp.server import mcp
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.mcp_calls import as_user
 
 User = get_user_model()
 pytestmark = pytest.mark.django_db
-
-
-@contextlib.contextmanager
-def as_user(user):
-    access = AccessToken(
-        token="t", client_id=str(user.pk), scopes=["canopy:user"],
-        claims={"sub": str(user.pk), "user_id": user.pk, "email": user.email},
-    )
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
 
 
 @pytest.fixture()

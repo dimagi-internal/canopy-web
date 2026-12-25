@@ -22,10 +22,10 @@ from django.test import Client, override_settings
 from apps.runs.tests.factories import make_review, make_user, make_walkthrough, make_workspace
 from apps.harness.models import Turn
 from apps.session_sharing.models import Session, ShareToken
-from apps.walkthroughs import storage
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member
 from tests.fixtures.accounts import logged_in as _member
+from tests.fixtures.public_address import at_public_address
 
 pytestmark = pytest.mark.django_db
 
@@ -42,13 +42,7 @@ NOT_ARTIFACT_LINKS = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _env(settings, monkeypatch):
-    settings.CANOPY_PUBLIC_BASE_URL = PUBLIC
-    settings.WALKTHROUGHS_ENABLED = True
-    monkeypatch.setattr(
-        storage, "store_upload", lambda **kw: storage.StoredFile(file_id="f", folder_id="d")
-    )
+_env = pytest.fixture(autouse=True)(at_public_address)
 
 
 def _url_fields(node, path=()):

@@ -27,6 +27,7 @@ from apps.contacts.models import Contact, Person
 from apps.embedding import assertions, embed_apps
 from apps.tokens.models import AppCredential
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.keys import ed25519_public_pem as _public_key
 
 pytestmark = pytest.mark.django_db
 
@@ -39,12 +40,6 @@ def _tenant(slug, email):
     c = Client()
     c.force_login(owner)
     return owner, ws, c
-
-
-def _public_key():
-    return ed25519.Ed25519PrivateKey.generate().public_key().public_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PublicFormat.SubjectPublicKeyInfo).decode()
 
 
 def _world():

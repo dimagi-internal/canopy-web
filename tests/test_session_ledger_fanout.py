@@ -16,22 +16,14 @@ contains. A ledger-sourced session has no transcript to tail and is untouched.
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
 
 from apps.canopy_sessions.models import Session
 from apps.canopy_sessions.services import TRANSCRIPT_SOURCED
 from apps.harness import ledger
 from apps.harness.models import Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_and_w1 as _ctx
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-def _ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    return user, ws
 
 
 def _turn(session):

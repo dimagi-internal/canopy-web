@@ -22,7 +22,8 @@ from apps.agents.models import AgentTask
 from apps.harness.models import Turn
 from apps.push import services as push_services
 from apps.push.models import AgentWaitingSnapshot, PushSubscription
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.accounts import canopy_of_user, jj_signs_up
 
 
 _EXT = iter(range(1, 10_000))
@@ -63,16 +64,8 @@ def _vapid_configured(settings):
     settings.VAPID_SUBJECT = "mailto:test@example.com"
 
 
-@pytest.fixture()
-def user():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def workspace(user):
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
+user = pytest.fixture(jj_signs_up)
+workspace = pytest.fixture(canopy_of_user)
 
 
 @pytest.fixture()

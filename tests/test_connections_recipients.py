@@ -23,7 +23,14 @@ from apps.harness import device_keys
 from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces.models import Workspace
-from tests.fixtures.connections import ShareWorld, endorse, revoke_admin, sealed_to_owner, vault_key
+from tests.fixtures.connections import (
+    ShareWorld,
+    endorse,
+    eva_endorsed_by_an_admin,
+    revoke_admin,
+    sealed_to_owner,
+    vault_key,
+)
 from tests.fixtures.vault_zk import ref as zk_ref
 
 pytestmark = pytest.mark.django_db
@@ -208,13 +215,7 @@ def _statement(world, *agents, endorsers=()):
     return {"agents": sorted(str(a.pk) for a in agents), "my_computers": [], "endorsers": sorted(endorsers)}
 
 
-@pytest.fixture
-def vouched(world):
-    """A box that runs eva, endorsed by ada alone (an admin of eva, not the owner)."""
-    world.box2, _, _ = world._box("eva-cloud-2", Runner.CLOUD, world.op, world.eva, endorsed=False)
-    endorse(world.eva, world.box2, world.ada, world.ada_priv)
-    world.ada_jkt = zk_ref.jkt(world.ada_priv.public_key())
-    return world
+vouched = pytest.fixture(eva_endorsed_by_an_admin)
 
 
 def test_a_machine_counts_only_through_the_owner_or_a_listed_endorser(vouched):

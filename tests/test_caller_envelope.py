@@ -24,6 +24,8 @@ from apps.harness.models import RunnerAssignment, Turn
 from apps.mcp.server import mcp
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.agent_helpers import admit_contacts
+from tests.fixtures.mcp_calls import as_user
+from tests.fixtures.small_worlds import jj_canopy_and_a_contacted_ace
 
 pytestmark = pytest.mark.django_db
 
@@ -31,15 +33,7 @@ PASS_ALL = ("mx.google.com; dkim=pass header.i=@llo-foo.org; spf=pass "
             "smtp.mailfrom=llo-foo.org; dmarc=pass header.from=llo-foo.org")
 HDRS = [{"name": "Authentication-Results", "value": PASS_ALL}]
 
-
-@pytest.fixture()
-def ctx():
-    owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    agent = Agent.objects.create(slug="ace", name="Ace", workspace=ws, owner=owner)
-    admit_contacts(agent)
-    return owner, ws, agent
+ctx = pytest.fixture(jj_canopy_and_a_contacted_ace)
 
 
 def _email(agent, key="e-1", thread="", **ref):
@@ -220,16 +214,6 @@ def test_the_rest_route_is_tenant_gated(ctx):
 
 
 # --- the MCP re-read --------------------------------------------------------------
-
-@contextlib.contextmanager
-def as_user(user):
-    access = AccessToken(token="t", client_id=str(user.pk), scopes=["canopy:user"],
-                         claims={"sub": str(user.pk), "user_id": user.pk, "email": user.email})
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
 
 
 def _who(turn_id):

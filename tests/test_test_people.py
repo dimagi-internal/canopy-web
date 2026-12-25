@@ -35,6 +35,7 @@ from apps.workspaces import testpeople as wtp
 from apps.workspaces.models import TestPerson, WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.vault_mint import a_machine
+from tests.token_helpers import pat_client as _bearer
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
@@ -72,11 +73,6 @@ def _manifest() -> dict:
                    "code": "function View({data}){return <Table rows={data.v} columns={[]}/>}",
                    "sources": [{"alias": "v", "collection": "chore"}]}],
     }
-
-
-def _bearer(user) -> Client:
-    raw, _ = PersonalToken.create_for_user(user=user, label="test")
-    return Client(HTTP_AUTHORIZATION=f"Bearer {raw}")
 
 
 @pytest.fixture

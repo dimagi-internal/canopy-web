@@ -25,6 +25,7 @@ from apps.tokens.models import AppCredential, ContactToken, DelegatedToken
 from apps.workspace_apps import manifest as mf
 from apps.workspace_apps import overlay, template_diff
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.token_helpers import bearer_headers as _bearer
 
 pytestmark = pytest.mark.django_db
 
@@ -69,10 +70,6 @@ def world():
     site.allowed_frame_origins = [ACE]
     site.save(update_fields=["allowed_frame_origins"])
     return dict(owner=owner, viewer=viewer, stranger=stranger, ws=ws, elsewhere=elsewhere, site=site)
-
-
-def _bearer(raw: str) -> dict:
-    return {"HTTP_AUTHORIZATION": f"Bearer {raw}"}
 
 
 def _site_token(world, user=None, **kw):

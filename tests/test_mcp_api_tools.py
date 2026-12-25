@@ -6,7 +6,6 @@ caller, the tenant and the ACL are the API's own.
 """
 from __future__ import annotations
 
-import contextlib
 import json
 
 import pytest
@@ -14,8 +13,6 @@ from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory
 from fastmcp.exceptions import ToolError
-from fastmcp.server.auth import AccessToken
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.models import Agent
 from apps.api.api import api
@@ -26,19 +23,12 @@ from apps.mcp.server import mcp
 from apps.tokens.middleware import BearerTokenAuthMiddleware
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.mcp_calls import as_claims
+from tests.fixtures.mcp_calls import tools_by_name as _tools
+from tests.fixtures.personal_project_world import _schema
 
 User = get_user_model()
 M = WorkspaceMembership
-
-
-@contextlib.contextmanager
-def as_claims(**claims):
-    access = AccessToken(token="t", client_id="c", scopes=["canopy:user"], claims=claims)
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
 
 
 def as_user(user):
@@ -48,14 +38,6 @@ def as_user(user):
 def _call(name, args=None):
     result = async_to_sync(mcp.call_tool)(name, args or {})
     return result.structured_content
-
-
-def _tools():
-    return {t.name: t for t in async_to_sync(mcp.list_tools)()}
-
-
-def _schema():
-    return json.loads(json.dumps(api.get_openapi_schema(), default=str))
 
 
 def _operation_ids():

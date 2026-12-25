@@ -26,6 +26,7 @@ from apps.harness import services
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.http_calls import send_json as _j
 
 pytestmark = pytest.mark.django_db
 NOW = dt.datetime(2026, 11, 20, 12, 0, tzinfo=dt.UTC)
@@ -56,10 +57,6 @@ def w(agent_memory_on):
                                     initiator=who.for_user(lili, via="chat", assurance=who.SESSION))
     return {"ws": ws, "lili": lili, "person": contacts.person_for(user=lili), "ada": agent, "turn": turn,
             "grant": PersonGrant.objects.get(person__user=lili)}
-
-
-def _j(c, method, path, body=None):
-    return getattr(c, method)(path, data=json.dumps(body or {}), content_type="application/json")
 
 
 def _fact(w, statement="KC metrics lead.", category="work_context", kind="role", **kw):

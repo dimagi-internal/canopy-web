@@ -27,6 +27,7 @@ from apps.mcp.server import mcp
 from apps.tokens.models import AppCredential, AppCredentialAgent
 from tests.access_helpers import declare
 from tests.fixtures import site_gateway as sg
+from tests.fixtures.sensitive import reports_sensitive as _reports_sensitive
 
 pytestmark = pytest.mark.django_db
 
@@ -34,14 +35,8 @@ RESOURCE, HOST_TOKEN, IFACE = sg.RESOURCE, sg.HOST_TOKEN, sg.IFACE
 _grant, _call, _visitor, as_token = sg.grant, sg.call, sg.visitor, sg.as_token
 
 
-@pytest.fixture()
-def host(monkeypatch):
-    return sg.host_mcp(monkeypatch)
-
-
-@pytest.fixture()
-def w():
-    return sg.world()
+host = pytest.fixture(sg.host_mcp)
+w = pytest.fixture(sg.world)
 
 
 # --- the interface wires the gateway in ---------------------------------------------
@@ -374,16 +369,6 @@ def test_a_malformed_requirement_at_the_gateway_is_refused(w, where):
     with pytest.raises(host_gateway.GatewayRefusal) as exc:
         host_gateway.resolve(str(w["turn"].pk))
     assert exc.value.code == "runner_requirements"
-
-
-def _reports_sensitive(runner):
-    """The box reports sensitive-data mode on its heartbeat: without it a person's `sensitive_data`
-    declaration is not in force (runner_requirements.in_force)."""
-    from apps.harness.models import Runner as _Runner
-
-    runner.capabilities = {**(runner.capabilities or {}), "data_mode": "sensitive_data"}
-    _Runner.objects.filter(pk=runner.pk).update(capabilities=runner.capabilities)
-    return runner
 
 
 # --- a grant a page bound to one agent (`canopy_agent`) --------------------------

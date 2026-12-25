@@ -9,6 +9,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, override_settings
 
 from apps.session_sharing.models import Session
+from tests.fixtures.accounts import browser_of_owner
 
 User = get_user_model()
 
@@ -34,11 +35,7 @@ def _teammates(*users):
         a_member(ws, email=u.email, role=WorkspaceMembership.EDITOR)
 
 
-@pytest.fixture
-def auth_client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+auth_client = pytest.fixture(browser_of_owner)
 
 
 def _transcript(session_id: str = "sess-1", *, secret: bool = False) -> bytes:

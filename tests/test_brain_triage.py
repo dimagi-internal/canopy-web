@@ -5,25 +5,20 @@ told its sessions in that order, each with a one-line reason. Triage orders, nev
 still due and `brain_read` can read any of them by id. Eligibility is untouched."""
 from __future__ import annotations
 
-import datetime as dt
-
 import pytest
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
-from django.utils import timezone
 
-from apps.agents.models import Agent
-from apps.brain import context, reading, runs, sources, targets, triage
+from apps.brain import context, reading, runs, sources, triage
 from apps.brain.models import BrainRunRead, BrainTriage, LearningConsent
 from apps.canopy_sessions.models import Message, Session, SessionParticipant
-from tests.fixtures.brain_world import aim, brain_world, member, read_page, user
+from tests.fixtures.brain_findings import finding_world
+from tests.fixtures.brain_world import ago as _ago
+from tests.fixtures.brain_world import read_page
+from tests.fixtures.brain_world import start_target as _start
 
 pytestmark = pytest.mark.django_db
-
-
-def _ago(**kw):
-    return timezone.now() - dt.timedelta(**kw)
 
 
 def _chat(ws, who, title, rows=(), *, age=None, others=()):
@@ -52,28 +47,7 @@ def _err(text="boom"):
     return (Message.TOOL_RESULT, text, {"tool_use_id": "t", "is_error": True})
 
 
-@pytest.fixture()
-def w():
-    out = brain_world()
-    out.pop("session").delete()
-    ws, owner = out["ws"], out["owner"]
-    out["op"] = Agent.objects.create(slug="ada", name="Ada", owner=owner, workspace=ws, user=user("ada_login"))
-    member(out["op"].user, ws)
-    sys = out["sys"]
-    sys.purposes, sys.output_kinds, sys.entry, sys.registered_by, sys.subject_type = (
-        ["improve"], ["finding"], "/canopy:brain-learn", owner, "system")
-    sys.save()
-    sys.operators.set([out["op"]])
-    for u in (out["alice"], out["bob"]):
-        LearningConsent.objects.create(user=u, classes=["system", "project"])
-    out["target"] = aim(sys, ws, by=owner)
-    return out
-
-
-def _start(w):
-    run, why = targets.start(w["target"])
-    assert run is not None, why
-    return run
+w = pytest.fixture(finding_world)
 
 
 def _titles(page):

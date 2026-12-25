@@ -1,7 +1,6 @@
 """`skill_history` / `skill_revision_diff`, driven through the mounted server."""
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 from unittest import mock
 
@@ -9,27 +8,15 @@ import pytest
 from asgiref.sync import async_to_sync
 from fastmcp.exceptions import ToolError
 from django.contrib.auth import get_user_model
-from fastmcp.server.auth import AccessToken
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents import skill_history
 from apps.agents.models import Agent, SkillHistoryCommit, SkillHistorySync, SkillRevision
 from apps.mcp.server import mcp
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.mcp_calls import as_user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-@contextlib.contextmanager
-def as_user(user):
-    access = AccessToken(token="t", client_id=str(user.pk), scopes=["canopy:user"],
-                         claims={"sub": str(user.pk), "user_id": user.pk, "email": user.email})
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
 
 
 def _call(name, **kw):

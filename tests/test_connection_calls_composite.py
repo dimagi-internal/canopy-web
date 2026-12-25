@@ -11,7 +11,6 @@ import json
 import logging
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric import ec
 from django.test import Client
 
 from apps.connections import call_service, calls, declarations, server_key
@@ -21,6 +20,8 @@ from apps.dynamic_views import services as view_services
 from apps.events.models import Event
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import FakeSF, sealed_to_owner
+from tests.fixtures.http_calls import error_of
+from tests.fixtures.keys import software_server_key
 
 J = "application/json"
 CALL = "/api/connections/salesforce/request"
@@ -254,12 +255,8 @@ def test_a_collection_read_is_one_read_per_id():
 
 # ---- through the route ----------------------------------------------------------------------
 
-@pytest.fixture
-def key():
-    k = ec.generate_private_key(ec.SECP256R1())
-    server_key.use_software_key_for_tests(k)
-    yield k
-    server_key.use_software_key_for_tests(None)
+
+key = pytest.fixture(software_server_key)
 
 
 @pytest.fixture
@@ -291,10 +288,6 @@ def lease(world) -> str:
                                                          "version": world.view.version}}), content_type=J)
     assert r.status_code == 200, r.content
     return r.json()["operation_id"]
-
-
-def error_of(r) -> str:
-    return r.json().get("error")
 
 
 def test_the_next_page_goes_to_salesforce_with_no_lease(w):

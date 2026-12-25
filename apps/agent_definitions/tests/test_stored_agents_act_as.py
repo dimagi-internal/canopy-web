@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import datetime as dt
 import secrets
-import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -28,7 +27,9 @@ from apps.harness import act_as, acting_person, turn_agent_tokens
 from apps.harness.models import ActAsGrant, Runner, RunnerAssignment, Turn
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member
-from tests.fixtures.stored_agents import SLUG, _browser, _draft, _files, _post, _runner_client
+from tests.fixtures.accounts import stepped_up as _browser
+from tests.fixtures.stored_agents import SLUG, _draft, _files, _post, _runner_client
+from tests.fixtures.turns import asked_turn
 from tests.token_helpers import bearer_client, pat_client
 
 pytestmark = pytest.mark.django_db
@@ -43,9 +44,7 @@ def ace(w):
 
 def _turn(w, ace, person, **kw) -> Turn:
     kw.setdefault("status", Turn.RUNNING)
-    return Turn.objects.create(agent=ace, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="publish it",
-                               idempotency_key=uuid.uuid4().hex, initiator_kind="user", initiator_via="chat",
-                               initiator_assurance="session", initiator_user=person, **kw)
+    return asked_turn(person, agent=ace, prompt="publish it", **kw)
 
 
 def _token(w, ace, person=None, *, scope=ActAsGrant.WRITE, status=ActAsGrant.APPROVED, turn=None,

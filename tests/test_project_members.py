@@ -7,32 +7,21 @@ of it: only members of a project have access to its vault. Its agents still read
 from __future__ import annotations
 
 import pytest
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents import project_members
 from apps.agents.credentials import vault_members, workspace_vaults
 from apps.agents.models import Agent, AgentAdmin, AgentProject, ProjectMember, ProjectShare, VaultMember
 from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey
-from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
+from tests.fixtures.accounts import join as _member
+from tests.fixtures.accounts import stepped_up as _client
 from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
 JWK = {"kty": "EC", "crv": "P-256", "x": "x", "y": "y"}
 URL = "/api/workspace-projects/dimagi/podcast/members/"
-
-
-def _member(ws, user, role=WorkspaceMembership.EDITOR):
-    return WorkspaceMembership.objects.create(workspace=ws, user=user, role=role)
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    grant_step_up(c)
-    return c
 
 
 @pytest.fixture

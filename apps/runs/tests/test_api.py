@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import pytest
-from django.test import Client
+
+from tests.fixtures.accounts import browser_of_owner
 
 from .factories import make_review, make_user, make_walkthrough
 
@@ -16,11 +17,7 @@ def owner(db):
     return make_user()
 
 
-@pytest.fixture
-def client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+client = pytest.fixture(browser_of_owner)
 
 
 def test_list_narratives(client, owner):

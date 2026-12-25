@@ -14,7 +14,6 @@ import pytest
 from canopy_sdk.jose import make_dpop_proof
 from canopy_sdk.keys import public_jwk
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
@@ -24,6 +23,7 @@ from apps.harness.models import Runner, RunnerDeviceKey, RunnerPairing
 from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_named as _person
 
 pytestmark = pytest.mark.django_db
 
@@ -33,10 +33,6 @@ PAIRINGS = "/api/harness/runner-pairings/"
 @pytest.fixture(autouse=True)
 def _public_base_url(settings):
     settings.CANOPY_PUBLIC_BASE_URL = "https://canopy.example.org"
-
-
-def _person(username: str):
-    return get_user_model().objects.create_user(username=username, email=f"{username}@dimagi.com")
 
 
 @pytest.fixture

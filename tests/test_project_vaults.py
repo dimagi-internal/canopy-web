@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import pytest
 from django.db import IntegrityError, transaction
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents import move, project_members, services
@@ -29,26 +28,16 @@ from apps.agents.models import (
     VaultSecret,
 )
 from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey
-from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
+from tests.fixtures.accounts import join as _member
+from tests.fixtures.accounts import stepped_up as _client
 from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
 
 J = "application/json"
 JWK = {"kty": "EC", "crv": "P-256", "x": "x", "y": "y"}
-
-
-def _member(ws, user, role):
-    return WorkspaceMembership.objects.create(workspace=ws, user=user, role=role)
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    grant_step_up(c)
-    return c
 
 
 @pytest.fixture

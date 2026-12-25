@@ -10,31 +10,20 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
-from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.events.models import Event
 from apps.inbound import services
 from apps.inbound.models import InboundMailbox, InboundPushConfig
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_user, dimagi_of_user, jj_signs_up
 
 pytestmark = pytest.mark.django_db
 
 ERROR = "https://oauth2.googleapis.com/token -> 401: unauthorized_client"
 
-
-@pytest.fixture()
-def user():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def workspace(user):
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=user)
-    WorkspaceMembership.objects.create(workspace=ws, user=user, role="owner")
-    return ws
+user = pytest.fixture(jj_signs_up)
+workspace = pytest.fixture(dimagi_of_user)
 
 
 @pytest.fixture()
@@ -128,8 +117,4 @@ def test_the_api_accepts_an_error_report(client_logged_in, mailbox):
     assert _events("gmail.watch.failed").exists()
 
 
-@pytest.fixture()
-def client_logged_in(user):
-    c = Client()
-    c.force_login(user)
-    return c
+client_logged_in = pytest.fixture(browser_of_user)

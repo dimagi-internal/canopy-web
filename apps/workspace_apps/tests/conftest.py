@@ -5,7 +5,8 @@ import pytest
 
 from apps.workspace_apps.models import AppInstallation, AppRoleGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.workspace_apps import _client, _user
+from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.workspace_apps import _client
 
 
 @pytest.fixture()
@@ -28,5 +29,3 @@ def hiring(world):
     # Recruiter goes to admins and to people named for it — the editor here is the recruiter.
     AppRoleGrant.objects.create(installation=inst, user=world["editor"], role="recruiter", granted_by=world["admin"])
     return inst
-
-

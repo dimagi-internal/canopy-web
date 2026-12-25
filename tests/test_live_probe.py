@@ -37,6 +37,7 @@ from apps.mcp.server import mcp
 from apps.host_grants import client_identity, host_gateway, live_probe, outbound, self_host
 from apps.tokens.models import AppCredential, HostGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import connect_of_owner
 
 pytestmark = pytest.mark.django_db
 
@@ -64,11 +65,7 @@ def owner():
     return User.objects.create_user("op", "op@dimagi.com", "pw")
 
 
-@pytest.fixture()
-def ws(owner):
-    w = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=w, role=WorkspaceMembership.OWNER)
-    return w
+ws = pytest.fixture(connect_of_owner)
 
 
 def _in_lifespan(inner, fn):

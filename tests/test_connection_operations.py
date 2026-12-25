@@ -10,7 +10,6 @@ from datetime import timedelta
 from unittest import mock
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric import ec
 from django.test import Client
 from django.utils import timezone
 
@@ -23,6 +22,8 @@ from apps.workspace_apps.models import AppInstallation, AppTemplate
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import FakeSF, sealed_to_owner, sf_app
+from tests.fixtures.http_calls import error_of
+from tests.fixtures.keys import software_server_key
 
 pytestmark = pytest.mark.django_db
 
@@ -36,13 +37,7 @@ WRITE_LEAD = {"method": "PATCH", "path": "sobjects/Lead/*"}
 WRITE_TASK = {"method": "POST", "path": "sobjects/Task"}
 DECL = {"provider": "salesforce", "as": "viewer", "reads": [READ_QUERY], "writes": [WRITE_LEAD]}
 
-
-@pytest.fixture
-def key():
-    k = ec.generate_private_key(ec.SECP256R1())
-    server_key.use_software_key_for_tests(k)
-    yield k
-    server_key.use_software_key_for_tests(None)
+key = pytest.fixture(software_server_key)
 
 
 def _view(world, title="Leads", connections=(DECL,)):
@@ -83,10 +78,6 @@ def write(world, operation_id=None, surface=None, client=None):
     if operation_id:
         body["operation_id"] = operation_id
     return (client or world.client).post(CALL, json.dumps(body), content_type=J)
-
-
-def error_of(resp) -> str:
-    return resp.json().get("error")
 
 
 def done() -> Answer:

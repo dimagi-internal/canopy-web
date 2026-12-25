@@ -26,14 +26,13 @@ from apps.harness.models import (
 from apps.harness.testing import enrolled
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
 
 def _box(owner, name, *, kind=Runner.CLOUD, **kw):
-    return enrolled(Runner.objects.create(
-        name=name, kind=kind, host=name, owner=owner, status=Runner.ONLINE,
-        last_heartbeat_at=timezone.now(), capabilities={"projects": ["ada"]}, **kw))
+    return enrolled(online_runner(name, owner, kind=kind, host=name, capabilities={"projects": ["ada"]}, **kw))
 
 
 @pytest.fixture

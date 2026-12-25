@@ -23,10 +23,7 @@ from tests.fixtures.brain_world import brain_world, user
 pytestmark = pytest.mark.django_db
 copy = importlib.import_module("apps.brain.migrations.0002_copy_coaching_opt_ins").copy
 
-
-@pytest.fixture()
-def w():
-    return brain_world()
+w = pytest.fixture(brain_world)
 
 
 def who(src):

@@ -8,19 +8,10 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
-from apps.passkeys.testing import grant_step_up
+from tests.fixtures.accounts import stepped_up as _client
 
 pytestmark = pytest.mark.django_db
-
-
-def _client(user, step_up=True):
-    c = Client()
-    c.force_login(user)
-    if step_up:
-        grant_step_up(c)
-    return c
 
 
 @pytest.fixture()
@@ -73,4 +64,3 @@ def test_revoke_and_the_last_one_stays(jj, lucina):
     lucina.refresh_from_db()
     assert not lucina.is_superuser
     assert c.delete(f"/api/system/operators/{jj.pk}").status_code == 409
-

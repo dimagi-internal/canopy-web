@@ -29,7 +29,17 @@ from apps.attention.models import Alert
 from apps.harness.models import Runner, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
 from apps.system import crypto_coverage
-from tests.fixtures.crypto_agility import RSA_DEVICE_JWK, RSA_USER_JWK, I, add_machine, v3, zk_world
+from tests.fixtures.crypto_agility import (
+    RSA_DEVICE_JWK,
+    RSA_USER_JWK,
+    I,
+    add_machine,
+    v3,
+    zk_world,
+)
+from tests.fixtures.crypto_agility import (
+    give_person_rsa as _person_rsa,
+)
 from tests.fixtures.vault_zk import ref
 
 pytestmark = pytest.mark.django_db
@@ -77,13 +87,6 @@ def _values(w, vk, kv, plain):
 
 
 PLAIN = {"CANOPY_WEB_PAT": "pat-value", "kindora": "kin-value"}
-
-
-def _person_rsa(w) -> None:
-    ks = UserVaultKeyset.objects.get(user=w.user)
-    ks.rsa_public_jwk, ks.rsa_kid = RSA_USER_JWK, I["rsa_user_kid"]
-    ks.rsa_binding = v3.rsa_binding(w.member_priv, str(w.user.pk), RSA_USER_JWK)
-    ks.save()
 
 
 def _machine_rsa(w, *, approved=True) -> RunnerDeviceKey:

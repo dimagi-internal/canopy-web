@@ -15,18 +15,17 @@ from pathlib import Path
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
-from django.utils import timezone
 
 from apps.agents.credentials import zk_seal
 from apps.agents.models import Agent, AgentAdmin, AgentVaultEndorsement
 from apps.connections.models import Connection
 from apps.harness.models import Runner, RunnerAssignment
 from apps.passkeys.models import UserVaultKeyset
-from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import stepped_up as _client
 from tests.fixtures.connections import sf_app
 from tests.fixtures.machines import a_machine
+from tests.fixtures.runners import online_runner
 from tests.fixtures.vault_zk import conn_ref
 from tests.fixtures.vault_zk import ref as zk_ref
 
@@ -42,8 +41,7 @@ def _priv(name):
 
 
 def _box(ws, name, kind, owner, key_name, agent=None):
-    runner = Runner.objects.create(name=name, kind=kind, owner=owner, workspace=ws,
-                                   last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
+    runner = online_runner(name, owner, kind=kind, workspace=ws)
     if agent is not None:
         RunnerAssignment.objects.create(agent=agent, runner=runner, rank=0)
     key, _, _ = a_machine(runner, owner)
@@ -82,13 +80,6 @@ def _world() -> tuple[Connection, object]:
         owner_public_jwk=UserVaultKeyset.objects.get(user=person).public_jwk, owner_user_id=str(person.pk),
         connected_by=person, state=Connection.UNSHARED)
     return conn, person
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    grant_step_up(c)
-    return c
 
 
 def _put(user, body):

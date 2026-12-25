@@ -44,21 +44,13 @@ from tests.fixtures.hcp_oauth import (
     _search,
     _token,
     _tokens,
+    production_footing,
 )
 from tests.token_helpers import bearer_headers
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture(autouse=True)
-def _on(agent_memory_on, settings):
-    # Production's login gate ON (the test settings turn it off): every public HCP
-    # path, and the bearer-only /api/hcp/v1/, must work through it.
-    settings.REQUIRE_AUTH = True
-    settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com,dimagi-ai.com"
-    settings.HCP_SERVICE_AUDIENCE = "internal"
-
-    yield
+_on = pytest.fixture(autouse=True)(production_footing)
 
 
 @pytest.fixture()

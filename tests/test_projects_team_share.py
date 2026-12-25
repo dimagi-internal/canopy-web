@@ -14,6 +14,7 @@ from apps.passkeys.testing import grant_step_up
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import user_with_password as _user
 
 pytestmark = pytest.mark.django_db
 
@@ -21,10 +22,6 @@ J = "application/json"
 R = WorkspaceMembership
 ADDR = "/api/workspace-projects/dimagi/canopy-support/"
 SHARES = ADDR + "shares/"
-
-
-def _user(name):
-    return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
 
 
 @pytest.fixture()

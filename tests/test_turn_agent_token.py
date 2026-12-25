@@ -27,6 +27,8 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.agents import operator_of_agent
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -40,18 +42,11 @@ def agent():
     return Agent.objects.create(slug="echo", name="Echo", workspace=ws, owner=owner, user=login)
 
 
-@pytest.fixture
-def operator(agent):
-    user = User.objects.create_user("op", "op@dimagi.com", "pw")
-    wsvc.ensure_member(agent.workspace, user, WorkspaceMembership.EDITOR)
-    AgentAdmin.objects.create(agent=agent, user=user)  # runner_may_hold_agent
-    return user
+operator = pytest.fixture(operator_of_agent)
 
 
 def _runner(operator, agent, name="cloud-ec2-1"):
-    r = Runner.objects.create(name=name, kind=Runner.CLOUD, owner=operator,
-                              workspace=agent.workspace, last_heartbeat_at=timezone.now(),
-                              status=Runner.ONLINE)
+    r = online_runner(name, operator, kind=Runner.CLOUD, workspace=agent.workspace)
     RunnerAssignment.objects.create(agent=agent, runner=r, rank=0)
     return r
 

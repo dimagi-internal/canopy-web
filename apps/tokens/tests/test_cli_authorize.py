@@ -10,6 +10,7 @@ from django.urls import reverse
 
 from apps.tokens.cli_authorize_views import _validate_callback, cli_authorize
 from apps.tokens.models import PersonalToken
+from tests.fixtures.accounts import alice_and_her_browser
 
 User = get_user_model()
 
@@ -65,13 +66,7 @@ def _qs(**overrides) -> dict:
     return base
 
 
-@pytest.fixture
-def authed_client(db, client):
-    user = User.objects.create_user(
-        username="alice", email="alice@dimagi.com", password="pw"
-    )
-    client.force_login(user)
-    return client, user
+authed_client = pytest.fixture(alice_and_her_browser)
 
 
 @override_settings(REQUIRE_AUTH=False)  # bypass LoginRequiredMiddleware

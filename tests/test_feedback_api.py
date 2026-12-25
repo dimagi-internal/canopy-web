@@ -6,6 +6,7 @@ from django.contrib.auth.models import User
 from django.test import Client
 
 from apps.feedback.models import Feedback
+from tests.fixtures.accounts import browser_of_user
 
 pytestmark = pytest.mark.django_db
 
@@ -17,11 +18,7 @@ def user():
     return a_member(a_workspace("fb-api-ws"), email="jj@dimagi.com")
 
 
-@pytest.fixture()
-def client(user):
-    c = Client()
-    c.force_login(user)
-    return c
+client = pytest.fixture(browser_of_user)
 
 
 def _batch(**over):

@@ -14,20 +14,12 @@ from django.utils import timezone
 from apps.canopy_sessions.models import RunnerBinding
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_owner, canopy_of_owner, owner_signs_up
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture
-def owner():
-    return User.objects.create_user("owner", "owner@dimagi.com", "pw")
-
-
-@pytest.fixture
-def canopy(owner):
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
+owner = pytest.fixture(owner_signs_up)
+canopy = pytest.fixture(canopy_of_owner)
 
 
 @pytest.fixture
@@ -39,11 +31,7 @@ def runner(owner, canopy):
     )
 
 
-@pytest.fixture
-def owner_client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+owner_client = pytest.fixture(browser_of_owner)
 
 
 def test_member_records_and_resolves_a_project_session(owner_client, runner, canopy):

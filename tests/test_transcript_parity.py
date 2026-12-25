@@ -12,17 +12,16 @@ a transport-specific code path fails here rather than on prod.
 """
 import pytest
 from channels.db import database_sync_to_async
-from channels.testing import WebsocketCommunicator
 from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions import services as chat
-from apps.canopy_sessions.consumers import SessionConsumer
 from apps.canopy_sessions.models import Message, RunnerBinding
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.realtime import messages_on_connect as _ws_messages
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -47,21 +46,6 @@ def _seed(*, with_tail: bool, with_rows: bool):
             tail=[{"role": "user", "text": "tail-q"}, {"role": "assistant", "text": "tail-a"}],
         )
     return owner, session
-
-
-async def _ws_messages(session, user):
-    comm = WebsocketCommunicator(SessionConsumer.as_asgi(), f"/ws/canopy-sessions/{session.id}/")
-    comm.scope["url_route"] = {"kwargs": {"session_id": str(session.id)}}
-    comm.scope["user"] = user
-    connected, _ = await comm.connect()
-    assert connected is True
-    for _ in range(14):
-        frame = await comm.receive_json_from(timeout=5)
-        if frame.get("event") == "session.state":
-            await comm.disconnect()
-            return frame["data"]["messages"]
-    await comm.disconnect()
-    raise AssertionError("no session.state frame")
 
 
 def _rest_messages(owner, session):

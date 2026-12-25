@@ -25,6 +25,8 @@ from apps.products import own_errors, problem_work, problems
 from apps.products import canopy_usage
 from apps.products.models import ErrorFeed, Product, ProductArea, ProductKey, ProductProblem
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as as_user
+from tests.fixtures.http_calls import post_json as post
 
 User = get_user_model()
 Inv = FailureInvestigation
@@ -65,16 +67,6 @@ def _decide(row, status, **kw):
 
 def turns():
     return Turn.objects.filter(initiator_via=auto_debug.PRODUCT_VIA).order_by("created_at")
-
-
-def as_user(user):
-    c = Client()
-    c.force_login(user)
-    return c
-
-
-def post(c, path, body, **kw):
-    return c.post(path, data=json.dumps(body), content_type="application/json", **kw)
 
 
 # ---- the failure this exists for ---------------------------------------------------

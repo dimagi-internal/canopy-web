@@ -22,7 +22,8 @@ from apps.canopy_sessions import access, audience, coaching
 from apps.canopy_sessions.models import Attachment, CoachingOptIn, Session
 from apps.harness import ledger, turn_asker
 from apps.harness.models import Turn
-from tests.fixtures.brain_project_leg import SECRET, client, project_leg_world
+from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.brain_project_leg import SECRET, project_leg_world
 from tests.fixtures.brain_project_leg import socket_connects as _socket_role
 from tests.fixtures.brain_world import member, user
 

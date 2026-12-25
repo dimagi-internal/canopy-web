@@ -6,15 +6,11 @@ from django.contrib.auth import get_user_model
 
 from apps.tokens.models import PersonalToken
 from apps.tokens.schemas import PersonalTokenCreatedOut, PersonalTokenOut
+from tests.fixtures.accounts import alice_and_her_browser
 
 User = get_user_model()
 
-
-@pytest.fixture
-def authed(db, client):
-    user = User.objects.create_user(username="alice", email="alice@dimagi.com", password="pw")
-    client.force_login(user)
-    return client, user
+authed = pytest.fixture(alice_and_her_browser)
 
 
 @pytest.mark.django_db

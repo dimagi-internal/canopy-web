@@ -7,30 +7,20 @@ the same 404 and empty list an outsider does.
 """
 from __future__ import annotations
 
-import json
-
 import pytest
 from django.contrib.auth import get_user_model
 
 from apps.agents.models import Agent
 from apps.workspaces.services import DEFAULT_WORKSPACE_SLUG
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import only_dimagi_signs_in
+from tests.fixtures.accounts import user_at as _user
+from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
-
-@pytest.fixture(autouse=True)
-def _domain(settings):
-    settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com"
-
-
-def _user(email, **kw):
-    return User.objects.create(username=email, email=email, **kw)
-
-
-def _post(c, url, data):
-    return c.post(url, data=json.dumps(data), content_type="application/json")
+_domain = pytest.fixture(autouse=True)(only_dimagi_signs_in)
 
 
 def _register_echo(client):

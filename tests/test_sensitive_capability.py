@@ -19,10 +19,10 @@ from apps.events.models import SettingChange
 from apps.harness import initiator as who
 from apps.harness import services
 from apps.harness.models import RunnerAssignment, Turn
-from apps.passkeys import stepup
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.accounts import stepped_up as _client
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -55,16 +55,6 @@ def w():
     AgentAdmin.objects.create(agent=agent, user=admin, granted_by=owner)
     return {"owner": owner, "admin": admin, "editor": editor, "viewer": viewer, "ws": ws,
             "agent": agent}
-
-
-def _client(user, stepped_up=True):
-    c = Client()
-    c.force_login(user)
-    if stepped_up:
-        s = c.session
-        s[stepup.SESSION_KEY] = {"user": user.pk, "until": time.time() + 60}
-        s.save()
-    return c
 
 
 def _put(c, slug, site=SITE, **body):
@@ -133,7 +123,7 @@ def test_an_admin_token_can_set_sensitive_and_it_is_audited(w):
 
 
 def test_a_browser_needs_no_passkey(w):
-    r = _put(_client(w["owner"], stepped_up=False), "labsdata", **SAFE)
+    r = _put(_client(w["owner"], step_up=False), "labsdata", **SAFE)
     assert r.status_code == 200, r.content
 
 
@@ -163,7 +153,7 @@ def test_a_person_sets_it_and_the_change_is_audited(w):
 
 def test_turning_it_off_is_audited_and_takes_the_setting_out(w):
     _put(_client(w["owner"]), "labsdata", **SAFE)
-    r = _put(_client(w["owner"], stepped_up=False), "labsdata", sensitive=False)
+    r = _put(_client(w["owner"], step_up=False), "labsdata", sensitive=False)
     assert r.status_code == 200, r.content
     w["agent"].refresh_from_db()
     assert not sensitive_data.handles_sensitive(w["agent"], KEY)

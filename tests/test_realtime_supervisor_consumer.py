@@ -4,22 +4,13 @@ from __future__ import annotations
 import pytest
 from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
-from django.contrib.auth.models import AnonymousUser, User
+from django.contrib.auth.models import AnonymousUser
 
-from apps.agents.models import Agent
 from apps.harness.models import Runner
 from apps.realtime.consumers import SupervisorConsumer
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_canopy_and_echo as _user_ws_agent
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-def _user_ws_agent():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    agent = Agent.objects.create(slug="echo", name="Echo", workspace=ws, owner=user)
-    return user, ws, agent
 
 
 async def _connect(user):

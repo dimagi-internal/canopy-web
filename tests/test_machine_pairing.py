@@ -20,22 +20,13 @@ from tests.fixtures.aws_proof import ROLE
 from tests.fixtures.runner_invitations import INVITES, _pat_client
 from tests.fixtures.runner_invitations import make_org
 from tests.fixtures.machine_runners import BOX, RUNNERS, _approve, _invite, _pair_runners
+from tests.fixtures.runner_fleets import runner_jwk as _jwk
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("sts")]
 
-
-@pytest.fixture
-def org():
-    return make_org()
+org = pytest.fixture(make_org)
 
 MACHINE = ROLE  # canonical role ARN == the machine id
-
-
-def _jwk() -> dict:
-    from canopy_sdk.keys import header_jwk
-    from cryptography.hazmat.primitives.asymmetric import ec
-
-    return device_keys.normalize_public_jwk(header_jwk(ec.generate_private_key(ec.SECP256R1())))
 
 
 @pytest.fixture
@@ -479,4 +470,3 @@ def test_an_ordinary_invitation_pairs_a_box_that_takes_routed_work(two_trees):
     _approve(two_trees, inv["id"])
     res = _pair_runners(_keys([BOX]))
     assert not Runner.objects.get(pk=res.json()["runners"][BOX]).directed_only()
-

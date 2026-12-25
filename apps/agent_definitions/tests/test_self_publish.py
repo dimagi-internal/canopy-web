@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.utils import timezone
 
 from apps.agents import roles
 from apps.agents.models import Agent, AgentAdmin, AgentDefinitionRevision, AgentGrant
@@ -16,19 +15,11 @@ from apps.harness import caller_context, turn_agent_tokens, turn_close
 from apps.harness.models import Runner, RunnerAssignment, Turn
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member
+from tests.fixtures.runners import online_runner
 from tests.fixtures.stored_agents import SLUG, _draft, _post
 from tests.token_helpers import bearer_client, pat_client
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture
-def ace(w, agent):
-    """Another agent, whose login administers `scout`."""
-    login = a_member(w["ws"], email="ace@agents.test", role=WorkspaceMembership.EDITOR)
-    ace = Agent.objects.create(slug="ace", name="ACE", workspace=w["ws"], owner=w["owner"], user=login)
-    AgentAdmin.objects.create(agent=agent, user=login, granted_by=w["owner"])
-    return ace
 
 
 def _line(agent, user):
@@ -38,8 +29,7 @@ def _line(agent, user):
 
 
 def _turn(w, agent, asker, **kw):
-    box = Runner.objects.create(name=uuid.uuid4().hex, kind=Runner.CLOUD, owner=w["owner"], workspace=w["ws"],
-                                status=Runner.ONLINE, last_heartbeat_at=timezone.now())
+    box = online_runner(uuid.uuid4().hex, w["owner"], kind=Runner.CLOUD, workspace=w["ws"])
     RunnerAssignment.objects.create(agent=agent, runner=box,
                                     rank=RunnerAssignment.objects.filter(agent=agent).count())
     fields = dict(agent=agent, origin="api", prompt="fix yourself", idempotency_key=uuid.uuid4().hex,

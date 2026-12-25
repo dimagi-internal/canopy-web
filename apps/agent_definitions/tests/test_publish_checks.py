@@ -10,7 +10,8 @@ import pytest
 from apps.agents.models import AgentAdmin, AgentDefinitionRevision
 from apps.harness import claim, turn_close
 from apps.harness.models import Turn
-from tests.fixtures.stored_agents import SLUG, _browser, _draft, _post, _runner_client
+from tests.fixtures.accounts import stepped_up as _browser
+from tests.fixtures.stored_agents import SLUG, _draft, _post, _runner_client
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

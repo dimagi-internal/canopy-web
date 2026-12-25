@@ -6,25 +6,17 @@ import datetime as dt
 import pytest
 from django.utils import timezone
 
-from apps.agents.models import Agent
 from apps.harness import claim, drills, ledger, services
 from apps.harness import initiator as _initiator
 from apps.harness.models import Runner, RunnerAssignment, Turn
-from apps.workspaces.testing import a_member, a_workspace
+from apps.workspaces.testing import a_member
 from apps.harness.testing import enrolled
+from tests.fixtures.agents import agent_in as _agent
 
 # Queued by canopy itself: these tests are about the queue, not about who asked.
 _BY_CANOPY = _initiator.system(via="test")
 
 pytestmark = pytest.mark.django_db
-
-
-def _agent(slug="echo"):
-    # Homed: Agent.workspace is NOT NULL (agents/0013). This helper used to make
-    # a workspace-less agent, and claim routing carried an
-    # `agent__workspace_id__isnull=True` leg partly to keep this suite green —
-    # a fail-open tenancy rule held in place by a fixture.
-    return Agent.objects.create(slug=slug, name=slug.title(), workspace=a_workspace())
 
 
 def _runner(agent=None, **kw):

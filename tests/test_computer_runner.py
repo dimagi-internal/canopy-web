@@ -31,8 +31,8 @@ from apps.harness.models import (
     RunnerEnrollment,
     Turn,
 )
-from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import stepped_up as _browser
 from tests.token_helpers import pat_client
 
 from .access_helpers import editors_run
@@ -56,13 +56,6 @@ def world():
                                 status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
                                 capabilities={"agents": ["hal", "eva"], "sessions": True})
     return {"ws": ws, "jj": jj, "aath": aath, "hal": hal, "eva": eva, "box": box}
-
-
-def _browser(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    grant_step_up(c)
-    return c
 
 
 def _register(user, name="aath-mbp"):

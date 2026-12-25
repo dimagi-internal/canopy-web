@@ -21,7 +21,7 @@ from django.utils import timezone
 
 from apps.canopy_sessions import page_actions
 from apps.canopy_sessions.models import PageAction, Session
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_chat_and_browser as _ctx
 
 pytestmark = pytest.mark.django_db
 
@@ -34,16 +34,6 @@ DISMISS = {
         "required": ["ids"],
     },
 }
-
-
-def _ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    session = Session.objects.create(workspace=ws, created_by=user, title="chat")
-    c = Client()
-    c.force_login(user)
-    return user, session, c
 
 
 def _fast(monkeypatch, seconds=0.5):

@@ -2,7 +2,6 @@
 (set by a workspace owner) and who reads the outputs (by class, never wider)."""
 from __future__ import annotations
 
-import json
 
 import pytest
 from django.test import Client
@@ -16,6 +15,7 @@ from apps.mcp.api_tools import excluded_reason
 from tests.fixtures.brain_world import brain_world, member, user
 from tests.fixtures.session_world import coach_in_turn
 from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.http_calls import send_json as send
 
 pytestmark = pytest.mark.django_db
 
@@ -28,10 +28,6 @@ def w():
     out["root"].save()
     member(out["root"], out["ws"])
     return out
-
-
-def send(c, verb, url, body=None):
-    return getattr(c, verb)(url, data=json.dumps(body or {}), content_type="application/json")
 
 
 GOOD = {"slug": "pace", "name": "Pace", "purpose_class": "individual", "purposes": ["coach"]}

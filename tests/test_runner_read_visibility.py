@@ -31,13 +31,11 @@ from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import outside_owner_signs_up, stranger_signs_up
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@example.org", "pw")
+owner = pytest.fixture(outside_owner_signs_up)
 
 
 @pytest.fixture()
@@ -47,9 +45,7 @@ def teammate():
     return User.objects.create_user("teammate", "teammate@example.org", "pw")
 
 
-@pytest.fixture()
-def stranger():
-    return User.objects.create_user("stranger", "stranger@example.org", "pw")
+stranger = pytest.fixture(stranger_signs_up)
 
 
 @pytest.fixture()

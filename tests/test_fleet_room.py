@@ -21,7 +21,7 @@ from apps.harness.models import (
     Turn,
 )
 from apps.harness.models import RunnerFleetReplacement as Row
-from tests.fixtures.runner_fleets import CURRENT_SHA, STALE_SHA, FakeAws, approved_fleet
+from tests.fixtures.runner_fleets import CURRENT_SHA, STALE_SHA, approved_fleet, fake_aws
 from tests.fixtures.runner_fleets import member as _member
 from tests.fixtures.runner_fleets import turn as _turn
 from tests.fixtures.runner_fleets import waiting_chat as _waiting_chat
@@ -47,11 +47,7 @@ def _busy(world, runner, n=1, *, minutes=5):
         _turn(world["agent"], f"busy-{runner.pk}-{minutes}-{i}", status=Turn.RUNNING, claimed_by=runner, claimed_at=at)
 
 
-@pytest.fixture
-def aws(monkeypatch):
-    fake = FakeAws()
-    monkeypatch.setattr(fleets, "get", lambda region: fake)
-    return fake
+aws = pytest.fixture(fake_aws)
 
 
 @pytest.fixture

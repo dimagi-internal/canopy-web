@@ -24,6 +24,7 @@ from apps.slack.verify import sign
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_user
+from tests.fixtures.accounts import logged_in as _link_client
 
 SECRET = "test-signing-secret"
 
@@ -227,12 +228,6 @@ def command(text: str, user=ALICE):
     return _post("/api/slack/commands", body, "application/x-www-form-urlencoded")
 
 
-def _link_client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
-
-
 def _owner(ws):
     user = a_user("owner@dimagi.com")
     wsvc.ensure_member(ws, user, WorkspaceMembership.OWNER)
@@ -264,3 +259,13 @@ def _commands(slack) -> dict[str, dict]:
 @pytest.fixture
 def owner_client(ws):
     return _link_client(_owner(ws))
+
+
+@pytest.fixture
+def hal_bot(ws, hal):
+    """hal's own login, an editor of the workspace."""
+    bot = a_user("hal@dimagi-ai.com")
+    wsvc.ensure_member(ws, bot, WorkspaceMembership.EDITOR)
+    hal.user = bot
+    hal.save(update_fields=["user"])
+    return bot

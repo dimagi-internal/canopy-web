@@ -20,6 +20,7 @@ from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import pat_client
 from tests.fixtures.accounts import logged_in as _session
+from tests.fixtures.http_calls import patch_json as _patch, put_json as _put
 
 pytestmark = pytest.mark.django_db
 
@@ -34,14 +35,6 @@ def fleet():
     WorkspaceMembership.objects.create(workspace=ws, user=viewer, role=WorkspaceMembership.VIEWER)
     ace = Agent.objects.create(slug="ace", name="ACE", workspace=ws, owner=jj)
     return {"jj": jj, "viewer": viewer, "ws": ws, "ace": ace}
-
-
-def _patch(c, path, body):
-    return c.patch(path, data=json.dumps(body), content_type="application/json")
-
-
-def _put(c, path, body):
-    return c.put(path, data=json.dumps(body), content_type="application/json")
 
 
 def test_a_setting_changed_in_the_ui_is_recorded(fleet):

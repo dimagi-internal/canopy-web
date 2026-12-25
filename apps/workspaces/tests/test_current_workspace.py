@@ -8,13 +8,10 @@ from django.contrib.auth import get_user_model
 
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_at as _mk_user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-def _mk_user(email="a@dimagi.com"):
-    return User.objects.create(username=email, email=email)
 
 
 def _mk_ws(slug, owner):

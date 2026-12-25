@@ -9,7 +9,6 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import connection
-from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
 from apps.products import manifest as mf
@@ -17,6 +16,7 @@ from apps.products import services
 from apps.products import vocabulary as v
 from apps.products.models import AreaChange, AreaReport, AreaWeek, Product, ProductArea
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as client
 
 User = get_user_model()
 
@@ -53,12 +53,6 @@ def world(db):
     product = Product.objects.create(slug="connect-labs", name="Connect Labs", workspace=connect,
                                      repos=["connect-labs"])
     return {"owner": owner, "above": admin_above, "viewer": viewer, "outsider": outsider, "product": product}
-
-
-def client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def post(user, path, body) -> object:

@@ -4,32 +4,17 @@ never the transcript. Regression for the turn_or_404 fall-through."""
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
 
 from apps.canopy_sessions.models import Session
 from apps.harness.models import Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import canopy_of_owner, owner_signs_up, stranger_signs_up
 from tests.fixtures.accounts import logged_in as _login
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def workspace(owner):
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
-
-
-@pytest.fixture()
-def stranger():
-    # email domain outside auto-join so membership stays empty
-    return User.objects.create_user("stranger", "stranger@example.org", "pw")
+owner = pytest.fixture(owner_signs_up)
+workspace = pytest.fixture(canopy_of_owner)
+stranger = pytest.fixture(stranger_signs_up)
 
 
 @pytest.fixture()

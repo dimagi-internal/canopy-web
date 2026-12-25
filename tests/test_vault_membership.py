@@ -16,15 +16,12 @@ from apps.passkeys.models import UserVaultKeyset
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
+from tests.fixtures.accounts import join as _member
 from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
 
 JWK = {"kty": "EC", "crv": "P-256", "x": "x", "y": "y"}
-
-
-def _member(ws, user, role):
-    return WorkspaceMembership.objects.create(workspace=ws, user=user, role=role)
 
 
 @pytest.fixture

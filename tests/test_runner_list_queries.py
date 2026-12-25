@@ -19,6 +19,7 @@ from apps.harness import routing
 from apps.harness import runners as harness_runners
 from apps.harness.models import Runner, RunnerAssignment, WorkspaceRunnerOrder
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -35,11 +36,11 @@ def fleet():
 
 
 def _runner(fleet, i, *, owner=None, assign=True, **kw):
-    r = Runner.objects.create(
-        name=f"r{i}", kind=kw.pop("kind", Runner.CLOUD), host=f"r{i}", owner=owner or fleet["jj"],
-        workspace=fleet["ws"], status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-        health={"checks": [{"name": "disk", "status": "ok", "detail": ""}],
-                "received_at": timezone.now().isoformat()}, **kw)
+    r = online_runner(f"r{i}", owner or fleet["jj"], kind=kw.pop("kind", Runner.CLOUD), host=f"r{i}",
+                      workspace=fleet["ws"],
+                      health={"checks": [{"name": "disk", "status": "ok", "detail": ""}],
+                              "received_at": timezone.now().isoformat()},
+                      **kw)
     harness_runners.enroll_runner(r, "dimagi") if r.owner_id == fleet["jj"].pk else None
     if assign:
         for a in fleet["agents"]:

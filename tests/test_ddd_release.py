@@ -14,18 +14,11 @@ from apps.runs import aggregate
 from apps.walkthroughs.models import Walkthrough
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import owner_of_dimagi
 
 RUN_ID = "demo-2026-07-22-001"
 
-
-@pytest.fixture
-def owner(db):
-    u = get_user_model().objects.create_user(
-        username="owner@dimagi.com", email="owner@dimagi.com",
-    )
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=u)
-    wsvc.ensure_member(ws, u, WorkspaceMembership.OWNER)
-    return u
+owner = pytest.fixture(owner_of_dimagi)
 
 
 def _ws():

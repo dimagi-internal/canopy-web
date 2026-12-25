@@ -4,13 +4,14 @@ invitation and several-runners-on-one-machine suites.
 """
 from __future__ import annotations
 
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_named as _person
 from tests.fixtures.aws_proof import ROLE
+from tests.token_helpers import bearer_client as _pat_client
 
 
 def _proof(htu: str) -> str:
@@ -39,10 +40,6 @@ def _proof(htu: str) -> str:
 INVITES = "/api/harness/runner-invitations/"
 
 
-def _person(username: str):
-    return get_user_model().objects.create_user(username=username, email=f"{username}@dimagi.com")
-
-
 def make_org() -> dict:
     """jj, owner of `connect`, signed in with a fresh passkey step-up, and a PAT.
     A plain function so other modules can build the same fixture under their own."""
@@ -54,10 +51,6 @@ def make_org() -> dict:
     grant_step_up(browser)
     raw, _ = PersonalToken.create_for_user(user=jj, label="workbench")
     return {"user": jj, "ws": ws, "browser": browser, "pat": raw}
-
-
-def _pat_client(raw: str) -> Client:
-    return Client(HTTP_AUTHORIZATION=f"Bearer {raw}")
 
 
 def _create(client, *, name="cloud-ec2-fork", workspace="connect", role_arn=ROLE, **extra):

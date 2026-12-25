@@ -6,20 +6,16 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
-from django.utils import timezone
 
 from apps.brain import budget, context, emit, findings, grounding, runs, scorecard, sources
 from apps.brain.models import BrainOutput, BrainRunRead, BrainSource, OutputLineage
 from apps.canopy_sessions.models import Session
 from tests.fixtures.brain_findings import LINES, finding_world, start_run as _run, tied_chat as _chat
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.brain_world import ago as _ago
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
-
-
-def _ago(**kw):
-    return timezone.now() - dt.timedelta(**kw)
 
 
 @pytest.fixture()

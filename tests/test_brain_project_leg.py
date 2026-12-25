@@ -17,7 +17,8 @@ from apps.canopy_sessions.models import Session, SessionParticipant
 from apps.events.models import Event
 from apps.harness import runner_requirements as rr
 from apps.workspaces.models import WorkspaceMembership
-from tests.fixtures.brain_project_leg import SECRET, client, project_leg_world
+from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.brain_project_leg import SECRET, project_leg_world
 from tests.fixtures.brain_world import capability, reads, user
 
 pytestmark = pytest.mark.django_db

@@ -4,7 +4,7 @@ from django.test import override_settings
 
 from apps.walkthroughs import storage
 from apps.walkthroughs.drive_client import DriveNotConfigured
-from tests.fixtures.fake_drive import FakeDriveClient
+from tests.fixtures.fake_drive import FakeDriveClient, use_fake_drive
 
 
 def test_fake_upload_download_roundtrip():
@@ -49,11 +49,7 @@ def test_fake_delete():
     assert fid not in fake.files
 
 
-@pytest.fixture
-def fake(monkeypatch):
-    inst = FakeDriveClient()
-    monkeypatch.setattr(storage, "get_drive_client", lambda: inst)
-    return inst
+fake = pytest.fixture(use_fake_drive)
 
 
 @override_settings(CANOPY_DRIVE_ROOT_FOLDER_ID="root-folder")

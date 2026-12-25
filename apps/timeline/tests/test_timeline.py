@@ -18,6 +18,7 @@ from apps.runs.tests.factories import (
 )
 from apps.shareouts.models import Shareout
 from apps.shareouts.timeline import _period_slug
+from tests.fixtures.accounts import browser_of_owner
 
 pytestmark = pytest.mark.django_db
 
@@ -40,11 +41,7 @@ def ws(owner):
     return w
 
 
-@pytest.fixture
-def client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+client = pytest.fixture(browser_of_owner)
 
 
 def _at(model_cls, pk, when, field="created_at"):

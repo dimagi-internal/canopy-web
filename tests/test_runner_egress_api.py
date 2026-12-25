@@ -8,8 +8,6 @@ the box reads only its own runners, by a proof its runners cannot make.
 """
 from __future__ import annotations
 
-import time
-
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client
@@ -17,9 +15,9 @@ from django.test import Client
 from apps.events.models import SettingChange
 from apps.harness import aws_iam_proof
 from apps.harness.models import Runner, RunnerAdmin, RunnerFlag
-from apps.passkeys import stepup
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import stepped_up as _browser
 
 pytestmark = pytest.mark.django_db
 ROLE = "arn:aws:iam::858923557655:role/canopy-cloud-runner-zdr-1-RunnerRole"
@@ -40,16 +38,6 @@ def w():
     RunnerAdmin.objects.create(runner=box, user=admin, granted_by=owner)
     return {"owner": owner, "admin": admin, "stranger": stranger, "ws": ws, "box": box,
             "machine": machine}
-
-
-def _browser(user, stepped_up=True) -> Client:
-    c = Client()
-    c.force_login(user)
-    if stepped_up:
-        s = c.session
-        s[stepup.SESSION_KEY] = {"user": user.pk, "until": time.time() + 60}
-        s.save()
-    return c
 
 
 def _token(user) -> Client:
@@ -102,7 +90,7 @@ def test_a_sensitive_box_cannot_be_unlocked(w):
 def test_adding_a_host_to_a_sensitive_box_is_a_person_behind_a_passkey(w):
     _sensitive(w["box"])
     assert _put(_token(w["owner"]), w["box"], locked=True, allow=["slack.com"]).status_code == 403
-    no_step = _put(_browser(w["owner"], stepped_up=False), w["box"], locked=True, allow=["slack.com"])
+    no_step = _put(_browser(w["owner"], step_up=False), w["box"], locked=True, allow=["slack.com"])
     assert no_step.status_code == 403 and "step_up" in no_step.content.decode()
     ok = _put(_browser(w["owner"]), w["box"], locked=True, allow=["slack.com"])
     assert ok.status_code == 200 and ok.json()["egress_forced"] is True

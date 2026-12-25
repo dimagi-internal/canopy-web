@@ -11,7 +11,6 @@ secret in clear.
 """
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 import importlib.util
 import json
@@ -23,12 +22,11 @@ from asgiref.sync import async_to_sync
 from cryptography.hazmat.primitives.asymmetric import ec
 from django.db import connection
 from django.utils import timezone
-from fastmcp.server.auth import AccessToken
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.credentials import vault_engine, zk_seal
 from apps.capabilities import aws, services, slot_data
 from apps.capabilities.models import CapabilityLease, CapabilitySlotData
+from apps.capabilities.tests.helpers import _no_aws, _take
 from apps.events.models import Event, SettingChange
 from apps.harness import device_keys
 from apps.harness.models import Runner, RunnerAssignment
@@ -36,10 +34,13 @@ from apps.passkeys.models import UserVaultKeyset
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member
+from tests.fixtures.accounts import logged_in as _as
 from tests.fixtures.machines import a_machine
+from tests.fixtures.mcp_calls import as_pat_of as _as_mcp
+from tests.fixtures.runners import online_runner
 from tests.token_helpers import pat_client
 
-from .helpers import MANIFEST, _as, _json, _publish
+from .helpers import MANIFEST, _json, _publish
 
 pytestmark = pytest.mark.django_db
 
@@ -81,10 +82,6 @@ def _open(tenancy, delivered: dict, slot="worker-1", cap="test-worker") -> dict:
             for k, v in delivered["sealed"].items()}
 
 
-def _no_aws(region):
-    raise AssertionError(f"a pool capability must never call AWS (aws.get({region!r}))")
-
-
 @pytest.fixture()
 def pool(tenancy, monkeypatch):
     monkeypatch.setattr(aws, "get", _no_aws)
@@ -107,10 +104,6 @@ def _seed(c, slot="worker-1"):
              secret={"pin": PIN, "backup_code": BACKUP})
     assert r.status_code == 200, r.content
     return r
-
-
-def _take(c, **extra):
-    return _json(c, "post", "/api/capabilities/leases", {"agent": "ace", "capability": "test-worker", **extra})
 
 
 def _no_secret_in(text: str) -> None:
@@ -455,16 +448,6 @@ def test_no_secret_in_events_or_the_settings_audit(pool, tenancy):
 
 # ---- MCP ----------------------------------------------------------------------
 
-@contextlib.contextmanager
-def _as_mcp(user):
-    access = AccessToken(token="t", client_id="c", scopes=["canopy:user"],
-                         claims={"sub": str(user.pk), "user_id": user.pk, "auth_method": "pat"})
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
-
 
 def test_the_slot_routes_are_mcp_tools_and_the_lease_tool_delivers(pool, tenancy):
     from apps.mcp.models import MCPAuditLog
@@ -498,9 +481,7 @@ PIN_NAME = "capability-slot:test-worker/worker-1/pin"
 
 def _box(tenancy, name="cloud-1"):
     """A cloud runner of the owner's that runs ace."""
-    r = Runner.objects.create(name=name, kind=Runner.CLOUD, owner=tenancy["owner"],
-                              workspace=tenancy["ws"], last_heartbeat_at=timezone.now(),
-                              status=Runner.ONLINE)
+    r = online_runner(name, tenancy["owner"], kind=Runner.CLOUD, workspace=tenancy["ws"])
     RunnerAssignment.objects.create(agent=tenancy["agent"], runner=r, rank=0)
     return r
 

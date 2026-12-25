@@ -23,7 +23,8 @@ from apps.agents.models import AgentProject, ProjectParticipant
 from apps.contacts import services as contacts
 from apps.contacts.models import Person, PersonAccess
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.people_brain import _agent, _client, _human_turn, _member
+from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.people_brain import _agent, _human_turn, _member
 
 pytestmark = pytest.mark.django_db
 

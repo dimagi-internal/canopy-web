@@ -21,15 +21,13 @@ from apps.passkeys.testing import SoftAuthenticator
 from apps.workspaces import invites, services
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_user, a_workspace
+from tests.fixtures.accounts import only_dimagi_signs_in
 from tests.fixtures.password_login import google_sign_in, password_user, sign_in, totp_code
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("_allowlist")]
 User = get_user_model()
 
-
-@pytest.fixture()
-def _allowlist(settings):
-    settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com"
+_allowlist = pytest.fixture(only_dimagi_signs_in)
 
 
 def tag(html: str, name: str) -> str:

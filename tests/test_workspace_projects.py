@@ -11,22 +11,14 @@ from django.test import Client
 
 from apps.agents.models import Agent, AgentProject, AgentTask
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_owner, dimagi_of_owner, jj_signs_up
 
 pytestmark = pytest.mark.django_db
 
 J = "application/json"
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def ws(owner):
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
+owner = pytest.fixture(jj_signs_up)
+ws = pytest.fixture(dimagi_of_owner)
 
 
 @pytest.fixture()
@@ -39,11 +31,7 @@ def ace(ws, owner):
     return Agent.objects.create(slug="ace", name="ACE", workspace=ws, owner=owner)
 
 
-@pytest.fixture()
-def client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+client = pytest.fixture(browser_of_owner)
 
 
 def _agent_project(client, slug="eva", **body):

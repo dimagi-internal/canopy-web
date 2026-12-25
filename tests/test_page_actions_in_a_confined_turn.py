@@ -32,9 +32,7 @@ SHOW = {"name": "showQuery", "description": "Show a query in the page's canvas",
         "parameters": {"type": "object", "properties": {"sql": {"type": "string"}}}}
 
 
-@pytest.fixture()
-def host(monkeypatch):
-    return sg.host_mcp(monkeypatch)
+host = pytest.fixture(sg.host_mcp)
 
 
 @pytest.fixture()

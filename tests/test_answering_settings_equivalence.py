@@ -22,7 +22,6 @@ from types import SimpleNamespace
 import pytest
 from django.contrib.auth import get_user_model
 from django.test import override_settings
-from django.utils import timezone
 
 from apps.agents import (answering_snapshot, grants, published_profiles, roles, sensitive_data, session_context,
                          turn_context)
@@ -31,13 +30,14 @@ from apps.agents.models import Agent, AgentAdmin, AgentGrant
 from apps.canopy_sessions.models import Session
 from apps.contacts.models import Contact
 from apps.harness import runner_requirements as rr
-from apps.harness.models import Runner, RunnerAssignment, RunnerFlag, Turn
+from apps.harness.models import RunnerAssignment, RunnerFlag, Turn
 from apps.harness.testing import enrolled
 from apps.host_grants import execution, site_agents
 from apps.tokens.models import AppCredential
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
 from . import legacy_decide, legacy_interface
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -133,9 +133,8 @@ def world():
 
 
 def _box(owner, name, *, sensitive=False):
-    runner = enrolled(Runner.objects.create(
-        name=name, kind=Runner.EMDASH, host=name, owner=owner, status=Runner.ONLINE, ready=True,
-        last_heartbeat_at=timezone.now(), capabilities={"data_mode": "sensitive_data"} if sensitive else {}))
+    runner = enrolled(online_runner(name, owner, host=name, ready=True,
+                                    capabilities={"data_mode": "sensitive_data"} if sensitive else {}))
     if sensitive:
         RunnerFlag.objects.create(runner=runner, flag="sensitive_data", declared_by=owner)
     return runner

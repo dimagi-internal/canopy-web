@@ -9,14 +9,11 @@ from apps.agents import roles
 from apps.agents.models import Agent, AgentAdmin
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 M = WorkspaceMembership
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
 
 
 def _get(user, slug="dimagi"):

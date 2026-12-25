@@ -9,7 +9,8 @@ from django.contrib.auth import get_user_model
 from apps.agents import project_files as pf
 from apps.agents.models import AgentProject
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.project_gateway import _text, _token, run_sessions
+from tests.fixtures.project_gateway import _text, run_sessions
+from tests.token_helpers import pat_token as _token
 
 # Committed: the gateway's calls run on a worker thread with their own connection.
 pytestmark = pytest.mark.django_db(transaction=True)

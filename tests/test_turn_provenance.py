@@ -15,8 +15,6 @@ import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
 from django.test import Client, RequestFactory
-from fastmcp.server.auth import AccessToken
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session
@@ -29,6 +27,7 @@ from apps.harness.models import AgentSchedule, Runner, Turn
 from apps.mcp.server import mcp
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.mcp_calls import as_claims as _as_claims
 
 pytestmark = pytest.mark.django_db
 
@@ -232,16 +231,6 @@ def test_a_caller_tokens_turn_is_the_parent(ctx):
                                          initiator=who.for_user(owner, via="api", assurance="pat"))
     assert child.parent_turn == parent
     assert child.provenance["credential"]["type"] == "caller_token"
-
-
-@contextlib.contextmanager
-def _as_claims(**claims):
-    access = AccessToken(token="t", client_id="c", scopes=["canopy:user"], claims=claims)
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
 
 
 def test_an_mcp_call_records_the_token_the_tool_and_via(ctx):

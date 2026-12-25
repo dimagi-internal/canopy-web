@@ -29,6 +29,7 @@ from apps.harness.routing import ENVELOPE_VERSION, PROFILES_VERSION
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -56,8 +57,7 @@ CAPS = {"sessions": True, "profiles": PROFILES_VERSION, "envelope": ENVELOPE_VER
 
 
 def _runner(name, kind, owner):
-    return enrolled(Runner.objects.create(name=name, kind=kind, owner=owner, status=Runner.ONLINE,
-                                 last_heartbeat_at=timezone.now(), capabilities=CAPS))
+    return enrolled(online_runner(name, owner, kind=kind, capabilities=CAPS))
 
 
 @pytest.fixture

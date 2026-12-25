@@ -24,11 +24,11 @@ from apps.harness.models import Turn
 from apps.host_grants import client_identity, host_gateway
 from apps.mcp.auth import CanopyPATVerifier
 from apps.mcp.models import MCPAuditLog
-from apps.mcp.server import mcp
 from apps.mcp_apps_host import mcp_apps
 from apps.tokens.models import AppCredential, AppCredentialAgent, HostGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.site_gateway import call
 from tests.mcp_apps_host import VIEW_URI, FakeLabs
 
 pytestmark = pytest.mark.django_db
@@ -89,19 +89,6 @@ def visitor(w):
         yield
     finally:
         auth_context_var.reset(tok)
-
-
-def call(labs, name, args):
-    async def main():
-        async with labs.lifespan():
-            try:
-                return True, await mcp.call_tool(name, args)
-            except Exception as exc:  # noqa: BLE001
-                return False, exc
-    ok, out = async_to_sync(main)()
-    if not ok:
-        raise out
-    return out
 
 
 # --- §1 negotiation -------------------------------------------------------------------

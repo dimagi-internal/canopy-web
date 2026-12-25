@@ -8,21 +8,13 @@ from django.contrib.auth.models import User
 from django.test import Client
 
 from apps.events.models import Event
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import Workspace
+from tests.fixtures.accounts import dimagi_of_user, jj_signs_up
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def user():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def workspace(user):
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=user)
-    WorkspaceMembership.objects.create(workspace=ws, user=user, role="owner")
-    return ws
+user = pytest.fixture(jj_signs_up)
+workspace = pytest.fixture(dimagi_of_user)
 
 
 @pytest.fixture()

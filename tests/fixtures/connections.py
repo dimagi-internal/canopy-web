@@ -4,8 +4,9 @@ workspace (`home`), a person's vault key (`vault_key`: a connection is sealed to
 a stored connection helper (`_stored`), one sealed to its owner as connect
 seals it (`sealed_to_owner`), and what the owner's browser sends to share one
 (`browser_share`), and a world to share one in (`ShareWorld`) — plain helpers,
-imported by name. This module is also registered in the root conftest's
-`pytest_plugins`, for fixtures; it declares none today."""
+imported by name; the ones that say "fixture body" a suite wraps in its own
+fixture. This module is also registered in the root conftest's `pytest_plugins`,
+for fixtures; it declares none today."""
 from __future__ import annotations
 
 import hashlib
@@ -19,12 +20,13 @@ from django.utils import timezone
 
 from apps.agents.credentials import zk, zk_seal
 from apps.agents.models import Agent, AgentAdmin, AgentVaultEndorsement
-from apps.connections import recipients as rcpt
 from apps.connections import providers, sharing
+from apps.connections import recipients as rcpt
 from apps.connections.models import Connection, ConnectionApp, ConnectionGrant
 from apps.connections.providers import google as _google
 from apps.harness.models import Runner, RunnerAssignment
 from apps.passkeys.models import UserVaultKeyset
+from apps.workspaces import teams
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.machines import a_machine
 from tests.fixtures.vault_zk import conn_ref
@@ -390,3 +392,29 @@ def refused(conn, user, code, **kw):
 
 def revoke_admin(user, agent):
     AgentAdmin.objects.filter(agent=agent, user=user).delete()
+
+
+def eva_endorsed_by_an_admin(world):
+    """Fixture body: a box that runs eva, endorsed by ada alone (an admin of eva, not the owner)."""
+    world.box2, _, _ = world._box("eva-cloud-2", Runner.CLOUD, world.op, world.eva, endorsed=False)
+    endorse(world.eva, world.box2, world.ada, world.ada_priv)
+    world.ada_jkt = zk_ref.jkt(world.ada_priv.public_key())
+    return world
+
+
+def share_world_with_a_team():
+    """A `ShareWorld` whose app reaches the workspaces below, with a team there and two agents in it."""
+    w = ShareWorld()
+    w.app.shared_with_children = True
+    w.app.save()
+    w.team = teams.create(w.ws, "Board", by=w.person).workspace
+    w.a1 = Agent.objects.create(slug="adv-one", name="Advisor One", workspace=w.team, owner=w.person)
+    w.a2 = Agent.objects.create(slug="adv-two", name="Advisor Two", workspace=w.team, owner=w.person)
+    return w
+
+
+def jj_with_a_vault_key():
+    """Fixture body: jj, holding a vault key (a connection is sealed to it)."""
+    user = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
+    vault_key(user)
+    return user

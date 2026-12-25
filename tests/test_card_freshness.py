@@ -9,7 +9,6 @@ import importlib
 
 import pytest
 from django.apps import apps
-from django.contrib.auth.models import User
 from django.utils import timezone
 
 from apps.agents import services
@@ -17,18 +16,11 @@ from apps.agents.models import Agent, AgentTask, AgentTaskAction, TaskEvent
 from apps.agents.services import freshness
 from apps.harness import services as harness
 from apps.harness.models import Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_connect_and_eva
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def world():
-    u = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=u)
-    WorkspaceMembership.objects.create(user=u, workspace=ws, role=WorkspaceMembership.OWNER)
-    agent = Agent.objects.create(slug="eva", name="Eva", workspace=ws, owner=u)
-    return u, ws, agent
+world = pytest.fixture(jj_connect_and_eva)
 
 
 def _card(agent, **over):

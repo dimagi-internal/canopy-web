@@ -48,6 +48,7 @@ from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
+from tests.fixtures.crypto_agility import header_jwk as _jwk
 from tests.fixtures.vault_zk import VECTORS, ref
 from tests.token_helpers import pat_token
 
@@ -56,12 +57,6 @@ pytestmark = pytest.mark.django_db
 RESOLVE = "/api/agents/eva/credentials/resolve"
 HTU = f"http://testserver{RESOLVE}"
 ZK = "/api/agents/eva/vault/zk"
-
-
-def _jwk(key) -> dict:
-    from canopy_sdk.keys import header_jwk
-
-    return header_jwk(key)
 
 
 # ---- a fleet with one ZK-capable device and one person with a keyset ---------------

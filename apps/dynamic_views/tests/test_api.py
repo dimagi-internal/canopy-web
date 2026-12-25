@@ -3,23 +3,19 @@ versions, sources and the frame behave."""
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
 
 from apps.agents.models import AgentProject
 from apps.dynamic_views import catalog, frame
 from apps.dynamic_views.models import DynamicView
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import user_with_password as _user
 
 pytestmark = pytest.mark.django_db
 
 J = "application/json"
 CODE = "function View({ data }) { return <Card title='Hi'>{String(data.open?.length)}</Card>; }"
 SOURCES = [{"alias": "open", "model": "tasks", "params": {"category": "started", "limit": 50}}]
-
-
-def _user(name):
-    return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
 
 
 @pytest.fixture()

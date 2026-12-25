@@ -9,21 +9,12 @@ from django.test import Client
 
 from apps.canopy_sessions import services as chat
 from apps.harness.session_sync import _title_is_derived
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import canopy_of_user, jj_signs_up
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def user():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def workspace(user):
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
+user = pytest.fixture(jj_signs_up)
+workspace = pytest.fixture(canopy_of_user)
 
 
 @pytest.fixture()

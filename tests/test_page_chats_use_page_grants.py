@@ -50,9 +50,7 @@ IFACE = {
 }
 
 
-@pytest.fixture()
-def host(monkeypatch):
-    return sg.host_mcp(monkeypatch)
+host = pytest.fixture(sg.host_mcp)
 
 
 @pytest.fixture()

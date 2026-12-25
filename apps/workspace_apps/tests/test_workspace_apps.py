@@ -13,7 +13,7 @@ from apps.workspace_apps.models import AppRecord, AppRecordEvent
 
 pytestmark = pytest.mark.django_db
 
-from tests.fixtures.workspace_apps import BASE, PUB, J, _act, _client, _job, _user  # noqa: F401
+from tests.fixtures.workspace_apps import BASE, PUB, J, _act, _client, _job  # noqa: F401
 
 
 def _change(client, **op):

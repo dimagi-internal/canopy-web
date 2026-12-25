@@ -33,6 +33,8 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
 from tests.mcp_apps_host import VIEW_HTML, VIEW_URI, FakeLabs
 from tests.fixtures.accounts import logged_in as client_for
+from tests.fixtures.http_calls import post_json as post
+from tests.fixtures.site_gateway import through
 
 pytestmark = pytest.mark.django_db
 
@@ -116,20 +118,8 @@ def w():
             "agent": agent, "app": app, "session": session, "turn": turn}
 
 
-def through(labs, fn):
-    """Run a (sync) test-client call while the fake host's lifespan is up."""
-    async def main():
-        async with labs.lifespan():
-            return await sync_to_async(fn, thread_sensitive=True)()
-    return async_to_sync(main)()
-
-
 def base(w):
     return f"/api/canopy-sessions/{w['session'].pk}/apps/{CALL_ID}"
-
-
-def post(c, url, body):
-    return c.post(url, data=json.dumps(body), content_type="application/json")
 
 
 # --- §3 which rows ------------------------------------------------------------------------

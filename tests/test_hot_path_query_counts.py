@@ -21,6 +21,7 @@ from apps.harness import session_sync
 from apps.harness import claim
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_w1_and_laptop as _ctx
 
 pytestmark = pytest.mark.django_db
 
@@ -34,16 +35,6 @@ class _Reported:
         self.status = ""
         self.last_interacted_at = None
         self.recent_messages = []
-
-
-def _ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    runner = Runner.objects.create(
-        name="jj-mbp", kind=Runner.EMDASH, host="jj-mbp", owner=user, workspace=ws
-    )
-    return user, ws, runner
 
 
 def _report_queries(runner, ws, n):

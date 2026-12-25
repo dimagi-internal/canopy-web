@@ -52,16 +52,6 @@ def named(slack):
     return slack
 
 
-@pytest.fixture
-def hal_bot(ws, hal):
-    """Hal's own canopy login (`Agent.user`) — what Hal's PAT authenticates as."""
-    bot = a_user("hal@dimagi-ai.com")
-    wsvc.ensure_member(ws, bot, WorkspaceMembership.EDITOR)
-    hal.user = bot
-    hal.save(update_fields=["user"])
-    return bot
-
-
 def _slack_turn(status=Turn.RUNNING) -> Turn:
     """The turn alice's mention created, moved to `status` (claimed and running by default)."""
     turn = Turn.objects.order_by("-created_at").first()

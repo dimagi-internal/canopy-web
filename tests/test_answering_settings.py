@@ -26,6 +26,7 @@ from apps.mcp import api_tools
 from apps.tokens.models import AppCredential, PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.http_calls import put_json as _put
 
 pytestmark = pytest.mark.django_db
 
@@ -52,10 +53,6 @@ def w():
     agent = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=owner, email="hal@dimagi-ai.com")
     AgentAdmin.objects.create(agent=agent, user=admin)
     return {"ws": ws, "owner": owner, "admin": admin, "member": member, "outsider": outsider, "agent": agent}
-
-
-def _put(client, path, body):
-    return client.put(path, data=json.dumps(body), content_type="application/json")
 
 
 def _shaped(w, slug="ace"):

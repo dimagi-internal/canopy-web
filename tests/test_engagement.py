@@ -22,7 +22,8 @@ from apps.agents import engagement
 from apps.agents.models import AgentProject, EngagementEvent
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.people_brain import _agent, _client, _member
+from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.people_brain import _agent, _member
 
 pytestmark = pytest.mark.django_db
 

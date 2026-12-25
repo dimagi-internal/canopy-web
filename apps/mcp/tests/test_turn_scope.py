@@ -4,14 +4,12 @@ Driven with a real caller token through the real verifier and the MOUNTED server
 """
 from __future__ import annotations
 
-import contextlib
 from datetime import timedelta
 
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
 from django.utils import timezone
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents import roles
 from apps.agents.models import Agent
@@ -21,6 +19,7 @@ from apps.mcp.auth import CanopyPATVerifier
 from apps.mcp.server import mcp
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.mcp_calls import as_token
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -48,17 +47,6 @@ def _email_turn(agent, key="e1", thread="t-1"):
                                              "headers": DMARC})
     assert t.capability == "ask"
     return t
-
-
-@contextlib.contextmanager
-def as_token(raw):
-    access = async_to_sync(CanopyPATVerifier().verify_token)(raw)
-    assert access is not None, "the token did not verify"
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield access
-    finally:
-        auth_context_var.reset(tok)
 
 
 def _names():

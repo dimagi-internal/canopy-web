@@ -33,15 +33,8 @@ from apps.common import redact
 from apps.harness.models import Turn
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
-from tests.fixtures.stored_agents import (
-    SLUG,
-    _browser,
-    _create,
-    _draft,
-    _files,
-    _post,
-    _runner_client,
-)
+from tests.fixtures.accounts import stepped_up as _browser
+from tests.fixtures.stored_agents import SLUG, _create, _draft, _files, _post, _runner_client
 from tests.token_helpers import pat_client
 
 pytestmark = pytest.mark.django_db
@@ -337,7 +330,7 @@ def test_an_editor_who_is_not_an_admin_cannot_publish(w, agent):
     assert _post(_browser(w["editor"]), f"/api/agents/{SLUG}/definition/revisions/2/publish").status_code == 403
 
 
-@pytest.mark.parametrize("client_of", [_browser, pat_client])
+@pytest.mark.parametrize("client_of", [pytest.param(_browser, id="_browser"), pat_client])
 def test_an_admin_publishes_and_the_old_live_is_superseded(w, agent, client_of):
     assert _draft(_browser(w["editor"])).status_code == 201
     r = _post(client_of(w["admin"]), f"/api/agents/{SLUG}/definition/revisions/2/publish")

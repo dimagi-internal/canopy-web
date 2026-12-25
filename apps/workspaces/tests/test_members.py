@@ -17,17 +17,11 @@ from django.utils import timezone
 
 from apps.workspaces.models import WorkspaceInvite, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import user_at as _user
+from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
-
-
-def _post(c, url, data=None):
-    return c.post(url, data=json.dumps(data or {}), content_type="application/json")
 
 
 def _patch(c, url, data=None):

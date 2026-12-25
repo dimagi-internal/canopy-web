@@ -16,11 +16,12 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness import claim
-from apps.harness.models import Runner, Turn
+from apps.harness.models import Turn
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -91,10 +92,7 @@ def test_access_request_mail_goes_to_the_owner_not_the_superuser(tree, settings)
 
 
 def _runner(ws, owner):
-    return Runner.objects.create(
-        name="box", kind=Runner.EMDASH, workspace=ws, owner=owner, host="h",
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(), capabilities={"projects": ["repo"]},
-    )
+    return online_runner("box", owner, workspace=ws, host="h", capabilities={"projects": ["repo"]})
 
 
 def _queued(ws_slug, key):

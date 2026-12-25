@@ -25,7 +25,8 @@ from apps.workspace_apps.models import AppInstallation, AppRecord, AppRecordEven
 from apps.workspaces.models import WorkspaceMembership
 from cryptography.hazmat.primitives.asymmetric import ec
 from tests.fixtures.vault_zk import ref
-from tests.fixtures.workspace_apps import BASE, J, _act, _client, _user
+from tests.fixtures.workspace_apps import BASE, J, _act, _client
+from tests.fixtures.accounts import user_with_password as _user
 
 pytestmark = pytest.mark.django_db
 

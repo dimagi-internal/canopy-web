@@ -22,7 +22,7 @@ from apps.harness import services as hsvc
 from apps.harness.models import Turn
 from apps.push import services as push
 from apps.push.models import NotificationPreference, PushSubscription
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import canopy_of_user
 
 # on_commit carries the every-completion push; it only fires outside the
 # per-test atomic wrapper.
@@ -44,11 +44,7 @@ def user():
     return u
 
 
-@pytest.fixture()
-def workspace(user):
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
+workspace = pytest.fixture(canopy_of_user)
 
 
 @pytest.fixture()

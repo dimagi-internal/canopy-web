@@ -24,9 +24,9 @@ from django.utils import timezone
 from apps.agents.models import Agent, AgentAdmin
 from apps.attention.sources import gather
 from apps.host_grants import client_identity
-from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import AppCredential, SiteSignOff
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import stepped_up as _browser
 
 pytestmark = pytest.mark.django_db
 
@@ -79,14 +79,6 @@ def _poll(w, sign_off_id, key=None):
     url = wire.status_url(client_identity.public_base(), sign_off_id)
     token = wire.request_assertion(SITE, key or w["key"], url)
     return Client().get(f"/api/sites/sign-offs/{sign_off_id}", HTTP_AUTHORIZATION=f"Bearer {token}")
-
-
-def _browser(user, *, stepped_up=True) -> Client:
-    client = Client()
-    client.force_login(user)
-    if stepped_up:
-        grant_step_up(client)
-    return client
 
 
 def _canopy_keys():
@@ -191,7 +183,7 @@ def test_nobody_else_sees_a_persons_request(w):
 
 def test_approving_needs_a_passkey_step_up(w):
     body = _asked(w, "mo@dimagi.com")
-    response = _browser(w["member"], stepped_up=False).post(f"/api/sign-offs/{body['id']}/approve")
+    response = _browser(w["member"], step_up=False).post(f"/api/sign-offs/{body['id']}/approve")
     assert response.status_code == 403
     assert response.json()["error"] == "step_up_required"
     assert SiteSignOff.objects.get(pk=body["id"]).state == SiteSignOff.OPEN
@@ -262,7 +254,7 @@ def test_another_site_cannot_read_a_request(w):
 
 def test_declining_closes_it(w):
     body = _asked(w, "mo@dimagi.com")
-    client = _browser(w["member"], stepped_up=False)
+    client = _browser(w["member"], step_up=False)
     response = client.post(f"/api/sign-offs/{body['id']}/decline")
     assert response.status_code == 200
     assert parse_qs(urlsplit(response.json()["redirect_url"]).query) == {"declined": [body["id"]]}

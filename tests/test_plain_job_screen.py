@@ -24,6 +24,7 @@ from apps.harness import services as harness
 from apps.harness.models import AgentSchedule, Runner, RunnerAssignment, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db(transaction=True)
 M = WorkspaceMembership
@@ -145,10 +146,6 @@ def _turns_after(w, nag, fn):
     before = Turn.objects.count()
     fn()
     return Turn.objects.count() - before
-
-
-def _post(c, url, body):
-    return c.post(url, body, content_type="application/json")
 
 
 @pytest.mark.parametrize("action", ["approve", "reply", "nudge"])

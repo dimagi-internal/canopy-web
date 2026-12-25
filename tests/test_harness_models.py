@@ -8,13 +8,9 @@ from apps.agents.models import Agent
 from apps.harness import services
 from apps.harness.models import Runner, Turn, TurnEvent
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.agents import agent_in as _agent
 
 pytestmark = pytest.mark.django_db
-
-
-def _agent(slug="echo"):
-    # Homed: Agent.workspace is NOT NULL (agents/0013).
-    return Agent.objects.create(slug=slug, name=slug.title(), workspace=a_workspace())
 
 
 def _runner(**kw):

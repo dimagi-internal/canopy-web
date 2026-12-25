@@ -9,7 +9,6 @@ save records nothing, and that a refused write records nothing.
 """
 from __future__ import annotations
 
-import json
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -21,6 +20,7 @@ from apps.events.models import SettingChange
 from apps.harness.models import Runner, RunnerAssignment
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
+from tests.fixtures.http_calls import put_json as _put
 
 pytestmark = pytest.mark.django_db
 
@@ -57,10 +57,6 @@ def _events(op=""):
 def _change(ev):
     [change] = ev.changes
     return change
-
-
-def _put(c, path, body):
-    return c.put(path, data=json.dumps(body), content_type="application/json")
 
 
 def test_setting_and_removing_a_persons_route_is_recorded(fleet):

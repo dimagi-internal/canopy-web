@@ -15,25 +15,16 @@ from django.utils import timezone
 
 from apps.harness import claim, routing
 from apps.harness.models import Runner, Turn, WorkspaceRunnerOrder
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import WorkspaceMembership
 from apps.harness.testing import enrolled
-from tests.fixtures.accounts import logged_in as _client, user_named as _user
+from tests.fixtures.accounts import logged_in as _client, owned_workspace as _ws, user_named as _user
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
 
-def _ws(slug, owner):
-    ws = Workspace.objects.create(slug=slug, display_name=slug.title(), created_by=owner)
-    WorkspaceMembership.objects.create(workspace=ws, user=owner, role=WorkspaceMembership.OWNER)
-    return ws
-
-
 def _runner(runner_owner, name, projects=("canopy-web",), **kw):
-    return enrolled(Runner.objects.create(
-        name=name, kind=Runner.EMDASH, host=name, owner=runner_owner,
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-        capabilities={"projects": list(projects)}, **kw,
-    ))
+    return enrolled(online_runner(name, runner_owner, host=name, capabilities={"projects": list(projects)}, **kw))
 
 
 def _turn(ws, key="p1", project="canopy-web", age_seconds=0):

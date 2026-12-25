@@ -16,11 +16,11 @@ from apps.harness import services
 from apps.harness import claim, routing
 from apps.harness.models import Runner, RunnerAssignment, Turn
 from apps.workspaces import services as wsvc
-from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 
 from apps.harness import initiator as _initiator
 from apps.harness.testing import enrolled
+from tests.fixtures.accounts import owned_workspace as _ws
 
 # Queued by canopy itself: these tests are about the queue, not about who asked.
 _BY_CANOPY = _initiator.system(via="test")
@@ -46,12 +46,6 @@ def _user(name=None):
     # "correctly refused" for entirely the wrong reason.
     wsvc.ensure_member(a_workspace(), user)
     return user
-
-
-def _ws(slug, owner):
-    ws = Workspace.objects.create(slug=slug, display_name=slug.title(), created_by=owner)
-    WorkspaceMembership.objects.create(workspace=ws, user=owner, role=WorkspaceMembership.OWNER)
-    return ws
 
 
 def _runner(name, runner_owner, **kw):

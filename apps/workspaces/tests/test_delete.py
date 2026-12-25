@@ -19,17 +19,10 @@ from django.contrib.auth import get_user_model
 from apps.agents.models import Agent
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
-
-
-def _post(c, url, data=None):
-    return c.post(url, data=json.dumps(data or {}), content_type="application/json")
 
 
 def _ws(owner, slug="acme"):

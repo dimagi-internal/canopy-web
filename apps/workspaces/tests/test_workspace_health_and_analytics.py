@@ -24,19 +24,11 @@ from apps.harness import initiator as _initiator
 from apps.harness import services
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_at as _user
+from tests.fixtures.http_calls import get_as as _get
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
-
-
-def _get(user, path):
-    c = Client()
-    c.force_login(user)
-    return c.get(path)
 
 
 @pytest.fixture

@@ -1,7 +1,6 @@
 """A refused MCP call is not one of canopy's own problems; a failed one is."""
 from __future__ import annotations
 
-import contextlib
 import logging
 
 import httpx2
@@ -11,25 +10,13 @@ from canopy_sdk import errors as sdk
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 from fastmcp.exceptions import ToolError, ValidationError
-from fastmcp.server.auth import AccessToken
 from fastmcp.server.providers.openapi.components import OpenAPITool
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.host_grants import host_gateway
 from apps.mcp.refusals import Refusal, as_tool_error
 from apps.mcp.server import mcp
 from tests.fixtures import site_gateway as sg
-
-
-@contextlib.contextmanager
-def as_user(user):
-    access = AccessToken(token="t", client_id=str(user.pk), scopes=["canopy:user"],
-                         claims={"sub": str(user.pk), "user_id": user.pk, "email": user.email})
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
+from tests.fixtures.mcp_calls import as_user
 
 
 @pytest.fixture()

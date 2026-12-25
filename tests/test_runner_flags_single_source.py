@@ -11,7 +11,6 @@ import pytest
 from canopy_sdk import contract
 from canopy_sdk.host import HostConfig, sign_visitor_assertion
 from canopy_sdk.keys import generate_private_key, public_pem
-from django.contrib.auth.models import User
 from django.test import Client
 
 from apps.agents.models import Agent
@@ -19,7 +18,7 @@ from apps.harness import runner_requirements as rr
 from apps.harness.models import Runner
 from apps.embedding import assertions
 from apps.tokens.models import AppCredential, AppCredentialAgent, ContactToken
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import connect_of_owner, jj_signs_up
 
 pytestmark = pytest.mark.django_db
 
@@ -32,16 +31,8 @@ def extra_flag(monkeypatch):
     yield
 
 
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def ws(owner):
-    ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
+owner = pytest.fixture(jj_signs_up)
+ws = pytest.fixture(connect_of_owner)
 
 
 def test_canopy_keeps_no_copy_of_the_list():

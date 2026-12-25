@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import pytest
 from django.test import Client
-from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions import placement as session_placement
@@ -19,16 +18,14 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.access_helpers import editors_run
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
 
 def _box(owner, name):
-    return enrolled(Runner.objects.create(
-        name=name, kind=Runner.CLOUD, host=name, owner=owner, status=Runner.ONLINE,
-        last_heartbeat_at=timezone.now(),
-        capabilities={"sessions": True, "projects": ["canopy-web"]},
-    ))
+    return enrolled(online_runner(name, owner, kind=Runner.CLOUD, host=name,
+                                  capabilities={"sessions": True, "projects": ["canopy-web"]}))
 
 
 @pytest.fixture

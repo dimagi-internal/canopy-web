@@ -21,7 +21,8 @@ from apps.canopy_sessions.models import CoachingOptIn, Session, SessionParticipa
 from apps.contacts.models import Contact
 from apps.harness import runner_requirements as rr
 from apps.harness.models import Turn
-from tests.fixtures.brain_project_leg import client, project_leg_world
+from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.brain_project_leg import project_leg_world
 from tests.fixtures.brain_world import member, user
 from tests.fixtures.session_world import coach_in_turn
 from tests.token_helpers import bearer_headers, pat_token

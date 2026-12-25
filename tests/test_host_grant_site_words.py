@@ -18,10 +18,7 @@ pytestmark = pytest.mark.django_db
 
 SCOPES = "marketplace:read reviews:read marketplace:review"
 
-
-@pytest.fixture()
-def w():
-    return sg.world()
+w = pytest.fixture(sg.world)
 
 
 def _needs(**extra):

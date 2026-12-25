@@ -6,40 +6,18 @@ twice, or fall back to global scope when the caller can't be resolved.
 """
 from __future__ import annotations
 
-import contextlib
-
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from fastmcp.server.auth import AccessToken
-from mcp.server.auth.middleware.auth_context import (
-    AuthenticatedUser,
-    auth_context_var,
-)
 
 from apps.canopy_sessions.models import Message, Session
 from apps.mcp.server import mcp
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.mcp_calls import as_user
 
 User = get_user_model()
 
 SKILL_BODY = "Base directory for this skill: /Users/jj/.claude/plugins/cache/superpowers/…"
-
-
-@contextlib.contextmanager
-def as_user(user):
-    """Run the block with `user` set as the authenticated MCP caller."""
-    access = AccessToken(
-        token="test-token",
-        client_id=str(user.pk),
-        scopes=["canopy:user"],
-        claims={"sub": str(user.pk), "user_id": user.pk, "email": user.email},
-    )
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
 
 
 def _workspace(slug, user, *, member=True):

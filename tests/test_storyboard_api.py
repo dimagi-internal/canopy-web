@@ -10,13 +10,11 @@ from django.test import Client
 from apps.feedback.models import Feedback
 from apps.storyboards.models import Act, Entry, Storyboard
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_owner, jj_signs_up
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
+owner = pytest.fixture(jj_signs_up)
 
 
 @pytest.fixture()
@@ -41,11 +39,7 @@ def board(ws):
     return b
 
 
-@pytest.fixture()
-def member(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+member = pytest.fixture(browser_of_owner)
 
 
 def _post(client, url, payload):

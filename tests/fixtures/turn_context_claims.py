@@ -7,8 +7,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from django.test import Client
-from django.utils import timezone
 
 from apps.agents.models import AgentCredential
 from apps.contacts import people
@@ -18,6 +16,8 @@ from apps.harness import initiator as who
 from apps.harness.models import Runner, RunnerFlag, Turn
 from apps.harness.testing import enrolled
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _browser
+from tests.fixtures.runners import online_runner
 
 from .turn_context import make_world
 
@@ -41,9 +41,9 @@ def claim_world():
 
 
 def _box(w, name, **caps):
-    return enrolled(Runner.objects.create(
-        name=name, kind=Runner.CLOUD, host=name, owner=w.owner, status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-        ready=True, capabilities={"sessions": True, "midturn": 1, "clis": {"claude-code": CONFINING}, **caps}))
+    return enrolled(online_runner(name, w.owner, kind=Runner.CLOUD, host=name, ready=True,
+                                  capabilities={"sessions": True, "midturn": 1, "clis": {"claude-code": CONFINING},
+                                                **caps}))
 
 
 def _sensitive_box(w):
@@ -72,12 +72,6 @@ def _claim(turn, box):
     got = claim.claim_next_turn(box)
     assert got is not None and got.pk == turn.pk, f"{turn.pk} was not claimed: {turn.status} {turn.result_note}"
     return got
-
-
-def _browser(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _context(user, session, c=None):

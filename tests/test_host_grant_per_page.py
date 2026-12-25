@@ -15,8 +15,6 @@ import uuid
 
 import jwt
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
 from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
@@ -29,6 +27,8 @@ from apps.host_grants.host_grants import grant_for
 from apps.tokens.models import AppCredential, AppCredentialAgent, DelegatedToken, HostGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures import passkey_confirm
+from tests.fixtures.keys import ed25519_pem_pair as _keypair
+from tests.token_helpers import bearer_client as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -36,15 +36,6 @@ pytestmark = pytest.mark.django_db
 ISSUER = "https://host.test"
 RESOURCE = "https://host.test/mcp/"
 TOKEN_ENDPOINT = "https://host.test/o/token/"
-
-
-def _keypair():
-    priv = ed25519.Ed25519PrivateKey.generate()
-    pem = priv.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                             serialization.NoEncryption()).decode()
-    pub = priv.public_key().public_bytes(serialization.Encoding.PEM,
-                                         serialization.PublicFormat.SubjectPublicKeyInfo).decode()
-    return pem, pub
 
 
 @pytest.fixture()
@@ -157,10 +148,6 @@ def _page(site, *, sub="u-42", email="gillian@dimagi.com", passkey=None, confirm
         assert done.status_code == 200, done.content
         grant.refresh_from_db()
     return token, grant
-
-
-def _as(token):
-    return Client(HTTP_AUTHORIZATION=f"Bearer {token}")
 
 
 def _start(token) -> Session:

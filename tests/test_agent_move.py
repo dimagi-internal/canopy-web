@@ -21,6 +21,7 @@ from apps.events.models import Event, SettingChange
 from apps.harness.models import Turn
 from apps.mail.models import MailDomain, MailDomainShare, MailDraft, MailMessage, MailRoute, MailThread, MailUpload
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import join as _member
 from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
@@ -30,10 +31,6 @@ User = get_user_model()
 
 def _user(email):
     return User.objects.create_user(username=email, email=email, password="x")
-
-
-def _member(ws, user, role):
-    WorkspaceMembership.objects.create(workspace=ws, user=user, role=role)
 
 
 @pytest.fixture

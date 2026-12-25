@@ -16,20 +16,11 @@ from apps.connections.models import ConnectionGrant, ConnectionTeamShare
 from apps.events.models import Event
 from apps.workspaces import teams
 from apps.workspaces.models import WorkspaceMembership
-from tests.fixtures.connections import ShareWorld, browser_share, refused
+from tests.fixtures.connections import browser_share, refused, share_world_with_a_team
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture
-def world():
-    w = ShareWorld()
-    w.app.shared_with_children = True
-    w.app.save()
-    w.team = teams.create(w.ws, "Board", by=w.person).workspace
-    w.a1 = Agent.objects.create(slug="adv-one", name="Advisor One", workspace=w.team, owner=w.person)
-    w.a2 = Agent.objects.create(slug="adv-two", name="Advisor Two", workspace=w.team, owner=w.person)
-    return w
+world = pytest.fixture(share_world_with_a_team)
 
 
 def share(world, conn, agents, team_slugs=()):

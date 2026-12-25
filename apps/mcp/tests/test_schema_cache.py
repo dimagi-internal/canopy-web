@@ -1,32 +1,17 @@
 """tools/list inlines `$ref`s once per schema, not on every call (`apps/mcp/schema_cache.py`)."""
 from __future__ import annotations
 
-import contextlib
-
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from fastmcp.server.auth import AccessToken
 from fastmcp.server.middleware.dereference import _dereference_tool
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.mcp import schema_cache
 from apps.mcp.server import mcp
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.services import ensure_member
 from apps.workspaces.testing import a_workspace
-
-
-@contextlib.contextmanager
-def as_user(user):
-    """`user` as the authenticated MCP caller (what CanopyPATVerifier would set)."""
-    access = AccessToken(token="test-token", client_id=str(user.pk), scopes=["canopy:user"],
-                         claims={"sub": str(user.pk), "user_id": user.pk, "email": user.email})
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
+from tests.fixtures.mcp_calls import as_user
 
 
 def _editor():

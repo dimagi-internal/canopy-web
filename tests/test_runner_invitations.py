@@ -21,6 +21,7 @@ from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.aws_proof import ROLE
+from tests.fixtures.runner_fleets import runner_jwk as _ecdh_jwk
 from tests.fixtures.runner_invitations import (
     INVITES,
     PAIR_HTU,
@@ -35,10 +36,7 @@ from tests.fixtures.runner_invitations import (
 
 pytestmark = [pytest.mark.django_db]
 
-
-@pytest.fixture
-def org():
-    return make_org()
+org = pytest.fixture(make_org)
 
 
 # ---- creating one ---------------------------------------------------------------------
@@ -223,15 +221,6 @@ def test_creating_and_approving_are_recorded_as_activity(org):
 
 _REFUSED = "no approved pairing invitation matches this box's instance role and name"
 SESSIONS = "/api/runner-sessions/"
-
-
-def _ecdh_jwk() -> dict:
-    from canopy_sdk.keys import header_jwk
-    from cryptography.hazmat.primitives.asymmetric import ec
-
-    from apps.harness import device_keys
-
-    return device_keys.normalize_public_jwk(header_jwk(ec.generate_private_key(ec.SECP256R1())))
 
 
 ECDH = _ecdh_jwk()

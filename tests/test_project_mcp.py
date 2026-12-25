@@ -23,10 +23,11 @@ from starlette.routing import Mount
 from apps.agents import kb_store
 from apps.agents.models import AgentProject
 from apps.mcp.projects import ProjectMcpDispatch, project_mcp
-from apps.tokens.models import PersonalToken
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import WorkspaceMembership
 from canopy_kb import build
 from tests.fixtures import kb as kb_fixtures
+from tests.fixtures.project_gateway import a_viewer_of_connect as _connect_reader
+from tests.token_helpers import pat_token as _token
 
 # Committed, not rolled back: a knowledge-base call runs on a worker thread with its own
 # DB connection (projects.off_the_shared_thread), which must see the test's rows.
@@ -197,18 +198,6 @@ def http():
                         return r.status_code, r.text
         return async_to_sync(main)()
     return rpc
-
-
-def _token(user):
-    raw, _ = PersonalToken.create_for_user(user=user, label="test")
-    return raw
-
-
-def _connect_reader():
-    reader = User.objects.create_user("ace-human", "c@dimagi.com", "pw")
-    WorkspaceMembership.objects.create(user=reader, workspace=Workspace.objects.get(slug="connect"),
-                                       role=WorkspaceMembership.VIEWER)
-    return reader
 
 
 def test_a_reader_lists_and_calls_the_projects_tools(world, s3, tmp_path, http):

@@ -19,6 +19,7 @@ from apps.harness.models import Turn
 from apps.workspaces.models import Workspace
 from tests.fixtures.brain_world import agree, brain_world, member, user
 from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.http_calls import put_json as put
 
 pytestmark = pytest.mark.django_db
 
@@ -320,10 +321,6 @@ def test_a_signals_link_never_feeds_the_signature(w):
 
 def url(s, handle="supply"):
     return f"/api/me/learning/sessions/{s.pk}/projects/{handle}/"
-
-
-def put(c, u, body):
-    return c.put(u, data=json.dumps(body), content_type="application/json")
 
 
 def test_a_person_declares_rejects_and_takes_it_back(w):

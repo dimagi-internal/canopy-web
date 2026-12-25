@@ -24,9 +24,10 @@ from apps.harness import services as harness
 from apps.harness.models import ActAsGrant, AgentSchedule, Runner, Turn
 from apps.harness.session_ownership import own
 from apps.tokens import kinds
+from tests.fixtures.accounts import logged_in as _as
 from tests.token_helpers import bearer_headers, pat_client
 
-from .fixtures.session_ownership import _as, w  # noqa: F401 — the fixture
+from .fixtures.session_ownership import w  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
 _WORLD = w  # the shared fixture (tests/fixtures/session_ownership.py)

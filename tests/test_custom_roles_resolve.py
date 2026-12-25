@@ -17,13 +17,10 @@ from apps.agents.models import Agent, AgentGrant
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.access_helpers import declare, make_role
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
 
 
 @pytest.fixture

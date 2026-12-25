@@ -34,7 +34,7 @@ from apps.agents.models import (
 )
 from apps.contacts import services as contacts
 from apps.harness.models import Turn
-from tests.fixtures.people_brain import _client
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 

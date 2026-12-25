@@ -17,7 +17,6 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 
-from apps.agents.models import Agent
 from apps.contacts import hcp, people
 from apps.contacts import services as contacts
 from apps.contacts.models import PersonAuditEvent, PersonFact, PersonGrant
@@ -26,34 +25,16 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.accounts import member_named as _member
+from tests.fixtures.people_brain import _agent
+from tests.fixtures.sensitive import reports_sensitive as _reports_sensitive
 
-pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _agent_memory_on(agents_granted):
-    # These tests pin what canopy does for a person with agent memory ON who has
-    # granted the agent they talk to; the off state is pinned in
-    # tests/test_agent_memory_switch.py, and how grants come to exist in
-    # tests/test_hcp_agent_grants.py.
-    yield
+# These tests pin what canopy does for a person with agent memory ON who has granted the agent
+# they talk to; the off state is pinned in tests/test_agent_memory_switch.py, and how grants
+# come to exist in tests/test_hcp_agent_grants.py.
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("agents_granted")]
 
 BASE = "/api/hcp"
-
-
-def _member(ws, username, **kw):
-    u = User.objects.create_user(username, f"{username}@dimagi.com", "pw", **kw)
-    WorkspaceMembership.objects.create(user=u, workspace=ws, role=WorkspaceMembership.EDITOR)
-    return u
-
-
-def _agent(ws, slug, owner):
-    agent = Agent.objects.create(slug=slug, name=slug.title(), workspace=ws, owner=owner)
-    u = User.objects.create_user(f"{slug}-login", f"{slug}@dimagi-ai.com", "pw")
-    WorkspaceMembership.objects.create(user=u, workspace=ws, role=WorkspaceMembership.EDITOR)
-    agent.user = u
-    agent.save(update_fields=["user"])
-    return agent
 
 
 @pytest.fixture()
@@ -523,16 +504,6 @@ def test_sensitive_conversations_are_never_listed(w):
     plain = _turn(w["ace"], w["lili"], "p", prompt="hello")
     got = {t.pk for t in people.conversations(w["person"], w["ace"])}
     assert plain.pk in got and sensitive.pk not in got
-
-
-def _reports_sensitive(runner):
-    """The box reports sensitive-data mode on its heartbeat: without it a person's `sensitive_data`
-    declaration is not in force (runner_requirements.in_force)."""
-    from apps.harness.models import Runner as _Runner
-
-    runner.capabilities = {**(runner.capabilities or {}), "data_mode": "sensitive_data"}
-    _Runner.objects.filter(pk=runner.pk).update(capabilities=runner.capabilities)
-    return runner
 
 
 # --- nor is anything read into one -------------------------------------------------------

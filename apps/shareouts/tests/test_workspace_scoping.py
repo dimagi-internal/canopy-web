@@ -17,19 +17,23 @@ from django.contrib.auth import get_user_model
 
 from apps.shareouts.models import Shareout
 from apps.workspaces.services import DEFAULT_WORKSPACE_SLUG
-from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import (
+    logged_in as _client,
+)
+from tests.fixtures.accounts import (
+    only_dimagi_signs_in,
+)
+from tests.fixtures.accounts import (
+    user_at as _user,
+)
+from tests.fixtures.accounts import (
+    workspace_nobody_can_join as _workspace,
+)
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
-
-@pytest.fixture(autouse=True)
-def _domain(settings):
-    settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com"
-
-
-def _user(email, **kw):
-    return User.objects.create(username=email, email=email, **kw)
+_domain = pytest.fixture(autouse=True)(only_dimagi_signs_in)
 
 
 def _item(**overrides):
@@ -96,15 +100,6 @@ def test_prefixed_workspace_route_works_for_member():
     assert resp.status_code == 200
     items = resp.json()["items"]
     assert any(i["title"] == "Weekly briefing" for i in items)
-
-
-def _workspace(slug):
-    from apps.workspaces.models import Workspace
-    owner = _user(f"owner-{slug}@{slug}.example")
-    ws, _ = Workspace.objects.get_or_create(
-        slug=slug, defaults={"display_name": slug, "created_by": owner, "access_request_domains": []}
-    )
-    return ws
 
 
 def _shareout_in(ws):

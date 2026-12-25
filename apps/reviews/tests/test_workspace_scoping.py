@@ -19,19 +19,17 @@ from django.test import Client, override_settings
 
 from apps.reviews.models import ReviewRequest
 from apps.workspaces.services import DEFAULT_WORKSPACE_SLUG
-from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import (
+    logged_in as _client,
+    only_dimagi_signs_in,
+    user_at as _user,
+    workspace_nobody_can_join as _workspace,
+)
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
-
-@pytest.fixture(autouse=True)
-def _domain(settings):
-    settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com"
-
-
-def _user(email, **kw):
-    return User.objects.create(username=email, email=email, **kw)
+_domain = pytest.fixture(autouse=True)(only_dimagi_signs_in)
 
 
 def _create_review(client, **body):
@@ -77,16 +75,6 @@ def test_outsider_does_not_see_workspace_scoped_review():
     outsider = _user("x@other.com")
     listing = _client(outsider).get("/api/reviews/").json()
     assert all(r["id"] != rid for r in listing)
-
-
-def _workspace(slug):
-    from apps.workspaces.models import Workspace
-    owner = _user(f"owner-{slug}@{slug}.example")
-    ws, _ = Workspace.objects.get_or_create(
-        slug=slug,
-        defaults={"display_name": slug, "created_by": owner, "access_request_domains": []},  # no self-join domain
-    )
-    return ws
 
 
 def _private_review_in(ws):

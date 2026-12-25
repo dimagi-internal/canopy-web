@@ -16,13 +16,11 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
-from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
 from apps.harness import session_sync
-from apps.harness.models import Runner
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_w1_and_online_laptop as _ctx
 
 pytestmark = pytest.mark.django_db
 
@@ -41,18 +39,6 @@ class _Reported:
         self.agent_status = agent_status
         self.last_interacted_at = timezone.now() - age
         self.recent_messages = []
-
-
-def _ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    runner = Runner.objects.create(
-        name="jj-air", workspace=ws, location=Runner.LOCAL, status=Runner.ONLINE,
-        last_heartbeat_at=timezone.now(), owner=user, host="jj@air",
-        capabilities={"sessions": True},
-    )
-    return user, ws, runner
 
 
 def _row(user):

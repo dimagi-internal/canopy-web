@@ -18,8 +18,9 @@ from apps.harness import turn_agent_tokens
 from apps.harness.models import AgentSchedule, Runner, Turn
 from apps.harness.turn_close import close_turn
 from apps.mcp.auth import CanopyPATVerifier
-from apps.mcp.server import mcp
+from tests.fixtures.accounts import logged_in as _client
 from tests.fixtures.brain_world import aim, brain_world, fire, member, read_page, reads, user
+from tests.fixtures.mcp_calls import call_tool as _call
 
 pytestmark = pytest.mark.django_db
 
@@ -222,10 +223,6 @@ def as_token(raw):
         auth_context_var.reset(ctx)
 
 
-def _call(name, args=None):
-    return async_to_sync(mcp.call_tool)(name, args or {}).structured_content
-
-
 def _judge(w):
     judge = registry.ensure_learners()["project-link-judge"]
     registry.update(judge, operators=[w["operator"]], enabled=True, by=w["root"])
@@ -345,14 +342,6 @@ def test_an_idea_a_project_run_emits_carries_its_lineage(w):
 def _list(c, tiers=None):
     url = "/api/brain/workspaces/acme/projects/supply/sessions/" + (f"?tiers={tiers}" if tiers else "")
     return c.get(url)
-
-
-def _client(u):
-    from django.test import Client
-
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def test_the_project_s_sessions_are_listed_only_as_far_as_the_caller_may_read_them(w, settings):

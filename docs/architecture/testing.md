@@ -26,15 +26,23 @@ Start a test from these rather than writing a local copy:
 |---|---|
 | a new user `name@dimagi.com` | `tests/fixtures/accounts.py::user_named` |
 | a test client signed in as a user | `tests/fixtures/accounts.py::logged_in` (add `apps/passkeys/testing.py::grant_step_up` for a step-up route) |
+| a user whose password is `pw`, or whose username is their address | `tests/fixtures/accounts.py::user_with_password`, `tests/fixtures/accounts.py::user_at` |
+| a client that has just stepped up with a passkey | `tests/fixtures/accounts.py::stepped_up` |
+| a new user who is a member of a workspace | `tests/fixtures/accounts.py::member_named` (an existing one: `tests/fixtures/accounts.py::join`) |
 | a workspace with one owner | `tests/fixtures/accounts.py::owned_workspace` |
 | the default tenant, or an idempotent member of it | the `default_workspace` fixture, `apps/workspaces/testing.py` (`a_user`, `a_workspace`, `a_member`) |
+| a person, a workspace and an agent, a runner or a chat beside them | `tests/fixtures/small_worlds.py` |
+| an agent, a runner that is online, a turn somebody asked for | `tests/fixtures/agents.py`, `tests/fixtures/runners.py::online_runner`, `tests/fixtures/turns.py::asked_turn` |
+| a JSON request, an MCP tool call as somebody | `tests/fixtures/http_calls.py`, `tests/fixtures/mcp_calls.py` |
 | a runner enrolled in a workspace | `apps/harness/testing.py` |
 | two tenants side by side | `tests/fixtures/two_tenant_world.py` |
 | a box that runs an agent, holds its vault key and stores what canopy-web makes for it | `tests/fixtures/vault_mint.py::a_machine` |
 
 A suite that wants its own short name imports one under it
-(`from tests.fixtures.accounts import logged_in as _client`). A helper whose body differs, such
-as a user with a usable password, stays local and says why in its name.
+(`from tests.fixtures.accounts import logged_in as _client`). A suite makes its own fixture from a
+shared body, under the name its tests ask for: `owner = pytest.fixture(jj_signs_up)`. The body is a
+plain function whose arguments are the fixtures it needs from that suite; assigning it needs no
+`# noqa`, and it applies to that suite alone. A helper whose body differs stays local.
 
 ### Isolation
 

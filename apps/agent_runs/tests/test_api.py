@@ -9,15 +9,14 @@ resolver → DbRunStore → ORM → read model) end to end through HTTP.
 """
 from __future__ import annotations
 
-import json
-
 import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.agent_runs.models import AgentRun, AgentRunStep
-from apps.agents.models import Agent
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.agents import echo_in_workspace
+from tests.fixtures.http_calls import post_json as _post
 
 User = get_user_model()
 
@@ -45,10 +44,6 @@ def _auth_client(user=None):
     return c
 
 
-def _post(client, url, data):
-    return client.post(url, data=json.dumps(data), content_type="application/json")
-
-
 @pytest.fixture
 def workspace():
     # apps.agent_runs.api._get_agent_or_404 now fails CLOSED on an unhomed
@@ -67,9 +62,7 @@ def workspace():
     )
 
 
-@pytest.fixture
-def agent(workspace):
-    return Agent.objects.create(slug="echo", name="Echo", workspace=workspace)
+agent = pytest.fixture(echo_in_workspace)
 
 
 def _base(slug="echo"):

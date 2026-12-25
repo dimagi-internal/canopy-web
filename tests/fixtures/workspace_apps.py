@@ -2,16 +2,11 @@
 an action call."""
 from __future__ import annotations
 
-from django.contrib.auth.models import User
 from django.test import Client
 
 J = "application/json"
 BASE = "/api/workspace-apps/dimagi"
 PUB = "/api/public-apps/dimagi/hiring"
-
-
-def _user(name):
-    return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
 
 
 def _client(user=None):

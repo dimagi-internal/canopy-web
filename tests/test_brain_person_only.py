@@ -14,14 +14,12 @@ from apps.brain import person
 from apps.oauth_server.models import OAuthClient, OAuthGrant
 from apps.tokens.models import PersonalToken
 from tests.fixtures.brain_world import agree, brain_world
+from tests.token_helpers import bearer_headers as _as
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
 
-
-@pytest.fixture()
-def w():
-    return brain_world()
+w = pytest.fixture(brain_world)
 
 
 def _oauth(user) -> str:
@@ -34,10 +32,6 @@ def _oauth(user) -> str:
 def _pat(user) -> str:
     raw, _ = PersonalToken.create_for_user(user=user, label="cli")
     return raw
-
-
-def _as(raw):
-    return {"HTTP_AUTHORIZATION": f"Bearer {raw}"}
 
 
 ROUTES = [

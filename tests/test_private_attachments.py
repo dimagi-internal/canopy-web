@@ -33,6 +33,7 @@ from apps.harness.sweeps import expire_unrun_sensitive_turns
 from apps.harness.turn_close import close_turn
 from apps.workspaces.models import WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.runners import online_runner
 from tests.fixtures.sensitive import minted, unwrap, vault_key, world
 
 pytestmark = pytest.mark.django_db
@@ -152,8 +153,7 @@ def _send(w, session=None, text="what do these results say?"):
 
 
 def _box(w, name="zdr"):
-    return Runner.objects.create(name=name, workspace=w["ws"], kind=Runner.CLOUD, status=Runner.ONLINE,
-                                 owner=w["user"], last_heartbeat_at=timezone.now())
+    return online_runner(name, w["user"], workspace=w["ws"], kind=Runner.CLOUD)
 
 
 def _fetch(runner, turn, attachment_id):

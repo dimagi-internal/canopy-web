@@ -10,13 +10,14 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
-from apps.brain import alerts_run_health, health, reading, runs, sources, targets
+from apps.brain import alerts_run_health, health, reading, runs, sources
 from apps.brain.models import BrainRun, LearningConsent
 from apps.canopy_sessions.models import Message, Session
 from apps.harness import auto_debug
 from apps.harness import services as harness
 from apps.harness.models import FailureInvestigation, Turn
 from tests.fixtures.brain_world import aim, brain_world, member, user
+from tests.fixtures.brain_world import start_target as _start
 
 pytestmark = pytest.mark.django_db
 
@@ -47,12 +48,6 @@ def w():
     _chat(ws, out["alice"], "one")
     _chat(ws, out["bob"], "two")
     return out
-
-
-def _start(w):
-    run, why = targets.start(w["target"])
-    assert run is not None, why
-    return run
 
 
 def _raised():

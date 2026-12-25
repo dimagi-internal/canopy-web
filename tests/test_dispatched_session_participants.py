@@ -5,19 +5,15 @@ asked can see (and steer) what they asked for. The rule: `services._inherit_part
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
 from django.test import Client
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session, SessionParticipant
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_with_password as _user
 
 pytestmark = pytest.mark.django_db
-
-
-def _user(name):
-    return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
 
 
 @pytest.fixture()

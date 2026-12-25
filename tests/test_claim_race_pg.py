@@ -37,7 +37,7 @@ from apps.harness.ledger import append_events
 from apps.harness.models import Runner, Turn, TurnEvent
 from apps.harness.schemas.turns import TurnFinishIn
 from apps.harness.testing import enrolled
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import canopy_of_owner
 
 pytestmark = [
     pytest.mark.skipif(connection.vendor != "postgresql", reason="row locks need PostgreSQL"),
@@ -80,11 +80,7 @@ def owner():
     return get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
 
 
-@pytest.fixture
-def workspace(owner):
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=owner)
-    WorkspaceMembership.objects.create(workspace=ws, user=owner, role=WorkspaceMembership.OWNER)
-    return ws
+workspace = pytest.fixture(canopy_of_owner)
 
 
 def _runners(owner, n=RUNNERS):

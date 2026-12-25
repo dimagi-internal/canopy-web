@@ -9,29 +9,16 @@ from __future__ import annotations
 import pytest
 from django.db import IntegrityError
 
-from apps.agents.models import Agent
 from apps.harness import routing
 from apps.harness.models import Runner, RunnerAssignment, Turn
-from apps.workspaces.testing import a_workspace
+from tests.fixtures.agents import agent_in as _agent
+from tests.fixtures.runners import assignment_rows as _rows
 
 pytestmark = pytest.mark.django_db
 
 
-def _agent(slug="echo"):
-    return Agent.objects.create(slug=slug, name=slug.title(), workspace=a_workspace())
-
-
 def _runner(name):
     return Runner.objects.create(name=name, kind=Runner.EMDASH, capabilities={})
-
-
-def _rows(agent, origin, actor=""):
-    """Every assertion in this file passes actor="" — which is the point: a rule
-    with no actor must behave exactly as it did before actors existed."""
-    defaults, priorities = routing.load_assignment_rows([agent.id])
-    return [
-        r for _rank, r in routing.assignment_rows_for(agent.id, origin, actor, defaults, priorities)
-    ]
 
 
 def test_a_source_rule_may_now_hold_several_runners_in_rank_order():

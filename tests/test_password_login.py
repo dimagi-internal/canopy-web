@@ -28,6 +28,7 @@ from apps.passkeys.testing import SoftAuthenticator, grant_step_up
 from apps.workspaces import invites, services
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_user, a_workspace
+from tests.fixtures.accounts import only_dimagi_signs_in
 from tests.fixtures.password_login import (
     PASSWORD,
     SECRET,
@@ -43,10 +44,7 @@ from tests.token_helpers import bearer_client
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("_allowlist")]
 User = get_user_model()
 
-
-@pytest.fixture()
-def _allowlist(settings):
-    settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com"
+_allowlist = pytest.fixture(only_dimagi_signs_in)
 
 
 def give_passkey(user, label: str = "MacBook Touch ID") -> SoftAuthenticator:

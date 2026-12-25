@@ -14,10 +14,8 @@ The rules this file pins:
 """
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
-import uuid
 
 import pytest
 from asgiref.sync import async_to_sync
@@ -25,15 +23,13 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 from fastmcp.exceptions import ToolError
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.models import Agent, AgentCredential
 from apps.agents.services import set_agent_credentials
 from apps.events.models import Event
 from apps.approvals.models import ApprovalRequest
-from apps.harness import act_as, turn_agent_tokens
+from apps.harness import act_as
 from apps.harness.models import ActAsGrant, Runner, RunnerAssignment, Turn
-from apps.mcp.auth import CanopyPATVerifier
 from apps.mcp.models import MCPAuditLog
 from apps.mcp.server import mcp
 from apps.passkeys.testing import give_vault_key
@@ -43,6 +39,8 @@ from apps.workspaces.testing import a_workspace
 from tests.fixtures.passkey_confirm import give_passkey
 from tests.token_helpers import bearer_headers
 from tests.fixtures.accounts import logged_in as _browser
+from tests.fixtures.mcp_calls import as_token as _mcp_as, tool_names as _tool_names
+from tests.fixtures.turns import asked_turn, box_login as _login
 
 pytestmark = pytest.mark.django_db
 
@@ -55,14 +53,7 @@ JJ = "jj@dimagi.com"
 def _turn(w, *, agent=None, **kw):
     kw.setdefault("status", Turn.RUNNING)
     kw.setdefault("claimed_by", w["box"])
-    return Turn.objects.create(
-        agent=agent or w["hal"], origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="store my account",
-        idempotency_key=uuid.uuid4().hex, initiator_kind="user", initiator_via="chat",
-        initiator_assurance="session", initiator_user=w["jj"], **kw)
-
-
-def _login(w, turn) -> str:
-    return turn_agent_tokens.issue(turn, w["box"])["token"]
+    return asked_turn(w["jj"], agent=agent or w["hal"], prompt="store my account", **kw)
 
 
 def _ask(login: str, scope="either", reason="Move my three stale tasks to Done", **extra):
@@ -97,21 +88,6 @@ def _live_token(w, scope="write"):
     gid = asked.json()["id"]
     assert _approve(w, gid, scope).status_code == 200
     return _status(login, gid).json()["token"], ActAsGrant.objects.get(pk=gid), login
-
-
-@contextlib.contextmanager
-def _mcp_as(token: str):
-    access = async_to_sync(CanopyPATVerifier().verify_token)(token)
-    assert access is not None
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
-
-
-def _tool_names():
-    return {t.name for t in async_to_sync(mcp.list_tools)()}
 
 
 KEYS = ["IHME_GBD_EMAIL", "IHME_GBD_PASSWORD"]

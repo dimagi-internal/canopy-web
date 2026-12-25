@@ -12,25 +12,14 @@ from unittest import mock
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
 from django.core.cache import cache
 from django.test import Client, override_settings
 
 from apps.embedding import jwks
 from apps.host_grants import client_identity, self_host
+from tests.fixtures.keys import ed25519_pem_pair as _keypair
 
 pytestmark = pytest.mark.django_db
-
-
-def _keypair():
-    priv = ed25519.Ed25519PrivateKey.generate()
-    pem = priv.private_bytes(encoding=serialization.Encoding.PEM,
-                             format=serialization.PrivateFormat.PKCS8,
-                             encryption_algorithm=serialization.NoEncryption()).decode()
-    pub_pem = priv.public_key().public_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PublicFormat.SubjectPublicKeyInfo).decode()
-    return pem, pub_pem
 
 
 def _jwk(pem_private: str, kid: str | None = None) -> dict:

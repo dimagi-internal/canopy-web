@@ -8,9 +8,10 @@ from apps.agents.models import Agent
 from apps.capabilities import aws, services
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.accounts import logged_in as _as
 
 from .fakes import FakeAws
-from .helpers import _acquire, _as, _grant, _json, _publish
+from .helpers import _acquire, _grant, _json, _publish
 
 
 @pytest.fixture()

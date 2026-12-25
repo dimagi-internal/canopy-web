@@ -28,6 +28,8 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.session_world import grant_coaching
+from tests.fixtures.turns import box_login as _login
+from tests.fixtures.turns import coach_turn as _turn
 
 pytestmark = pytest.mark.django_db
 
@@ -53,18 +55,6 @@ def w():
     for name in ("lili", "bo"):
         grant_coaching(people[name], trellis)
     return {"ws": ws, "owner": owner, **people, "trellis": trellis, "box": box}
-
-
-def _turn(w, *, kind="user", by=None, assurance="session", status=Turn.RUNNING, **kw):
-    return Turn.objects.create(
-        agent=w["trellis"], origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="coach",
-        idempotency_key=uuid.uuid4().hex, status=status, claimed_by=w["box"],
-        initiator_kind=kind, initiator_via="chat", initiator_assurance=assurance,
-        initiator_user=by, **kw)
-
-
-def _login(w, turn) -> str:
-    return turn_agent_tokens.issue(turn, w["box"])["token"]
 
 
 def _sweep(w) -> str:

@@ -20,9 +20,11 @@ from apps.capabilities import scheduler, services
 from apps.capabilities.models import AgentCapability, CapabilityLease
 from apps.events.models import Event
 from apps.harness.models import Turn
+from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.runners import online_runner
 from tests.token_helpers import pat_client
 
-from .helpers import MANIFEST, _acquire, _as, _grant, _json, _publish
+from .helpers import MANIFEST, _acquire, _grant, _json, _publish
 
 pytestmark = pytest.mark.django_db
 
@@ -110,10 +112,8 @@ async def test_a_base_interval_of_zero_starts_no_loop(monkeypatch, settings):
 
 
 def _runner(owner, **kw):
-    from apps.harness.models import Runner
 
-    return Runner.objects.create(name="box", kind=Runner.EMDASH, owner=owner, status=Runner.ONLINE,
-                                 last_heartbeat_at=timezone.now(), **kw)
+    return online_runner("box", owner, **kw)
 
 
 def test_a_fleet_hold_does_not_stop_the_sweep(ready_to_lease, tenancy, monkeypatch):

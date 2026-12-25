@@ -26,6 +26,7 @@ from apps.workspaces.testing import a_user, a_workspace
 
 # Slack's own fixtures, reused so this file cannot drift from how Slack is set up.
 from tests.fixtures.slack import ALICE, BOB, TEAM, mention
+from tests.fixtures.slack_choices import repo_session  # noqa: F401
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("slack_configured")]
 
@@ -37,18 +38,6 @@ def _share(user, **kw):
     kw.setdefault("summary", "Building **share to Slack** so the team can follow along.")
     kw.setdefault("mode", share.BROADCAST)
     return share.share_session(user, **kw)
-
-
-@pytest.fixture
-def repo_session(ws, alice):
-    """A runner-discovered emdash session with no agent — the Claude Code case,
-    on Alice's own laptop (a laptop session is its box owner's)."""
-    session = Session.objects.create(workspace=ws, project="canopy-web", origin=Session.ORIGIN_RUNNER,
-                                     title="slack")
-    box = Runner.objects.create(name="alice-mbp", kind=Runner.EMDASH, host="alice-mac", owner=alice)
-    RunnerBinding.objects.create(session=session, runner=box, session_key="slack",
-                                 emdash_project="canopy-web", transcript_id="claude-abc")
-    return session
 
 
 @pytest.fixture
@@ -196,15 +185,6 @@ def test_an_agent_calling_as_itself_posts_under_its_own_name(slack, installation
     post = slack.said("chat.postMessage")[0]
     assert post["username"] == "Hal"
     assert post["text"].startswith("*Hal* shared")
-
-
-@pytest.fixture
-def hal_bot(ws, hal):
-    bot = a_user("hal@dimagi-ai.com")
-    wsvc.ensure_member(ws, bot, WorkspaceMembership.EDITOR)
-    hal.user = bot
-    hal.save(update_fields=["user"])
-    return bot
 
 
 @pytest.mark.parametrize("status, credited", [(Turn.RUNNING, True), (Turn.DONE, False)])

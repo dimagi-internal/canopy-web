@@ -12,7 +12,6 @@ from importlib import import_module
 import pytest
 from django.apps import apps as django_apps
 from django.contrib.auth import get_user_model
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session
@@ -22,6 +21,7 @@ from apps.harness import initiator as _initiator
 from apps.harness import services
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.http_calls import get_as as _get
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -30,12 +30,6 @@ User = get_user_model()
 def _user(email, name=""):
     first, _, last = name.partition(" ")
     return User.objects.create(username=email, email=email, first_name=first, last_name=last)
-
-
-def _get(user, path):
-    c = Client()
-    c.force_login(user)
-    return c.get(path)
 
 
 @pytest.fixture

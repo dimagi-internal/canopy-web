@@ -10,8 +10,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from asgiref.sync import async_to_sync
-from channels.testing import WebsocketCommunicator
 from django.contrib.auth.models import User
 from django.db.models import Q
 from django.utils import timezone
@@ -20,13 +18,14 @@ from apps.agents.models import Agent, AgentAdmin
 from apps.brain import consent
 from apps.brain.models import LearningConsent
 from apps.canopy_sessions import access, audience
-from apps.canopy_sessions.consumers import SessionConsumer
 from apps.canopy_sessions.models import CoachingOptIn, CoachingRole, Session, SessionParticipant
 from apps.contacts import learning_mode
 from apps.contacts.services import person_for
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.brain_project_leg import socket_connects as _socket
+from tests.fixtures.brain_world import member as _m
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -35,10 +34,6 @@ def _u(name):
     u = User.objects.create_user(name, f"{name}@example.org", "pw")
     person_for(user=u)
     return u
-
-
-def _m(user, ws, role=M.EDITOR):
-    M.objects.create(user=user, workspace=ws, role=role)
 
 
 @pytest.fixture()
@@ -91,17 +86,6 @@ def _mine(user, on):
 
 def _for(owner, member, on, ws="home"):
     return _put(owner, f"/api/coaching/workspaces/{ws}/learning-mode/{member.pk}/", on)
-
-
-def _socket(user, session):
-    async def go():
-        comm = WebsocketCommunicator(SessionConsumer.as_asgi(), f"/ws/canopy-sessions/{session.id}/")
-        comm.scope["user"] = user
-        comm.scope["url_route"] = {"kwargs": {"session_id": str(session.id)}}
-        connected, _ = await comm.connect(timeout=10)
-        await comm.disconnect()
-        return connected
-    return async_to_sync(go)()
 
 
 # ---- turning it on and off -------------------------------------------------------------------------------------

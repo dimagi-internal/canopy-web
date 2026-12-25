@@ -8,20 +8,19 @@ from types import SimpleNamespace
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client
-from django.utils import timezone
 
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness.models import Runner, Turn
 from apps.harness.testing import enrolled
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.runners import online_runner
 
 CAPS = {"sessions": True}
 
 
 def _runner(name, owner, ws, **kw):
-    return enrolled(Runner.objects.create(
-        name=name, workspace=ws, kind=Runner.CLOUD, status=Runner.ONLINE,
-        last_heartbeat_at=timezone.now(), owner=owner, host=name, capabilities=dict(CAPS), **kw))
+    return enrolled(online_runner(name, owner, workspace=ws, kind=Runner.CLOUD, host=name, capabilities=dict(CAPS),
+                                  **kw))
 
 
 @pytest.fixture

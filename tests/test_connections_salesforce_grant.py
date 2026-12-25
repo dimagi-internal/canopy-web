@@ -19,7 +19,6 @@ from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric import ec
 from django.test import Client
 from django.utils import timezone
 
@@ -37,6 +36,7 @@ from tests.fixtures.connections import (
     _token_body,
     sealed_to_owner,
 )
+from tests.fixtures.keys import software_server_key
 
 pytestmark = pytest.mark.django_db
 
@@ -49,13 +49,7 @@ DECL = {"provider": "salesforce", "as": "viewer", "reads": [{"method": "GET", "p
         "writes": [{"method": "PATCH", "path": "sobjects/Lead/*"}]}
 LEAD = "00Q5g00000AbCdEFGH"
 
-
-@pytest.fixture
-def key():
-    k = ec.generate_private_key(ec.SECP256R1())
-    server_key.use_software_key_for_tests(k)
-    yield k
-    server_key.use_software_key_for_tests(None)
+key = pytest.fixture(software_server_key)
 
 
 @pytest.fixture

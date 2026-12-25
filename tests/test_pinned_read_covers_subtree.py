@@ -11,14 +11,11 @@ out per workspace to put the organisation back together.
 """
 from __future__ import annotations
 
-import contextlib
 import json
 
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from fastmcp.server.auth import AccessToken
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.models import Agent, AgentTask
 from apps.mcp.server import mcp
@@ -26,6 +23,7 @@ from apps.shareouts.models import Shareout
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.mcp_calls import as_pat_of as as_user
 
 User = get_user_model()
 
@@ -176,17 +174,6 @@ def test_the_refusal_names_one_pin_per_organisation(world):
 def test_workspaces_advertise_subtree_reads(world):
     rows = _client(world["both"]).get("/api/workspaces/").json()
     assert rows and all(r["pinned_read_covers_descendants"] is True for r in rows)
-
-
-@contextlib.contextmanager
-def as_user(user):
-    access = AccessToken(token="t", client_id="c", scopes=["canopy:user"],
-                         claims={"sub": str(user.pk), "user_id": user.pk, "auth_method": "pat"})
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
 
 
 def test_mcp_list_named_by_the_parent_covers_the_child(world):

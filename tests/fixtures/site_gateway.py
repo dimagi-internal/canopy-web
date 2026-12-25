@@ -14,7 +14,7 @@ from datetime import timedelta
 
 import httpx2
 import jwt
-from asgiref.sync import async_to_sync
+from asgiref.sync import async_to_sync, sync_to_async
 from canopy_sdk import contract
 from django.contrib.auth.models import User
 from django.utils import timezone
@@ -234,3 +234,11 @@ def call(host, name, args):
 
 def visitor(w):
     return as_token(caller_tokens.mint(w["turn"]))
+
+
+def through(host, fn):
+    """What the sync `fn` returned, run while `host` is up."""
+    async def main():
+        async with host.lifespan():
+            return await sync_to_async(fn, thread_sensitive=True)()
+    return async_to_sync(main)()

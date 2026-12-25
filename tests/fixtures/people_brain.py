@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
+from apps.canopy_sessions.models import Session
 from apps.contacts import people
 from apps.contacts import services as contacts
 from apps.contacts.models import PersonFact
@@ -16,12 +16,7 @@ from apps.harness import initiator as who
 from apps.harness import services
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
-
-
-def _member(ws, username, role=WorkspaceMembership.EDITOR, **kw):
-    u = User.objects.create_user(username, f"{username}@dimagi.com", "pw", **kw)
-    WorkspaceMembership.objects.create(user=u, workspace=ws, role=role)
-    return u
+from tests.fixtures.accounts import member_named as _member
 
 
 def _agent(ws, slug, owner, *, login=True):
@@ -32,12 +27,6 @@ def _agent(ws, slug, owner, *, login=True):
         agent.user = u
         agent.save(update_fields=["user"])
     return agent
-
-
-def _client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _human_turn(agent, user, key, **kw):
@@ -73,3 +62,15 @@ def proposals_world():
         contacts.person_for(user=u)
     return {"owner": owner, "ws": ws, "editor": editor, "viewer": viewer,
             "ada": ada, "eva": eva, "echo": echo}
+
+
+def chat_of(user, agent) -> Session:
+    return Session.objects.create(agent=agent, created_by=user, workspace=agent.workspace)
+
+
+def lilis_metrics_turn(w, session, key="t1"):
+    """lili's turn in `session`, asking for "KC metrics"."""
+    turn, _ = services.enqueue_turn(
+        session=session, origin=Turn.ORIGIN_API, idempotency_key=key, prompt="KC metrics",
+        initiator=who.for_user(w["lili"], via="chat", assurance=who.SESSION))
+    return turn

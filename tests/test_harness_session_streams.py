@@ -5,6 +5,7 @@ from django.test import Client
 from apps.canopy_sessions.models import Message, RunnerBinding, Session
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.runners import post_stream as _post_stream
 
 pytestmark = pytest.mark.django_db
 
@@ -97,14 +98,6 @@ def test_session_stream_rejects_unbound_runner():
 
 
 # --- Tool calls over the stream (tier 1 of live-execution visibility) --------
-
-
-def _post_stream(c, runner, session, events):
-    return c.post(
-        f"/api/harness/runners/{runner.id}/session-stream",
-        data={"session_id": str(session.id), "events": events},
-        content_type="application/json",
-    )
 
 
 def test_tool_rows_persist_with_the_identity_the_ui_pairs_on():

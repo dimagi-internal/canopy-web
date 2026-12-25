@@ -39,9 +39,7 @@ from tests.fixtures.sensitive import (
 
 pytestmark = pytest.mark.django_db
 
-@pytest.fixture()
-def w():
-    return world()
+w = pytest.fixture(world)
 
 
 # --- the predicate ----------------------------------------------------------------------

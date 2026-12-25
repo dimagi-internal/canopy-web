@@ -24,10 +24,7 @@ pytestmark = pytest.mark.django_db
 
 URL = "/api/me/learning/"
 
-
-@pytest.fixture()
-def w():
-    return brain_world()
+w = pytest.fixture(brain_world)
 
 
 def put(c, body, url=URL, **extra):

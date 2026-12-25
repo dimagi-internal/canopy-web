@@ -9,16 +9,8 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.harness.models import Runner, RunnerAccessToken, RunnerAssignment, RunnerDeviceKey
-from apps.passkeys.testing import grant_step_up
 
 SLUG = "scout"
-
-
-def _browser(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    grant_step_up(c)
-    return c
 
 
 def _create(client, slug=SLUG, ws="scouts"):

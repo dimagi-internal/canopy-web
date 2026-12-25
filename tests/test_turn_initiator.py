@@ -13,7 +13,6 @@ import ast
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentTask
@@ -29,6 +28,7 @@ from tests._source import iter_app_sources
 # from how Slack is actually set up in its tests.
 from tests.fixtures.slack import BOT, mention
 from tests.fixtures.accounts import logged_in as _session_client
+from tests.token_helpers import bearer_client as _bearer_client
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("slack_configured")]
 
@@ -41,10 +41,6 @@ def ctx():
                                        role=WorkspaceMembership.OWNER)
     agent = Agent.objects.create(slug="echo", name="Echo", workspace=workspace, owner=owner)
     return owner, workspace, agent
-
-
-def _bearer_client(raw: str) -> Client:
-    return Client(HTTP_AUTHORIZATION=f"Bearer {raw}")
 
 
 def _new_session(client) -> str:

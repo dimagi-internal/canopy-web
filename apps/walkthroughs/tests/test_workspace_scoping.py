@@ -17,18 +17,13 @@ from django.test import Client, override_settings
 from apps.walkthroughs.models import Walkthrough
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import only_dimagi_signs_in
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
-
-@pytest.fixture(autouse=True)
-def _domain(settings):
-    settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com"
-
-
-def _user(email, **kw):
-    return User.objects.create(username=email, email=email, **kw)
+_domain = pytest.fixture(autouse=True)(only_dimagi_signs_in)
 
 
 def _workspace(slug, owner, *, self_join=("dimagi.com",)):

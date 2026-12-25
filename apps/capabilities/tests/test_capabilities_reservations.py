@@ -17,10 +17,12 @@ from django.utils import timezone
 
 from apps.capabilities import aws, site_leases
 from apps.capabilities.models import CapabilityLease, CapabilityReservation
+from apps.capabilities.tests.helpers import _no_aws, _take
 from apps.tokens.models import AppCredential, AppCredentialAgent
+from tests.fixtures.accounts import logged_in as _as
 from tests.token_helpers import pat_client
 
-from .helpers import _as, _json, _publish
+from .helpers import _json, _publish
 
 pytestmark = pytest.mark.django_db
 
@@ -32,16 +34,8 @@ POOL = {
 }
 
 
-def _no_aws(region):
-    raise AssertionError(f"a pool capability must never call AWS (aws.get({region!r}))")
-
-
 def _grant_pool(c):
     return _json(c, "put", "/api/capabilities/grants", {"agent": "ace", "capability": "test-worker"})
-
-
-def _take(c, **extra):
-    return _json(c, "post", "/api/capabilities/leases", {"agent": "ace", "capability": "test-worker", **extra})
 
 
 @pytest.fixture()

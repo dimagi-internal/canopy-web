@@ -35,19 +35,11 @@ from apps.harness.models import Runner, RunnerAssignment, Turn
 from apps.tokens import kinds
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member
-from tests.fixtures.stored_agents import SLUG, _browser, _create, _draft, _files, _post, _runner_client
+from tests.fixtures.accounts import stepped_up as _browser
+from tests.fixtures.stored_agents import SLUG, _create, _draft, _files, _post, _runner_client
 from tests.token_helpers import bearer_client, pat_client
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture
-def ace(w, agent):
-    """Another agent, whose login administers `scout`."""
-    login = a_member(w["ws"], email="ace@agents.test", role=WorkspaceMembership.EDITOR)
-    ace = Agent.objects.create(slug="ace", name="ACE", workspace=w["ws"], owner=w["owner"], user=login)
-    AgentAdmin.objects.create(agent=agent, user=login, granted_by=w["owner"])
-    return ace
 
 
 @pytest.fixture

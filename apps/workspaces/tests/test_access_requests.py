@@ -20,6 +20,7 @@ from apps.workspaces import access_requests
 from apps.workspaces.models import Workspace, WorkspaceAccessRequest, WorkspaceMembership as M
 from tests._source import iter_app_sources
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -34,10 +35,6 @@ def _public_base(settings):
 def _user(email, name=""):
     first, _, last = name.partition(" ")
     return User.objects.create(username=email, email=email, first_name=first, last_name=last)
-
-
-def _post(c, url, data=None):
-    return c.post(url, data=json.dumps(data or {}), content_type="application/json")
 
 
 @pytest.fixture

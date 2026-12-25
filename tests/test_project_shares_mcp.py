@@ -10,7 +10,8 @@ from apps.agents.models import Agent, AgentProject, ProjectService, ProjectShare
 from apps.mcp.project_gateway import _openable
 from apps.mcp.projects import readable_project
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.project_gateway import _text, _token, run_sessions
+from tests.fixtures.project_gateway import _text, run_sessions
+from tests.token_helpers import pat_token as _token
 
 # Committed, as the gateway tests are: a call runs on a thread with its own connection.
 pytestmark = pytest.mark.django_db(transaction=True)

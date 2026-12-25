@@ -6,17 +6,14 @@ through REST and the MOUNTED MCP server. The transcript is hostile on purpose.
 """
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 import uuid
 
 import pytest
-from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 from fastmcp.exceptions import ToolError
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents import published_profiles, turn_context
 from apps.agents.credentials import delegations
@@ -33,14 +30,15 @@ from apps.contacts import session_review_asks, session_reviewers
 from apps.events.models import Event
 from apps.harness import caller_context, caller_tokens, claim_payload, initiator, services, turn_agent_tokens
 from apps.harness.models import Runner, Turn, TurnEvent
-from apps.mcp.auth import CanopyPATVerifier
-from apps.mcp.server import mcp
 from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.session_world import grant_coaching
 from tests.fixtures.accounts import logged_in as _person
+from tests.fixtures.brain_world import set_running as _running
+from tests.fixtures.http_calls import with_bearer as _rest
+from tests.fixtures.mcp_calls import as_token, call_tool as _call, tool_names_for as _tools
 
 pytestmark = pytest.mark.django_db
 G = AgentGrant
@@ -90,12 +88,6 @@ def _press(w, who="lili", session=None):
     return _person(w[who]).post(_url(session or w["mine"]))
 
 
-def _running(turn, w):
-    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, claimed_by=w["box"], finished_at=None)
-    turn.refresh_from_db()
-    return turn
-
-
 def _pressed(w):
     """Press the button; the ask, the turn it started, running on the box, and its caller token."""
     r = _press(w)
@@ -103,26 +95,6 @@ def _pressed(w):
     ask = SessionReviewAsk.objects.get(session=w["mine"], user=w["lili"])
     turn = _running(Turn.objects.filter(chat_session=ask.review_session).order_by("-created_at").first(), w)
     return ask, turn, claim_payload.issue_credentials(turn).mcp_token
-
-
-@contextlib.contextmanager
-def as_token(raw):
-    token = async_to_sync(CanopyPATVerifier().verify_token)(raw)
-    assert token is not None, "the token did not verify"
-    tok = auth_context_var.set(AuthenticatedUser(token))
-    try:
-        yield token
-    finally:
-        auth_context_var.reset(tok)
-
-
-def _call(name, args=None):
-    return async_to_sync(mcp.call_tool)(name, args or {}).structured_content
-
-
-def _tools(raw):
-    with as_token(raw):
-        return {t.name for t in async_to_sync(mcp.list_tools)()}
 
 
 def _read(raw):
@@ -133,10 +105,6 @@ def _read(raw):
 def _refused(raw, name, args=None):
     with as_token(raw), pytest.raises(ToolError):
         _call(name, args)
-
-
-def _rest(raw, method, path, **kw):
-    return getattr(Client(), method)(path, HTTP_AUTHORIZATION=f"Bearer {raw}", **kw)
 
 
 # -- the profile ---------------------------------------------------------------------------

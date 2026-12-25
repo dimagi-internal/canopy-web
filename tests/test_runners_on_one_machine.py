@@ -26,6 +26,7 @@ from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey, Turn,
 from apps.harness.runners import backfill_machine_ids, set_runner_machine
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -35,9 +36,7 @@ ROLE = "arn:aws:iam::111122223333:role/cloud-ec2-2-RunnerRole"
 def _runner(owner, name, ws, *, serves=None, machine="", kind=Runner.CLOUD, **caps):
     if serves is not None:
         caps["serves"] = serves
-    return Runner.objects.create(name=name, kind=kind, host=name, owner=owner, workspace=ws,
-                                 status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-                                 capabilities=caps, machine_id=machine)
+    return online_runner(name, owner, kind=kind, host=name, workspace=ws, capabilities=caps, machine_id=machine)
 
 
 @pytest.fixture

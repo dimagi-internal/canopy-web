@@ -8,7 +8,6 @@ there, cee's stored token, and a learning run's own turn (a run never widens its
 and its person."""
 from __future__ import annotations
 
-import contextlib
 import uuid
 
 import pytest
@@ -16,7 +15,6 @@ from asgiref.sync import async_to_sync
 from django.test import Client
 from django.utils import timezone
 from fastmcp.exceptions import ToolError
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.models import Agent, AgentProject
 from apps.brain import registry, sources
@@ -34,11 +32,12 @@ from apps.events.models import Event, SettingChange
 from apps.harness import act_as, turn_agent_tokens
 from apps.harness.models import Runner, RunnerAssignment, Turn, TurnAgentToken
 from apps.mcp import api_tools
-from apps.mcp.auth import CanopyPATVerifier
 from apps.mcp.server import mcp
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.brain_world import aim, member, reads, user
+from tests.fixtures.mcp_calls import as_token as _mcp_as
+from tests.fixtures.turns import asked_turn
 from tests.token_helpers import bearer_headers, pat_token
 
 pytestmark = pytest.mark.django_db
@@ -89,10 +88,8 @@ def w():
 
 
 def _turn(w, agent, by, *, kind="user", via="chat", assurance="session", **kw):
-    return Turn.objects.create(agent=agent, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="set up learning",
-                               idempotency_key=uuid.uuid4().hex, status=Turn.RUNNING, claimed_by=w["box"],
-                               initiator_kind=kind, initiator_via=via, initiator_assurance=assurance,
-                               initiator_user=by, **kw)
+    return asked_turn(by, agent=agent, prompt="set up learning", status=Turn.RUNNING, claimed_by=w["box"],
+                      initiator_kind=kind, initiator_via=via, initiator_assurance=assurance, **kw)
 
 
 def _login(w, agent="cee", by="connect_admin", **kw) -> str:
@@ -418,16 +415,6 @@ def test_capability_registration_stays_a_canopy_admins(w):
 
 
 # ---- MCP: the same routes, the same rule ---------------------------------------------------------------------
-
-@contextlib.contextmanager
-def _mcp_as(token: str):
-    access = async_to_sync(CanopyPATVerifier().verify_token)(token)
-    assert access is not None
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
 
 
 def test_the_management_routes_are_mcp_tools_and_the_persons_choices_are_not():

@@ -7,7 +7,6 @@ never open the answer. They join the work session as viewers, from that one mess
 from __future__ import annotations
 
 import pytest
-from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.utils import timezone
 
@@ -20,19 +19,12 @@ from apps.harness import session_sync
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
+from tests.fixtures.accounts import verified_person as _person
 
 pytestmark = pytest.mark.django_db
 
 THREAD = "1a2b3c4d5e6f7a8b"
 ALIGNED = sorted(Contact.EMAIL_ALIGNED)[0]
-
-
-def _person(name, ws=None):
-    u = User.objects.create_user(name, f"{name}@dimagi.com", "pw")
-    EmailAddress.objects.create(user=u, email=u.email, verified=True, primary=True)
-    if ws is not None:
-        M.objects.create(user=u, workspace=ws, role=M.EDITOR)
-    return u
 
 
 @pytest.fixture

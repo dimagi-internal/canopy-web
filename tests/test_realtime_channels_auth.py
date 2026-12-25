@@ -16,6 +16,7 @@ from django.contrib.auth.models import User
 
 from apps.realtime.channels_auth import RealtimeAuthMiddleware
 from apps.tokens.models import PersonalToken
+from tests.fixtures.realtime import browser_session_key as _make_session
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -28,18 +29,6 @@ async def _run_mw(scope):
 
     await RealtimeAuthMiddleware(app)(scope, None, None)
     return holder["user"]
-
-
-def _make_session(user) -> str:
-    from django.contrib.auth import BACKEND_SESSION_KEY, HASH_SESSION_KEY, SESSION_KEY
-
-    engine = import_module(settings.SESSION_ENGINE)
-    session = engine.SessionStore()
-    session[SESSION_KEY] = str(user.pk)
-    session[HASH_SESSION_KEY] = user.get_session_auth_hash()
-    session[BACKEND_SESSION_KEY] = "django.contrib.auth.backends.ModelBackend"
-    session.save()
-    return session.session_key
 
 
 async def test_anonymous_when_no_creds():

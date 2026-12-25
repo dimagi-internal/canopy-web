@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import pytest
 from django.test import Client
-from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions import placement as session_placement
@@ -21,28 +20,18 @@ from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness import routing, topology
 from apps.harness import claim
 from apps.harness.models import Runner, RunnerAssignment, Turn, WorkspaceRunnerOrder
-from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
-from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.small_worlds import alice_bob_and_canopy
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture
-def team():
-    alice, bob = _user("alice"), _user("bob")
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=alice)
-    WorkspaceMembership.objects.create(workspace=ws, user=alice, role=WorkspaceMembership.OWNER)
-    WorkspaceMembership.objects.create(workspace=ws, user=bob, role=WorkspaceMembership.EDITOR)
-    return alice, bob, ws
+team = pytest.fixture(alice_bob_and_canopy)
 
 
 def _box(owner, name, *, directed=False, projects=("canopy-web",)):
     caps = {"sessions": True, "projects": list(projects)}
-    return enrolled(Runner.objects.create(
-        name=name, kind=Runner.CLOUD, host=name, owner=owner, directed=directed,
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(), capabilities=caps,
-    ))
+    return enrolled(online_runner(name, owner, kind=Runner.CLOUD, host=name, directed=directed, capabilities=caps))
 
 
 def _chat(ws, person, key, project="canopy-web"):

@@ -20,7 +20,8 @@ from apps.harness import act_as, turn_agent_tokens
 from apps.harness.models import Runner, Turn
 from apps.mcp import api_tools
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.brain_project_leg import SECRET, client, project_leg_world
+from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.brain_project_leg import SECRET, project_leg_world
 from tests.fixtures.brain_world import member, user
 from tests.token_helpers import bearer_headers, pat_token
 

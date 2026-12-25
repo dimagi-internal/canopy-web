@@ -44,10 +44,7 @@ pytestmark = pytest.mark.django_db
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VECTORS = ROOT / "docs/vault/chat-v1/chat_v1_vectors.json"
 
-
-@pytest.fixture()
-def w():
-    return world()
+w = pytest.fixture(world)
 
 
 def _peer(w, name="peer", *, key=True):

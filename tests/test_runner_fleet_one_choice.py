@@ -30,10 +30,7 @@ pytestmark = [pytest.mark.django_db]
 I1, I2, I3 = "i-0728ee16060fbf524", "i-064104f5fb1d50fe9", "i-022d62f0457d97855"
 SESSIONS = "/api/canopy-sessions/"
 
-
-@pytest.fixture
-def org():
-    return make_org()
+org = pytest.fixture(make_org)
 
 
 @pytest.fixture

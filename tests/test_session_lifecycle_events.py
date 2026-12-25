@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -27,20 +26,12 @@ from apps.events.models import Event
 from apps.harness.models import Runner, Turn
 from apps.harness.session_sync import replace_reported_sessions
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_w1_and_browser as _ctx
 
 pytestmark = pytest.mark.django_db
 
 TITLE = "SECRET-TITLE do not leak"
 WORDS = "SECRET-WORDS from the conversation"
-
-
-def _ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    c = Client()
-    c.force_login(user)
-    return user, ws, c
 
 
 def _events(kind=None, ws=None):

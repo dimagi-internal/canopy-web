@@ -16,10 +16,10 @@ from __future__ import annotations
 import pytest
 from django.db import IntegrityError
 
-from apps.agents.models import Agent
 from apps.harness import routing
 from apps.harness.models import Runner, RunnerAssignment, Turn
-from apps.workspaces.testing import a_workspace
+from tests.fixtures.agents import agent_in as _agent
+from tests.fixtures.runners import assignment_rows as _rows
 
 pytestmark = pytest.mark.django_db
 
@@ -27,19 +27,8 @@ JON = "jjackson@dimagi.com"
 SARVESH = "stewari@dimagi.com"
 
 
-def _agent(slug="echo"):
-    return Agent.objects.create(slug=slug, name=slug.title(), workspace=a_workspace())
-
-
 def _runner(name, kind=Runner.EMDASH):
     return Runner.objects.create(name=name, kind=kind, capabilities={})
-
-
-def _rows(agent, origin, actor=""):
-    defaults, priorities = routing.load_assignment_rows([agent.id])
-    return [
-        r for _rank, r in routing.assignment_rows_for(agent.id, origin, actor, defaults, priorities)
-    ]
 
 
 def _rule(agent, source, actor, runners, *, strict=False, enabled=True):

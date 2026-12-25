@@ -7,6 +7,7 @@ from django.contrib.auth.models import User
 from django.test import Client
 
 from apps.push.models import PushSubscription
+from tests.fixtures.accounts import browser_of_user, jj_signs_up
 
 pytestmark = pytest.mark.django_db
 
@@ -18,16 +19,8 @@ SUB = {
 }
 
 
-@pytest.fixture()
-def user():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def client(user):
-    c = Client()
-    c.force_login(user)
-    return c
+user = pytest.fixture(jj_signs_up)
+client = pytest.fixture(browser_of_user)
 
 
 @pytest.fixture(autouse=True)

@@ -11,14 +11,15 @@ from __future__ import annotations
 import pytest
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory
-from django.utils import timezone
 
 from apps.agents.credentials import credential_resolve as cr
 from apps.agents.models import Agent
 from apps.harness.models import Runner, RunnerAssignment
 from apps.tokens import kinds
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.accounts import connect_of_owner
 from tests.fixtures.device_proof import accept_device_proof
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -28,11 +29,7 @@ def owner():
     return get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
 
 
-@pytest.fixture
-def ws(owner):
-    w = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)
-    WorkspaceMembership.objects.create(workspace=w, user=owner, role=WorkspaceMembership.OWNER)
-    return w
+ws = pytest.fixture(connect_of_owner)
 
 
 @pytest.fixture
@@ -67,8 +64,7 @@ def _proof(monkeypatch, key=None, refused=None, unrouted=None):
 
 
 def _box(owner, ws, name="box", kind=Runner.CLOUD):
-    return Runner.objects.create(name=name, kind=kind, owner=owner, status=Runner.ONLINE,
-                                 workspace=ws, last_heartbeat_at=timezone.now(), capabilities={})
+    return online_runner(name, owner, kind=kind, workspace=ws, capabilities={})
 
 
 def test_a_browser_session_is_refused_before_anything_else(owner, agent):

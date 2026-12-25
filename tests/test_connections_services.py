@@ -25,6 +25,7 @@ from apps.connections.models import Connection, ConnectionApp, ConnectionGrant
 from apps.connections.providers.base import TokenResponse
 from apps.events.models import Event
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.agents import eva_of_user
 from tests.fixtures.connections import (
     ID_URL,
     REDIRECT,
@@ -35,19 +36,13 @@ from tests.fixtures.connections import (
     _token_body,
     home,
     in_force,
+    jj_with_a_vault_key,
     sf_app,
-    vault_key,
 )
 
 pytestmark = pytest.mark.django_db
 
-
-
-@pytest.fixture
-def user():
-    u = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
-    vault_key(u)  # a connection is sealed to it
-    return u
+user = pytest.fixture(jj_with_a_vault_key)
 
 
 @pytest.fixture
@@ -57,9 +52,7 @@ def ws(user):
     return w
 
 
-@pytest.fixture
-def eva(ws, user):
-    return Agent.objects.create(slug="eva", name="Eva", workspace=ws, owner=user)
+eva = pytest.fixture(eva_of_user)
 
 
 @pytest.fixture
@@ -497,5 +490,3 @@ def test_a_full_scope_grant_satisfies_api(user):
     with pytest.raises(services.ConnectionError) as e:
         _connect({}, ("user", user.pk), user, FakeSF(token=[_resp(body=_token_body(scope="full"))]))
     assert e.value.code == "insufficient_scope"
-
-

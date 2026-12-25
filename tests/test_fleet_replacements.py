@@ -38,19 +38,15 @@ from apps.harness.models import (
     Turn,
 )
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.runner_fleets import FLEETS, GROUP, ROLE, FakeAws
+from tests.fixtures.realtime import group_messages
+from tests.fixtures.runner_fleets import FLEETS, GROUP, ROLE, fake_aws
 
 pytestmark = [pytest.mark.django_db]
 
 OLD, NEW, THIRD = "i-0aaaaaaaaaaaaaaa0", "i-0bbbbbbbbbbbbbbb0", "i-0ccccccccccccccc0"
 Row = RunnerFleetReplacement
 
-
-@pytest.fixture
-def aws(monkeypatch):
-    fake = FakeAws()
-    monkeypatch.setattr(fleets, "get", lambda region: fake)
-    return fake
+aws = pytest.fixture(fake_aws)
 
 
 class World:
@@ -238,12 +234,7 @@ def test_a_new_machine_without_the_vault_key_is_not_ready(w):
 CURRENT, STALE = "27f42ba53" + "0" * 31, "2ac4a0018" + "0" * 31
 
 
-@pytest.fixture
-def doorbells(monkeypatch):
-    from apps.realtime import groups
-    rung = []
-    monkeypatch.setattr(groups, "publish", lambda group, msg: rung.append((group, msg)))
-    return rung
+doorbells = pytest.fixture(group_messages)
 
 
 def test_a_new_machine_behind_the_deployed_code_is_not_ready_and_takes_no_sessions(w, aws, settings, doorbells):

@@ -8,16 +8,13 @@ caller token reaches nothing else.
 """
 from __future__ import annotations
 
-import contextlib
 import fnmatch
 
 import pytest
 from allauth.account.models import EmailAddress
-from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
 from fastmcp.exceptions import ToolError
 from fastmcp.exceptions import ValidationError as FastMCPValidationError
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents import app_entries, profile_settings, roles, turn_context
 from apps.agents import published_profiles as pp
@@ -31,14 +28,13 @@ from apps.canopy_sessions.models import Session
 from apps.harness import caller_context, caller_tokens, services
 from apps.harness import initiator as who
 from apps.harness.models import Turn
-from apps.mcp.auth import CanopyPATVerifier
-from apps.mcp.server import mcp
 from apps.tokens.models import AppCredential, DelegatedToken
 from apps.workspace_apps.models import AppInstallation, AppRecord, AppRoleGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow
 from tests.token_helpers import bearer_client
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.mcp_calls import as_token as _as_token, call_tool as _call, tool_names as _names
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -276,26 +272,6 @@ def test_a_stamp_survives_the_claim_and_a_removed_entry_denies_all(w):
 
 
 # --- the tools: one app, as the verified asker -----------------------------------------------
-
-
-@contextlib.contextmanager
-def _as_token(raw):
-    """The caller token through the real verifier, as the mounted server sees it."""
-    access = async_to_sync(CanopyPATVerifier().verify_token)(raw)
-    assert access is not None, "the token did not verify"
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield access
-    finally:
-        auth_context_var.reset(tok)
-
-
-def _call(name, args=None):
-    return async_to_sync(mcp.call_tool)(name, args or {}).structured_content
-
-
-def _names():
-    return {t.name for t in async_to_sync(mcp.list_tools)()}
 
 
 def test_the_confined_token_lists_exactly_the_entrys_tools(w):

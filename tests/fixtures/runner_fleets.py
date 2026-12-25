@@ -142,3 +142,10 @@ def waiting_chat(world, key="c1", *, age=200, bound=True, metadata=None, **turn_
                             prompt="hello", enqueued_by=org["user"], turn_mode="manual", **turn_fields)
     Turn.objects.filter(pk=t.pk).update(created_at=timezone.now() - dt.timedelta(seconds=age))
     return session, t
+
+
+def fake_aws(monkeypatch) -> FakeAws:
+    """Fixture body: every region answers as one `FakeAws`."""
+    fake = FakeAws()
+    monkeypatch.setattr(fleets, "get", lambda region: fake)
+    return fake

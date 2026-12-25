@@ -6,29 +6,16 @@ from pathlib import Path
 
 import yaml
 from django.db import migrations, models
-from django.db.migrations.graph import MigrationGraph
 from django.db.migrations.state import ModelState, ProjectState
 
 from apps.common.management.commands.check_migration_rollout import MARKER, problems
+from tests.fixtures.migration_graph import build
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
 
 DROP = migrations.RemoveField("agent", "old")
 ADD = migrations.AddField("agent", "new", models.IntegerField(default=0))
 RENAME = migrations.RenameField("agent", "old", "new")
-
-
-def build(*specs):
-    """specs: (app, name, parents, operations). Returns (plan, graph)."""
-    graph = MigrationGraph()
-    plan = []
-    for app, name, parents, operations in specs:
-        migration = type("M", (migrations.Migration,), {"operations": operations})(name, app)
-        graph.add_node((app, name), migration)
-        for parent in parents:
-            graph.add_dependency(migration, (app, name), parent)
-        plan.append(migration)
-    return plan, graph
 
 
 def test_additions_and_a_pure_drop_pass():

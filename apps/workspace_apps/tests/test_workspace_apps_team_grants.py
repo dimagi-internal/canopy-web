@@ -11,7 +11,8 @@ from apps.workspace_apps import access
 from apps.workspace_apps.models import AppRoleGrant
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.workspace_apps import _client, _user
+from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.workspace_apps import _client
 
 pytestmark = pytest.mark.django_db
 

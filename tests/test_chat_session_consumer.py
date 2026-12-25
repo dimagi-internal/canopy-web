@@ -23,6 +23,7 @@ from apps.canopy_sessions.consumers import SessionConsumer
 from apps.canopy_sessions.models import Message, SessionParticipant
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.realtime import received_frames as _received_frames
 
 # How long a "nothing was sent" check listens. A broadcast through the in-memory
 # channel layer lands in milliseconds, so a quarter second is still a wide margin
@@ -112,29 +113,6 @@ async def test_snapshot_is_canonical():
     # participants carry full identity, not just {user_id, role}
     assert data["participants"][0]["email"] == owner.email
     await comm.disconnect()
-
-
-async def _received_frames(comm, window: float = 1.0, interval: float = 0.02) -> list[dict]:
-    """Collect whatever frames arrive within `window` by polling the
-    communicator's output queue. NOT `receive_json_from(timeout=...)`: in this
-    asgiref/channels combination its timeout cancels the communicator's own
-    consumer task, so a call made to prove a frame does NOT arrive leaves the
-    socket dead (same helper as tests/test_realtime_runner_consumer.py)."""
-    import asyncio as _asyncio
-    import json as _json
-    import time as _time
-
-    frames = []
-    start = _time.monotonic()
-    while _time.monotonic() - start < window:
-        try:
-            msg = comm.output_queue.get_nowait()
-        except _asyncio.QueueEmpty:
-            await _asyncio.sleep(interval)
-            continue
-        assert msg["type"] == "websocket.send"
-        frames.append(_json.loads(msg["text"]))
-    return frames
 
 
 async def test_my_typing_reaches_others_as_draft_typing():

@@ -20,9 +20,7 @@ def _hours(n: int) -> dt.datetime:
     return NOW - dt.timedelta(hours=n)
 
 
-@pytest.fixture()
-def w():
-    return brain_world()
+w = pytest.fixture(brain_world)
 
 
 def _session(w, **hours_ago):

@@ -24,10 +24,7 @@ DRIVE_ERROR = ("Error: Method doesn't allow unregistered callers (callers withou
                "identity). Please use API Key or other form of API consumer identity to call this API.")
 TOOL = "mcp__plugin_ace_ace-gdrive__resolve_opp_path"
 
-
-@pytest.fixture
-def ws():
-    return a_workspace()
+ws = pytest.fixture(a_workspace)
 
 
 @pytest.fixture

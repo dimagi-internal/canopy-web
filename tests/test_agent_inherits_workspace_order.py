@@ -22,6 +22,7 @@ from apps.harness.models import Runner, RunnerAssignment, Turn, WorkspaceRunnerO
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -29,10 +30,7 @@ _BY_CANOPY = _initiator.system(via="test")
 
 
 def _runner(owner, name, *, kind=Runner.EMDASH, projects=("hal", "ada", "jarvis")):
-    return enrolled(Runner.objects.create(
-        name=name, kind=kind, host=name, owner=owner, status=Runner.ONLINE,
-        last_heartbeat_at=timezone.now(), capabilities={"projects": list(projects)},
-    ))
+    return enrolled(online_runner(name, owner, kind=kind, host=name, capabilities={"projects": list(projects)}))
 
 
 def _order(ws, *runners):

@@ -14,8 +14,6 @@ Every entry point asks the one ACL, so REST (by id, list, search, messages) and 
 """
 from __future__ import annotations
 
-import uuid
-
 import pytest
 from django.contrib.auth.models import AnonymousUser, User
 from django.test import Client, RequestFactory
@@ -34,6 +32,8 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.session_world import grant_coaching
+from tests.fixtures.turns import box_login as _login
+from tests.fixtures.turns import coach_turn as _turn
 
 pytestmark = pytest.mark.django_db
 
@@ -60,18 +60,6 @@ def w():
                                     metadata={"runner_requirements": ["sensitive_data"]})
     return {"ws": ws, "owner": owner, **people, "trellis": trellis, "box": box,
             "chat": sessions, "sealed": sealed}
-
-
-def _turn(w, *, kind="user", by=None, assurance="session", status=Turn.RUNNING, **kw):
-    return Turn.objects.create(
-        agent=w["trellis"], origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="coach",
-        idempotency_key=uuid.uuid4().hex, status=status, claimed_by=w["box"],
-        initiator_kind=kind, initiator_via="chat", initiator_assurance=assurance,
-        initiator_user=by, **kw)
-
-
-def _login(w, turn) -> str:
-    return turn_agent_tokens.issue(turn, w["box"])["token"]
 
 
 def _get(bearer, path, **headers):

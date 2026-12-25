@@ -41,13 +41,10 @@ from pydantic import ValidationError as PydanticValidationError
 
 from apps.workspaces.models import Workspace
 from apps.workspaces.schemas import WorkspaceCreateIn
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-def _user(email="a@dimagi.com"):
-    return User.objects.create(username=email, email=email)
 
 
 # --- Schema layer (Pydantic `pattern=`) ---------------------------------

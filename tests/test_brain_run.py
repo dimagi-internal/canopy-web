@@ -5,16 +5,13 @@ the turn is claimed for its real credentials (`claim_payload.issue_credentials`)
 MOUNTED MCP server. The transcripts are hostile on purpose."""
 from __future__ import annotations
 
-import contextlib
 import json
 import uuid
 
 import pytest
-from asgiref.sync import async_to_sync
 from django.test import Client
 from django.utils import timezone
 from fastmcp.exceptions import ToolError
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents import published_profiles, turn_context
 from apps.agents.models import Agent, AgentProject
@@ -25,10 +22,13 @@ from apps.canopy_sessions.models import Message, Session, SessionParticipant
 from apps.events.models import Event
 from apps.harness import claim_payload, turn_agent_tokens
 from apps.harness.models import Runner, Turn
-from apps.mcp.auth import CanopyPATVerifier
-from apps.mcp.server import mcp
 from apps.tokens.models import PersonalToken
 from tests.fixtures.brain_world import brain_world, member, reads, user
+from tests.fixtures.brain_world import set_running as _running
+from tests.fixtures.http_calls import with_bearer as _rest
+from tests.fixtures.mcp_calls import as_token
+from tests.fixtures.mcp_calls import call_tool as _call
+from tests.fixtures.mcp_calls import tool_names_for as _tools
 
 pytestmark = pytest.mark.django_db
 
@@ -76,12 +76,6 @@ def w(settings):
     return out
 
 
-def _running(turn, w):
-    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, claimed_by=w["box"], finished_at=None)
-    turn.refresh_from_db()
-    return turn
-
-
 def _start(w, cap="pace", subject="alice", **kw):
     """Start a run and hand back its turn, running on the box, and the per-turn agent login the box gets for it: a
     run's turn is a full-profile turn of its operator, which reaches canopy with that login."""
@@ -89,30 +83,6 @@ def _start(w, cap="pace", subject="alice", **kw):
     turn = _running(Turn.objects.get(chat_session=run.session), w)
     assert getattr(claim_payload.issue_credentials(turn), "mcp_token", None) is None   # no caller token: the agent's own turn
     return run, turn, turn_agent_tokens.issue(turn, w["box"])["token"]
-
-
-@contextlib.contextmanager
-def as_token(raw):
-    token = async_to_sync(CanopyPATVerifier().verify_token)(raw)
-    assert token is not None, "the token did not verify"
-    ctx = auth_context_var.set(AuthenticatedUser(token))
-    try:
-        yield token
-    finally:
-        auth_context_var.reset(ctx)
-
-
-def _call(name, args=None):
-    return async_to_sync(mcp.call_tool)(name, args or {}).structured_content
-
-
-def _tools(raw):
-    with as_token(raw):
-        return {t.name for t in async_to_sync(mcp.list_tools)()}
-
-
-def _rest(raw, method, path, **kw):
-    return getattr(Client(), method)(path, HTTP_AUTHORIZATION=f"Bearer {raw}", **kw)
 
 
 # ---- starting ------------------------------------------------------------------------------------

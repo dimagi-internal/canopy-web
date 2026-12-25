@@ -6,22 +6,14 @@ from datetime import timedelta
 
 import pytest
 from unittest.mock import patch
-from django.contrib.auth.models import User
 from django.utils import timezone
 
 from apps.canopy_sessions import control
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness.models import Runner, Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_and_w1 as _ctx
 
 pytestmark = pytest.mark.django_db
-
-
-def _ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    return user, ws
 
 
 def _runner(user, ws, *, status=Runner.ONLINE, paused=False):

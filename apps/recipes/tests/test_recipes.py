@@ -9,7 +9,6 @@ must never show to someone that project's or agent's list does not let in.
 from __future__ import annotations
 
 import datetime as dt
-import json
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -26,6 +25,8 @@ from apps.recipes.models import Recipe, RecipeRun, RecipeVersion
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.http_calls import patch_json as _patch
+from tests.fixtures.http_calls import post_json as _post
 
 User = get_user_model()
 pytestmark = pytest.mark.django_db
@@ -37,14 +38,6 @@ def _user(ws, role, name):
     if role:
         M.objects.create(workspace=ws, user=u, role=role, **({"scope": {}} if role == M.GUEST else {}))
     return u
-
-
-def _post(c, url, data):
-    return c.post(url, data=json.dumps(data), content_type="application/json")
-
-
-def _patch(c, url, data):
-    return c.patch(url, data=json.dumps(data), content_type="application/json")
 
 
 @pytest.fixture

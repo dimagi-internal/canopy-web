@@ -28,9 +28,7 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("sts")]
 
 SEALED = "zks1:eva-sealed"
 
-@pytest.fixture
-def org():
-    return make_org()
+org = pytest.fixture(make_org)
 
 RESOLVE = "/api/agents/eva/credentials/resolve"
 HTU = f"http://testserver{RESOLVE}"

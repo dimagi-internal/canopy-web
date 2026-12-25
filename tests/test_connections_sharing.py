@@ -15,7 +15,6 @@ import json
 import logging
 
 import pytest
-from django.test import Client
 
 from apps.agents.credentials import zk, zk_seal
 from apps.agents.models import Agent, AgentVaultEndorsement
@@ -23,14 +22,13 @@ from apps.connections import recipients as rcpt
 from apps.connections import services, sharing
 from apps.connections.models import Connection
 from apps.events.models import Event
-from apps.harness.models import Runner
-from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import stepped_up as client
 from tests.fixtures.connections import (
     FAKE_REFRESH,
     ShareWorld,
     browser_share,
-    endorse,
+    eva_endorsed_by_an_admin,
     refused,
     revoke_admin,
     vault_key,
@@ -49,14 +47,6 @@ def world():
 def log_lines(caplog, verb):
     return [r.getMessage() for r in caplog.records
             if r.name == "apps.connections.services" and r.getMessage().startswith(f"connections.{verb} ")]
-
-
-def client(user, *, step_up=True):
-    c = Client()
-    c.force_login(user)
-    if step_up:
-        grant_step_up(c)
-    return c
 
 
 # ---- sharing -----------------------------------------------------------------------
@@ -258,13 +248,8 @@ def test_listed_connection_names_my_machines_and_waiting(world):
 
 # ---- who may vouch (contract §0.3, §0.5) ---------------------------------------------
 
-@pytest.fixture
-def vouched(world):
-    """A box that runs eva, endorsed by ada alone (an admin of eva, not the owner)."""
-    world.box2, _, _ = world._box("eva-cloud-2", Runner.CLOUD, world.op, world.eva, endorsed=False)
-    endorse(world.eva, world.box2, world.ada, world.ada_priv)
-    world.ada_jkt = zk_ref.jkt(world.ada_priv.public_key())
-    return world
+
+vouched = pytest.fixture(eva_endorsed_by_an_admin)
 
 
 def _to(key):

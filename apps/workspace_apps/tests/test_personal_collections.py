@@ -11,7 +11,8 @@ from apps.workspace_apps import manifest as mf
 from apps.workspace_apps import services, template_diff
 from apps.workspace_apps.models import AppInstallation, AppRecord, AppRecordEvent
 from apps.workspaces.models import WorkspaceMembership
-from tests.fixtures.workspace_apps import BASE, J, _act, _client, _user
+from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.workspace_apps import BASE, J, _act, _client
 
 pytestmark = pytest.mark.django_db
 

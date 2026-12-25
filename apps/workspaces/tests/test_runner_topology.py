@@ -9,14 +9,11 @@ from apps.agents.models import Agent
 from apps.harness.models import Runner, RunnerAssignment
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 OWNER, EDITOR = WorkspaceMembership.OWNER, WorkspaceMembership.EDITOR
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
 
 
 def _get(user, slug):

@@ -9,6 +9,7 @@ from apps.agents.models import Agent
 from apps.canopy_sessions.models import CoachingOptIn, CoachingRole, RunnerBinding, Session, SessionParticipant
 from apps.harness.models import Runner, RunnerAdmin
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_with_password as make_user
 
 
 def grant_coaching(user, agent):
@@ -45,10 +46,6 @@ def coach_in_turn(agent, *, asked_by=None, reads_for=None):
     turn = Turn.objects.create(agent=agent, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="coach",
                                idempotency_key=uuid.uuid4().hex, status=Turn.RUNNING, claimed_by=box, **how)
     return Client(HTTP_AUTHORIZATION=f"Bearer {turn_agent_tokens.issue(turn, box)['token']}")
-
-
-def make_user(name):
-    return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
 
 
 def make_member(user, ws, role=WorkspaceMembership.EDITOR):

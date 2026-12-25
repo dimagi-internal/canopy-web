@@ -11,42 +11,16 @@ of `clamp_limit` alone would still pass if a route forgot to call it.
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
-from django.test import Client
 
-from apps.agents.models import Agent
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_user, canopy_of_user, jj_signs_up
+from tests.fixtures.agents import echo_in_workspace
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def user():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def workspace(user):
-    # An unhomed agent is invisible
-    # (apps.agents.api._visible_agent_workspace_ids fails closed), so the
-    # `agent` fixture below must be homed like a real agent (upsert_agent
-    # always homes one) — an unhomed fixture would 404 every per-agent route
-    # exercised here, which is not what this pagination-clamping suite tests.
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
-
-
-@pytest.fixture()
-def client(user):
-    c = Client()
-    c.force_login(user)
-    return c
-
-
-@pytest.fixture()
-def agent(workspace):
-    return Agent.objects.create(slug="echo", name="Echo", workspace=workspace)
+user = pytest.fixture(jj_signs_up)
+workspace = pytest.fixture(canopy_of_user)
+client = pytest.fixture(browser_of_user)
+agent = pytest.fixture(echo_in_workspace)
 
 
 # One case per distinct clamp shape across the paginated surface: the 500-cap

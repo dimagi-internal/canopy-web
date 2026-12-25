@@ -18,8 +18,7 @@ from __future__ import annotations
 import base64
 
 import pytest
-from canopy_sdk.keys import header_jwk
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric import rsa
 from django.core.cache import cache
 from django.test import Client
 
@@ -28,7 +27,8 @@ from apps.harness import device_keys, fleet_charters, fleet_rsa, fleets
 from apps.harness.models import Runner, RunnerFleet, RunnerFleetTree
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.runner_fleets import ECDH, FLEETS, GROUP, ROLE, FakeAws, assumed
+from tests.fixtures.runner_fleets import ECDH, FLEETS, GROUP, ROLE, assumed, fake_aws
+from tests.fixtures.runner_fleets import runner_jwk as _ec_jwk
 from tests.fixtures.runner_invitations import PAIR, PAIR_HTU, _pat_client, _proof, make_org
 
 pytestmark = [pytest.mark.django_db]
@@ -49,23 +49,10 @@ def rsa_keys():
     return [_rsa_jwk(rsa.generate_private_key(public_exponent=65537, key_size=4096)) for _ in range(3)]
 
 
-def _ec_jwk():
-    return device_keys.normalize_public_jwk(header_jwk(ec.generate_private_key(ec.SECP256R1())))
-
-
 ECDH_M = _ec_jwk()
 
-
-@pytest.fixture
-def aws(monkeypatch):
-    fake = FakeAws()
-    monkeypatch.setattr(fleets, "get", lambda region: fake)
-    return fake
-
-
-@pytest.fixture
-def org():
-    return make_org()
+aws = pytest.fixture(fake_aws)
+org = pytest.fixture(make_org)
 
 
 def _ask(org, **extra):

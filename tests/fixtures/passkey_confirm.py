@@ -9,6 +9,7 @@ from django.test import Client
 
 from apps.passkeys.models import Passkey
 from apps.passkeys.testing import SoftAuthenticator
+from tests.token_helpers import bearer_client as panel
 
 
 def give_passkey(user) -> SoftAuthenticator:
@@ -17,10 +18,6 @@ def give_passkey(user) -> SoftAuthenticator:
     Passkey.objects.create(user=user, credential_id=auth.id, public_key=auth._cose_public_key(),
                            sign_count=0, label="test")
     return auth
-
-
-def panel(raw_token: str) -> Client:
-    return Client(HTTP_AUTHORIZATION=f"Bearer {raw_token}")
 
 
 def begin(raw_token: str):

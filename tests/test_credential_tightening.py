@@ -22,16 +22,14 @@ from apps.tokens.models import (
     DelegatedToken,
     PersonalToken,
 )
+from tests.fixtures.accounts import jj_signs_up
 from tests.site_tenant import host_workspace
 from tests.token_helpers import bearer_client
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
-
-@pytest.fixture()
-def user():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
+user = pytest.fixture(jj_signs_up)
 
 
 def _oauth_token(user):

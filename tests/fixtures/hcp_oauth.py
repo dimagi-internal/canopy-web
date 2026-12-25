@@ -13,17 +13,12 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.test import Client
 
+from tests.fixtures.accounts import logged_in as _as
 from tests.token_helpers import bearer_headers
 
 REDIRECT = "https://app.example.org/callback"
 READ = "hcp:general_preferences:read"
 WRITE = "hcp:general_preferences:write"
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _pkce():
@@ -81,3 +76,11 @@ def _personal(user, text="I prefer short answers.", category="general_preference
         "sourceContext": "user-input"}), content_type="application/json")
     assert r.status_code == 201, r.content
     return r.json()["entry"]["id"]
+
+
+def production_footing(agent_memory_on, settings):
+    """Fixture body: production's login gate ON (the test settings turn it off), internal audience.
+    Every public HCP path, and the bearer-only /api/hcp/v1/, must work through the gate."""
+    settings.REQUIRE_AUTH = True
+    settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com,dimagi-ai.com"
+    settings.HCP_SERVICE_AUDIENCE = "internal"

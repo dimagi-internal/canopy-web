@@ -22,14 +22,13 @@ from apps.harness import claim
 from apps.harness.models import Runner, RunnerAssignment, Turn, WorkspaceRunnerOrder
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
 
 def _runner(owner, name, ws, kind=Runner.CLOUD, caps=None):
-    return Runner.objects.create(name=name, kind=kind, host=name, owner=owner, workspace=ws,
-                                 status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-                                 capabilities=caps or {})
+    return online_runner(name, owner, kind=kind, host=name, workspace=ws, capabilities=caps or {})
 
 
 @pytest.fixture

@@ -6,23 +6,14 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, override_settings
 
-from apps.walkthroughs import storage
 from apps.walkthroughs.models import Walkthrough
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.services import ensure_member
 from apps.workspaces.testing import a_workspace
-from tests.fixtures.fake_drive import FakeDriveClient
+from tests.fixtures.accounts import owner_who_is_an_editor
+from tests.fixtures.fake_drive import use_fake_drive
 
-
-@pytest.fixture
-def owner(db):
-    # An editor of the walkthroughs' workspace: a walkthrough with no workspace
-    # has no members (only its token reads it), and editing one is the author tier.
-    user = get_user_model().objects.create_user(
-        username="owner@dimagi.com", email="owner@dimagi.com",
-    )
-    ensure_member(a_workspace(), user, WorkspaceMembership.EDITOR)
-    return user
+owner = pytest.fixture(owner_who_is_an_editor)
 
 
 def _member(email, role=WorkspaceMembership.VIEWER):
@@ -31,13 +22,7 @@ def _member(email, role=WorkspaceMembership.VIEWER):
     return user
 
 
-@pytest.fixture
-def fake_drive(monkeypatch):
-    """Stub the Drive client so an upload test stays offline (mirrors the
-    fixture in tests/test_walkthroughs_drive.py)."""
-    inst = FakeDriveClient()
-    monkeypatch.setattr(storage, "get_drive_client", lambda: inst)
-    return inst
+fake_drive = pytest.fixture(use_fake_drive)
 
 
 def _make(owner, **kw):

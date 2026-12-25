@@ -3,25 +3,17 @@ A workspace is visible only to its members; a non-member gets 404 (no existence
 leak), mirroring the tokenless-visibility discipline elsewhere."""
 from __future__ import annotations
 
-import json
-
 import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import user_at as _user
+from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
-
-
-def _post(c, url, data):
-    return c.post(url, data=json.dumps(data), content_type="application/json")
 
 
 def test_list_requires_auth():

@@ -11,19 +11,16 @@ through the module, because the defect was never inside the module.
 """
 from __future__ import annotations
 
-import contextlib
-
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from fastmcp.exceptions import ToolError
-from fastmcp.server.auth import AccessToken
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.canopy_sessions import page_actions
 from apps.canopy_sessions.models import PageAction, Session
 from apps.mcp.server import mcp
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.mcp_calls import as_user
 
 User = get_user_model()
 
@@ -38,21 +35,6 @@ DISMISS = {
         "required": ["ids"],
     },
 }
-
-
-@contextlib.contextmanager
-def as_user(user):
-    access = AccessToken(
-        token="test-token",
-        client_id=str(user.pk),
-        scopes=["canopy:user"],
-        claims={"sub": str(user.pk), "user_id": user.pk, "email": user.email},
-    )
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
 
 
 def _user_with_page(name="jj", actions=(DISMISS,)):

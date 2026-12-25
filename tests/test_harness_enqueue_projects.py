@@ -5,18 +5,12 @@ import pytest
 
 from apps.agents.models import Agent
 from apps.harness.models import Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import owned_workspace as _ws
 from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
 
 URL = "/api/harness/turns/"
-
-
-def _ws(slug, owner):
-    ws = Workspace.objects.create(slug=slug, display_name=slug.title(), created_by=owner)
-    WorkspaceMembership.objects.create(workspace=ws, user=owner, role=WorkspaceMembership.OWNER)
-    return ws
 
 
 @pytest.fixture

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from asgiref.sync import async_to_sync
 from channels.testing import WebsocketCommunicator
-from django.test import Client
 
 from apps.agents.models import Agent, AgentProject
 from apps.brain import associate
@@ -30,12 +29,6 @@ def project_leg_world():
     Session.objects.filter(pk=out["session"].pk).update(title=f"deploy with {SECRET}")
     associate.put(out["source"], out["project"], how="dispatched", tier="core")
     return out
-
-
-def client(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def socket_connects(user, session) -> bool:

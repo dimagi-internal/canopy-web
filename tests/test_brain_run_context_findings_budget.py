@@ -12,7 +12,7 @@ from apps.brain.schemas import BrainRunContext
 from apps.canopy_sessions.models import Message, Session
 from apps.events.models import SessionUsage
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.brain_world import aim, brain_world, member, reads, user
+from tests.fixtures.brain_world import aim, brain_world, member, reads, start_target as _start, user
 from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
@@ -43,12 +43,6 @@ def w():
     out["chats"] = [_chat(ws, out["alice"] if i % 2 else out["bob"], f"line {i}") for i in range(4)]
     out["target"] = aim(sys, ws, by=owner)
     return out
-
-
-def _start(w):
-    run, why = targets.start(w["target"])
-    assert run is not None, why
-    return run
 
 
 # ---- 1. a typed, versioned run context, kept on the run ---------------------------------------------------------

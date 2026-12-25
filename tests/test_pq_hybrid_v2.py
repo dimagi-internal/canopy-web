@@ -10,7 +10,6 @@ the v2 forms and still refuse what it refused before.
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import struct
 from pathlib import Path
@@ -23,17 +22,12 @@ from apps.agents.credentials import zk, zk_endorse, zk_seal
 from apps.agents.credentials.zk import ZkError
 from apps.canopy_sessions import conversation_keys, private_attachments
 from apps.common import ecdh_es
+from tests.fixtures.crypto_agility import _load
+from tests.fixtures.keys import p256_from_hex as _priv
 
 ROOT = Path(__file__).resolve().parent.parent
 ZK2_DIR = ROOT / "docs" / "vault" / "zk-v2"
 CHAT2_DIR = ROOT / "docs" / "vault" / "chat-v2"
-
-
-def _load(path: Path, name: str):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 ref = _load(ZK2_DIR / "zk_v2_reference.py", "zk_v2_reference")
@@ -41,10 +35,6 @@ chat_ref = _load(CHAT2_DIR / "chat_v2_reference.py", "chat_v2_reference")
 V = json.loads((ZK2_DIR / "zk_v2_vectors.json").read_text())
 C = json.loads((CHAT2_DIR / "chat_v2_vectors.json").read_text())
 I, O = V["inputs"], V["outputs"]
-
-
-def _priv(hex32: str) -> ec.EllipticCurvePrivateKey:
-    return ec.derive_private_key(int(hex32, 16), ec.SECP256R1())
 
 
 # ── the vectors ─────────────────────────────────────────────────────────────────

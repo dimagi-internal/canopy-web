@@ -20,14 +20,12 @@ from apps.harness.models import ProjectOptIn, Runner, Turn, WorkspaceRunnerOrder
 from apps.harness.session_sync import replace_reported_sessions
 from apps.harness.testing import enrolled
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import jj_signs_up
 from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = [pytest.mark.django_db, pytest.mark.explicit_opt_in]
 
-
-@pytest.fixture
-def jj():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
+jj = pytest.fixture(jj_signs_up)
 
 
 @pytest.fixture

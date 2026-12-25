@@ -9,51 +9,18 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from apps.agents.models import Agent
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness import claim
 from apps.harness.models import Runner, RunnerAssignment, Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.runners import past_unclaimable_grace as _age
+from tests.fixtures.runners import workspace_owner_of as _creator
+from tests.fixtures.small_worlds import jj_with_a_laptop_and_a_cloud_box
 
 pytestmark = pytest.mark.django_db
 
-
-def _creator(agent):
-    """Whoever is asking about the stuck turn started the chat — a session turn
-    is listed only to someone who may read the chat (the chat ACL, not the
-    tenant)."""
-    from apps.workspaces.models import WorkspaceMembership
-
-    return WorkspaceMembership.objects.filter(
-        workspace=agent.workspace, role=WorkspaceMembership.OWNER).first().user
-
-
-@pytest.fixture
-def fleet():
-    jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
-    ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)
-    WorkspaceMembership.objects.create(workspace=ws, user=jj, role=WorkspaceMembership.OWNER)
-    echo = Agent.objects.create(slug="echo", name="Echo", workspace=ws)
-    now = timezone.now()
-    laptop = Runner.objects.create(
-        name="jj-mbp", kind=Runner.EMDASH, owner=jj, workspace=ws, status=Runner.ONLINE,
-        last_heartbeat_at=now, capabilities={},
-    )
-    cloud = Runner.objects.create(
-        name="cloud-1", kind=Runner.CLOUD, owner=jj, workspace=ws, status=Runner.ONLINE,
-        last_heartbeat_at=now, capabilities={},
-    )
-    return {"user": jj, "ws": ws, "agent": echo, "laptop": laptop, "cloud": cloud}
-
-
-def _age(turn):
-    Turn.objects.filter(pk=turn.pk).update(
-        created_at=timezone.now() - claim.UNCLAIMABLE_GRACE - dt.timedelta(seconds=30)
-    )
-    return turn
+fleet = pytest.fixture(jj_with_a_laptop_and_a_cloud_box)
 
 
 def _stuck_turn(agent, origin, key):

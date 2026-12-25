@@ -16,6 +16,8 @@ from apps.canopy_sessions import transcript_ingest
 from apps.canopy_sessions.models import Message, RunnerBinding, Session
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.realtime import messages_on_connect as _ws_messages
+from tests.fixtures.runners import post_stream as _post_stream
 
 pytestmark = pytest.mark.django_db
 
@@ -84,13 +86,6 @@ def test_persist_rows_skips_unknown_roles():
 
 
 # --- the live stream persists (runner sessions, ordinals only) ------------
-
-def _post_stream(c, runner, session, events):
-    return c.post(
-        f"/api/harness/runners/{runner.id}/session-stream",
-        data={"session_id": str(session.id), "events": events},
-        content_type="application/json",
-    )
 
 
 def test_stream_post_persists_ordinal_rows_and_fans_out_both_roles(monkeypatch):
@@ -296,24 +291,6 @@ def test_project_events_still_materializes_web_sessions():
 
 
 # --- the DoD flow: attach → persist → detach → catch-up → parity -----------
-
-async def _ws_messages(session, user):
-    from channels.testing import WebsocketCommunicator
-
-    from apps.canopy_sessions.consumers import SessionConsumer
-
-    comm = WebsocketCommunicator(SessionConsumer.as_asgi(), f"/ws/canopy-sessions/{session.id}/")
-    comm.scope["url_route"] = {"kwargs": {"session_id": str(session.id)}}
-    comm.scope["user"] = user
-    connected, _ = await comm.connect()
-    assert connected is True
-    for _ in range(14):
-        frame = await comm.receive_json_from(timeout=5)
-        if frame.get("event") == "session.state":
-            await comm.disconnect()
-            return frame["data"]["messages"]
-    await comm.disconnect()
-    raise AssertionError("no session.state frame")
 
 
 @pytest.mark.django_db(transaction=True)

@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.test import Client
 
@@ -21,6 +20,7 @@ from apps.runs.tests.factories import make_walkthrough
 from apps.storyboards import cuts as entry_cuts
 from apps.storyboards.models import Act, Entry, Storyboard
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_owner, jj_signs_up
 
 pytestmark = pytest.mark.django_db
 
@@ -46,9 +46,7 @@ BRIEF = {
 }
 
 
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
+owner = pytest.fixture(jj_signs_up)
 
 
 @pytest.fixture()
@@ -58,11 +56,7 @@ def ws(owner):
     return ws
 
 
-@pytest.fixture()
-def member(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+member = pytest.fixture(browser_of_owner)
 
 
 @pytest.fixture()
