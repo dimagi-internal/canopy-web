@@ -34,7 +34,7 @@ dependencies = [
     # FastMCP 3.3 pulls SDK 1.27 which does not have it: no
     # `server/subscriptions.py`, no `send_resource_updated`. FastMCP 4 pulls
     # SDK 2.2, which does. The floor is the version that carries that SDK.
-    "fastmcp>=4.0,<5.0",
+    "fastmcp>=4.2.11,<5.0",
     # AG-UI: the agent<->UI protocol canopy had hand-rolled (apps/canopy_sessions/agui.py).
     # 1.0 froze the spec and this tracks it. A `<0.2` pin is right only while the
     # protocol is a draft; after 1.0 it would be a silent freeze, the same trap as

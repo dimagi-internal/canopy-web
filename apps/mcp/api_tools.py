@@ -748,12 +748,16 @@ class NullKeepingDirector(RequestDirector):
 class CanopyAPIProvider(OpenAPIProvider):
     """`OpenAPIProvider` over canopy's own schema, building `CanopyAPITool`s."""
 
-    def _null_keeping_director(self) -> NullKeepingDirector:
+    def _director_for(self, name: str) -> NullKeepingDirector:
         # Tools are built inside `OpenAPIProvider.__init__`, after it sets
-        # `_spec` — so the director is made here, on first use, not in ours.
-        if not isinstance(getattr(self, "_canopy_director", None), NullKeepingDirector):
-            self._canopy_director = NullKeepingDirector(self._spec)
-        return self._canopy_director
+        # `_spec` — so the directors are made here, on first use, not in ours.
+        # FastMCP's own director refuses a slash in any path argument; only a tool
+        # whose route takes a file path gets one that lets it through.
+        slashes = name in FILE_PATH_ARGS
+        directors = self.__dict__.setdefault("_canopy_directors", {})
+        if slashes not in directors:
+            directors[slashes] = NullKeepingDirector(self._spec, allow_path_slashes=slashes)
+        return directors[slashes]
 
     def _create_openapi_tool(self, route, name, tags) -> None:
         super()._create_openapi_tool(route, name, tags)
@@ -776,7 +780,7 @@ class CanopyAPIProvider(OpenAPIProvider):
             output_schema = {**output_schema, "properties": {"result": {}}}
         description = f"`{route.method.upper()} {route.path}`\n\n{generic.description or ''}".strip()
         tool = CanopyAPITool(
-            client=self._client, route=route, director=self._null_keeping_director(),
+            client=self._client, route=route, director=self._director_for(generic.name),
             name=generic.name, description=description, parameters=params,
             output_schema=output_schema, tags=generic.tags,
             annotations=_annotations(route.method),
