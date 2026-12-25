@@ -1,0 +1,210 @@
+"""A move carries the git clones a session made beside its own folder (handoff.py, clones.py).
+
+Real git: the session's worktree, and clones made where sessions make them (a scratch
+folder, a path only a shell variable names, inside the worktree itself)."""
+from __future__ import annotations
+
+import json
+import os
+import time
+
+import pytest
+
+from canopy_runner import clones, handoff
+from tests.test_handoff import clone, git, origin, target_worktree  # noqa: F401 — `origin` is a fixture
+
+TOKEN = "ghs_NotARealTokenButLooksLikeOne123"
+
+
+@pytest.fixture
+def session(origin, tmp_path):  # noqa: F811
+    """The session's own clean worktree and an empty transcript that says when it began."""
+    wt = target_worktree(origin, tmp_path, "sess")
+    log = tmp_path / "claude" / "s1.jsonl"
+    log.parent.mkdir()
+    say(log, "true", wt, at=time.time() - 5)
+    return wt, log
+
+
+def say(log, command, cwd, at=None):
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(at or time.time()))
+    with open(log, "a") as fh:
+        fh.write(json.dumps({"type": "assistant", "timestamp": stamp, "cwd": str(cwd), "message": {
+            "content": [{"type": "tool_use", "name": "Bash", "input": {"command": command}}]}}) + "\n")
+
+
+def beside(origin, tmp_path, log, wt, name="canopy", spelled=None):  # noqa: F811
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(exist_ok=True)
+    c = clone(origin, scratch / name)
+    say(log, spelled or f"S={scratch}; cd $S && git clone -q {origin} {name}", wt)
+    return c
+
+
+def move(wt, log, origin, tmp_path, name="target", **kw):  # noqa: F811
+    archive, m = handoff.capture(wt, session_log=log, **kw)
+    target = target_worktree(origin, tmp_path, name)
+    return archive, m, target, handoff.restore(target, archive, clone_url=lambda repo: str(origin))
+
+
+def test_unpushed_and_uncommitted_work_in_a_clone_beside_the_folder_travels(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    git(c, "checkout", "-q", "-b", "side")
+    (c / "side.py").write_text("side\n")
+    git(c, "add", ".")
+    git(c, "commit", "-q", "-m", "on another branch")
+    git(c, "checkout", "-q", "-b", "fix", "origin/main")
+    (c / "app.py").write_text("print('fixed')\n")
+    git(c, "commit", "-q", "-am", "never pushed")
+    (c / "README.md").write_text("half done\n")
+    (c / "new_test.py").write_text("assert True\n")
+    (c / ".env.local").write_text(f"KEY={TOKEN}\n")
+
+    archive, m, target, report = move(wt, log, origin, tmp_path)
+    [row] = m["clones"]
+    assert (row["path"], row["branch"], row["local_commits"]) == (str(c), "fix", 1)
+    assert row["branches"] == ["side"] and [s["path"] for s in row["skipped"]] == [".env.local"]
+    assert report["ok"] is True, report
+    [got] = report["clones"]
+    back = target / handoff.CLONES_DIR / "canopy"
+    assert got["ok"] is True and got["to"] == str(back)
+    assert git(back, "rev-parse", "HEAD") == git(c, "rev-parse", "HEAD")
+    assert git(back, "rev-parse", "side") == git(c, "rev-parse", "side")
+    assert (back / "README.md").read_text() == "half done\n" and (back / "new_test.py").exists()
+    assert not (back / ".env.local").exists()
+    assert handoff.status_entries(target) == []          # the session's own checkout stays clean
+    assert "1 clone" in handoff.summary(report)
+
+
+def test_a_second_move_carries_the_clone_on(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    (c / "app.py").write_text("changed\n")
+    _, _, target, report = move(wt, log, origin, tmp_path)
+    assert report["ok"], report
+    log2 = tmp_path / "claude" / "s2.jsonl"
+    say(log2, "true", target)
+    _, m, target2, report = move(target, log2, origin, tmp_path, "target2")
+    assert report["ok"] is True and len(m["clones"]) == 1
+    assert (target2 / handoff.CLONES_DIR / "canopy" / "app.py").read_text() == "changed\n"
+
+
+def test_a_clone_that_cannot_be_carried_is_named_and_the_restore_is_not_ok(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    (c / "blob.bin").write_bytes(os.urandom(300_000))
+    _, m, target, report = move(wt, log, origin, tmp_path, max_bytes=100_000)
+    assert "clones" not in m or not m["clones"]
+    [left] = m["clones_left"]
+    assert left["path"] == str(c) and "cap" in left["why"]
+    assert report["restored"] is True and report["ok"] is False
+    assert str(c) in json.dumps(report["mismatch"])
+
+
+def test_a_clone_that_does_not_restore_makes_the_report_not_ok(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    (c / "app.py").write_text("changed\n")
+    archive, _ = handoff.capture(wt, session_log=log)
+    target = target_worktree(origin, tmp_path)
+    report = handoff.restore(target, archive, clone_url=lambda repo: str(tmp_path / "gone"))
+    assert report["restored"] is True and report["ok"] is False
+    assert report["clones"][0]["ok"] is False and report["clones"][0]["error"]
+
+
+def test_a_stash_is_named_and_not_ok(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    (c / "app.py").write_text("stashed\n")
+    git(c, "stash", "-q")
+    _, m, _, report = move(wt, log, origin, tmp_path)
+    assert "stash" in m["clones_left"][0]["why"] and report["ok"] is False
+
+
+def test_a_clean_clone_is_named_not_carried_and_the_move_is_ok(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    (c / ".env.local").write_text("KEY=x\n")               # named, as in the session's own folder
+    _, m, _, report = move(wt, log, origin, tmp_path)
+    assert not m["clones"] and not m["clones_left"]
+    assert [x["path"] for x in m["clones_clean"][0]["skipped"]] == [".env.local"]
+    assert [x["path"] for x in m["clones_clean"]] == [str(c)] and report["ok"] is True
+
+
+def test_no_token_from_a_remote_url_is_carried_or_reported(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt, spelled=f"git clone https://x-access-token:{TOKEN}@github.com/o/canopy.git "
+                                                  f"{tmp_path}/scratch/canopy")
+    (c / "app.py").write_text("changed\n")
+    git(c, "remote", "set-url", "origin", f"https://x-access-token:{TOKEN}@github.com/o/canopy.git")
+    archive, m, _, report = move(wt, log, origin, tmp_path)
+    assert m["clones"][0]["repo"] == "github.com/o/canopy"
+    everything = [json.dumps(m), json.dumps(report)]
+    for data in handoff._members(archive).values():
+        everything.append(data.decode("latin-1"))
+        if data[:2] == b"\x1f\x8b":
+            everything += [d.decode("latin-1") for d in handoff._members(data).values()]
+    assert not [t for t in everything if TOKEN in t]
+
+
+@pytest.mark.parametrize("url", [f"https://u:p@{TOKEN}@github.com/o/r.git", f"https://github.com/o/r.git?token={TOKEN}",
+                                 f"https://{TOKEN}@github.com/o/r"])
+def test_normalize_remote_never_keeps_a_credential(url):
+    assert handoff.normalize_remote(url) == "github.com/o/r"
+
+
+def test_a_git_error_never_repeats_a_url_credential():
+    said = handoff.redact(f"fatal: unable to access 'https://x-access-token:{TOKEN}@github.com/o/r/': 403")
+    assert TOKEN not in said and "github.com/o/r" in said
+
+
+# ---- whose clone is it ----------------------------------------------------
+
+def test_a_clone_only_mentioned_or_older_than_the_session_is_not_its(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    other = clone(origin, tmp_path / "someone-elses")
+    say(log, f"cat {other}/app.py; cd {other}; git status", wt)
+    old = clone(origin, tmp_path / "shared")
+    for name in ("description", "HEAD", "config"):
+        os.utime(old / ".git" / name, (1, 1))
+    say(log, f"cd {old} && git clone {origin} {tmp_path}/not-there", wt)
+    assert clones.find(wt, log) == []
+
+
+def test_clones_are_found_however_the_command_spelled_them(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    a = clone(origin, wt.parent / "beside")
+    say(log, f"cd .. && git clone {origin} beside", wt)
+    b = clone(origin, tmp_path / "gh")
+    say(log, f"for r in gh x; do gh repo clone org/$r {tmp_path}/$r; done", wt)
+    inside = clone(origin, wt / "vendor-src")
+    tree = tmp_path / "made-worktree"
+    git(a, "worktree", "add", "-q", "--detach", str(tree))
+    say(log, f"git -C {a} worktree add --detach {tree}", wt)
+    assert set(clones.find(wt, log)) == {a, b, inside, tree}
+
+
+def test_clones_a_subagent_made_are_found(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    sub = log.parent / "s1" / "subagents" / "agent-1.jsonl"
+    sub.parent.mkdir(parents=True)
+    c = clone(origin, tmp_path / "by-sub")
+    say(sub, f"git clone {origin} {c}", wt)
+    assert clones.find(wt, log) == [c]
+
+
+def test_a_plain_folder_session_carries_its_clones_too(origin, tmp_path):  # noqa: F811
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    (folder / "plan.md").write_text("plan\n")
+    log = tmp_path / "log.jsonl"
+    say(log, "true", folder, at=time.time() - 5)
+    c = beside(origin, tmp_path, log, folder)
+    (c / "app.py").write_text("changed\n")
+    archive, m = handoff.capture(folder, session_log=log)
+    assert m["kind"] == "folder" and len(m["clones"]) == 1
+    target = tmp_path / "plain-target"
+    report = handoff.restore(target, archive, clone_url=lambda repo: str(origin))
+    assert report["ok"] is True, report
+    assert (target / handoff.CLONES_DIR / "canopy" / "app.py").read_text() == "changed\n"

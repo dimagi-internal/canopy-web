@@ -32,6 +32,12 @@ A GIT snapshot whose target folder is not a checkout (the target has no clone of
 the repo) makes the folder one, from the snapshot's origin, and then restores as
 usual; if that fails the folder is left as it was found.
 
+The git CLONES a session made outside its checkout (`clones.py`) travel too: the ones
+holding work that is on no remote (commits on any branch, changes, untracked files) are
+packed the same way and restored under CLONES_DIR in the session's folder. One that could
+not be carried is named (`clones_left`), and then the restore is not `ok`: the box it left
+still holds the only copy. No remote URL is ever packed or reported, only the normalized repo.
+
 Stdlib only, and imported by BOTH runners (the cloud box puts this package on its
 path, `_expose_repo_packages`), so the two cannot disagree about the format.
 """
@@ -42,6 +48,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -49,7 +56,7 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
-from . import platform_jobs
+from . import clones, platform_jobs
 from .platform_jobs import no_window
 
 FORMAT = 1
@@ -86,6 +93,14 @@ FOLDER_SKIP_DIRS = frozenset({
     ".pytest_cache", ".ruff_cache", ".tox", ".cache", "dist", "build", ".next",
 })
 
+#: Where a move puts the session's clones, in its folder; kept out of `git status`
+#: (`info/exclude`), and found there again by the next move.
+CLONES_DIR = ".canopy-clones"
+#: Clones looked at in one move, and the seconds they may take: canopy-web waits
+#: `handoff.CAPTURE_WAIT` for the whole snapshot. Past either, the rest are named as left.
+MAX_CLONES = 30
+CLONES_SECONDS = 60.0
+
 #: How long the agent's first command waits for the marker before giving up.
 WAIT_SECONDS = 180
 
@@ -94,13 +109,19 @@ class SnapshotError(RuntimeError):
     """The work could not be packed (too big, not a git worktree, git failed)."""
 
 
+def redact(text: str) -> str:
+    """`text` without the login part of any URL in it: git's errors repeat a remote as it is
+    written, and a cloud clone's can hold a token."""
+    return re.sub(r"(\w+://)[^/\s'\"]*@", r"\1", text)
+
+
 def _git(cwd: Path, *args: str, env: dict | None = None, timeout: float = 120,
          check: bool = True, text: bool = True, input=None):
     proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=text,
                           timeout=timeout, env=env, input=input, **no_window())
     if check and proc.returncode != 0:
         err = proc.stderr if text else proc.stderr.decode("utf-8", "replace")
-        raise SnapshotError(f"git {args[0]} failed: {' '.join(str(err).split())[:300]}")
+        raise SnapshotError(f"git {args[0]} failed: {redact(' '.join(str(err).split()))[:300]}")
     return proc
 
 
@@ -142,8 +163,9 @@ def normalize_remote(url: str) -> str:
     if not u:
         return ""
     if "://" in u:
-        u = u.split("://", 1)[1]
-        u = u.split("@", 1)[-1]
+        u = re.split(r"[?#]", u.split("://", 1)[1], maxsplit=1)[0]
+        host, slash, rest = u.partition("/")
+        u = host.rsplit("@", 1)[-1] + slash + rest
     elif "@" in u and ":" in u:  # git@github.com:org/repo
         u = u.split("@", 1)[1].replace(":", "/", 1)
     u = u.rstrip("/")
@@ -163,9 +185,126 @@ def _default_branch_ref(worktree: Path) -> str:
     return ""
 
 
-def capture(worktree: Path, *, transcript: Path | None = None,
+def capture(worktree: Path, *, transcript: Path | None = None, session_log: Path | None = None,
             max_bytes: int = MAX_ARCHIVE_BYTES) -> tuple[bytes, dict]:
-    """Pack `worktree`'s work. Returns (archive bytes, manifest).
+    """Pack `worktree`'s work, and that of the clones the session made. Returns (archive
+    bytes, manifest).
+
+    `transcript` is the conversation to carry, when it is wanted. `session_log` is the same
+    file, given always: only read, to find the clones (`clones.find`)."""
+    log = session_log or transcript
+    try:
+        found, trouble = clones.find(worktree, log), ""
+    except Exception as exc:  # noqa: BLE001 — the session's own work still travels, and this is said
+        found, trouble = [], f"could not look for the clones this session made ({redact(str(exc))[:200]})"
+    archive, manifest = _capture_one(worktree, transcript=transcript, max_bytes=max_bytes)
+    carried, left, clean = _capture_clones(found, max_bytes)
+    if trouble:
+        left.append({"path": str(worktree), "repo": "", "why": trouble})
+    if not (carried or left or clean):
+        return archive, manifest
+    return _with_clones(archive, carried, left, clean, max_bytes)
+
+
+def clones_with_work(folder: Path, session_log: Path | None) -> list[str]:
+    """The paths of the session's clones that hold work on no remote. For a box with no
+    folder of the session left to pack: there may still be something to lose."""
+    carried, left, _ = _capture_clones(clones.find(folder, session_log), MAX_ARCHIVE_BYTES)
+    return [row["path"] for _, row in carried] + [row["path"] for row in left]
+
+
+def _capture_clones(found: list[Path], max_bytes: int) -> tuple[list[tuple[bytes, dict]], list[dict], list[dict]]:
+    """(carried as (archive, its manifest row), left behind with why, clean) of `found`."""
+    carried, left, clean = [], [], []
+    until = time.monotonic() + CLONES_SECONDS
+    for n, path in enumerate(found):
+        row = {"path": str(path), "repo": ""}
+        if n >= MAX_CLONES or time.monotonic() > until:
+            left.append({**row, "why": "there were too many clones to pack in the time a move has"})
+            continue
+        try:
+            row["repo"] = normalize_remote(_out(path, "remote", "get-url", "origin", check=False))
+            if _git(path, "rev-parse", "-q", "--verify", "HEAD", check=False).returncode != 0:
+                if status_entries(path):
+                    left.append({**row, "why": "it has no commit yet, so there is nothing to pack it against"})
+                continue
+            archive, m = _capture_one(path, max_bytes=max_bytes, clone=True)
+            row.update({k: m[k] for k in ("repo", "branch", "head", "local_commits", "staged_files",
+                                          "unstaged_files", "untracked_files", "skipped", "branches")})
+            stashes = len(_out(path, "stash", "list", check=False).splitlines())
+        except (SnapshotError, OSError, subprocess.SubprocessError) as exc:
+            left.append({**row, "why": redact(str(exc))[:300]})
+            continue
+        # The stash is the clone's, shared by its worktrees: said once, by the clone.
+        if stashes and (path / ".git").is_dir():
+            left.append({"path": str(path), "repo": row["repo"],
+                         "why": f"its {stashes} stash(es) are not carried"})
+        if any(row[k] for k in ("local_commits", "staged_files", "unstaged_files", "untracked_files",
+                                "branches")):
+            carried.append((archive, row))
+        elif not stashes:
+            clean.append({k: row[k] for k in ("path", "repo", "branch", "skipped")})
+    return carried, left, clean
+
+
+def _with_clones(archive: bytes, carried, left, clean, max_bytes: int) -> tuple[bytes, dict]:
+    """`archive` with the clones in it. Over the cap, the transcript goes first (as for the
+    session's own work), then the biggest clone, named as left behind."""
+    members = _members(archive)
+    manifest = json.loads(members.pop("manifest.json"))
+    carried, left = list(carried), list(left)
+    while True:
+        taken, rows, packed = set(), [], []
+        for n, (data, row) in enumerate(carried):
+            base = re.sub(r"[^A-Za-z0-9._-]", "-", Path(row["path"]).name).lstrip(".") or "clone"
+            name = next(x for x in (base, *(f"{base}-{i}" for i in range(2, len(carried) + 2))) if x not in taken)
+            taken.add(name)
+            rows.append({**row, "name": name, "member": f"clones/{n}.tar.gz"})
+            packed.append((f"clones/{n}.tar.gz", data))
+        manifest.update(clones=rows, clones_left=left, clones_clean=clean)
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as src, \
+                tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for info in src.getmembers():   # keeps each file's own mode
+                if info.name in members:
+                    tar.addfile(info, src.extractfile(info))
+            for name, data in (("manifest.json", json.dumps(manifest, indent=1).encode()), *packed):
+                info = tarfile.TarInfo(name)
+                info.size, info.mode = len(data), 0o644
+                tar.addfile(info, io.BytesIO(data))
+        out = buf.getvalue()
+        if len(out) <= max_bytes:
+            break
+        if members.pop("transcript.jsonl", None) is not None:
+            manifest["transcript"] = None
+            manifest["transcript_dropped"] = "the transcript did not fit under the size cap"
+        elif carried:
+            big = max(carried, key=lambda c: len(c[0]))
+            carried.remove(big)
+            left.append({"path": big[1]["path"], "repo": big[1]["repo"],
+                         "why": f"its work is {len(big[0]) / 1048576:.1f} MB packed and does not fit under the "
+                                f"{max_bytes / 1048576:.1f} MB cap"})
+        else:
+            raise SnapshotError(f"the work is {len(out) / 1048576:.1f} MB packed, "
+                                f"over the {max_bytes / 1048576:.1f} MB cap")
+    manifest["bytes"], manifest["sha256"] = len(out), hashlib.sha256(out).hexdigest()
+    return out, manifest
+
+
+def _unpushed_branches(clone: Path, current: str) -> list[str]:
+    """The clone's other local branches with commits on no remote. None for an added
+    worktree: its clone's branches may be another session's."""
+    if not (clone / ".git").is_dir():
+        return []
+    names = _out(clone, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
+    return [b for b in names if b != current
+            and int(_out(clone, "rev-list", "--count", f"refs/heads/{b}", "--not", "--remotes") or 0)]
+
+
+def _capture_one(worktree: Path, *, transcript: Path | None = None,
+                 max_bytes: int = MAX_ARCHIVE_BYTES, clone: bool = False) -> tuple[bytes, dict]:
+    """Pack ONE checkout's (or plain folder's) work. `clone`: a clone the session made, whose
+    other unpushed branches travel too, and which waits for no fetch.
 
     The manifest is what canopy-web shows and tells the target agent: what was
     carried, and what was deliberately left behind (`skipped`). Raises
@@ -195,7 +334,7 @@ def capture(worktree: Path, *, transcript: Path | None = None,
     # pushed, are on origin no more, and the target could not get them.
     base = _default_branch_ref(worktree)
     carried = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", base) or 0) if base else local
-    if carried and _is_shallow(worktree) and _whole_history(worktree, None, tries=1, timeout=60):
+    if carried and not clone and _is_shallow(worktree) and _whole_history(worktree, None, tries=1, timeout=60):
         # In a shallow clone main's history is cut, so commits that ARE on it count as
         # local work, all the way back to the first one: a clean checkout packed the
         # repo's whole history and went over the cap.
@@ -214,6 +353,8 @@ def capture(worktree: Path, *, transcript: Path | None = None,
         path = worktree / rel
         if is_secret_name(rel):
             skipped.append({"path": rel, "why": "its name says it holds a secret"})
+        elif rel.endswith("/") and clones.is_checkout(path):
+            skipped.append({"path": rel, "why": "a git clone of its own: it travels as one of the session's clones"})
         elif path.is_symlink() or not path.is_file():
             skipped.append({"path": rel, "why": "not a regular file"})
         elif path.stat().st_size > MAX_FILE_BYTES:
@@ -240,12 +381,19 @@ def capture(worktree: Path, *, transcript: Path | None = None,
         "transcript": None,
         "cwd": str(worktree),
     }
+    if clone:
+        manifest["branches"] = _unpushed_branches(worktree, branch)
 
     with tempfile.TemporaryDirectory(prefix="canopy-handoff-") as tmp:
         bundle = Path(tmp) / "local.bundle"
         if carried:
             _git(worktree, "bundle", "create", str(bundle), "HEAD", "--not",
                  *([base] if base else ["--remotes"]))
+
+        others = Path(tmp) / "branches.bundle"
+        if manifest.get("branches"):
+            _git(worktree, "bundle", "create", str(others),
+                 *(f"refs/heads/{b}" for b in manifest["branches"]), "--not", "--remotes")
 
         def pack(with_transcript: bool) -> bytes:
             buf = io.BytesIO()
@@ -264,6 +412,8 @@ def capture(worktree: Path, *, transcript: Path | None = None,
                 add("manifest.json", json.dumps(m, indent=1).encode())
                 if bundle.exists():
                     add("local.bundle", bundle.read_bytes())
+                if others.exists():
+                    add("branches.bundle", others.read_bytes())
                 add("staged.patch", staged)
                 add("unstaged.patch", unstaged)
                 for rel in untracked:
@@ -315,6 +465,8 @@ def _folder_files(folder: Path) -> tuple[list[str], list[dict]]:
             rel = (rel_dir / d).as_posix()
             if (here / d).is_symlink():
                 skipped.append({"path": rel, "why": "not a regular file"})
+            elif d == CLONES_DIR and here == folder:
+                continue   # clones an earlier move brought: packed as clones
             elif d in FOLDER_SKIP_DIRS:
                 if d != ".git":
                     skipped.append({"path": rel + "/", "why": "dependencies, caches or build "
@@ -429,7 +581,7 @@ def _safe_rel(rel: str) -> bool:
 
 
 def restore(worktree: Path, archive: bytes, *, env: dict | None = None,
-            origin_url: str = "") -> dict:
+            origin_url: str = "", clone_url=None) -> dict:
     """Unpack `archive` into the session folder at `worktree` and check the result.
 
     Never raises for a refusal or a failed step: returns a report a person (and
@@ -437,7 +589,65 @@ def restore(worktree: Path, archive: bytes, *, env: dict | None = None,
     HEAD and the diff all equal the source's; for a folder snapshot, when every
     file's checksum does. `env` is the git environment for `fetch` (a cloud turn's
     GitHub identity). `origin_url` is where to fetch from when `worktree` is not a
-    checkout yet; by default it is derived from the snapshot's repo."""
+    checkout yet; by default it is derived from the snapshot's repo (`clone_url(repo)`
+    does the same for each of the session's clones). `ok` also needs every clone that
+    was carried restored exactly, and none left behind."""
+    report = _restore_one(worktree, archive, env=env, origin_url=origin_url)
+    if report["restored"]:
+        _restore_clones(Path(worktree), archive, report, env, clone_url or origin_url_for)
+    return report
+
+
+def _restore_clones(worktree: Path, archive: bytes, report: dict, env, clone_url) -> None:
+    """The session's clones, each into its own folder under CLONES_DIR."""
+    members = _members(archive)
+    manifest = json.loads(members["manifest.json"])
+    rows, left = manifest.get("clones") or [], manifest.get("clones_left") or []
+    if rows:
+        report["clones"] = []
+        try:
+            _exclude_clones(worktree)
+        except (SnapshotError, OSError) as exc:
+            report["notes"].append(f"could not hide {CLONES_DIR} from git status: {redact(str(exc))[:200]}")
+    for row in rows:
+        name = str(row.get("name") or "")
+        to = worktree / CLONES_DIR / name
+        got = {"path": row.get("path"), "to": str(to), "repo": row.get("repo") or "", "ok": False}
+        if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", name):
+            got["error"] = "the snapshot gives it an unsafe name"
+        elif to.exists():
+            got["error"] = "something is already there, so nothing was restored over it"
+        else:
+            one = _restore_one(to, members.get(str(row.get("member"))) or b"", env=env,
+                               origin_url=clone_url(row.get("repo") or ""))
+            got.update({k: one[k] for k in ("ok", "branch", "head", "notes", "mismatch", "error", "counts")
+                        if k in one})
+        if not got["ok"]:
+            report["mismatch"].append({"what": f"the clone {row.get('path')}",
+                                       "why": got.get("error") or got.get("mismatch")})
+        report["clones"].append(got)
+    if left:
+        report["clones_left"] = left
+        report["mismatch"].append({"what": "clones whose work was left behind",
+                                   "paths": [f"{x.get('path')} ({x.get('why')})" for x in left]})
+    report["ok"] = report["ok"] and not report["mismatch"]
+
+
+def _exclude_clones(worktree: Path) -> None:
+    if not (worktree / ".git").exists():
+        return
+    path = Path(os.path.join(worktree, _out(worktree, "rev-parse", "--git-path", "info/exclude")))
+    have = path.read_text() if path.exists() else ""
+    line = f"/{CLONES_DIR}/"
+    if line not in have.splitlines():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as fh:
+            fh.write(("" if not have or have.endswith("\n") else "\n") + line + "\n")
+
+
+def _restore_one(worktree: Path, archive: bytes, *, env: dict | None = None,
+                 origin_url: str = "") -> dict:
+    """`restore` for one checkout or plain folder."""
     worktree = Path(worktree)
     report: dict = {"ok": False, "restored": False, "notes": [], "mismatch": []}
     try:
@@ -461,7 +671,7 @@ def restore(worktree: Path, archive: bytes, *, env: dict | None = None,
             adopted = True
         _restore(worktree, manifest, members, report, env)
     except (SnapshotError, OSError, subprocess.SubprocessError) as exc:
-        report["error"] = str(exc)[:500]
+        report["error"] = redact(str(exc))[:500]
         if adopted and not report["restored"]:
             # Leave the folder as it was found: a half-made checkout is worse than none.
             shutil.rmtree(worktree / ".git", ignore_errors=True)
@@ -483,6 +693,11 @@ def _adopt(folder: Path, manifest: dict, report: dict, env, origin_url: str) -> 
     of the snapshot's repo, so a git snapshot can be restored into it. Files already
     there stay, as untracked files the restore leaves alone."""
     url = origin_url or origin_url_for(manifest.get("repo") or "")
+    if not url and "branches" in manifest and not manifest.get("repo"):
+        # A clone with no origin at all (`git init`): its bundle holds its whole history.
+        folder.mkdir(parents=True, exist_ok=True)
+        _git(folder, "init", "-q")
+        return
     if not url:
         raise SnapshotError(f"{folder} is not a git worktree, and the snapshot names no repo "
                             "this runner could fetch to make it one")
@@ -611,6 +826,15 @@ def _restore(worktree: Path, manifest: dict, members: dict, report: dict, env) -
     else:
         _git(worktree, "checkout", "-q", "--detach", head)
 
+    if members.get("branches.bundle"):
+        with tempfile.NamedTemporaryFile(suffix=".bundle", delete=False) as fh:
+            fh.write(members["branches.bundle"])
+        try:
+            _git(worktree, "fetch", "--quiet", fh.name,
+                 *(f"refs/heads/{b}:refs/heads/{b}" for b in manifest.get("branches") or []))
+        finally:
+            os.unlink(fh.name)
+
     for name, flags in (("staged.patch", ("--index",)), ("unstaged.patch", ())):
         patch = members.get(name) or b""
         if patch.strip():
@@ -731,6 +955,17 @@ def write_marker(worktree: Path, report: dict) -> Path | None:
 
 def summary(report: dict) -> str:
     """One line for a log or a result note."""
+    said = _summary_one(report)
+    rows, left = report.get("clones") or [], report.get("clones_left") or []
+    if rows:
+        good = sum(1 for r in rows if r.get("ok"))
+        said += f"; {good} of {len(rows)} clone{'s' if len(rows) > 1 else ''} restored"
+    if left:
+        said += f"; {len(left)} left behind"
+    return said
+
+
+def _summary_one(report: dict) -> str:
     if report.get("error"):
         return f"restore failed: {report['error']}"
     c = report.get("counts") or {}
