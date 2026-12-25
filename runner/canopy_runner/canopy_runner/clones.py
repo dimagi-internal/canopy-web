@@ -61,8 +61,8 @@ def _scratch(folder: Path) -> list[Path]:
     """The Claude CLI's scratch folders for a session of `folder`: named after its path."""
     encoded = re.sub(r"[^A-Za-z0-9]", "-", str(folder))
     roots = {Path(tempfile.gettempdir()), Path("/tmp")}
-    uid = getattr(os, "getuid", lambda: "")()
-    return [p for r in roots if (p := r / f"claude-{uid}" / encoded).is_dir()]
+    name = f"claude-{os.getuid()}" if hasattr(os, "getuid") else "claude"
+    return [p for r in roots if (p := r / name / encoded).is_dir()]
 
 
 def _inside(root: Path) -> set[Path]:
@@ -156,9 +156,10 @@ def _named(command: str, cwd: str) -> set[Path]:
     names_of = {"HOME": str(Path.home()), "PWD": cwd}
     for name, value in _ASSIGN.findall(command):
         names_of[name] = _expand(value.strip("\"'"), names_of)
+    names_of = {k: _slashes(v) for k, v in names_of.items()}
     bases, names = {cwd} if cwd else set(), set()
-    for raw in _TOKEN.findall(_expand(command, names_of)):
-        token = raw.split("=", 1)[1] if re.match(r"^[A-Za-z_]\w*=", raw) else raw
+    for raw in _TOKEN.findall(_expand(_slashes(command), names_of)):
+        token = _drive(raw.split("=", 1)[1] if re.match(r"^[A-Za-z_]\w*=", raw) else raw)
         if not token or token.startswith("-"):
             continue
         last = token.rstrip("/").rsplit("/", 1)[-1]
@@ -166,17 +167,31 @@ def _named(command: str, cwd: str) -> set[Path]:
         if "://" in token or "$" in token:
             # A loop's variable: `$TMP/$r` is still a place under `$TMP`.
             head = token.split("$", 1)[0].rstrip("/")
-            if "://" not in token and head.startswith("/"):
+            if "://" not in token and _rooted(head):
                 bases.add(head)
             continue
         if token.startswith("~"):
             token = os.path.expanduser(token)
-        if token.startswith("/"):
+        if _rooted(token):
             bases.add(token)
         elif cwd and ("/" in token or token in (".", "..")):
             bases.add(os.path.join(cwd, token))
     names -= {"", ".", ".."}
     return {Path(b) for b in bases} | {Path(b) / n for b in bases for n in names}
+
+
+def _slashes(text: str, windows: bool = os.name == "nt") -> str:
+    """On Windows a path may be spelled with either slash; read as one."""
+    return text.replace("\\", "/") if windows else text
+
+
+def _drive(token: str, windows: bool = os.name == "nt") -> str:
+    """Git Bash's `/c/Users/x` as Windows knows it, `c:/Users/x`."""
+    return re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:", token) if windows else token
+
+
+def _rooted(token: str, windows: bool = os.name == "nt") -> bool:
+    return token.startswith("/") or (windows and re.match(r"[A-Za-z]:/", token) is not None)
 
 
 def _expand(text: str, values: dict) -> str:

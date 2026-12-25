@@ -185,6 +185,13 @@ def test_clones_are_found_however_the_command_spelled_them(session, origin, tmp_
     assert set(clones.find(wt, log)) == {a, b, inside, tree}
 
 
+def test_windows_paths_are_read_in_every_spelling():
+    for spelled in ("C:\\Users\\x\\repo", "C:/Users/x/repo", "/C/Users/x/repo"):
+        token = clones._drive(clones._slashes(spelled, windows=True), windows=True)
+        assert token == "C:/Users/x/repo" and clones._rooted(token, windows=True)
+    assert clones._drive("/c/x", windows=False) == "/c/x" and not clones._rooted("C:/x", windows=False)
+
+
 def test_clones_a_subagent_made_are_found(session, origin, tmp_path):  # noqa: F811
     wt, log = session
     sub = log.parent / "s1" / "subagents" / "agent-1.jsonl"
