@@ -5,6 +5,7 @@ Real git and real files, as in test_handoff_clones.py."""
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -19,6 +20,8 @@ def tmp_root(tmp_path, monkeypatch):
     root = tmp_path / "tmp"
     root.mkdir()
     monkeypatch.setattr(clones.tempfile, "gettempdir", lambda: str(root))
+    # The CLI's name repeats the whole path: under pytest's own, too long for Windows.
+    monkeypatch.setattr(clones, "scratch_name", lambda folder: Path("claude", Path(folder).name))
     return root
 
 
