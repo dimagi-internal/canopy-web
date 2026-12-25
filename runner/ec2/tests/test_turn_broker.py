@@ -100,6 +100,7 @@ class _Box:
                                     # The kernel's answer (SO_PEERCRED, Linux only): this process.
                                     uid_of=lambda conn: os.getuid(),
                                     ensure=lambda user, home, run: me,
+                                    share=lambda *a, **k: [],
                                     grant=lambda path, user, run: self.calls.append(["grant", str(path), user]),
                                     mkdir=lambda d, uid, gid, mode: (d.mkdir(parents=True, exist_ok=True),
                                                                      os.chmod(d, mode)))
@@ -252,14 +253,101 @@ def test_turn_users_off_by_default(cloud_runner):
 def test_a_turn_user_attempt_is_signalled_through_the_broker(cloud_runner, monkeypatch, tmp_path):
     asked = []
     monkeypatch.setattr(cloud_runner, "_turn_broker", lambda op, body=b"", **f: asked.append((op, f)) or {"ok": True})
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(tmp_path))
     d = tmp_path / T / "attempt-2"
     d.mkdir(parents=True)
-    proc = cloud_runner.RelayProc(d, {"child_pid": 999999, "host_pid": 999998}, turn_user=True)
+    proc = cloud_runner.RelayProc(d, {"child_pid": 999999, "host_pid": 999998})
     monkeypatch.setattr(proc, "poll", lambda: None)
     proc.terminate()
     proc.kill()
     assert asked == [("signal", {"turn": T, "attempt": 2, "sig": "TERM"}),
                      ("signal", {"turn": T, "attempt": 2, "sig": "KILL"})]
+
+
+# What a turn leaves in its own attempt is that turn's word: none of it may reach the runner's files
+# or another process.
+
+@pytest.fixture
+def attempt(cloud_runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(tmp_path / "root"))
+    monkeypatch.setattr(cloud_runner, "TURN_STATE_ROOT", tmp_path / "state")
+    (tmp_path / "state" / T).mkdir(parents=True)
+    d = tmp_path / "root" / "dimagi" / "turns" / T / "attempt-1"
+    d.mkdir(parents=True)
+    return d
+
+
+def test_the_runner_reads_only_the_attempts_own_plain_files(cloud_runner, monkeypatch, attempt, tmp_path):
+    private = tmp_path / "runners-own"
+    private.write_text(json.dumps({"code": 0, "child_pid": 5, "secret": "s3"}) + "\n")
+    files = cloud_runner._Attempt(attempt)
+    for name in ("stderr.log", "host.json", "exit.json", "wire.log"):
+        (attempt / name).symlink_to(private)
+    assert files.tail("stderr.log") == "" and files.json("host.json") == {} and files.exit_code() is None
+    assert cloud_runner._wire_scan(attempt)["size"] == 0
+    with pytest.raises(OSError):
+        files.open("wire.log")
+    os.mkfifo(attempt / "pack.json")   # nobody writes to it: a plain open would wait for ever
+    with pytest.raises(OSError):
+        files.open("pack.json")
+    (attempt / "real").write_text("mine")
+    assert files.tail("real") == "mine"
+    monkeypatch.setattr(cloud_runner._Attempt, "uid", lambda self: os.getuid() + 1)   # someone else's file
+    assert files.tail("real") == ""
+
+
+def test_a_pid_the_turn_names_is_never_signalled(cloud_runner, monkeypatch, attempt):
+    asked = []
+    monkeypatch.setattr(cloud_runner, "_turn_broker", lambda op, body=b"", **f: asked.append((op, f)) or {"ok": True})
+    bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        (attempt / "host.json").write_text(json.dumps({"child_pid": bystander.pid, "host_pid": bystander.pid}))
+        # `turn_user` left out, as a turn could: whose attempt it is comes from where it is.
+        (attempt / "spawn.json").write_text(json.dumps({"stdin": False}))
+        proc = cloud_runner.RelayProc.attach(attempt)
+        assert proc.turn_user and proc.poll() == 255
+        assert bystander.poll() is None
+        assert asked == [("signal", {"turn": T, "attempt": 1, "sig": "KILL"})]
+    finally:
+        bystander.kill()
+        bystander.wait()
+
+
+@pytest.mark.parametrize("junk", [{"child_pid": "x", "host_pid": []}, {"child_pid": 1e400}, [1]])
+def test_state_that_is_not_state_ends_the_turn_rather_than_the_reader(cloud_runner, monkeypatch, attempt, junk):
+    monkeypatch.setattr(cloud_runner, "_turn_broker", lambda op, body=b"", **f: {"ok": True})
+    (attempt / "host.json").write_text(json.dumps(junk))
+    (attempt / "exit.json").write_text('{"code": "soon"}')
+    assert cloud_runner.RelayProc.attach(attempt).poll() == 255
+
+
+def test_progress_is_kept_where_the_turn_cannot_write(cloud_runner, attempt, tmp_path):
+    files = cloud_runner._Attempt(attempt)
+    (attempt / "progress.json").write_text(json.dumps({"emitted_offset": 3}))   # an older daemon's
+    assert files.progress() == {"emitted_offset": 3}
+    files.write_progress({"emitted_offset": 7})
+    assert files.progress() == {"emitted_offset": 7}
+    assert json.loads((attempt / "progress.json").read_text()) == {"emitted_offset": 3}
+
+
+def test_what_the_runner_says_to_a_turn_reaches_only_that_turns_socket(cloud_runner, monkeypatch, attempt):
+    d = pathlib.Path(tempfile.mkdtemp(prefix="tb-", dir="/tmp"))
+    try:
+        server = socket.socket(socket.AF_UNIX)
+        server.bind(str(d / "other"))
+        server.listen()
+        (attempt / "in.sock").symlink_to(d / "other")
+        monkeypatch.setattr(cloud_runner, "RELAY_START_TIMEOUT", 0.2)
+        proc = cloud_runner.RelayProc(attempt, {}, stdin=True)
+        monkeypatch.setattr(proc, "poll", lambda: None)
+        monkeypatch.setattr(cloud_runner, "_peer_uid", lambda sock: os.getuid() + 1)
+        with pytest.raises(BrokenPipeError):
+            proc.stdin.write("a prompt")
+        server.settimeout(5)
+        assert server.accept()[0].recv(100) == b""
+        server.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def test_the_turn_broker_is_installed_only_where_turned_on(cloud_runner):

@@ -241,12 +241,14 @@ PLUGIN_SHARE = (".claude/plugins/cache", ".claude/plugins/data/*/node-deps", ".l
 #: longer, each held on to the plugin versions the runner had removed since: 40 of them, in a day.
 FARMS_KEPT = 2
 FARM_UNUSED_SECONDS = 30 * 60
-#: The same, when what is mounted cannot be read.
 #: Which way of making a farm made this one: a farm made another way is never reused or served.
 FARM_LAYOUT = "v:3"
+#: FARM_UNUSED_SECONDS, when what is mounted cannot be read.
 FARM_MIN_AGE_SECONDS = 24 * 3600
 #: Longer than any farm takes to make (its copies time out first).
 FARM_MAKING_SECONDS = 2 * 3600
+#: How long a turn waits for another to finish making it: less than its runner waits for the turn.
+FARM_WAIT_SECONDS = 150
 
 
 def _shared_env():
@@ -307,20 +309,21 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
 
     A farm is reused while the runner's installed plugins are unchanged. When they change, the
     turn starts on the newest farm there is and the new one is made beside it (seconds, for a
-    runner's whole cache), so only a runner's very first turn waits for one. [] on anything
-    unexpected: the turn runs without the runner's plugins rather than not at all."""
+    runner's whole cache), so only a runner's very first turn waits for one. Raises Refused when
+    there is none to give: canopy's gating guard is one of these plugins, so a turn started without
+    them would run with no rails and no error."""
     home = pathlib.Path(runner.get("home") or "")
     uid, gid = runner.get("uid"), runner.get("gid")
     if not home.is_absolute() or type(uid) is not int or type(gid) is not int or uid <= 0:
-        return []
+        raise Refused("That runner has no home the broker knows.")
     rels: list[str] = []
     for pattern in PLUGIN_SHARE:
         for p in sorted(home.glob(pattern)):
             rel = str(p.relative_to(home))
             if os.path.realpath(p) == str(p) and (p.is_dir() or p.is_file()):
                 rels.append(rel if p.is_dir() else f"f:{rel}")
-    if not rels:
-        return []
+    if not any(r.startswith(".claude/plugins/cache") for r in rels):
+        raise Refused("This runner has no plugins installed yet, so the turn would run without canopy's rails.")
     key_src = [str(uid), FARM_LAYOUT]
     for name in (".claude/plugins/installed_plugins.json", ".claude/plugins/cache",
                  *(r.removeprefix("f:") for r in rels)):
@@ -347,15 +350,17 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
             # out what this code shares, e.g. every plugin marketplace. Make the new one first.
             ready = None
         if ready is None:
-            return _farm_binds(farm, home) if _make_farm(farm, home, rels, uid, gid, run, runner_id) else []
+            if not _make_farm(farm, home, rels, uid, gid, run, runner_id):
+                raise Refused("Couldn't give the turn its plugins, so it would run without canopy's rails.")
+            return _farm_binds(farm, home)
         threading.Thread(target=_make_farm, args=(farm, home, rels, uid, gid, run, runner_id),
                          daemon=True, name=f"farm-{runner_id}").start()
         with contextlib.suppress(OSError):
             os.utime(ready, None if now is None else (now, now))
         return _farm_binds(ready, home)
-    except OSError as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         _log(f"runner {runner_id}: no plugin farm ({exc})")
-        return []
+        raise Refused("Couldn't give the turn its plugins, so it would run without canopy's rails.") from None
 
 
 #: Where a turn sees its own copy of each marketplace that lives outside the shared folders: in
@@ -477,17 +482,22 @@ def _farm_plugins(folder: pathlib.Path, manifest: dict, installed: dict, uid: in
         manifest["metadata"].pop("pluginRoot", None)   # it would be put before the paths above
 
 
-#: Farms being made, so two turns starting at once make one.
-_FARMING: set = set()
+#: Farms being made, each with the event its maker sets when it ends: two turns starting at once make
+#: one, and the second waits for it.
+_FARMING: dict[str, threading.Event] = {}
 _FARMING_LOCK = threading.Lock()
 
 
 def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid: int, run,
                runner_id: str) -> bool:
+    """Make the farm, or wait for the thread already making it. -> is it there."""
     with _FARMING_LOCK:
-        if str(farm) in _FARMING:
-            return False
-        _FARMING.add(str(farm))
+        maker = _FARMING.get(str(farm))
+        if maker is None:
+            _FARMING[str(farm)] = threading.Event()
+    if maker is not None:
+        maker.wait(FARM_WAIT_SECONDS)
+        return (farm / ".done").exists()
     tmp = farm.with_name(f".{farm.name}.{os.getpid()}.{threading.get_ident()}")
     try:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -519,13 +529,13 @@ def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid
         shutil.rmtree(farm, ignore_errors=True)
         os.rename(tmp, farm)
         return True
-    except OSError as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         _log(f"runner {runner_id}: no plugin farm ({exc})")
         return False
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         with _FARMING_LOCK:
-            _FARMING.discard(str(farm))
+            _FARMING.pop(str(farm)).set()
 
 
 def _farm_layout(farm: pathlib.Path) -> set:
@@ -1744,13 +1754,25 @@ def serve(path: str = SOCKET_PATH) -> None:
     server.serve_forever()
 
 
-UNIT = """[Unit]
+#: The files this daemon is made of, itself first: installed together by
+#: cloud_runner.install_turn_broker, and named together by the unit (`bundle_code`).
+BUNDLE = ("turn_broker.py", "shared_env.py", "prune_caches.py")
+
+
+def bundle_code() -> str:
+    """The name of the code installed here, as `cloud_runner.bundle_code` works it out."""
+    here = pathlib.Path(os.path.abspath(__file__)).parent
+    parts = [here / name for name in BUNDLE]
+    return hashlib.sha256(b"".join(p.read_bytes() for p in parts if p.is_file())).hexdigest()[:16]
+
+
+UNIT = """# code {code}
+[Unit]
 Description=Canopy turn broker: start an agent's turn as that agent's own user
 After=canopy-runners.service
 
 [Service]
 Type=simple
-Environment=CANOPY_TURN_BROKER_SHA={sha}
 ExecStart=/usr/bin/python3 {path}
 Restart=always
 RestartSec=5
@@ -1780,7 +1802,7 @@ def install(*, run=subprocess.run, unit_path: pathlib.Path | None = None) -> boo
     unit_path = unit_path or UNIT_PATH
     ensure_acl_tools(run=run)
     here = os.path.abspath(__file__)
-    text = UNIT.format(path=here, sha=hashlib.sha256(pathlib.Path(here).read_bytes()).hexdigest())
+    text = UNIT.format(path=here, code=bundle_code())
     try:
         changed = unit_path.read_text() != text
     except OSError:
@@ -2175,12 +2197,11 @@ def _env_flags(path: pathlib.Path) -> dict:
 
 
 def self_check_key(runner_id: str) -> str:
-    parts = []
-    for p in (pathlib.Path(os.path.abspath(__file__)), pathlib.Path(RELAY)):
-        try:
-            parts.append(hashlib.sha256(p.read_bytes()).hexdigest())
-        except OSError:
-            parts.append("-")
+    parts = [bundle_code()]
+    try:
+        parts.append(hashlib.sha256(pathlib.Path(RELAY).read_bytes()).hexdigest())
+    except OSError:
+        parts.append("-")
     se = _shared_env()
     gen = se.current_gen(SHARED_PREFIX) if se else None
     parts.append(gen.name if gen else "-")
