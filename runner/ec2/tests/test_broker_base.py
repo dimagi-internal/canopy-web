@@ -121,7 +121,9 @@ def test_a_request_is_answered_or_refused_in_a_sentence(daemon):
 def test_idle_connections_cannot_take_every_thread(daemon):
     held = [daemon.connect() for _ in range(2)]
     try:
-        assert daemon(b"") == {"error": "busy: too many connections"}
+        with daemon.connect() as conn:   # read only: it is answered and closed before it could send
+            conn.settimeout(10)
+            assert json.loads(conn.recv(4096)) == {"error": "busy: too many connections"}
     finally:
         for conn in held:
             conn.close()

@@ -11532,7 +11532,7 @@ def take_back_agent_clones() -> list[str]:
     for link in links:
         slug, theirs, mine = link.name, _tree_of(link), link.with_name(f".{link.name}.new")
         shutil.rmtree(mine, ignore_errors=True)
-        copied = _copy_commits(theirs, mine)
+        copied = _copy_commits(theirs, mine)   # when not: `_clone_missing_agents`, after the bootstrap
         link.unlink()
         if copied:
             mine.rename(link)
@@ -11544,6 +11544,9 @@ def take_back_agent_clones() -> list[str]:
              if copied else f"agent {slug}: its clone here is its turns' own; this runner clones it again")
         done.append(slug)
     return done
+
+
+_COPY_STEPS = ("init", "remote", "fetch", "checkout")
 
 
 def _copy_commits(theirs: pathlib.Path, mine: pathlib.Path) -> bool:
@@ -11561,7 +11564,43 @@ def _copy_commits(theirs: pathlib.Path, mine: pathlib.Path) -> bool:
                  ("-C", str(mine), "fetch", "--quiet", "--no-tags", "--update-shallow", f"file://{theirs}",
                   "+refs/remotes/origin/main:refs/remotes/origin/main"),
                  ("-C", str(mine), "checkout", "--quiet", "-B", "main", "--track", "origin/main"))
-        return all(_git_quiet(*step, env=env, timeout=300) for step in steps)
+        for step in steps:
+            if not _git_quiet(*step, env=env, timeout=300):
+                _log(f"warn: could not copy {theirs}: git {next(a for a in step if a in _COPY_STEPS)} failed")
+                return False
+    return True
+
+
+def _clone_missing_agents(rows: list) -> list[str]:
+    """Clone again each agent whose plugin is installed here from a clone this runner no longer has.
+    Its next turn would (`_ensure_agent_clone`), but until then every OTHER agent's turn loads that
+    plugin with nothing in it. `rows` are canopy-web's (`_github_readiness`): the repo is never read
+    from a folder a turn can write. With the runner's own refresh identity. -> the agents cloned."""
+    known_path = pathlib.Path.home() / ".claude" / "plugins" / "known_marketplaces.json"
+    try:
+        known = json.loads(known_path.read_text())
+        used = {str(m.get("installLocation") or "") for m in known.values() if isinstance(m, dict)}
+    except (OSError, ValueError, AttributeError):
+        return []
+    done = []
+    for row in rows:
+        slug, repo = str(row.get("agent_slug") or ""), str(row.get("repo") or "")
+        clone = pathlib.Path(AGENT_ROOT) / slug
+        if not slug or _safe_session_dirname(slug) != slug or not _GITHUB_REPO.match(repo) \
+                or str(clone) not in used:
+            continue
+        with _LAZY_BOOTSTRAP_LOCK:   # a turn of its own may be cloning it
+            if clone.exists() or clone.is_symlink():
+                continue
+            _log(f"agent {slug}: its plugin is installed and its clone is gone; cloning it again")
+            _LAZY_CLONER(slug, {**(_clone_refresh_env(slug, None) or {}), AGENT_REPO_ENV: repo})
+            if (clone / ".git").is_dir():
+                done.append(slug)
+    if done:
+        # The turn broker makes turns a new copy of the plugins when this file's time changes.
+        with contextlib.suppress(OSError):
+            os.utime(known_path)
+    return done
 
 
 def _worktrees_of(clone: pathlib.Path, theirs: pathlib.Path) -> list[pathlib.Path]:
@@ -12915,6 +12954,10 @@ def _github_readiness() -> None:
         slug = row.get("agent_slug") or "?"
         _set_check(f"github.{slug}", row.get("status") or "warn", row.get("detail") or "")
         _log(f"github {slug}: {row.get('status')} — {row.get('detail')}")
+    try:
+        _clone_missing_agents(rows)
+    except Exception as exc:  # noqa: BLE001 — each is cloned at its next turn
+        _log(f"warn: could not clone the agents missing here: {exc}")
 
 
 def _run_teed(cmd: list[str], *, env: dict, timeout: float, keep: int = 4,

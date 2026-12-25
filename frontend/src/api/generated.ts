@@ -58129,6 +58129,11 @@ export interface components {
             readonly login: string;
             /** Expires At */
             readonly expires_at?: string | null;
+            /**
+             * Repo
+             * @default
+             */
+            readonly repo: string;
         };
         /**
          * RunnerMintOut
