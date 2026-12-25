@@ -826,6 +826,7 @@ def test_a_turn_its_own_user_cannot_run_does_not_run(own, monkeypatch, tmp_path,
         else:
             own._acp_spawn_for(T)(["claude"], cwd=tmp_path, env={})
     assert asked == [("clear", {"turn": T})]                          # nothing it started lives on
+    assert [f[1:] for f in own._TURN_USER_FAILURES][-1:] == [(T[:8], "no")]
     own._TURN_ENV.relay_turn = ""                                     # nor when there is no relay at all
     with pytest.raises(own.TurnUserError):
         own._spawn_cli(T, ["claude"], tmp_path, {}, tmp_path / "err")

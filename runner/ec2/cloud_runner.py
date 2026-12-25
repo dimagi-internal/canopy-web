@@ -18732,6 +18732,7 @@ class RelayProc:
                 _turn_broker("clear", turn=str(turn_id))
             except OSError as exc2:
                 _log(f"turn {turn_id[:8]}: could not clear what it started: {exc2}")
+            _note_turn_user_failure(turn_id, str(exc))
             raise TurnUserError(f"the turn could not start as {slug}'s own user ({exc})") from exc
         _update_turn_state(turn_id, attempt=attempt.name, attempt_dir=str(attempt), executor=executor,
                            turn_user=True)
@@ -20055,7 +20056,6 @@ def _run_turn(runner_id: str, turn: dict) -> None:
                         agent_slug=_turn_agent_slug(turn), resume_session_id=resume_id,
                     )
             except TurnUserError as exc:
-                _note_turn_user_failure(turn_id, str(exc))
                 ok, text, cli_session_id = False, f"[runner] {exc}", ""
             except Exception as exc:  # never let one turn kill the runner
                 ok, text, cli_session_id = False, f"runner error: {exc}", ""
