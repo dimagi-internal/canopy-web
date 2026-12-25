@@ -61,8 +61,7 @@ jobs:
   # production runs: SQLite ignores row locks, serializes every writer and is loose about
   # types. No shard replays the migrations: each restores main's migrated database and
   # clones a copy per xdist worker (.github/actions/postgres-test-db, ~20 s). The migrations
-  # themselves are proved by `Migrations and packages`; `makemigrations --check` runs on
-  # shard 1 with the other fast static gates, once is enough.
+  # themselves are proved by `Migrations and packages`, which also runs the repo-wide static gates.
   test-backend:
     name: Backend pytest (${{ matrix.shard }}/3)
     if: github.event_name == 'merge_group'
@@ -101,92 +100,8 @@ jobs:
       - name: Sync dependencies
         run: uv sync --extra dev
 
-      # Fast, zero-DB gates before the (longer) test run — they reuse the uv env
-      # already synced above, so they add ~seconds, not a new job spin-up.
-
-      # Catch real bugs: unused imports (F401) and undefined names (F821/F811).
-      # Scoped to pyflakes (`--select F`), not the full ruff ruleset — the repo
-      # isn't style-clean yet, and this gate is about correctness, not formatting.
-      # F403/F405 are ignored: the settings modules use `from base import *` by design.
-      # A new import inside a function (PLC0415) only warns (tests/test_lazy_import_baseline.py).
-      - name: Lint (ruff — pyflakes)
-        if: matrix.shard == 1
-        run: uv run ruff check . --select F --ignore F403,F405
-
-      # A model change without its migration is a class of bug this fast-moving repo
-      # hits often; catch it before it reaches a deploy. Test settings = SQLite, no
-      # DB server needed.
-      - name: Check migrations are in sync
-        if: matrix.shard == 1
-        run: uv run python manage.py makemigrations --check --dry-run
-        env:
-          DJANGO_SETTINGS_MODULE: config.settings.test
-
-      - name: Django system checks
-        if: matrix.shard == 1
-        run: uv run python manage.py check
-        env:
-          DJANGO_SETTINGS_MODULE: config.settings.test
-
-      # Frontend types (frontend/src/api/generated.ts) are GENERATED from the
-      # backend's OpenAPI schema, which Django Ninja builds partly out of route
-      # docstrings — so an edit to a docstring, a schema, or a route makes the
-      # committed file stale. A stale file is a SILENT failure: it is still
-      # self-consistent TypeScript, so the frontend build passes and the next
-      # person to regenerate finds an unrelated diff in their PR.
-      #
-      # A separate workflow cannot be made a required check, for two independent
-      # reasons — it would fail and PRs would merge anyway:
-      #   1. No `merge_group` trigger, so it never reports against the queued
-      #      merge result. Requiring it would have hung the queue forever — see
-      #      the `on:` block at the top of this file.
-      #   2. A `paths:` filter, so it does not run at all on PRs that miss the
-      #      filter, and a required check that never reports blocks the PR.
-      # It lives HERE instead: this job already runs on `merge_group` and gates the
-      # required `Backend tests` check, so there is no ruleset change to make and nothing new
-      # that can deadlock.
-      #
-      # Unconditional, not path-scoped, and that is an upgrade rather than a
-      # cost. The old filter (`apps/**/api.py`, `apps/**/schemas.py`,
-      # `apps/api/**`) was a GUESS about what can move the schema and was
-      # provably incomplete — a Literal fed by an enum in `models.py`, a router
-      # registered elsewhere, or `generated.ts` mangled by a bad merge with no
-      # backend change at all, all slipped past it. Costs ~10s on a 2-minute
-      # job: the uv env above is reused, and only the codegen package is
-      # fetched.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: matrix.shard == 1
-        with:
-          node-version: "24"
-
-      - name: Check generated frontend types are in sync
-        if: matrix.shard == 1
-        env:
-          DJANGO_SETTINGS_MODULE: config.settings.test
-        run: |
-          uv run python -c "
-          import django, json
-          django.setup()
-          from apps.api.api import api
-          with open('frontend/openapi.json', 'w') as f:
-              json.dump(api.get_openapi_schema(), f, indent=2)
-          "
-          # Pinned to the same major the frontend declares, so CI and a local
-          # `npm run gen:api:local` cannot disagree about formatting and report
-          # a phantom diff.
-          npx --yes 'openapi-typescript@^7.13.0' frontend/openapi.json \
-            --output frontend/src/api/generated.ts --immutable
-          if ! git diff --quiet frontend/src/api/generated.ts; then
-            echo "::error file=frontend/src/api/generated.ts::generated.ts is out of date with the OpenAPI schema."
-            echo "You changed a route, a schema, or a route DOCSTRING without regenerating the types."
-            echo "Fix it locally and commit the result:"
-            echo "    cd frontend && npm run gen:api        # backend running on :8000"
-            echo "    # or dump the schema first, then: npm run gen:api:local"
-            echo "--- diff ---"
-            git --no-pager diff frontend/src/api/generated.ts
-            exit 1
-          fi
-          echo "generated.ts is up to date."
+      - name: Restore saved bytecode
+        uses: ./.github/actions/python-bytecode
 
       - name: Build the test database
         uses: ./.github/actions/postgres-test-db
@@ -201,6 +116,7 @@ jobs:
         # `-p randomly --randomly-seed=<seed>`. The seed of `random` itself is left alone.
         env:
           PYTEST_SHARD: ${{ matrix.shard }}/3
+          PYTHONPYCACHEPREFIX: /tmp/pycache
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
           PG_TEST_SOCKET: /tmp/pgsock
         run: >-
@@ -254,6 +170,98 @@ jobs:
       - name: Sync dependencies
         run: uv sync --extra dev
 
+      - name: Restore saved bytecode
+        uses: ./.github/actions/python-bytecode
+        with:
+          save: ${{ github.event_name == 'push' }}
+
+      # Fast, zero-DB gates, once for the whole repo: they reuse the uv env already synced
+      # above. Here and not in a pytest shard, whose time they would add to the longest job.
+
+      # Catch real bugs: unused imports (F401) and undefined names (F821/F811).
+      # Scoped to pyflakes (`--select F`), not the full ruff ruleset — the repo
+      # isn't style-clean yet, and this gate is about correctness, not formatting.
+      # F403/F405 are ignored: the settings modules use `from base import *` by design.
+      # A new import inside a function (PLC0415) only warns (tests/test_lazy_import_baseline.py).
+      - name: Lint (ruff — pyflakes)
+        if: github.event_name == 'merge_group'
+        run: uv run ruff check . --select F --ignore F403,F405
+
+      # A model change without its migration is a class of bug this fast-moving repo
+      # hits often; catch it before it reaches a deploy. Test settings = SQLite, no
+      # DB server needed.
+      - name: Check migrations are in sync
+        if: github.event_name == 'merge_group'
+        run: uv run python manage.py makemigrations --check --dry-run
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.test
+
+      - name: Django system checks
+        if: github.event_name == 'merge_group'
+        run: uv run python manage.py check
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.test
+
+      # Frontend types (frontend/src/api/generated.ts) are GENERATED from the
+      # backend's OpenAPI schema, which Django Ninja builds partly out of route
+      # docstrings — so an edit to a docstring, a schema, or a route makes the
+      # committed file stale. A stale file is a SILENT failure: it is still
+      # self-consistent TypeScript, so the frontend build passes and the next
+      # person to regenerate finds an unrelated diff in their PR.
+      #
+      # A separate workflow cannot be made a required check, for two independent
+      # reasons — it would fail and PRs would merge anyway:
+      #   1. No `merge_group` trigger, so it never reports against the queued
+      #      merge result. Requiring it would have hung the queue forever — see
+      #      the `on:` block at the top of this file.
+      #   2. A `paths:` filter, so it does not run at all on PRs that miss the
+      #      filter, and a required check that never reports blocks the PR.
+      # It lives HERE instead: this job already runs on `merge_group` and gates the
+      # required `Backend tests` check, so there is no ruleset change to make and nothing new
+      # that can deadlock.
+      #
+      # Unconditional, not path-scoped, and that is an upgrade rather than a
+      # cost. The old filter (`apps/**/api.py`, `apps/**/schemas.py`,
+      # `apps/api/**`) was a GUESS about what can move the schema and was
+      # provably incomplete — a Literal fed by an enum in `models.py`, a router
+      # registered elsewhere, or `generated.ts` mangled by a bad merge with no
+      # backend change at all, all slipped past it. Costs ~10s on a 2-minute
+      # job: the uv env above is reused, and only the codegen package is
+      # fetched.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: github.event_name == 'merge_group'
+        with:
+          node-version: "24"
+
+      - name: Check generated frontend types are in sync
+        if: github.event_name == 'merge_group'
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.test
+        run: |
+          uv run python -c "
+          import django, json
+          django.setup()
+          from apps.api.api import api
+          with open('frontend/openapi.json', 'w') as f:
+              json.dump(api.get_openapi_schema(), f, indent=2)
+          "
+          # Pinned to the same major the frontend declares, so CI and a local
+          # `npm run gen:api:local` cannot disagree about formatting and report
+          # a phantom diff.
+          npx --yes 'openapi-typescript@^7.13.0' frontend/openapi.json \
+            --output frontend/src/api/generated.ts --immutable
+          if ! git diff --quiet frontend/src/api/generated.ts; then
+            echo "::error file=frontend/src/api/generated.ts::generated.ts is out of date with the OpenAPI schema."
+            echo "You changed a route, a schema, or a route DOCSTRING without regenerating the types."
+            echo "Fix it locally and commit the result:"
+            echo "    cd frontend && npm run gen:api        # backend running on :8000"
+            echo "    # or dump the schema first, then: npm run gen:api:local"
+            echo "--- diff ---"
+            git --no-pager diff frontend/src/api/generated.ts
+            exit 1
+          fi
+          echo "generated.ts is up to date."
+
       # A pure function of the migrations, the settings and the pinned dependencies, so it is
       # built once per distinct set of them, on the push to main; a merge_group ref reads main's
       # caches. A PR that adds a migration restores main's newest dump and applies its own on top.
@@ -270,9 +278,13 @@ jobs:
         if: github.event_name == 'merge_group'
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
+          PYTHONPYCACHEPREFIX: /tmp/pycache
         # --durations: each of these walks the graph (~1 min apiece) and is deleted once
         # its migration deploys; the slowest list says which ones are still here.
-        run: uv run pytest --ds=config.settings.pgtest --reuse-db --migrations -m needs_migrations -q --durations=20
+        # Only the files that carry the marker: collecting the whole suite to find them took a minute.
+        run: >-
+          grep -rl --include='test_*.py' needs_migrations tests apps | xargs
+          uv run pytest --ds=config.settings.pgtest --reuse-db --migrations -m needs_migrations -q --durations=20
 
       # The standalone in-repo packages, here and not in a job of their own: none of them
       # touches Django or a database, and each runs from its own dir against its own
@@ -516,7 +528,10 @@ jobs:
       - name: Sync dependencies
         run: uv sync --extra dev
 
-      # The same commands `Backend pytest (1/3)` runs; keep them in step.
+      - name: Restore saved bytecode
+        uses: ./.github/actions/python-bytecode
+
+      # The same commands `Migrations and packages` runs; keep them in step.
       - name: Lint (ruff — pyflakes)
         run: uv run ruff check . --select F --ignore F403,F405
 
@@ -569,6 +584,7 @@ jobs:
         id: guards
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PYTHONPYCACHEPREFIX: /tmp/pycache
         run: |
           CHANGED=$(git diff --name-only --diff-filter=d "$BASE_SHA"...HEAD \
             | grep -E '^(tests|apps/[^/]+/tests)/(.*/)?test_[^/]*\.py$' || true)
@@ -597,6 +613,7 @@ jobs:
         if: steps.guards.outputs.changed != ''
         env:
           CHANGED: ${{ steps.guards.outputs.changed }}
+          PYTHONPYCACHEPREFIX: /tmp/pycache
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
           PG_TEST_SOCKET: /tmp/pgsock
         run: |
@@ -608,6 +625,8 @@ jobs:
       # Wording, docs and bookkeeping (the `advisory` marker): each failure is a warning on
       # the PR, never a red check. nightly-walks.yml keeps one issue open while main has any.
       - name: Advisory checks (warnings only)
+        env:
+          PYTHONPYCACHEPREFIX: /tmp/pycache
         run: |
           uv run pytest -n auto -q -m advisory --junitxml=advisory.xml || true
           python3 scripts/ci_advisory_report.py advisory.xml
@@ -830,9 +849,9 @@ jobs:
   # § Browser suite), in two shards that run side by side, each on its own database:
   # - chat: `e2e/fake_runner.py` answering every send as a production runner does
   #   (the reply arriving once and in order, the view at the newest row, history that
-  #   survives a dropped connection), vault-new-key and agent-connect (real passkey
-  #   ceremonies, a virtual authenticator) and bundle-pages.
-  # - app: every other spec (an agent's pages, tasks and asks, two people in one chat,
+  #   survives a dropped connection), vault-new-key (a real passkey
+  #   ceremony, a virtual authenticator) and bundle-pages.
+  # - app: every other spec (an agent's pages and connections, tasks and asks, two people in one chat,
   #   /supervisor, review, and the phone checks on the `mobile` project). A spec added
   #   to `frontend/e2e/` runs here unless the chat shard names it.
   #
@@ -858,13 +877,13 @@ jobs:
         include:
           - suite: chat
             specs: >-
-              e2e/chat-runner.spec.ts e2e/vault-new-key.spec.ts e2e/agent-connect.spec.ts
+              e2e/chat-runner.spec.ts e2e/vault-new-key.spec.ts
               e2e/bundle-pages.spec.ts --project=desktop
             ignore: ""
           # Everything else: `E2E_IGNORE` (playwright.config.ts) leaves out the chat shard's.
           - suite: app
             specs: --project=desktop --project=mobile
-            ignore: (chat-runner|vault-new-key|agent-connect|bundle-pages)\.spec\.ts
+            ignore: (chat-runner|vault-new-key|bundle-pages)\.spec\.ts
     services:
       postgres:
         image: pgvector/pgvector:pg18

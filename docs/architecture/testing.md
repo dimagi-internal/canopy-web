@@ -129,7 +129,9 @@ uv run python scripts/refresh_test_shard_weights.py --from-ci 10   # needs gh, s
 
 Every job takes its database from `.github/actions/postgres-test-db`: main's migrated dump, plus the
 migrations the PR adds, cloned once per worker (about 20 seconds). A push to main builds that dump
-from nothing, which proves the whole migration graph applies. The PR's `PR fast checks` runs the
+from nothing, which proves the whole migration graph applies. That push also saves,
+once a day, the bytecode the suite compiles to (`.github/actions/python-bytecode`), so a job starts
+its tests about 15 seconds sooner. The PR's `PR fast checks` runs the
 test files the PR changed on the same database.
 
 Each file weighs the median of its per-run seconds over the runs that ran it, so one slow run
@@ -311,7 +313,7 @@ refusals, the vault, passkeys or secrets.
 
 The browser suite (`.github/workflows/ci.yml`, job `test-e2e`) runs the Playwright specs in `frontend/e2e/`, which drive a real browser against the real API on Postgres, in two shards side by side, each on its own database:
 
-- **chat**: `chat-runner.spec.ts` (with `frontend/e2e/fake_runner.py` answering turns), `vault-new-key.spec.ts`, `agent-connect.spec.ts` and `bundle-pages.spec.ts`, on the `desktop` project.
+- **chat**: `chat-runner.spec.ts` (with `frontend/e2e/fake_runner.py` answering turns), `vault-new-key.spec.ts` and `bundle-pages.spec.ts`, on the `desktop` project.
 - **app**: every other spec, on `desktop` and on `mobile` (a Pixel 7: `supervisor`, `mobile-a11y`, `phone-lists` and `phone-chat-header` run there). A new spec in `frontend/e2e/` runs in this shard unless the chat shard names it: `E2E_IGNORE` (read by `frontend/playwright.config.ts`) leaves the chat shard's files out.
 
 The suite runs only in the merge queue. `Backend tests`, the one check the `main protection` ruleset requires, passes only when both shards pass, so the suite decides whether a PR merges. What each spec covers and how its stand-ins work: `frontend/e2e/README.md`. `mp-shot.spec.ts` is a screenshot harness that asserts nothing and never runs in CI.
@@ -366,7 +368,7 @@ python3 e2e/ci_report.py e2e-report/results.json                                
 ```
 
 ```bash
-E2E_IGNORE='(chat-runner|vault-new-key|agent-connect|bundle-pages)\.spec\.ts' \
+E2E_IGNORE='(chat-runner|vault-new-key|bundle-pages)\.spec\.ts' \
   CI=1 npx playwright test --project=desktop --project=mobile                     # the app shard, as CI runs it
 ```
 
