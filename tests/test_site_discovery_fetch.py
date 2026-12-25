@@ -92,6 +92,7 @@ def site(cert, monkeypatch):
     server.daemon_threads = True
     server.handle_error = lambda *a: None   # a client that hangs up is what these tests are about
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(cert)
     server.socket = tls.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -104,7 +105,7 @@ def site(cert, monkeypatch):
         return really_connect(server.server_address if address[0] == PUBLIC else address, *args, **kwargs)
 
     def look_up(host, *args, **kwargs):
-        if host[0].isdigit() or not host.endswith("example.org"):   # the database, an address already
+        if host.split(".")[-2:] != ["example", "org"]:   # the database, an address already
             return really_look_up(host, *args, **kwargs)
         host.encode("idna")   # as the real one: a name it cannot encode is a UnicodeError
         s.lookups.append(host)
