@@ -12,6 +12,8 @@ import pathlib
 import subprocess
 
 import pytest
+import turn_self_check
+import turn_upkeep
 
 EC2 = pathlib.Path(__file__).resolve().parent.parent
 BOX = {"RUNNER_NAME": "fleet-1-a", "RUNNER_WORKSPACE": "dimagi", "CANOPY_BASE_URL": "https://canopy.dimagi.com",
@@ -20,7 +22,7 @@ RUNNERS = [{"id": "dimagi", "uid": 1001, "gid": 1001, "name": "fleet-1-a", "kind
             "workspace": "dimagi", "user": "cu-dimagi", "home": "/home/cu-dimagi"},
            {"id": "marshellis", "uid": 1002, "gid": 1002, "name": "fleet-1-a-marshellis", "kind": "tree", "slug": "",
             "workspace": "marshellis", "user": "cu-marshellis", "home": "/home/cu-marshellis"}]
-ON = {"shared_env": True, "turn_users": True, "turn_users_agents": ["turn-self-check"]}
+ON = {"shared_env": True, "turn_users": True}
 
 
 class Recorder:
@@ -56,27 +58,18 @@ def _env(tmp_path, rid) -> dict:
 def test_a_feature_switches_on_its_flag_for_that_runner_only(cloud_runner):
     mine = cloud_runner.box_for_runner(BOX, {"features": ON})
     assert mine["RUNNER_SHARED_ENV"] == "1" and mine["RUNNER_TURN_USERS"] == "1"
-    assert mine["RUNNER_TURN_USERS_AGENTS"] == "turn-self-check"
     assert "RUNNER_TURN_USERS" not in cloud_runner.box_for_runner(BOX, {"features": {}})
     assert cloud_runner.box_for_runner(BOX, None) == BOX
 
 
-def test_canopy_web_cannot_switch_off_or_narrow_what_box_env_says(cloud_runner):
-    box = {**BOX, "RUNNER_TURN_USERS": "1", "RUNNER_TURN_USERS_AGENTS": "hal"}
-    mine = cloud_runner.box_for_runner(box, {"features": {"turn_users": True, "turn_users_agents": ["eva"]}})
-    assert mine["RUNNER_TURN_USERS"] == "1" and mine["RUNNER_TURN_USERS_AGENTS"] == "hal"
+def test_canopy_web_cannot_switch_off_what_box_env_says(cloud_runner):
+    box = {**BOX, "RUNNER_TURN_USERS": "1"}
     assert cloud_runner.box_for_runner(box, {"features": {"turn_users": False}})["RUNNER_TURN_USERS"] == "1"
 
 
 def test_a_sensitive_data_box_takes_no_features(cloud_runner):
     box = {**BOX, "RUNNER_DATA_MODE": "sensitive_data"}
     assert cloud_runner.box_for_runner(box, {"features": ON}) == box
-
-
-def test_bad_agent_names_from_canopy_web_are_dropped(cloud_runner):
-    mine = cloud_runner.box_for_runner(BOX, {"features": {"turn_users": True,
-                                                          "turn_users_agents": ["hal", "../x", 3, "a b"]}})
-    assert mine["RUNNER_TURN_USERS_AGENTS"] == "hal"
 
 
 def test_the_egress_answer_carries_the_features(cloud_runner):
@@ -97,7 +90,7 @@ def test_switched_on_it_waits_for_an_idle_runner_then_restarts_only_it(cloud_run
     assert "RUNNER_TURN_USERS" not in _env(tmp_path, "dimagi")
     run = _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}})
     env = _env(tmp_path, "dimagi")
-    assert env["RUNNER_TURN_USERS"] == "1" and env["RUNNER_TURN_USERS_AGENTS"] == "turn-self-check"
+    assert env["RUNNER_TURN_USERS"] == "1"
     assert env["PATH"].startswith(f"{cloud_runner.SHARED_ENV_PREFIX}/current/tools:")
     assert "RUNNER_TURN_USERS" not in _env(tmp_path, "marshellis")
     assert ["systemctl", "restart", "--no-block", "canopy-runner@dimagi.service"] in run.calls
@@ -223,7 +216,7 @@ def test_aws_broker_stale_reads_the_code_the_running_unit_was_started_from(cloud
     assert cloud_runner.aws_broker_stale() is False                     # unreadable: leave it
 
 
-@pytest.mark.parametrize("changed", ["turn_broker.py", "shared_env.py", "prune_caches.py", "agent_git.py"])
+@pytest.mark.parametrize("changed", ["turn_broker.py", "broker_base.py", "turn_folders.py", "agent_git.py"])
 def test_turn_broker_stale_covers_every_file_it_is_made_of(cloud_runner, tb, monkeypatch, tmp_path, changed):
     """The unit `turn_broker.py --install` really writes is what this reads: a helper that changed
     alone left the old one running."""
@@ -294,15 +287,15 @@ def test_a_runner_on_the_shared_toolchain_reports_it_from_the_env_it_is_given(cl
     assert "shared_env" not in checks
 
 
-def test_the_probe_asks_whether_it_can_reach_the_kms_broker_not_whether_the_path_exists(tb):
+def test_the_probe_asks_whether_it_can_reach_the_kms_broker_not_whether_the_path_exists():
     """InaccessiblePaths= leaves a mode-000 directory at the hidden path: it exists, and holds
     nothing a turn user can reach. Testing existence failed the self check on a sound box."""
-    probe = tb._PROBE
+    probe = turn_self_check._PROBE
     assert 'os.path.exists("/run/canopy-kms")' not in probe
     assert 'os.listdir("/run/canopy-kms")' in probe and "/run/canopy-kms/sock" in probe
 
 
-def test_the_probe_lists_the_runners_own_files_in_canopy_state_not_that_the_folder_exists(tb, monkeypatch, tmp_path):
+def test_the_probe_lists_the_runners_own_files_in_canopy_state_not_that_the_folder_exists(monkeypatch, tmp_path):
     """A turn's own login is mounted in ~/.canopy, so the folder is there on a sound box."""
     import os
 
@@ -310,8 +303,8 @@ def test_the_probe_lists_the_runners_own_files_in_canopy_state_not_that_the_fold
     for name in ("agent-token/turn/t.token", "device-key/key.pem", "own.json"):
         (state / name).parent.mkdir(parents=True, exist_ok=True)
         (state / name).write_text("x")
-    start = tb._PROBE.index("state = os.path.join(runner_home")
-    code = tb._PROBE[start:tb._PROBE.index('out["sees_other_agent"]')]
+    start = turn_self_check._PROBE.index("state = os.path.join(runner_home")
+    code = turn_self_check._PROBE[start:turn_self_check._PROBE.index('out["sees_other_agent"]')]
 
     def seen():
         out = {}
@@ -334,14 +327,15 @@ def tb():
     return mod
 
 
-def test_the_self_check_runs_when_due_and_reports(tb, monkeypatch, tmp_path):
+def test_the_self_check_runs_when_due_and_reports(monkeypatch, tmp_path):
     etc = tmp_path / "etc"
     etc.mkdir()
-    (etc / "dimagi.env").write_text("RUNNER_TURN_USERS=1\nRUNNER_TURN_USERS_AGENTS=turn-self-check\n")
+    (etc / "dimagi.env").write_text("RUNNER_TURN_USERS=1\n")
     (etc / "marshellis.env").write_text("RUNNER_SHARED_ENV=1\n")
-    monkeypatch.setattr(tb, "RUNNER_ETC", etc)
-    monkeypatch.setattr(tb, "REPORT_DIR", tmp_path / "reports")
-    monkeypatch.setattr(tb, "load_runners", lambda path=None: {1001: {"id": "dimagi"}, 1002: {"id": "marshellis"}})
+    monkeypatch.setattr(turn_self_check, "RUNNER_ETC", etc)
+    monkeypatch.setattr(turn_self_check, "REPORT_DIR", tmp_path / "reports")
+    monkeypatch.setattr(turn_self_check, "load_runners",
+                        lambda path=None: {1001: {"id": "dimagi"}, 1002: {"id": "marshellis"}})
     ran = []
 
     def check(rid):
@@ -350,29 +344,29 @@ def test_the_self_check_runs_when_due_and_reports(tb, monkeypatch, tmp_path):
         print("FAIL  cannot see /etc/canopy-runner")
         return 1
     reaped = []
-    assert tb.self_check_due(now=1000.0, check=check, reap=lambda root, r: reaped.append(r["id"])) == 1
+    assert turn_self_check.self_check_due(now=1000.0, check=check, reap=lambda root, r: reaped.append(r["id"])) == 1
     assert ran == ["dimagi"]                             # only where it is on
     assert reaped == ["dimagi", "marshellis"]            # the sweep runs for every runner
     rep = json.loads((tmp_path / "reports" / "dimagi.json").read_text())
     assert rep["ok"] is False and rep["passed"] == 1 and rep["failed"] == ["cannot see /etc/canopy-runner"]
     assert (os.stat(tmp_path / "reports" / "dimagi.json").st_mode & 0o777) == 0o644
     # Not due again within the retry window; due after it.
-    assert tb.self_check_due(now=1000.0 + 60, check=check) == 0
-    assert tb.self_check_due(now=1000.0 + tb.SELF_CHECK_RETRY + 1, check=check) == 1
+    assert turn_self_check.self_check_due(now=1000.0 + 60, check=check) == 0
+    assert turn_self_check.self_check_due(now=1000.0 + turn_self_check.SELF_CHECK_RETRY + 1, check=check) == 1
     # Something it tests changed (the runner's env): due at once.
-    (etc / "dimagi.env").write_text("RUNNER_TURN_USERS=1\nRUNNER_TURN_USERS_AGENTS=hal\n")
-    assert tb.self_check_due(now=1000.0 + tb.SELF_CHECK_RETRY + 2, check=check) == 1
+    (etc / "dimagi.env").write_text("RUNNER_TURN_USERS=1\nRUNNER_SHARED_ENV=1\n")
+    assert turn_self_check.self_check_due(now=1000.0 + turn_self_check.SELF_CHECK_RETRY + 2, check=check) == 1
 
 
-def test_a_crashing_self_check_is_reported_as_a_failure(tb, monkeypatch, tmp_path):
+def test_a_crashing_self_check_is_reported_as_a_failure(monkeypatch, tmp_path):
     (tmp_path / "dimagi.env").write_text("RUNNER_TURN_USERS=1\n")
-    monkeypatch.setattr(tb, "RUNNER_ETC", tmp_path)
-    monkeypatch.setattr(tb, "REPORT_DIR", tmp_path / "reports")
-    monkeypatch.setattr(tb, "load_runners", lambda path=None: {1001: {"id": "dimagi"}})
+    monkeypatch.setattr(turn_self_check, "RUNNER_ETC", tmp_path)
+    monkeypatch.setattr(turn_self_check, "REPORT_DIR", tmp_path / "reports")
+    monkeypatch.setattr(turn_self_check, "load_runners", lambda path=None: {1001: {"id": "dimagi"}})
 
     def boom(rid):
         raise RuntimeError("no systemd")
-    tb.self_check_due(now=5.0, check=boom)
+    turn_self_check.self_check_due(now=5.0, check=boom)
     rep = json.loads((tmp_path / "reports" / "dimagi.json").read_text())
     assert rep["ok"] is False and "crashed" in rep["failed"][0]
 
@@ -381,7 +375,7 @@ def test_install_writes_the_self_check_unit(tb, tmp_path):
     ran = []
     tb.install(run=lambda argv, **kw: ran.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""),
                unit_path=tmp_path / "canopy-turn-broker.service")
-    assert "--self-check-due" in (tmp_path / "canopy-turn-self-check.service").read_text()
+    assert "turn_self_check.py --due" in (tmp_path / "canopy-turn-self-check.service").read_text()
     assert ["systemctl", "daemon-reload"] in ran
 
 
@@ -408,18 +402,18 @@ def test_root_stops_a_turn_user_attempt_no_turn_of_the_runners_is_behind(tb, tmp
     def run(argv, **kw):
         killed.append(argv[-1])
         return subprocess.CompletedProcess(argv, 0, "", "")
-    now = old + tb.ORPHAN_GRACE_SECONDS + 1
+    now = old + turn_upkeep.ORPHAN_GRACE_SECONDS + 1
     os.utime(root / "dimagi" / "turns" / T3, (now - 60, now - 60))   # T3: just started
-    assert tb.reap_orphans(root, runner, now=now, run=run) == [T1]
+    assert turn_upkeep.reap_orphans(root, runner, now=now, run=run) == [T1]
     assert killed == [tb.unit_name(T1, 1)]
     assert not (root / "dimagi" / "turns" / T1).exists()
     assert (root / "dimagi" / "turns" / T2).exists() and (root / "dimagi" / "turns" / T3).exists()
 
 
-def test_the_sweep_does_nothing_for_a_runner_without_turn_state(tb, tmp_path):
+def test_the_sweep_does_nothing_for_a_runner_without_turn_state(tmp_path):
     root = tmp_path / "turns-root"
     (root / "dimagi" / "turns" / T1).mkdir(parents=True)
     os.utime(root / "dimagi" / "turns" / T1, (1.0, 1.0))
-    assert tb.reap_orphans(root, {"id": "dimagi", "home": str(tmp_path / "nohome")}, now=10.0**7,
+    assert turn_upkeep.reap_orphans(root, {"id": "dimagi", "home": str(tmp_path / "nohome")}, now=10.0**7,
                            run=lambda *a, **k: pytest.fail("killed with nothing to compare against")) == []
     assert (root / "dimagi" / "turns" / T1).exists()

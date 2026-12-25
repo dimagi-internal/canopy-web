@@ -338,8 +338,8 @@ def test_a_handoff_starts_the_next_daemon_with_the_env_file_as_it_now_stands(cr,
     monkeypatch.setattr(cr, "RUNNER_ETC", tmp_path)
     monkeypatch.setattr(cr, "RUNNER_INSTANCE", "dimagi")
     env_file = tmp_path / "dimagi.env"
-    env_file.write_text("RUNNER_TURN_USERS_AGENTS=old\nGONE_LATER=1\n")
-    monkeypatch.setenv("RUNNER_TURN_USERS_AGENTS", "old")
+    env_file.write_text("RUNNER_SHARED_ENV=old\nGONE_LATER=1\n")
+    monkeypatch.setenv("RUNNER_SHARED_ENV", "old")
     monkeypatch.setenv("GONE_LATER", "1")
     children: list[_Child] = []
     envs: list[dict] = []
@@ -354,7 +354,7 @@ def test_a_handoff_starts_the_next_daemon_with_the_env_file_as_it_now_stands(cr,
     def sleep(_s):
         ticks["n"] += 1
         if ticks["n"] == 2:
-            env_file.write_text("RUNNER_TURN_USERS=1\nRUNNER_TURN_USERS_AGENTS=hal\n")
+            env_file.write_text("RUNNER_TURN_USERS=1\nRUNNER_SHARED_ENV=1\n")
             signal.getsignal(signal.SIGHUP)(signal.SIGHUP, None)
         if ticks["n"] == 6:
             signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
@@ -365,8 +365,8 @@ def test_a_handoff_starts_the_next_daemon_with_the_env_file_as_it_now_stands(cr,
     finally:
         for s, h in saved.items():
             signal.signal(s, h)
-    assert envs[0]["RUNNER_TURN_USERS_AGENTS"] == "old" and "RUNNER_TURN_USERS" not in envs[0]
-    assert envs[1]["RUNNER_TURN_USERS"] == "1" and envs[1]["RUNNER_TURN_USERS_AGENTS"] == "hal"
+    assert envs[0]["RUNNER_SHARED_ENV"] == "old" and "RUNNER_TURN_USERS" not in envs[0]
+    assert envs[1]["RUNNER_TURN_USERS"] == "1" and envs[1]["RUNNER_SHARED_ENV"] == "1"
     assert "GONE_LATER" not in envs[1]                         # a line root dropped is gone, as on a restart
     assert envs[1]["CANOPY_RUNNER_SUPERVISED"] == "1"
 

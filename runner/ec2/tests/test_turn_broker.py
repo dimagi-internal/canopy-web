@@ -14,6 +14,7 @@ import tempfile
 import threading
 
 import pytest
+import turn_upkeep
 from turn_broker_fakes import a_runner, a_session, fake_host
 
 EC2 = pathlib.Path(__file__).resolve().parent.parent
@@ -135,7 +136,7 @@ def test_a_caller_that_is_not_a_runner_gets_nothing(tb, tmp_path):
         b.close()
 
 
-def test_spawn_runs_the_agents_folder_only(tb, box, tmp_path):
+def test_spawn_runs_the_agents_folder_only(box, tmp_path):
     body = b'{"A": "1"}'
     reply = box.ask({**SPAWN, "cwd": str(tmp_path), "size": len(body)}, body)
     assert "own agent" in reply["error"]
@@ -156,7 +157,8 @@ def test_spawn_writes_the_attempt_and_starts_the_relay_as_the_agent(tb, box, tmp
     run = next(c for c in box.calls if c[0] == "systemd-run")
     assert "--uid=ct-dimagi-ada" in run and "SECRET" not in " ".join(run)
     # The runner reads the turn's folder through an ACL, never a group; the turn gets it once it is whole.
-    assert box.calls.index(["open_to", str(attempt), "cu-dimagi"]) < box.calls.index(["give", str(attempt), os.getuid()])
+    given = ["give", str(attempt), os.getuid()]
+    assert box.calls.index(["open_to", str(attempt), "cu-dimagi"]) < box.calls.index(given)
     # A second attempt is its own folder and unit.
     assert box.ask(ask, body)["unit"] == f"canopy-turn-{T}-2"
 
@@ -178,8 +180,8 @@ def test_a_turns_folder_stays_roots_so_nothing_in_it_can_be_swapped(tb, box):
     assert copied == [attempt.parent / "files-1"], "beside the attempt, not in it"
 
 
-def test_two_agents_turns_start_at_once_and_one_agents_in_turn(tb):
-    locks = tb._Locks()
+def test_two_agents_turns_start_at_once_and_one_agents_in_turn():
+    locks = turn_upkeep._Locks()
     with locks.of("dimagi", "ada"):
         assert locks.of("dimagi", "eva").acquire(blocking=False)
         assert locks.of("marshellis", "ada").acquire(blocking=False)

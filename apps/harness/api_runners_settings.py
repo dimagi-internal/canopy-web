@@ -35,7 +35,6 @@ from .models import (
 from .runner_requirements import is_sensitive_data_box
 from .schemas import (
     RunnerBoxFeaturesIn,
-    RunnerVaultDiagnosisOut,
     RunnerDirectedIn,
     RunnerEgressIn,
     RunnerEngineIn,
@@ -45,6 +44,7 @@ from .schemas import (
     RunnerOnlyAgentsOut,
     RunnerOut,
     RunnerPrivateIn,
+    RunnerVaultDiagnosisOut,
 )
 
 
@@ -277,25 +277,21 @@ def set_runner_egress(request: HttpRequest, runner_id: uuid.UUID, payload: Runne
 
 
 @router.put("/runners/{runner_id}/box-features", response=RunnerOut,
-            summary="Switch on the shared toolchain or turn users for this cloud runner")
+            summary="Switch the shared toolchain or turn users on or off for this cloud runner")
 @gate("runner-admin", setting=True)
 def set_runner_box_features(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerBoxFeaturesIn):
-    """Switch on, for this runner of its box, the box's one read-only toolchain (`shared_env`)
-    and agents' turns run as users of their own (`turn_users`, for `turn_users_agents`; [] = every
-    agent). Root on the box applies it within a minute, restarting this runner when it carries no
+    """Set, for this runner of its box, the box's one read-only toolchain (`shared_env`) and every
+    agent's turns run as a user of its own (`turn_users`). Both are on for a runner with nothing set
+    for it, its fleet or its tree. Root on the box applies it within a minute, restarting this runner when it carries no
     turn, checks itself, and the runner reports the result as its `shared_env` and `turn_users`
-    checks. It only switches pieces on (the box's own settings stand), and is refused for a
+    checks. It never switches off what the box's own settings turn on, and is refused for a
     sensitive-data box. Owner or a runner administrator."""
     runner = runner_admin_or_404(request, runner_id)
     if runner.kind != Runner.CLOUD:
         raise HttpError(422, "box features are for a cloud runner")
     if is_sensitive_data_box(runner):
         raise HttpError(422, box_features.SENSITIVE)
-    try:
-        after = box_features.normalize(shared_env=payload.shared_env, turn_users=payload.turn_users,
-                                       turn_users_agents=payload.turn_users_agents)
-    except ValueError as exc:
-        raise HttpError(422, str(exc))
+    after = box_features.stored(payload)
     before = dict(runner.box_features or {})
     if before != after:
         runner.box_features = after

@@ -1482,7 +1482,7 @@ _GIT_SEARCH_DEPTH = 2
 _SWEEP_STATE = {"at": 0.0, "thread": None}
 
 
-#: Where the root turn broker keeps the folders it adopted (turn_broker.TURNS_ROOT); a link to each
+#: Where the root turn broker keeps the folders it adopted (turn_names.TURNS_ROOT); a link to each
 #: stands in its place here.
 TURN_USERS_ROOT = os.environ.get("CANOPY_TURNS_ROOT", "/var/lib/canopy-turns")
 
@@ -1665,7 +1665,7 @@ def _reap(path: pathlib.Path) -> bool:
     a session worktree is re-made) rather than half-deleted. For an adopted folder only
     the link goes: the turn broker removes the folder itself a day later, so its clock
     starts now. An agent's own sweep names its idle chats, and the turn broker takes their links away
-    (`turn_broker.let_go`)."""
+    (`turn_upkeep.let_go`)."""
     if _HOME_SWEEP["on"] and path.parent == pathlib.Path(WORK_DIR) / "sessions":
         _HOME_SWEEP["sessions"].append(path.name)
         return True
@@ -1778,7 +1778,7 @@ def _another_process_of_mine(proc: pathlib.Path = pathlib.Path("/proc")) -> bool
 
 def sweep_home_main() -> int:
     """`cloud_runner.py --sweep-home`: the scratch sweep over an agent's own home, run as that
-    agent's user in a sandbox like its turns' (`turn_broker.sweep_home_argv`), between its turns.
+    agent's user in a sandbox like its turns' (`turn_upkeep.sweep_home_argv`), between its turns.
     The same rules as the runner's sweep over WORK_DIR, so git work that exists nowhere else
     stays. Its chats' folders among them: judging one takes git, which runs what a turn left in it.
     Prints one JSON line."""
@@ -2422,7 +2422,7 @@ def _ago(seconds: float) -> str:
     return f"{max(1, int(seconds // 60))} minutes"
 
 
-#: Where root's self check (turn_broker.py --self-check-due) leaves what it found, per runner.
+#: Where root's self check (turn_self_check.py --due) leaves what it found, per runner.
 TURN_SELF_CHECK_DIR = pathlib.Path(os.environ.get("CANOPY_TURN_SELF_CHECK_DIR", "/opt/canopy-runner/turn-self-check"))
 
 
@@ -2450,10 +2450,10 @@ def _box_feature_checks() -> None:
             detail = (f"{rep.get('passed', 0)} passed, {len(failed)} failed"
                       + (": " + "; ".join(str(f) for f in failed)[:600] if failed else "")
                       + f" (checked {_ago(time.time() - float(rep.get('at') or 0))} ago)")
-            tally = _turn_user_tally()
+            tally = TURN_USER_RECORD.tally()
             detail += f". Turns {tally}" if tally else ""
             detail += _home_sweeps_note()
-            failures = _turn_user_failure_note()
+            failures = TURN_USER_RECORD.failure_note()
             _set_check("turn_users", "fail" if not rep.get("ok") else "warn" if failures else "ok",
                        detail + (f". {failures}" if failures else ""))
 
@@ -4183,10 +4183,8 @@ def runner_env(runner: dict, runners: list[dict], box: dict, *, uid: int, locked
         "CANOPY_TURN_ENV_ROOT": str(TURN_ENV_BASE / str(uid)),
     }
     env["CANOPY_EGRESS_PORT"] = str(egress_port(uid))
-    # Turn users (turn_broker.py): the box's word, and which agents ("" = all).
-    for key in ("RUNNER_TURN_USERS", "RUNNER_TURN_USERS_AGENTS"):
-        if str(box.get(key) or "").strip():
-            env[key] = str(box[key]).strip()
+    if str(box.get("RUNNER_TURN_USERS") or "").strip():   # turn_broker.py
+        env["RUNNER_TURN_USERS"] = str(box["RUNNER_TURN_USERS"]).strip()
     if shared_env_on(box):
         # The box's root-owned toolchain (`shared_env.py`) goes before ~/.local/bin, for
         # what it holds (`tools/`: Claude Code, the ACP adapter, tsx, uv, gog), so this
@@ -4616,7 +4614,7 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
         _log("egress-sync: the shared toolchain's pins are older than this box's code; rebuilding it")
         install_shared_env(wide, run=run)
     if str(wide.get("RUNNER_TURN_USERS") or "").strip():
-        # The box checks itself (turn_broker.py --self-check-due, a no-op unless due) and its
+        # The box checks itself (turn_self_check.py --due, a no-op unless due) and its
         # runners report what it found (`_box_feature_checks`).
         run(["systemctl", "start", "--no-block", "canopy-turn-self-check.service"], capture_output=True)
     for runner in restart:
@@ -5440,15 +5438,19 @@ def _bundle_stale(unit: str, files, run) -> bool:
     return want is not None and said.splitlines()[:1] != [f"# code {bundle_code(want)}"]
 
 
+def _job_broker_files(run) -> dict[str, str] | None:
+    return _bundle(run, ("job_broker.py", "broker_base.py"), ("job_self_check.sh",))
+
+
 def install_job_broker(*, run=subprocess.run) -> bool:
-    """ROOT: `runner/ec2/job_broker.py` at this runner's sha into JOB_BROKER_DIR, then
+    """ROOT: `runner/ec2/job_broker.py` (+ the broker_base.py it imports) at this runner's sha into JOB_BROKER_DIR, then
     `job_broker.py --install` (its own unit). `job_self_check.sh` goes beside it from the same
     sha, for an operator to run as root. Never raises: a box without it just reports no
     jobs."""
     try:
         if not (pathlib.Path(CANOPY_WEB_REPO_DIR) / ".git").is_dir():
             return False
-        return _install_bundle(JOB_BROKER_DIR, _bundle(run, ("job_broker.py",), ("job_self_check.sh",)), run)
+        return _install_bundle(JOB_BROKER_DIR, _job_broker_files(run), run)
     except Exception as exc:  # noqa: BLE001 — never block a box's setup on the broker
         _log(f"job broker: not installed ({exc})")
     return False
@@ -5459,15 +5461,17 @@ TURN_BROKER_DIR = RUNNER_HOME / "turn-broker"
 
 
 def _turn_broker_files(run) -> dict[str, str] | None:
-    """The broker, what it reads the box's shared toolchain with, what it trims a turn user's
-    caches with, and the git it runs as an agent (`turn_broker.BUNDLE`)."""
-    return _bundle(run, ("turn_broker.py", "shared_env.py", "prune_caches.py", "agent_git.py"))
+    """The broker and its parts, what it reads the box's shared toolchain with, what it trims a turn
+    user's caches with, and the git it runs as an agent (`turn_broker.BUNDLE`)."""
+    return _bundle(run, ("turn_broker.py", "broker_base.py", "turn_names.py", "turn_farm.py", "turn_folders.py",
+                         "turn_users.py", "turn_upkeep.py", "turn_self_check.py", "shared_env.py", "prune_caches.py",
+                         "agent_git.py"))
 
 
 def install_turn_broker(box: dict, *, run=subprocess.run) -> bool:
     """ROOT: the turn broker's files at this runner's sha into TURN_BROKER_DIR, then its
-    `--install`, only on a box whose env turns it on (RUNNER_TURN_USERS=1). Off, its unit is
-    stopped. Never raises: a box without it runs every turn as its runner, as before."""
+    `--install`, on a box with a runner that has turn users on (RUNNER_TURN_USERS=1). With none, its
+    unit is stopped. Never raises: with turn users on and no broker, a turn fails saying so."""
     try:
         if str(box.get("RUNNER_TURN_USERS") or "").strip().lower() in ("", "0", "false", "no"):
             run(["systemctl", "disable", "--now", "canopy-turn-broker.service"], capture_output=True)
@@ -5497,13 +5501,11 @@ def shared_env_on(box: dict) -> bool:
     return str(box.get("RUNNER_SHARED_ENV") or "").strip().lower() not in ("", "0", "false", "no")
 
 
-#: What a runner administrator may switch on for ONE runner of a box from canopy-web
-#: (`Runner.box_features`, read by root with the egress answer, `fetch_box_egress`): the box.env
-#: flag each sets. canopy-web can only switch them on: the box's own box.env stands, and a
-#: sensitive-data box takes none of them. So turning one on for one runner of a fleet member
-#: needs no shell on the box (agents have none: the fleet's IAM guardrail).
+#: What canopy-web switches on for each runner of a box (`apps/harness/box_features.py`: both,
+#: unless an administrator said otherwise; read by root with the egress answer,
+#: `fetch_box_egress`): the box.env flag each sets. The box's own box.env stands, and a
+#: sensitive-data box takes none of them.
 BOX_FEATURE_FLAGS = {"shared_env": "RUNNER_SHARED_ENV", "turn_users": "RUNNER_TURN_USERS"}
-_FEATURE_AGENT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
 def box_for_runner(box: dict, said: dict | None) -> dict:
@@ -5517,17 +5519,12 @@ def box_for_runner(box: dict, said: dict | None) -> dict:
     for key, flag in BOX_FEATURE_FLAGS.items():
         if features.get(key) is True:
             out[flag] = "1"
-    agents = features.get("turn_users_agents")
-    if (features.get("turn_users") is True and isinstance(agents, list)
-            and not str(box.get("RUNNER_TURN_USERS_AGENTS") or "").strip()):
-        out["RUNNER_TURN_USERS_AGENTS"] = ",".join(a for a in agents if isinstance(a, str)
-                                                   and _FEATURE_AGENT.fullmatch(a))
     return out
 
 
 def runner_feature_env(box: dict) -> dict:
     """The part of a runner's box that the features decide: what a change restarts it for."""
-    return {flag: str(box.get(flag) or "") for flag in (*BOX_FEATURE_FLAGS.values(), "RUNNER_TURN_USERS_AGENTS")}
+    return {flag: str(box.get(flag) or "") for flag in BOX_FEATURE_FLAGS.values()}
 
 
 
@@ -5592,17 +5589,17 @@ def install_shared_env(box: dict, *, run=subprocess.run) -> bool:
     return False
 
 
-#: Where the AWS broker lives: its own directory, with the kms_broker.py it imports
+#: Where the AWS broker lives: its own directory, with the files it imports
 #: from the SAME sha, so it never depends on whatever kms_broker.py this box last had.
 AWS_BROKER_DIR = RUNNER_HOME / "aws-broker"
 
 
 def _aws_broker_files(run) -> dict[str, str] | None:
-    return _bundle(run, ("aws_broker.py", "kms_broker.py"))
+    return _bundle(run, ("aws_broker.py", "broker_base.py", "kms_broker.py"))
 
 
 def install_aws_broker(*, run=subprocess.run) -> bool:
-    """ROOT: `runner/ec2/aws_broker.py` (+ the kms_broker.py it imports) at this
+    """ROOT: `runner/ec2/aws_broker.py` (+ the files it imports) at this
     runner's sha into AWS_BROKER_DIR, then `aws_broker.py --install` (its own unit).
     The broker hands a runner one hour of a named read-only AWS role
     (docs/architecture/runners.md § The AWS broker). Never raises: a box without it
@@ -18526,30 +18523,18 @@ def _ask_turn_broker(op: str, body: bytes = b"", **fields) -> dict:
         time.sleep(2)
 
 
-#: Only these agents' turns run as their own users ("" = every agent): turn users go on for one
-#: agent of a box at a time, and widen from there.
-TURN_USERS_AGENTS = frozenset(s.strip() for s in os.environ.get("RUNNER_TURN_USERS_AGENTS", "").split(",")
-                              if s.strip())
-
-
-def _turn_user_for(slug: str) -> bool:
-    """Does this turn run as its agent's own user? Only an agent's turn, with the flag on, and
-    the agent on the list when there is one."""
-    return bool(TURN_USERS and slug and (not TURN_USERS_AGENTS or slug in TURN_USERS_AGENTS))
-
-
 def _runs_as_own_user(turn: dict) -> bool:
     """Does this turn run as its agent's own user? Decided once, before anything is made for it. Not
     a job (`_run_job` has a user of its own), nor a confined or sensitive-data turn, whose permission
     layer and read rules name this runner's paths: those stay the runner's by design."""
-    return (_turn_user_for(_turn_agent_slug(turn)) and not turn.get("job")
+    return bool(TURN_USERS and _turn_agent_slug(turn) and not turn.get("job")
             and not SENSITIVE_DATA_MODE and _confined_profile(turn) is None)
 
 
 def turn_user_adoptions(slug: str, cwd, env: dict, *, home: pathlib.Path | None = None,
                         work_dir: str | None = None) -> list[tuple[str, str]]:
     """(kind, name) of the agent's folders this turn needs on root's side before it can run as the
-    agent's own user (turn_broker.adopt): the worktree it runs in (a chat's session, or
+    agent's own user (turn_folders.adopt): the worktree it runs in (a chat's session, or
     the turn's own when no chat is behind it), that cwd's transcripts, its gog home and what it
     keeps in ~/.<slug>. Raises OSError for a turn that is not in the agent's folders."""
     home = home or pathlib.Path.home()
@@ -18595,67 +18580,69 @@ def _require_worktree_of(path: pathlib.Path, clone: pathlib.Path) -> None:
         raise OSError(f"{path} is a worktree of another repo than {clone.name}'s")
 
 
-#: (when, turn, why) of the turns that could not run as their agent's own user, so did not run:
-#: shown in the `turn_users` check.
-_TURN_USER_FAILURES: collections.deque = collections.deque(maxlen=200)
-#: (when, agent) of the turns that did run as their agent's own user, and of those that ran as the
-#: runner by design (`_runs_as_own_user`): without them "none failed" also reads as "no turns".
-_TURN_USER_RUNS: collections.deque = collections.deque(maxlen=2000)
-_TURN_USER_BY_DESIGN: collections.deque = collections.deque(maxlen=2000)
-#: The same on disk: a daemon is replaced at every release, several times a day.
-TURN_USER_RECORD_FILE = IN_FLIGHT_FILE.parent / "turn-users.json"
+class TurnUserRecord:
+    """Whose user this runner's turns ran as, for its `turn_users` check: `ran` as their agent's
+    own (when, agent), `by_design` as the runner (`_runs_as_own_user`; without them "none failed"
+    also reads as "no turns"), and the `failures` that could not run, so did not (when, turn, why).
+    On disk too: a daemon is replaced at every release, several times a day."""
+    WINDOW = 24 * 3600
+    SIZES = {"failures": 3, "ran": 2, "by_design": 2}
+
+    def __init__(self, path: pathlib.Path):
+        self.path = path
+        self._lock = threading.Lock()   # turns run on threads of their own
+        self._rows: dict[str, collections.deque] | None = None
+
+    def _kept(self) -> dict[str, collections.deque]:
+        """The rows, with what earlier daemons saw. Call it holding the lock."""
+        if self._rows is None:
+            doc = _read_json(self.path)
+            self._rows = {key: collections.deque(
+                (tuple(row) for row in doc.get(key) or []
+                 if isinstance(row, list) and len(row) == size and isinstance(row[0], (int, float))),
+                maxlen=200 if key == "failures" else 2000) for key, size in self.SIZES.items()}
+        return self._rows
+
+    def _recent(self, key: str, now: float | None) -> list[tuple]:
+        now = time.time() if now is None else now
+        with self._lock:
+            return [row for row in self._kept()[key] if now - row[0] < self.WINDOW]
+
+    def note(self, key: str, turn_id: str, *entry) -> None:
+        try:
+            with self._lock:
+                self._kept()[key].append((time.time(), *entry))
+                _write_json_atomic(self.path, {k: list(rows) for k, rows in self._kept().items()})
+        except OSError as exc:
+            _log(f"turn {str(turn_id)[:8]}: whose user it ran as is not on record past this daemon ({exc})")
+
+    def failed(self, turn_id: str, why: str) -> None:
+        self.note("failures", turn_id, str(turn_id)[:8], why[:200])
+
+    def tally(self, now: float | None = None) -> str:
+        """Whose turns ran as whom in the last day, with the count for each, or ""."""
+        said = []
+        for key, what in (("ran", "as their own user in the last day"), ("by_design", "as the runner by design")):
+            n = collections.Counter(str(slug) for _at, slug in self._recent(key, now))
+            if n:
+                said.append(f"{what}: " + ", ".join(f"{slug} {k}" for slug, k in sorted(n.items())))
+        return "; ".join(said)
+
+    def failure_note(self, now: float | None = None) -> str:
+        """The last day's failures, this daemon's and those before it, in a sentence, or ""."""
+        recent = self._recent("failures", now)
+        if not recent:
+            return ""
+        _at, turn, why = recent[-1]
+        return (f"{len(recent)} recent turn{'' if len(recent) == 1 else 's'} could not run as the agent's own user, "
+                f"so did not run; the last, {turn}: {why}")
 
 
-def _load_turn_user_record() -> None:
-    """What earlier daemons saw, once per daemon."""
-    with _TURN_USERS_LOCK:   # turns run on threads of their own
-        if _TURN_USERS_LOADED.is_set():
-            return
-        doc = _read_json(TURN_USER_RECORD_FILE)
-        for into, key, size in ((_TURN_USER_FAILURES, "failures", 3), (_TURN_USER_RUNS, "ran", 2),
-                                (_TURN_USER_BY_DESIGN, "by_design", 2)):
-            kept = [tuple(f) for f in doc.get(key) or []
-                    if isinstance(f, list) and len(f) == size and isinstance(f[0], (int, float))]
-            into.extendleft(reversed(kept))
-        _TURN_USERS_LOADED.set()
-
-
-_TURN_USERS_LOADED = threading.Event()
-_TURN_USERS_LOCK = threading.Lock()
-TURN_USER_WINDOW = 24 * 3600
-
-
-def _note_turn_user(turn_id: str, into: collections.deque, *entry) -> None:
-    _load_turn_user_record()
-    try:
-        with _TURN_USERS_LOCK:
-            into.append((time.time(), *entry))
-            _write_json_atomic(TURN_USER_RECORD_FILE, {
-                "failures": list(_TURN_USER_FAILURES), "ran": list(_TURN_USER_RUNS),
-                "by_design": list(_TURN_USER_BY_DESIGN)})
-    except OSError as exc:
-        _log(f"turn {str(turn_id)[:8]}: whose user it ran as is not on record past this daemon ({exc})")
-
-
-def _note_turn_user_failure(turn_id: str, why: str) -> None:
-    _note_turn_user(turn_id, _TURN_USER_FAILURES, str(turn_id)[:8], why[:200])
-
-
-def _turn_user_tally(now: float | None = None) -> str:
-    """Whose turns ran as their own user in the last day, with the count for each, or ""."""
-    _load_turn_user_record()
-    now = time.time() if now is None else now
-
-    def counts(entries) -> str:
-        n = collections.Counter(str(slug) for at, slug in list(entries) if now - at < TURN_USER_WINDOW)
-        return ", ".join(f"{slug} {k}" for slug, k in sorted(n.items()))
-    ran, by_design = counts(_TURN_USER_RUNS), counts(_TURN_USER_BY_DESIGN)
-    return "; ".join(s for s in (f"as their own user in the last day: {ran}" if ran else "",
-                                 f"as the runner by design: {by_design}" if by_design else "") if s)
+TURN_USER_RECORD = TurnUserRecord(IN_FLIGHT_FILE.parent / "turn-users.json")
 
 
 def _home_sweeps_note() -> str:
-    """What the turn broker's sweeps of the agents' own homes last did (`turn_broker.sweep_home`)."""
+    """What the turn broker's sweeps of the agents' own homes last did (`turn_upkeep.sweep_home`)."""
     try:
         doc = json.loads((pathlib.Path(TURN_USERS_ROOT) / (RUNNER_INSTANCE or "default") / "sweeps.json").read_text())
         rows = {str(slug): (int(r["freed"]), int(r["kept"]), str(r.get("error") or "")) for slug, r in doc.items()}
@@ -18668,18 +18655,6 @@ def _home_sweeps_note() -> str:
     return (f". Agents' own work folders: {len(rows)} swept, {sum(f for f, _k, _e in rows.values()) / 2**20:.0f} MB freed"
             + (f"; old folders kept for unsaved git work: {kept}" if kept else "")
             + (f"; not swept: {failed}" if failed else ""))
-
-
-def _turn_user_failure_note(now: float | None = None) -> str:
-    """The last day's failures, this daemon's and those before it, in a sentence, or ""."""
-    _load_turn_user_record()
-    now = time.time() if now is None else now
-    recent = [f for f in list(_TURN_USER_FAILURES) if now - f[0] < TURN_USER_WINDOW]
-    if not recent:
-        return ""
-    _at, turn, why = recent[-1]
-    return (f"{len(recent)} recent turn{'' if len(recent) == 1 else 's'} could not run as the agent's own user, "
-            f"so did not run; the last, {turn}: {why}")
 
 
 def _adopt_folders(turn_id: str, slug: str, cwd, env: dict) -> None:
@@ -18781,11 +18756,11 @@ class RelayProc:
                 _turn_broker("clear", turn=str(turn_id))
             except OSError as exc2:
                 _log(f"turn {turn_id[:8]}: could not clear what it started: {exc2}")
-            _note_turn_user_failure(turn_id, str(exc))
+            TURN_USER_RECORD.failed(turn_id, str(exc))
             raise TurnUserError(f"the turn could not start as {slug}'s own user ({exc})") from exc
         _update_turn_state(turn_id, attempt=attempt.name, attempt_dir=str(attempt), executor=executor,
                            turn_user=True)
-        _note_turn_user(turn_id, _TURN_USER_RUNS, slug)
+        TURN_USER_RECORD.note("ran", turn_id, slug)
         _watch_turn_memory(turn_id, int(info.get("host_pid") or 0))
         return cls(attempt, info, stdin=stdin)
 
@@ -19771,7 +19746,7 @@ def _box_check() -> None:
 def _refuse_turn_user(turn_id: str, exc: TurnUserError) -> None:
     """Fail a turn that could not run as its agent's own user, before its CLI started. canopy-web
     queues a turn that failed with no session again."""
-    _note_turn_user_failure(turn_id, str(exc))
+    TURN_USER_RECORD.failed(turn_id, str(exc))
     _post_finish(turn_id, {"status": "failed", "result_note": f"[runner] {exc}"})
     _log(f"turn {turn_id[:8]} NOT run — {exc}")
 
@@ -19792,8 +19767,8 @@ def _run_turn(runner_id: str, turn: dict) -> None:
     _TURN_ENV.relay_turn = turn_id if adoptable_turn(turn) else ""
     _TURN_ENV.relay_slug = str(turn.get("agent_slug") or "")
     _TURN_ENV.own_user = _runs_as_own_user(turn)
-    if not _TURN_ENV.own_user and not turn.get("job") and _turn_user_for(_TURN_ENV.relay_slug):
-        _note_turn_user(turn_id, _TURN_USER_BY_DESIGN, _TURN_ENV.relay_slug)
+    if not _TURN_ENV.own_user and not turn.get("job") and TURN_USERS and _TURN_ENV.relay_slug:
+        TURN_USER_RECORD.note("by_design", turn_id, _TURN_ENV.relay_slug)
     # A lean page turn (`_lean_page`): never a confined one, which has its own profile.
     _TURN_ENV.lean = False
     _TURN_ENV.live_text = None

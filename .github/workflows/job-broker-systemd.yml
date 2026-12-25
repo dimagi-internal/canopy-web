@@ -12,6 +12,7 @@ on:
     paths:
       - '.github/workflows/job-broker-systemd.yml'
       - 'runner/ec2/job_broker.py'
+      - 'runner/ec2/broker_base.py'
       - 'runner/ec2/tests/job_broker_on_systemd.py'
 
 permissions:

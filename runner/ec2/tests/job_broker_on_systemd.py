@@ -112,6 +112,7 @@ def main() -> int:
     if os.geteuid() != 0 or os.environ.get("CANOPY_THROWAWAY_MACHINE") != "1":
         print("Run this as root on a throwaway machine, with CANOPY_THROWAWAY_MACHINE=1.", file=sys.stderr)
         return 2
+    sys.path.insert(0, str(EC2))
     broker, runner = load("job_broker"), load("cloud_runner")
     say(runner.setup_jobs({}, locked=False), "the box's setup makes the user, its folder and the rules")
 

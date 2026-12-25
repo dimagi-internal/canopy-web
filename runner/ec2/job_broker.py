@@ -54,7 +54,6 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import hashlib
 import itertools
 import json
 import os
@@ -63,15 +62,29 @@ import pwd
 import re
 import select
 import socket
-import socketserver
 import struct
 import subprocess
 import sys
 import threading
 import time
 
+from broker_base import (
+    Refused,
+    RunnerRequest,
+    Server,
+    bundle_code,
+    install_daemon,
+    listen,
+    logger,
+    peer_uid,
+    read_body,
+    runner_rows,
+    systemd_version,
+)
+
+_log = logger("job-broker")
+
 SOCKET_PATH = os.environ.get("CANOPY_JOB_BROKER_SOCKET", "/run/canopy-jobs/sock")
-RUNNERS_FILE = os.environ.get("CANOPY_RUNNERS_FILE", "/etc/canopy-runner/runners.json")
 EGRESS_STATE_FILE = "/etc/canopy-runner/egress.state.json"
 BOX_ENV_FILE = "/etc/canopy-runner/box.env"
 UNIT_PATH = pathlib.Path("/etc/systemd/system/canopy-job-broker.service")
@@ -83,7 +96,6 @@ JOB_PATH = "/usr/local/bin:/usr/bin:/bin:/opt/canopy-shared/current/bin"
 SIX = ("PATH", "HOME", "LANG", "CANOPY_AGENT_SLUG", "CANOPY_TURN_ID", "CANOPY_JOB_TOKENS")
 #: `--expand-environment` arrived in 254; the box's Ubuntu 24.04 has 255.
 MIN_SYSTEMD = 254
-MAX_HEAD = 256 * 1024
 MAX_EXPORT = 256 * 1024 * 1024
 MAX_TOKEN = 64 * 1024
 MAX_ARGV_WORDS = 256
@@ -102,10 +114,8 @@ WEDGED_NOTE = "A process from an earlier job couldn't be stopped, so this job di
 SEND_TIMEOUT_SECONDS = 60.0
 #: How much of an export root holds at once: it goes straight to tar.
 STREAM_CHUNK = 1024 * 1024
-MAX_CONNECTIONS = 16
 #: How much of a failed helper's error output goes in the journal: its end, where the reason is.
 STDERR_TAIL = 1000
-HEAD_DEADLINE_SECONDS = 5.0
 BODY_DEADLINE_SECONDS = 120.0
 
 _TURN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -113,16 +123,9 @@ _PROVIDER = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 _SLUG = re.compile(r"[a-z0-9-]{0,64}")
 
 
-def _log(msg: str) -> None:
-    print(f"[job-broker] {msg}", flush=True)
-
-
-class Refused(Exception):
-    """A request this broker won't do, with the sentence the caller reads."""
-
-
 class Wedged(Refused):
     """A process of the job user survived: the box runs no job until it's gone."""
+    extra = {"wedged": True}
 
 
 # ── what may be asked: pure ─────────────────────────────────────────────────
@@ -309,11 +312,6 @@ def box_locked(state: dict, box: dict) -> bool:
             or bool(str(box.get("RUNNER_DATA_MODE", "")).strip()))
 
 
-def systemd_version(text: str) -> int:
-    found = re.match(r"systemd (\d+)", text or "")
-    return int(found.group(1)) if found else 0
-
-
 def frame(kind: bytes, data: bytes) -> bytes:
     return kind + struct.pack(">I", len(data)) + data
 
@@ -405,12 +403,8 @@ def chown_to_job_user(fd: int) -> None:
     os.fchown(fd, pw.pw_uid, pw.pw_gid)
 
 
-def load_runner_uids(path: str | None = None) -> set:
-    try:
-        doc = json.loads(open(path or RUNNERS_FILE).read())
-    except (OSError, ValueError):
-        return set()
-    return {r["uid"] for r in doc.get("runners") or [] if type(r.get("uid")) is int and r["uid"] > 0}
+def load_runner_uids() -> set:
+    return set(runner_rows())
 
 
 def read_box_state() -> dict:
@@ -427,27 +421,16 @@ def read_box_state() -> dict:
     except OSError:
         pass
     try:
-        version = subprocess.run(["systemctl", "--version"], capture_output=True, text=True, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        version = ""
-    try:
         pwd.getpwnam(JOB_USER)
         user = True
     except KeyError:
         user = False
-    return {"locked": box_locked(state, box), "systemd": systemd_version(version), "job_user": user}
-
-
-def peer_uid(sock: socket.socket) -> int:
-    creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-    return struct.unpack("3i", creds)[1]
+    return {"locked": box_locked(state, box), "systemd": systemd_version(), "job_user": user}
 
 
 # ── the daemon ──────────────────────────────────────────────────────────────
 
-class JobBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
-
+class JobBroker(Server):
     def __init__(self, path: str, *, root: pathlib.Path = pathlib.Path(JOBS_ROOT), run_unit=run_unit,
                  run_unit_pipe=run_unit_pipe, spawn=spawn_job, stop=stop_unit, stop_all=stop_all_units,
                  no_processes=no_processes_left, unit_state=unit_state_of, chown_fd=chown_to_job_user,
@@ -455,7 +438,7 @@ class JobBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         self.root = pathlib.Path(root)
         self.run_unit, self.run_unit_pipe, self.spawn, self.stop = run_unit, run_unit_pipe, spawn, stop
         self.stop_all, self.no_processes, self.unit_state = stop_all, no_processes, unit_state
-        self.chown_fd, self.uid_of, self.runner_uids, self.box_state = chown_fd, uid_of, runner_uids, box_state
+        self.chown_fd, self.runner_uids, self.box_state = chown_fd, runner_uids, box_state
         #: The slot: {turn, uid, proc, started, until, gone}. From export through cleanup, one, whoever asks.
         self._job: dict | None = None
         #: Whether the jobs root may hold anything. Cleared only by a clear that worked.
@@ -467,28 +450,7 @@ class JobBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         #: Every change to the slot or the files under it.
         self._lock = threading.RLock()
         self._helper_seq = itertools.count(1)
-        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
-        super().__init__(path, _Handler)
-
-    def process_request(self, request, client_address):
-        if not self._slots.acquire(blocking=False):
-            try:
-                request.sendall(b'{"error": "busy: too many connections"}\n')
-            except OSError:
-                pass
-            self.shutdown_request(request)
-            return
-        try:
-            super().process_request(request, client_address)
-        except Exception:
-            self._slots.release()
-            raise
-
-    def process_request_thread(self, request, client_address):
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self._slots.release()
+        super().__init__(path, JobRequest, uid_of=uid_of)
 
     def _live(self, job: dict | None) -> bool:
         """The job's `systemd-run`, and its unit, which may outlive that. Fails closed: any state
@@ -745,7 +707,7 @@ class JobBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
     def _op_write_token(self, req, rest, conn, uid) -> dict:
         self._held_by(req, uid)
-        body = _read_body(conn, rest, req["size"], time.monotonic() + BODY_DEADLINE_SECONDS) if req["size"] else b""
+        body = read_body(conn, rest, req["size"], time.monotonic() + BODY_DEADLINE_SECONDS) if req["size"] else b""
         with self._lock:
             self._held_by(req, uid)
             self._helper(req["turn"], token_argv(str(self.root), req["turn"], f"{req['provider']}.json"), input=body,
@@ -853,104 +815,34 @@ class JobBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         return None
 
 
-def _read_head(sock, deadline: float) -> tuple:
-    """The request line and whatever of the body came with it. A deadline for the whole line:
-    a per-read timeout would let a client drip a byte at a time and hold a slot."""
-    buf = b""
-    while b"\n" not in buf:
-        if len(buf) > MAX_HEAD:
-            return None, b""
-        left = deadline - time.monotonic()
-        if left <= 0:
-            return None, b""
-        sock.settimeout(left)
-        try:
-            chunk = sock.recv(65536)
-        except (TimeoutError, OSError):
-            return None, b""
-        if not chunk:
-            return None, b""
-        buf += chunk
-    line, _, rest = buf.partition(b"\n")
-    return line, rest
+class JobRequest(RunnerRequest):
+    name, log = "job broker", staticmethod(_log)
 
+    def caller(self, uid: int) -> int | None:
+        return uid if uid in self.server.runner_uids() else None
 
-def _read_body(sock, rest: bytes, size: int, deadline: float) -> bytes:
-    parts, have = [rest], len(rest)
-    while have < size:
-        left = deadline - time.monotonic()
-        if left <= 0:
-            raise Refused("The request's body didn't arrive in time.")
-        sock.settimeout(left)
-        try:
-            chunk = sock.recv(min(1 << 20, size - have))
-        except (TimeoutError, OSError):
-            raise Refused("The request's body didn't arrive.") from None
-        if not chunk:
-            raise Refused("The request's body was cut short.")
-        parts.append(chunk)
-        have += len(chunk)
-    return b"".join(parts)[:size]
-
-
-class _Handler(socketserver.BaseRequestHandler):
-    def handle(self) -> None:
-        server: JobBroker = self.server  # type: ignore[assignment]
-        conn = self.request
-        try:
-            uid = server.uid_of(conn)
-        except OSError:
-            uid = -1
-        line, rest = _read_head(conn, time.monotonic() + HEAD_DEADLINE_SECONDS)
-        if uid not in server.runner_uids():
-            reply = {"error": f"uid {uid} is not a runner on this machine"}
-        elif line is None:
-            reply = {"error": "No whole request arrived."}
-        else:
-            try:
-                reply = server.dispatch(validate_request(json.loads(line.decode())), rest, conn, uid)
-            except (ValueError, UnicodeDecodeError):
-                reply = {"error": "That isn't a request."}
-            except Wedged as exc:
-                reply = {"error": str(exc), "wedged": True}
-            except Refused as exc:
-                reply = {"error": str(exc)}
-            except Exception as exc:  # noqa: BLE001 - one request never takes the broker down
-                _log(f"uid {uid}: {type(exc).__name__}: {exc}")
-                reply = {"error": "The job broker hit an error."}
-        if reply is None:
-            return
-        if "error" in reply:
-            _log(f"uid {uid}: {reply['error']}")
-        try:
-            conn.settimeout(5)
-            conn.sendall((json.dumps(reply) + "\n").encode())
-        except OSError:
-            pass
+    def reply(self, req, rest: bytes, caller: int) -> dict | None:
+        return self.server.dispatch(validate_request(req), rest, self.request, caller)
 
 
 def serve(path: str = SOCKET_PATH) -> None:
-    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
-    server = JobBroker(path)
-    server.boot_sweep()
-    os.chmod(path, 0o666)   # any local process may CONNECT; only a runner uid is answered
+    server = listen(path, JobBroker, first=JobBroker.boot_sweep)
     _log(f"listening on {path}")
     server.serve_forever()
 
 
-UNIT = """[Unit]
+#: The files this daemon is made of, itself first (`cloud_runner._job_broker_files`).
+BUNDLE = ("job_broker.py", "broker_base.py")
+HERE = pathlib.Path(os.path.abspath(__file__)).parent
+
+UNIT = """# code {code}
+[Unit]
 Description=Canopy job broker: start a plain job as canopy-job, for this machine's runners
 After=canopy-runners.service
 
 [Service]
 Type=simple
-# Its code's hash, so that new code is a changed unit, and `install` restarts it.
-Environment=CANOPY_JOB_BROKER_SHA={sha}
-ExecStart=/usr/bin/python3 {path}
+ExecStart=/usr/bin/python3 {here}/job_broker.py
 Restart=always
 RestartSec=5
 
@@ -960,25 +852,8 @@ WantedBy=multi-user.target
 
 
 def install(*, run=subprocess.run, unit_path: pathlib.Path | None = None) -> bool:
-    """ROOT: write canopy-job-broker.service for this file and start it. Idempotent; restarts
-    only when its code or unit changed. `--setup-runners` runs on a box with no turn running.
-    Returns whether it changed."""
-    unit_path = unit_path or UNIT_PATH
-    here = os.path.abspath(__file__)
-    text = UNIT.format(path=here, sha=hashlib.sha256(pathlib.Path(here).read_bytes()).hexdigest())
-    try:
-        changed = unit_path.read_text() != text
-    except OSError:
-        changed = True
-    if changed:
-        unit_path.write_text(text)
-        run(["systemctl", "daemon-reload"], capture_output=True)
-    # --no-block: this runs inside canopy-runners.service, which the unit is After=, so waiting
-    # for it would be waiting for our own caller to finish.
-    run(["systemctl", "enable", "--now", "--no-block", "canopy-job-broker.service"], capture_output=True)
-    if changed:
-        run(["systemctl", "restart", "--no-block", "canopy-job-broker.service"], capture_output=True)
-    return changed
+    """ROOT: canopy-job-broker.service, started. `--setup-runners` runs on a box with no turn running."""
+    return install_daemon(unit_path or UNIT_PATH, UNIT.format(here=HERE, code=bundle_code(HERE, BUNDLE)), run)
 
 
 if __name__ == "__main__":

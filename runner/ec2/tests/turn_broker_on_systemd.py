@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The turn broker on real systemd: the half every other test here stubs. For a throwaway machine
-only, as root (`.github/workflows/turn-broker-systemd.yml`); on a box, `--self-check` is the check.
+only, as root (`.github/workflows/turn-broker-systemd.yml`); on a box, `turn_self_check.py` is the check.
 
 It isn't a pytest file: conftest.py swaps `systemctl` for one that refuses, and this needs the real
 one. It runs the broker's own self check, then a turn the way a runner does: `cloud_runner.py`, as
@@ -78,8 +78,8 @@ def set_up() -> None:
     pw = pwd.getpwnam("canopy-t")
     (OPT / "turn-broker").mkdir(parents=True)
     shutil.copy(EC2 / "cloud_runner.py", OPT / "cloud_runner.py")
-    for name in ("turn_broker.py", "shared_env.py", "prune_caches.py", "agent_git.py"):
-        shutil.copy(EC2 / name, OPT / "turn-broker" / name)
+    for file in EC2.glob("*.py"):
+        shutil.copy(file, OPT / "turn-broker" / file.name)
     etc = pathlib.Path("/etc/canopy-runner")
     etc.mkdir()
     (etc / "runners.json").write_text(json.dumps(
@@ -116,8 +116,13 @@ def main() -> int:
         return 2
     set_up()
     load("cloud_runner", OPT / "cloud_runner.py").imds_rules()      # as the box's own setup does
-    tb = load("turn_broker", OPT / "turn-broker" / "turn_broker.py")
-    say(tb.self_check(RUNNER) == 0, "the broker's own self check")
+    sys.path.insert(0, str(OPT / "turn-broker"))
+    import turn_broker as tb  # noqa: PLC0415  (root's installed copy)
+    import turn_folders  # noqa: PLC0415
+    import turn_self_check  # noqa: PLC0415
+    import turn_upkeep  # noqa: PLC0415
+
+    say(turn_self_check.self_check(RUNNER) == 0, "the broker's own self check")
 
     tb.install()
     for _ in range(100):
@@ -146,13 +151,14 @@ def main() -> int:
 
     # The chat goes idle: the agent's own sweep judges it, and its link goes.
     runner = tb.load_runners()[pwd.getpwnam("canopy-t").pw_uid]
-    folder, link = tb.adopted_path(tb.TURNS_ROOT, RUNNER, AGENT, "session", "chat-1"), HOME / "work/sessions/chat-1"
+    folder = turn_folders.adopted_path(tb.TURNS_ROOT, RUNNER, AGENT, "session", "chat-1")
+    link = HOME / "work/sessions/chat-1"
 
     def sweep_after_a_month() -> dict:
         old = time.time() - 30 * 86400
         for path in [folder, *folder.rglob("*")]:
             os.utime(path, (old, old), follow_symlinks=False)
-        return tb.sweep_home(tb.TURNS_ROOT, runner, AGENT)
+        return turn_upkeep.sweep_home(tb.TURNS_ROOT, runner, AGENT)
     row = sweep_after_a_month()
     say(not row.get("error") and row["kept"] == 1 and link.is_symlink(), f"a chat with unsaved work stays ({row})")
     (folder / "made").unlink()

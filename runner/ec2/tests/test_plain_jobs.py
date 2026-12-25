@@ -1439,7 +1439,7 @@ def test_the_broker_install_puts_the_self_check_beside_it(runner, monkeypatch, t
 
     assert runner.install_job_broker(run=run) is True
     # The same sha as the broker, never whatever the clone has checked out.
-    assert shown == [f"{sha}:runner/ec2/job_broker.py", f"{sha}:runner/ec2/job_self_check.sh"]
+    assert shown == [f"{sha}:runner/ec2/{n}" for n in ("job_broker.py", "broker_base.py", "job_self_check.sh")]
     check = tmp_path / "job-broker" / "job_self_check.sh"
     assert check.read_text() == f"# {sha}:runner/ec2/job_self_check.sh\n"
     assert check.stat().st_mode & 0o777 == 0o755
@@ -1505,7 +1505,7 @@ def test_broker_refuses_other_users(tmp_path, name):
                                derive=lambda *a: pytest.fail("KMS was called"))
         reply = mod.answer(b'{"op":"public_key"}', job_uid, keys, boom)
     else:
-        runners = mod.load_runners(str(path))
+        runners = mod.runner_rows(str(path))
         assert job_uid not in runners and 2001 in runners
         boom = SimpleNamespace(role_arn=lambda *a: pytest.fail("STS was called"),
                                assume=lambda *a, **k: pytest.fail("STS was called"))
