@@ -12,6 +12,7 @@ from django.test import Client
 
 from apps.workspaces import notifications
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -20,10 +21,6 @@ User = get_user_model()
 @pytest.fixture(autouse=True)
 def _public_base(settings):
     settings.CANOPY_PUBLIC_BASE_URL = "https://canopy.example"
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
 
 
 @pytest.fixture

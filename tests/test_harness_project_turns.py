@@ -9,9 +9,9 @@ from __future__ import annotations
 import pytest
 from django.db import IntegrityError
 
-from apps.agents.models import Agent
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace
+from tests.fixtures.agents import agent_in as _agent
 
 pytestmark = pytest.mark.django_db
 
@@ -21,12 +21,6 @@ def _ws(slug="canopy"):
 
     u = get_user_model().objects.create_user(username=f"u-{slug}", email=f"{slug}@d.com")
     return Workspace.objects.create(slug=slug, display_name=slug.title(), created_by=u)
-
-
-def _agent(slug="echo", ws=None):
-    from apps.workspaces.testing import a_workspace
-
-    return Agent.objects.create(slug=slug, name=slug.title(), workspace=ws or a_workspace())
 
 
 def test_a_turn_cannot_target_both_an_agent_and_a_project():

@@ -12,10 +12,10 @@ from django.test import Client
 from apps.agents import access, turn_context
 from apps.agents.models import Agent, AgentGrant, AgentRole
 from apps.events.models import SettingChange
-from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import make_role
+from tests.fixtures.accounts import stepped_up as _c
 
 pytestmark = pytest.mark.django_db
 M, G = WorkspaceMembership, AgentGrant
@@ -35,14 +35,6 @@ def w():
     M.objects.create(user=u["vw"], workspace=root, role=M.VIEWER)
     agent = Agent.objects.create(slug="hal", name="Hal", workspace=connect, owner=u["boss"])
     return {"root": root, "connect": connect, "agent": agent, **u}
-
-
-def _c(user, step_up=True):
-    c = Client()
-    c.force_login(user)
-    if step_up:
-        grant_step_up(c)
-    return c
 
 
 def _json(c, method, path, body=None):

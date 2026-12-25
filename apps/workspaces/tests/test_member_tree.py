@@ -13,22 +13,16 @@ import pytest
 from django.contrib.auth import get_user_model
 
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import join as _join
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
 
-def _user(email):
-    return User.objects.create(username=email, email=email)
-
-
 def _ws(slug, parent, by):
     return Workspace.objects.create(slug=slug, display_name=slug.title(), parent=parent, created_by=by)
-
-
-def _join(ws, user, role):
-    return WorkspaceMembership.objects.create(workspace=ws, user=user, role=role)
 
 
 @pytest.fixture

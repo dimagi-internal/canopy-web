@@ -205,3 +205,11 @@ def mcp_as(user):
         finally:
             auth_context_var.reset(tok)
     return ctx()
+
+
+def reports_sensitive(runner):
+    """The box reports sensitive-data mode on its heartbeat: without it a person's `sensitive_data`
+    declaration is not in force (runner_requirements.in_force)."""
+    runner.capabilities = {**(runner.capabilities or {}), "data_mode": "sensitive_data"}
+    Runner.objects.filter(pk=runner.pk).update(capabilities=runner.capabilities)
+    return runner

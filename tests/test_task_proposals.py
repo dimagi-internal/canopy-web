@@ -30,7 +30,8 @@ from apps.agents.models import AgentProject, AgentTask, EngagementEvent, Project
 from apps.harness.models import Turn
 from apps.huddles.models import CheckinRun, ProjectCheckin
 from apps.workspaces.models import WorkspaceMembership
-from tests.fixtures.people_brain import _client, _member
+from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.people_brain import _member
 
 pytestmark = pytest.mark.django_db
 

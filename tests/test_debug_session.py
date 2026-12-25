@@ -5,18 +5,9 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client, override_settings
 
+from tests.fixtures.accounts import browser_of_a_tester
 
-@pytest.fixture
-def auth_client(db):
-    user_model = get_user_model()
-    user = user_model.objects.create_user(
-        username="tester",
-        email="tester@dimagi.com",
-        password="irrelevant",
-    )
-    client = Client()
-    client.force_login(user)
-    return client
+auth_client = pytest.fixture(browser_of_a_tester)
 
 
 @pytest.fixture
@@ -120,6 +111,3 @@ def test_a_session_minted_from_a_token_acts_as_its_user(db):
     as_minted.cookies["sessionid"] = minted["cookie_value"]
     r = as_minted.put(f"/api/agents/echo/admins/{heir.pk}")
     assert r.status_code == 200, r.content
-
-
-

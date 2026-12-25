@@ -24,17 +24,8 @@ from tests.fixtures.site_gateway import visitor as _visitor
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def host(monkeypatch):
-    """A real FastMCP server standing in for the host."""
-    return sg.host_mcp(monkeypatch)
-
-
-@pytest.fixture()
-def w():
-    """canopy's side: an agent, the site, a visitor and their conversation."""
-    return sg.world()
+host = pytest.fixture(sg.host_mcp)
+w = pytest.fixture(sg.world)
 
 
 def _sensitive_cap(w, *, sensitive=True):

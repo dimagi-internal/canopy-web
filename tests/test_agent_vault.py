@@ -13,9 +13,11 @@ from django.test import Client
 
 from apps.agents.credentials import vault_health as vh
 from apps.agents.models import Agent
-from apps.passkeys.testing import give_vault_key, grant_step_up
+from apps.passkeys.testing import give_vault_key
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.agents import put_ace_credentials as _put
 from tests.fixtures.device_proof import accept_device_proof
+from tests.token_helpers import pat_token as _pat_for
 
 pytestmark = pytest.mark.django_db
 
@@ -153,21 +155,6 @@ def test_canopy_web_stores_nothing_it_was_not_given(fleet):
     it (the browser mint, a paste); declaring a ref stores nothing."""
     rows = fleet["client"].get("/api/agents/ace/credentials/status").json()
     assert [r["name"] for r in rows if r["set"]] == []
-
-
-def _put(client, values):
-    grant_step_up(client)  # a browser write needs a passkey step-up (tests/test_agent_credential_stepup.py)
-    return client.put(
-        "/api/agents/ace/credentials",
-        data={"values": values}, content_type="application/json",
-    )
-
-
-def _pat_for(user) -> str:
-    from apps.tokens.models import PersonalToken
-
-    raw, _ = PersonalToken.create_for_user(user=user, label="test")
-    return raw
 
 
 # --- the explicit-only runner ---------------------------------------------------

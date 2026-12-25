@@ -28,16 +28,12 @@ from apps.harness import caller_context, services
 from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.people_brain import _agent, _client, _fact, _finish, _human_turn, _member
+from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.people_brain import _agent, _fact, _finish, _human_turn, _member
 
-pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _agent_memory_on(agents_granted):
-    # These tests pin what canopy does for a person with agent memory ON; the
-    # off state (the default) is pinned in tests/test_agent_memory_switch.py.
-    yield
+# These tests pin what canopy does for a person with agent memory ON; the off state (the
+# default) is pinned in tests/test_agent_memory_switch.py.
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("agents_granted")]
 
 
 # --- fixtures -----------------------------------------------------------------------

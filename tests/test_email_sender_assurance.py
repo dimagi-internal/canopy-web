@@ -13,18 +13,15 @@ Two gaps between the contacts design and the email channel it was built for:
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
 from django.test import Client, override_settings
 
-from apps.agents.models import Agent
 from apps.contacts import services as contacts
 from apps.contacts.models import Contact
 from apps.harness import initiator as who
 from apps.harness import services
 from apps.harness.models import Turn
 from apps.tokens.models import PersonalToken
-from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.agent_helpers import admit_contacts
+from tests.fixtures.small_worlds import jj_canopy_and_a_contacted_ace
 
 pytestmark = pytest.mark.django_db
 
@@ -32,14 +29,7 @@ PASS_ALL = ("mx.google.com; dkim=pass header.i=@llo-foo.org; spf=pass "
             "smtp.mailfrom=llo-foo.org; dmarc=pass (p=NONE) header.from=llo-foo.org")
 
 
-@pytest.fixture()
-def ctx():
-    owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    agent = Agent.objects.create(slug="ace", name="Ace", workspace=ws, owner=owner)
-    admit_contacts(agent)
-    return owner, ws, agent
+ctx = pytest.fixture(jj_canopy_and_a_contacted_ace)
 
 
 def _email(agent, key="e-1", **ref):

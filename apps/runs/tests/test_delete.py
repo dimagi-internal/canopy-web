@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import pytest
-from django.test import Client
 
 from apps.reviews.models import ReviewRequest
 from apps.walkthroughs.models import Walkthrough
+from tests.fixtures.accounts import browser_of_owner
 
 from .factories import make_review, make_user, make_walkthrough
 
@@ -25,11 +25,7 @@ def owner(db):
     return make_user()
 
 
-@pytest.fixture
-def client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+client = pytest.fixture(browser_of_owner)
 
 
 def test_delete_run_removes_walkthroughs_and_reviews(client, owner):

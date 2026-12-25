@@ -23,6 +23,7 @@ from django.test import Client
 from apps.agents.models import Agent
 from apps.tokens.models import AppCredential, AppCredentialAgent
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.agents import agent_in as _agent
 from tests.site_tenant import host_workspace
 from tests.token_helpers import delegated_headers
 
@@ -33,10 +34,6 @@ def _ws(slug, user, role=WorkspaceMembership.EDITOR):
     ws = Workspace.objects.create(slug=slug, display_name=slug.upper(), created_by=user)
     WorkspaceMembership.objects.create(user=user, workspace=ws, role=role)
     return ws
-
-
-def _agent(slug, ws):
-    return Agent.objects.create(slug=slug, name=slug.title(), workspace=ws)
 
 
 def _app(name, ws=None):

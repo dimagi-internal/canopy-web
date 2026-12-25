@@ -19,6 +19,7 @@ from django.utils import timezone
 from apps.canopy_sessions.models import Message, RunnerBinding, Session
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -192,11 +193,8 @@ def test_record_session_never_clobbers_a_human_chat_title():
 # --- 4. a session that changed machines keeps its real age ----------------
 
 def _cloud(ws, user):
-    return Runner.objects.create(
-        name="cloud-1", workspace=ws, kind=Runner.CLOUD, owner=user, host="cloud-1",
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-        capabilities={"sessions": True, "canopy_sessions": True},
-    )
+    return online_runner("cloud-1", user, workspace=ws, kind=Runner.CLOUD, host="cloud-1",
+                         capabilities={"sessions": True, "canopy_sessions": True})
 
 
 def _worked_on_a_laptop_days_ago(ws, runner, user):

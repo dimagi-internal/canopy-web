@@ -13,12 +13,11 @@ from datetime import timedelta
 from unittest import mock
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric import ec
 from django.test import Client
 from django.utils import timezone
 
 from apps.common.encryption import encrypt_secret
-from apps.connections import call_service, calls, declarations, server_key, server_tokens, temporary
+from apps.connections import call_service, calls, declarations, server_tokens, temporary
 from apps.connections.calls import NotAllowed
 from apps.connections.models import Connection, TemporaryAccess
 from apps.connections.providers.google import GoogleProvider
@@ -27,6 +26,7 @@ from apps.events.models import Event
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import _stored, sf_app
+from tests.fixtures.keys import software_server_key
 
 FILE = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345"  # 33: a folder or file id
 SHARED_DRIVE = "0AbCdEfGhIjKlMnOpQr"  # 19: a shared drive id
@@ -230,13 +230,7 @@ URL = "/api/connections/google/request"
 CODE = "function View({ canopy }) { return <div/>; }"
 TOKEN = "ya29.access-token"
 
-
-@pytest.fixture
-def key():
-    k = ec.generate_private_key(ec.SECP256R1())
-    server_key.use_software_key_for_tests(k)
-    yield k
-    server_key.use_software_key_for_tests(None)
+key = pytest.fixture(software_server_key)
 
 
 def _hour(world, **over):

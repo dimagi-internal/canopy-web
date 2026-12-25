@@ -22,7 +22,8 @@ from apps.agent_definitions import services
 from apps.agents import definition_git as git
 from apps.agents import definition_store as store
 from apps.agents.models import Agent, AgentSkill
-from tests.fixtures.stored_agents import _browser, _post
+from tests.fixtures.accounts import stepped_up as _browser
+from tests.fixtures.stored_agents import _post
 
 pytestmark = pytest.mark.django_db
 

@@ -17,22 +17,14 @@ from apps.agents.models import Vault, VaultSecret
 from apps.harness import runners
 from apps.harness.models import Runner, RunnerCredential, RunnerLogin
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_owner, owner_signs_up
 
 pytestmark = pytest.mark.django_db
 
 ZK = "zk1:" + "A" * 60
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+owner = pytest.fixture(owner_signs_up)
+client = pytest.fixture(browser_of_owner)
 
 
 @pytest.fixture()

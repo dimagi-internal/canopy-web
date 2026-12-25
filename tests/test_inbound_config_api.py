@@ -17,6 +17,7 @@ from apps.agents.models import Agent
 from apps.inbound.models import InboundMailbox, InboundPushConfig
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.agents import eva_in_workspace
 
 pytestmark = pytest.mark.django_db
 
@@ -48,9 +49,7 @@ def outsider():
     return u
 
 
-@pytest.fixture()
-def agent(workspace):
-    return Agent.objects.create(slug="eva", name="Eva", workspace=workspace)
+agent = pytest.fixture(eva_in_workspace)
 
 
 # ── push config ──────────────────────────────────────────────────────────────

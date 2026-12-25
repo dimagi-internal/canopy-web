@@ -8,7 +8,6 @@ import types
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -17,6 +16,7 @@ from apps.attention.models import Alert
 from apps.harness import alert_work
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -55,12 +55,6 @@ def _raise(n=1, **kw):
 def _tick(raises, at):
     alerts.apply_reconcile(KIND, raises, at)
     return Alert.objects.get(subject_key=raises[0].subject_key)
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def test_a_new_alert_goes_to_the_steward_and_an_old_one_nobody_has_does_too(w):

@@ -15,7 +15,6 @@ from unittest import mock
 
 import pytest
 import requests
-from cryptography.hazmat.primitives.asymmetric import ec
 from django.test import Client
 from django.utils import timezone
 
@@ -28,6 +27,8 @@ from apps.workspace_apps.models import AppInstallation, AppTemplate
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import FakeSF, _resp, _stored, _token_body, sealed_to_owner, sf_app
+from tests.fixtures.http_calls import error_of
+from tests.fixtures.keys import software_server_key
 
 pytestmark = pytest.mark.django_db
 
@@ -44,13 +45,7 @@ READ_QUERY = {"method": "GET", "path": "query"}
 WRITE_LEAD = {"method": "PATCH", "path": "sobjects/Lead/*"}
 DECL = {"provider": "salesforce", "as": "viewer", "reads": [READ_QUERY], "writes": [WRITE_LEAD]}
 
-
-@pytest.fixture
-def key():
-    k = ec.generate_private_key(ec.SECP256R1())
-    server_key.use_software_key_for_tests(k)
-    yield k
-    server_key.use_software_key_for_tests(None)
+key = pytest.fixture(software_server_key)
 
 
 @pytest.fixture
@@ -85,10 +80,6 @@ def lead_write(world, client=None, **over):
               "operation_id": "op-1", **over}
     with mock.patch.object(call_service, "_check_operation", return_value=None):
         return post(world, client, **fields)
-
-
-def error_of(resp) -> str:
-    return resp.json().get("error")
 
 
 def install_app(world, *, enabled=True, public=False, connections=(DECL,)) -> AppInstallation:

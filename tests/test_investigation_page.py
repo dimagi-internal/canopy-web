@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.canopy_sessions import access, faults, feed
@@ -17,15 +16,10 @@ from apps.canopy_sessions.models import Session
 from apps.harness.models import FailureInvestigation, Turn
 from apps.workspaces.models import WorkspaceMembership
 from tests import test_session_faults as base
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 world = base.world
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _view(user, inv_id):

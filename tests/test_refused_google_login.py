@@ -32,9 +32,7 @@ REFUSALS = [
 ]
 
 
-@pytest.fixture
-def ws():
-    return a_workspace()
+ws = pytest.fixture(a_workspace)
 
 
 @pytest.fixture

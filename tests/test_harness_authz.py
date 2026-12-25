@@ -10,48 +10,23 @@ from apps.agents.models import Agent
 from apps.harness.models import Runner, RunnerAssignment, Turn
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import (
+    browser_of_owner,
+    browser_of_stranger,
+    canopy_of_owner,
+    owner_signs_up,
+    stranger_signs_up,
+)
+from tests.fixtures.agents import echo_in_workspace
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def workspace(owner):
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
-
-
-@pytest.fixture()
-def stranger():
-    """Authenticated, but a member of nothing. Self-join eligibility keys off
-    the email domain, so use one outside the self-join set — not that it
-    matters for membership here, since self-join is an explicit action and
-    this user never takes it."""
-    return User.objects.create_user("stranger", "stranger@example.org", "pw")
-
-
-@pytest.fixture()
-def agent(workspace):
-    return Agent.objects.create(slug="echo", name="Echo", workspace=workspace)
-
-
-@pytest.fixture()
-def owner_client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
-
-
-@pytest.fixture()
-def stranger_client(stranger):
-    c = Client()
-    c.force_login(stranger)
-    return c
+owner = pytest.fixture(owner_signs_up)
+workspace = pytest.fixture(canopy_of_owner)
+stranger = pytest.fixture(stranger_signs_up)
+agent = pytest.fixture(echo_in_workspace)
+owner_client = pytest.fixture(browser_of_owner)
+stranger_client = pytest.fixture(browser_of_stranger)
 
 
 def _enqueue(client, slug="echo", key="k1"):

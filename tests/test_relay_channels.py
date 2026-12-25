@@ -26,6 +26,7 @@ from apps.harness.models import Turn
 from apps.tokens.models import AppCredential, ContactToken
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.contact_websocket import _world
+from tests.token_helpers import bearer_client as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -59,10 +60,6 @@ def _arrive(priv, sub="u-42", *, agent_slug="echo", status=200, **claims):
 
 def _relay(priv, sub="u-42", channel="personalid"):
     return _arrive(priv, sub, canopy_channel=channel, canopy_agent="echo")
-
-
-def _client(raw):
-    return Client(HTTP_AUTHORIZATION=f"Bearer {raw}")
 
 
 def _open(c):

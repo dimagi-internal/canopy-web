@@ -45,17 +45,12 @@ from apps.harness.models import (
 )
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.runner_fleets import ECDH, FLEETS, GROUP, ROLE, FakeAws, assumed
+from tests.fixtures.runner_fleets import ECDH, FLEETS, GROUP, ROLE, assumed, fake_aws
 from tests.fixtures.runner_invitations import PAIR, PAIR_HTU, _pat_client, _proof, make_org
 
 pytestmark = [pytest.mark.django_db]
 
-
-@pytest.fixture
-def aws(monkeypatch):
-    fake = FakeAws()
-    monkeypatch.setattr(fleets, "get", lambda region: fake)
-    return fake
+aws = pytest.fixture(fake_aws)
 
 
 I1, I2 = "i-0123456789abcdef0", "i-0fedcba9876543210"

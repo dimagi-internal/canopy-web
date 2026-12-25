@@ -7,7 +7,6 @@ the reach. Through real tokens, on REST and the mounted MCP server.
 """
 from __future__ import annotations
 
-import contextlib
 import uuid
 
 import pytest
@@ -16,18 +15,18 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 from fastmcp.exceptions import ToolError
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.models import Agent, AgentGrant
 from apps.canopy_sessions.models import Session
 from apps.harness import claim_payload, initiator, services
 from apps.harness.models import Runner, Turn
-from apps.mcp.auth import CanopyPATVerifier
 from apps.mcp.server import mcp
 from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.http_calls import get_with_bearer as _rest
+from tests.fixtures.mcp_calls import as_token
 
 pytestmark = pytest.mark.django_db
 SECRET = "the words of someone else's turn"
@@ -71,21 +70,6 @@ def _token(w):
     raw = claim_payload.issue_credentials(t).mcp_token
     assert raw and not t.capability
     return t, raw
-
-
-@contextlib.contextmanager
-def as_token(raw):
-    token = async_to_sync(CanopyPATVerifier().verify_token)(raw)
-    assert token is not None
-    tok = auth_context_var.set(AuthenticatedUser(token))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
-
-
-def _rest(raw, path):
-    return Client().get(path, HTTP_AUTHORIZATION=f"Bearer {raw}")
 
 
 def _rest_reads(raw, turn) -> bool:

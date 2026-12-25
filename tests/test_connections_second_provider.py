@@ -17,7 +17,6 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -28,7 +27,7 @@ from apps.connections.models import Connection
 from apps.connections.providers.base import Identity, Provider
 from apps.harness.models import Runner, RunnerAccessToken, RunnerAssignment, RunnerDeviceKey, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.connections import in_force, sf_app, vault_key
+from tests.fixtures.connections import in_force, jj_with_a_vault_key, sf_app
 
 pytestmark = pytest.mark.django_db
 
@@ -115,11 +114,7 @@ def acme(monkeypatch):
         yield fake
 
 
-@pytest.fixture
-def user():
-    u = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
-    vault_key(u)  # a connection is sealed to it
-    return u
+user = pytest.fixture(jj_with_a_vault_key)
 
 
 @pytest.fixture

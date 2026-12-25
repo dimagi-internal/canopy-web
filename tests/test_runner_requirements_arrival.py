@@ -24,6 +24,7 @@ from apps.embedding import assertions
 from apps.tokens.models import AppCredential, AppCredentialAgent, ContactToken, DelegatedToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.sensitive import reports_sensitive as _reports_sensitive
 from tests.fixtures.sensitive import vault_key
 from tests.token_helpers import bearer_client
 
@@ -350,13 +351,3 @@ def test_the_socket_carries_the_tokens_requirements(site, key):
         {"query_string": b"", "headers": [(b"authorization", f"Bearer {raw}".encode())]}) == ("sensitive_data",)
     assert async_to_sync(channels_auth._delegated_runner_requirements)(
         {"query_string": b"", "headers": []}) == ()
-
-
-def _reports_sensitive(runner):
-    """The box reports sensitive-data mode on its heartbeat: without it a person's `sensitive_data`
-    declaration is not in force (runner_requirements.in_force)."""
-    from apps.harness.models import Runner as _Runner
-
-    runner.capabilities = {**(runner.capabilities or {}), "data_mode": "sensitive_data"}
-    _Runner.objects.filter(pk=runner.pk).update(capabilities=runner.capabilities)
-    return runner

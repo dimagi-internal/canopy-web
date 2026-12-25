@@ -16,19 +16,14 @@ from django.contrib.auth.models import User
 from django.test import Client
 
 from apps.agents.models import Agent
-from apps.canopy_sessions.models import Session
 from apps.tokens.models import AppCredential, AppCredentialAgent
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.people_brain import chat_of as _session
 from tests.token_helpers import delegated_headers
 
-pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _granted(grants_on_turn):
-    # What the switches do for an agent the person has granted; how grants come to
-    # exist is pinned in tests/test_hcp_agent_grants.py.
-    yield
+# What the switches do for an agent the person has granted; how grants come to exist is pinned
+# in tests/test_hcp_agent_grants.py.
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("grants_on_turn")]
 
 
 @pytest.fixture()
@@ -44,10 +39,6 @@ def w():
     app = AppCredential.create_credential(name="site", created_by=admin, workspace=ws)
     AppCredentialAgent.objects.create(app=app, agent=ace)
     return {"ws": ws, "lili": lili, "owner": owner, "ace": ace, "hidden": hidden, "app": app}
-
-
-def _session(user, agent):
-    return Session.objects.create(agent=agent, created_by=user, workspace=agent.workspace)
 
 
 def _make_available(user, **features):

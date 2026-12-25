@@ -28,14 +28,9 @@ from apps.harness import services
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("agents_granted")]
 
 BASE = "/api/hcp"
-
-
-@pytest.fixture(autouse=True)
-def _granted(agents_granted):
-    yield
 
 
 @pytest.fixture()

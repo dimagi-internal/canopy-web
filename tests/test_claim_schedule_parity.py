@@ -29,7 +29,6 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from apps.agents.models import Agent
 from apps.harness import services
 from apps.harness import routing, claim
 from apps.harness.api import _runner_schedule_qs
@@ -39,16 +38,14 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 
 from apps.harness import initiator as _initiator
 from apps.harness.testing import enrolled
+from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.agents import agent_in as _agent
 
 # Queued by canopy itself: these tests are about the queue, not about who asked.
 _BY_CANOPY = _initiator.system(via="test")
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-def _user(name):
-    return User.objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 def _ws(slug, owner, members=()):
@@ -60,10 +57,6 @@ def _ws(slug, owner, members=()):
             workspace=ws, user=user, defaults={"role": WorkspaceMembership.OWNER}
         )
     return ws
-
-
-def _agent(slug, ws):
-    return Agent.objects.create(slug=slug, name=slug.title(), workspace=ws)
 
 
 def _schedule(agent):

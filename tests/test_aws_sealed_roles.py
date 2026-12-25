@@ -30,9 +30,9 @@ from apps.common import crypto_registry as reg
 from apps.harness import device_keys
 from apps.harness.models import Runner, RunnerDeviceKey, RunnerFleet
 from apps.passkeys.models import UserVaultKeyset
-from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.accounts import stepped_up as _browser
 from tests.fixtures.connections_v3 import p1363
 from tests.fixtures.crypto_agility import RSA_DEVICE_JWK, I
 from tests.fixtures.passkey_confirm import approve_approval
@@ -103,14 +103,6 @@ def w(roles, monkeypatch):
     monkeypatch.setattr(zk, "eligible_device_keys",
                         lambda agent, facts=None: [w.devices[agent.pk][0]] if agent.pk in w.devices else [])
     return w
-
-
-def _browser(user, *, step_up=True) -> Client:
-    c = Client()
-    c.force_login(user)
-    if step_up:
-        grant_step_up(c)
-    return c
 
 
 def _seal_to_jj(w, role="labs-readwrite"):

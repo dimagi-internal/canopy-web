@@ -2,19 +2,16 @@
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
 
 from apps.reviews.models import ReviewRequest
 from apps.storyboards.models import Act, Entry, Storyboard
 from apps.storyboards.services import resolve_board
 from apps.workspaces.models import Workspace
+from tests.fixtures.accounts import jj_signs_up
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
+owner = pytest.fixture(jj_signs_up)
 
 
 @pytest.fixture()

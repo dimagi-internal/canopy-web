@@ -20,22 +20,15 @@ from apps.harness import claim
 from apps.harness.models import Runner, RunnerAssignment, RunnerFlag, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.runners import past_unclaimable_grace as _age
+from tests.fixtures.runners import workspace_owner_of as _creator
+from tests.fixtures.sensitive import reports_sensitive as _reports_sensitive
 
 pytestmark = pytest.mark.django_db
 
 # A sensitive-data box holds only an agent with a `data: sensitive` profile (dedicated box).
 SENSITIVE_IFACE = {"data": {"sites": ["connect-labs"],
                              "data": "sensitive", "tools": ["Read"]}}
-
-
-def _creator(agent):
-    """Whoever is asking about the stuck turn started the chat — a session turn
-    is listed only to someone who may read the chat (the chat ACL, not the
-    tenant)."""
-    from apps.workspaces.models import WorkspaceMembership
-
-    return WorkspaceMembership.objects.filter(
-        workspace=agent.workspace, role=WorkspaceMembership.OWNER).first().user
 
 
 @pytest.fixture
@@ -57,13 +50,6 @@ def fleet():
         last_heartbeat_at=now, capabilities={},
     )
     return {"user": jj, "ws": ws, "agent": echo, "laptop": laptop, "cloud": cloud}
-
-
-def _age(turn):
-    Turn.objects.filter(pk=turn.pk).update(
-        created_at=timezone.now() - claim.UNCLAIMABLE_GRACE - dt.timedelta(seconds=30)
-    )
-    return turn
 
 
 def _offline(runner):
@@ -352,13 +338,3 @@ def test_a_chain_longer_than_the_cap_is_unclaimable_not_unrestricted(fleet):
         node = Turn.objects.create(agent=a, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, idempotency_key=f"t{i + 1}",
                                    routing=Turn.ANY, parent_turn=node)
     assert rr.UNSATISFIABLE in rr.requirements_of(node)
-
-
-def _reports_sensitive(runner):
-    """The box reports sensitive-data mode on its heartbeat: without it a person's `sensitive_data`
-    declaration is not in force (runner_requirements.in_force)."""
-    from apps.harness.models import Runner as _Runner
-
-    runner.capabilities = {**(runner.capabilities or {}), "data_mode": "sensitive_data"}
-    _Runner.objects.filter(pk=runner.pk).update(capabilities=runner.capabilities)
-    return runner

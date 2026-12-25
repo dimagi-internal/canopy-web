@@ -14,35 +14,23 @@ from unittest import mock
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
-from django.utils import timezone
 
-from apps.agents.models import Agent
-from apps.harness.models import Runner, RunnerAssignment
+from apps.harness.models import RunnerAssignment
 from apps.inbound import services
 from apps.inbound.models import InboundMailbox, InboundPushConfig
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_owner, dimagi_of_owner, outside_owner_signs_up
+from tests.fixtures.agents import eva_in_workspace
+from tests.fixtures.runners import heartbeat as _beat
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
 ADDRESS = "eva@dimagi-ai.com"
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@example.org", "pw")
-
-
-@pytest.fixture()
-def workspace(owner):
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
-
-
-@pytest.fixture()
-def agent(workspace):
-    return Agent.objects.create(slug="eva", name="Eva", workspace=workspace)
+owner = pytest.fixture(outside_owner_signs_up)
+workspace = pytest.fixture(dimagi_of_owner)
+agent = pytest.fixture(eva_in_workspace)
 
 
 @pytest.fixture()
@@ -51,24 +39,10 @@ def mailbox(agent):
 
 
 def _runner(owner, workspace, name="jj-mbp-cdp", **kw):
-    return Runner.objects.create(
-        name=name, kind=Runner.EMDASH, owner=owner, workspace=workspace,
-        ready=True, status=Runner.ONLINE, last_heartbeat_at=timezone.now(), **kw,
-    )
+    return online_runner(name, owner, workspace=workspace, ready=True, **kw)
 
 
-@pytest.fixture()
-def client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
-
-
-def _beat(client, runner, **extra):
-    body = {"active_turn_ids": [], "degraded": False, "note": "", **extra}
-    return client.post(
-        f"/api/harness/runners/{runner.id}/heartbeat", body, content_type="application/json",
-    )
+client = pytest.fixture(browser_of_owner)
 
 
 # ── the heartbeat report ─────────────────────────────────────────────────────

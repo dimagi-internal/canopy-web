@@ -18,16 +18,11 @@ from django.urls import reverse
 from apps.agents.models import Agent
 from apps.connections.models import Connection
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.connections import FakeSF, _resp, _token_body, sf_app, vault_key
+from tests.fixtures.connections import FakeSF, _resp, _token_body, jj_with_a_vault_key, sf_app
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture
-def user():
-    u = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
-    vault_key(u)  # a connection is sealed to it
-    return u
+user = pytest.fixture(jj_with_a_vault_key)
 
 
 @pytest.fixture

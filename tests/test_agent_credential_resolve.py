@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
-from django.utils import timezone
 
 from apps.agents import services as asvc
 from apps.agents.models import Agent, AgentAdmin
@@ -18,24 +16,15 @@ from apps.harness.models import Runner, RunnerAssignment
 from apps.passkeys.testing import give_vault_key
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.accounts import stepped_up as _session
 from tests.fixtures.device_proof import accept_device_proof
+from tests.fixtures.runners import online_runner
 from tests.token_helpers import pat_client
 
 pytestmark = pytest.mark.django_db
 
 WS = "credsrc-ws"
 SECRET = "s3cret-not-a-real-token"
-
-
-def _session(user) -> Client:
-    """A browser that has just touched its passkey: moving an agent's secrets needs a
-    fresh step-up from a browser (test_agent_canopy_login pins the refusal)."""
-    from apps.passkeys.testing import grant_step_up
-
-    c = Client()
-    c.force_login(user)
-    grant_step_up(c)
-    return c
 
 
 @pytest.fixture
@@ -54,10 +43,7 @@ def cs(monkeypatch):
 
 
 def _box(user, agent) -> Runner:
-    r = Runner.objects.create(
-        name=f"box-{user.pk}", kind=Runner.CLOUD, owner=user, status=Runner.ONLINE,
-        workspace_id=WS, last_heartbeat_at=timezone.now(), capabilities={},
-    )
+    r = online_runner(f"box-{user.pk}", user, kind=Runner.CLOUD, workspace_id=WS, capabilities={})
     RunnerAssignment.objects.create(agent=agent, runner=r, rank=0)
     return r
 

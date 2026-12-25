@@ -26,14 +26,10 @@ from apps.canopy_sessions.models import Session
 from apps.contacts import services as contacts
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.people_brain import _agent, _client, _member
+from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.people_brain import _agent, _member
 
-pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _agent_memory_on(agents_granted):
-    yield
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("agents_granted")]
 
 
 @pytest.fixture()

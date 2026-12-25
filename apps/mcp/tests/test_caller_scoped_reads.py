@@ -7,14 +7,12 @@ as the runner's owner. Driven through the real verifier and the MOUNTED server.
 """
 from __future__ import annotations
 
-import contextlib
 import uuid
 
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
 from fastmcp.exceptions import ToolError
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents import roles
 from apps.agents.models import Agent
@@ -27,6 +25,8 @@ from apps.mcp.server import mcp
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.mcp_calls import as_token
+from tests.fixtures.mcp_calls import call_tool as _call
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -63,21 +63,6 @@ def _private_chat_turn(w):
                                      origin=Session.ORIGIN_RUNNER, title="widget chat")
     return Turn.objects.create(chat_session=session, agent=None, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
                                prompt=PRIVATE_QUESTION, idempotency_key=uuid.uuid4().hex)
-
-
-@contextlib.contextmanager
-def as_token(raw):
-    access = async_to_sync(CanopyPATVerifier().verify_token)(raw)
-    assert access is not None, "the token did not verify"
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield access
-    finally:
-        auth_context_var.reset(tok)
-
-
-def _call(name, args=None):
-    return async_to_sync(mcp.call_tool)(name, args or {}).structured_content
 
 
 def _listing(args=None):

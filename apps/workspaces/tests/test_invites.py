@@ -22,13 +22,10 @@ from apps.workspaces.invites import (
     reissue_invite,
     revoke_invite,
 )
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
 
 
 def _ws(owner, slug="acme"):

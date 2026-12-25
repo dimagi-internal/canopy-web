@@ -7,20 +7,16 @@ under the same agent, never in a cycle, and at most three levels deep.
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent, AgentProject, AgentTask
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_owner, jj_signs_up
 
 pytestmark = pytest.mark.django_db
 
 URL = "/api/agents/hal/tasks/"
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
+owner = pytest.fixture(jj_signs_up)
 
 
 @pytest.fixture()
@@ -33,11 +29,7 @@ def agent(owner):
     return a
 
 
-@pytest.fixture()
-def client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+client = pytest.fixture(browser_of_owner)
 
 
 def _create(client, *tasks):

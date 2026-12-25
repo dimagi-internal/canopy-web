@@ -8,32 +8,14 @@ agents (one executing turn per session), but distinct sessions run in parallel.
 from __future__ import annotations
 
 import pytest
-from django.utils import timezone
 
 from apps.canopy_sessions.models import Session
 from apps.harness import claim
 from apps.harness.models import Runner, Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
-from apps.harness.testing import enrolled
-from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.accounts import owned_workspace as _ws, user_named as _user
+from tests.fixtures.runners import canopy_web_laptop as _runner
 
 pytestmark = pytest.mark.django_db
-
-
-def _ws(slug, owner):
-    ws = Workspace.objects.create(slug=slug, display_name=slug.title(), created_by=owner)
-    WorkspaceMembership.objects.create(workspace=ws, user=owner, role=WorkspaceMembership.OWNER)
-    return ws
-
-
-def _runner(runner_owner, **kw):
-    defaults = dict(
-        name="jj-mbp", kind=Runner.EMDASH, host="jj-mac", owner=runner_owner,
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-        capabilities={"projects": ["canopy-web"]},
-    )
-    defaults.update(kw)
-    return enrolled(Runner.objects.create(**defaults))
 
 
 def _session_runner(runner_owner, **kw):

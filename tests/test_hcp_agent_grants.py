@@ -17,13 +17,11 @@ explicitly or due to previous granting to this agent.
 from __future__ import annotations
 
 import datetime as dt
-import json
 
 import pytest
 from django.contrib.auth.models import User
 from django.utils import timezone
 
-from apps.agents.models import Agent
 from apps.contacts import hcp, people
 from apps.contacts import services as contacts
 from apps.contacts.models import PersonAuditEvent, PersonGrant
@@ -32,17 +30,11 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.http_calls import send_json as _json
+from tests.fixtures.people_brain import _agent
+from tests.fixtures.people_brain import chat_of as _session
 
 pytestmark = pytest.mark.django_db
-
-
-def _agent(ws, slug, owner):
-    agent = Agent.objects.create(slug=slug, name=slug.title(), workspace=ws, owner=owner)
-    login = User.objects.create_user(f"{slug}-login", f"{slug}@dimagi-ai.com", "pw")
-    WorkspaceMembership.objects.create(user=login, workspace=ws, role=WorkspaceMembership.EDITOR)
-    agent.user = login
-    agent.save(update_fields=["user"])
-    return agent
 
 
 @pytest.fixture()
@@ -57,16 +49,6 @@ def w(agent_memory_on):
                        basis="declared")
     return {"ws": ws, "owner": owner, "lili": lili, "person": person,
             "ada": _agent(ws, "ada", owner), "eva": _agent(ws, "eva", owner)}
-
-
-def _json(c, method, path, body):
-    return getattr(c, method)(path, data=json.dumps(body), content_type="application/json")
-
-
-def _session(user, agent):
-    from apps.canopy_sessions.models import Session
-
-    return Session.objects.create(agent=agent, created_by=user, workspace=agent.workspace)
 
 
 def _turn(agent, user, session, key, prompt="KC metrics"):

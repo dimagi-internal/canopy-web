@@ -17,7 +17,6 @@ The ACL audit, second pass. Two shapes of the same mistake:
 from __future__ import annotations
 
 import pytest
-from django.utils import timezone
 
 from apps.agents.models import Agent, AgentAdmin, AgentCredential
 from apps.canopy_sessions import services as chat
@@ -28,6 +27,7 @@ from apps.workspaces import invites as wsinvites
 from apps.workspaces.models import Workspace, WorkspaceInvite, WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -36,10 +36,7 @@ WS = "life-ws"
 
 
 def _runner(user, name, ws=WS) -> Runner:
-    return Runner.objects.create(
-        name=name, kind=Runner.EMDASH, owner=user, status=Runner.ONLINE,
-        workspace_id=ws, last_heartbeat_at=timezone.now(), capabilities={},
-    )
+    return online_runner(name, user, workspace_id=ws, capabilities={})
 
 
 @pytest.fixture

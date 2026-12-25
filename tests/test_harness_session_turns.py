@@ -2,22 +2,15 @@
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
 from django.db import IntegrityError
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session
 from apps.harness import services
 from apps.harness.models import Turn
-from apps.workspaces.models import Workspace
+from tests.fixtures.small_worlds import canopy_and_jj as _ws_user
 
 pytestmark = pytest.mark.django_db
-
-
-def _ws_user():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=user)
-    return ws, user
 
 
 def _session(ws, user, agent=None):

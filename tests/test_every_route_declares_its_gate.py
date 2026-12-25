@@ -31,6 +31,7 @@ import pytest
 
 from apps.api import route_gates
 from apps.api.api import api
+from tests.fixtures.mcp_calls import tools_by_name as _mcp_tools
 from tests.fixtures.route_views import route_views
 
 pytestmark = pytest.mark.guard
@@ -197,14 +198,6 @@ def test_a_route_steps_up_exactly_when_it_says_so(gates):
     done_not_said = sorted(op for op, g in gates.items() if g.step_up is not True and _steps_up(views[op]))
     assert not done_not_said, (
         f"These views ask for a passkey step-up; give their @gate step_up=True: {done_not_said}")
-
-
-def _mcp_tools() -> dict:
-    from asgiref.sync import async_to_sync
-
-    from apps.mcp.server import mcp
-
-    return {t.name: t for t in async_to_sync(mcp.list_tools)()}
 
 
 @pytest.mark.django_db

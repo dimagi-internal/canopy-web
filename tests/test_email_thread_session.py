@@ -20,6 +20,7 @@ from apps.agents.models import Agent
 from apps.harness import services
 from apps.harness import session_sync
 from apps.harness.models import Turn
+from tests.fixtures.accounts import connect_of_owner
 
 pytestmark = pytest.mark.django_db
 
@@ -30,13 +31,7 @@ def owner(django_user_model):
         username="owner", email="owner@dimagi.com", password="x")
 
 
-@pytest.fixture
-def workspace(owner):
-    from apps.workspaces.models import Workspace, WorkspaceMembership
-    ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)
-    WorkspaceMembership.objects.create(
-        user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
+workspace = pytest.fixture(connect_of_owner)
 
 
 @pytest.fixture

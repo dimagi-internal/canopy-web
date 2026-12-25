@@ -31,6 +31,7 @@ from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.device_proof import accept_device_proof
 from tests.token_helpers import pat_token
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -38,10 +39,7 @@ WS = "esc-ws"
 
 
 def _runner(user, name) -> Runner:
-    return Runner.objects.create(
-        name=name, kind=Runner.EMDASH, owner=user, status=Runner.ONLINE,
-        workspace_id=WS, last_heartbeat_at=timezone.now(), capabilities={},
-    )
+    return online_runner(name, user, workspace_id=WS, capabilities={})
 
 
 @pytest.fixture

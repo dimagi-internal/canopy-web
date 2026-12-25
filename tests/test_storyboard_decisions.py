@@ -10,6 +10,7 @@ from django.test import Client
 from apps.storyboards import decisions as dsvc
 from apps.storyboards.models import Storyboard, StoryboardDecision
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_owner
 
 pytestmark = pytest.mark.django_db
 
@@ -373,12 +374,7 @@ def test_long_resolution_is_still_the_recommendation_and_columns_hold():
         dsvc.validate(r)
 
 
-
-@pytest.fixture()
-def member(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+member = pytest.fixture(browser_of_owner)
 
 
 def test_create_with_decisions_round_trips(ws, member):

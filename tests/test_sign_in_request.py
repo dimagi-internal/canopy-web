@@ -20,15 +20,13 @@ from django.utils import timezone
 
 from apps.harness.models import Runner, SignInRequest
 from apps.push import services as push_services
+from tests.fixtures.accounts import owner_signs_up
 
 pytestmark = pytest.mark.django_db
 
 AWS_URL = "https://commcare-connect.awsapps.com/start/#/device?user_code=ABCD-EFGH"
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@dimagi.com", "pw")
+owner = pytest.fixture(owner_signs_up)
 
 
 @pytest.fixture()

@@ -46,6 +46,7 @@ from tests.fixtures.connections import (
     sealed_to_owner,
     sf_app,
 )
+from tests.fixtures.keys import software_server_key
 from tests.fixtures.vault_zk import conn_ref
 from tests.fixtures.vault_zk import ref as zk_ref
 
@@ -57,13 +58,7 @@ ACCESS_KEYS = {"v", "access_token", "expires_at", "instance_url", "account_id", 
                "statement_floor"}
 NO_ROTATION = {"token": [_resp(body=_token_body(access_token="00D!new", refresh_token=None))]}
 
-
-@pytest.fixture
-def key():
-    k = ec.generate_private_key(ec.SECP256R1())
-    server_key.use_software_key_for_tests(k)
-    yield k
-    server_key.use_software_key_for_tests(None)
+key = pytest.fixture(software_server_key)
 
 
 @pytest.fixture

@@ -6,24 +6,21 @@ and in the caller envelope (`situational_tools`).
 """
 from __future__ import annotations
 
-import contextlib
-
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
 from django.utils import timezone
 from fastmcp import Client
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session
 from apps.harness import caller_context, situations, turn_agent_tokens
 from apps.harness.models import Runner, Turn
 from apps.mcp import situational
-from apps.mcp.auth import CanopyPATVerifier
 from apps.mcp.server import mcp
 from apps.slack.services import SLACK_THREAD_KEY
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.mcp_calls import as_token as _as_bearer
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -133,17 +130,6 @@ def test_instructions_put_the_situational_tools_first():
     assert text.startswith("In this conversation")
     assert "take_session_offline: when the person asks to take the work offline" in text
     assert situational.instructions_for([]) == situational.ORIENTATION
-
-
-@contextlib.contextmanager
-def _as_bearer(raw):
-    access = async_to_sync(CanopyPATVerifier().verify_token)(raw)
-    assert access is not None, "the token did not verify"
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield access
-    finally:
-        auth_context_var.reset(tok)
 
 
 def _connect():

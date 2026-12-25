@@ -16,7 +16,6 @@ from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 
 from apps.agents.models import Agent
@@ -27,6 +26,7 @@ from apps.connections.providers.base import ProviderError
 from apps.connections.providers.salesforce import SalesforceProvider
 from apps.events.models import Event
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.agents import eva_of_user
 from tests.fixtures.connections import (
     REDIRECT,
     REVOKE_URL,
@@ -35,20 +35,15 @@ from tests.fixtures.connections import (
     _resp,
     _stored,
     _token_body,
+    jj_with_a_vault_key,
     sf_app,
-    vault_key,
 )
 
 pytestmark = pytest.mark.django_db
 
 OPTIONS = {"login_url": "https://login.salesforce.com", "access_token_seconds": 1800}
 
-
-@pytest.fixture
-def user():
-    u = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
-    vault_key(u)  # a connection is sealed to it
-    return u
+user = pytest.fixture(jj_with_a_vault_key)
 
 
 @pytest.fixture
@@ -65,9 +60,7 @@ def ws2(user):
     return w
 
 
-@pytest.fixture
-def eva(ws, user):
-    return Agent.objects.create(slug="eva", name="Eva", workspace=ws, owner=user)
+eva = pytest.fixture(eva_of_user)
 
 
 def _configure(ws, by, **kw):
@@ -564,5 +557,3 @@ def test_a_locked_option_stored_in_another_spelling_is_not_a_change(ws, user):
         services.configure_app(ws, "salesforce", client_id=app.client_id,
                                options={"login_url": "https://test.salesforce.com"}, by=user)
     assert e.value.code == "app_locked"
-
-

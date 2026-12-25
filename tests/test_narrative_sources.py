@@ -21,11 +21,10 @@ from apps.runs.tests.factories import (
     make_user,
     make_workspace,
 )
-from apps.walkthroughs import storage
 from apps.walkthroughs.models import NarrativeSource
 from apps.workspaces.models import WorkspaceMembership
-from tests.fixtures.fake_drive import FakeDriveClient
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.fake_drive import use_fake_drive
 
 pytestmark = pytest.mark.django_db
 
@@ -34,12 +33,7 @@ RUN = "chlorine-2026-10-07-002"
 _DRIVE = dict(CANOPY_DRIVE_ROOT_FOLDER_ID="root-folder", CANOPY_DRIVE_SA_KEY_JSON='{"x":"y"}')
 RECIPE = b"style: recorded\ncuts:\n  - id: cut1\n    scenes: [c1-a]\n"
 
-
-@pytest.fixture
-def drive(monkeypatch):
-    fake = FakeDriveClient()
-    monkeypatch.setattr(storage, "get_drive_client", lambda: fake)
-    return fake
+drive = pytest.fixture(use_fake_drive)
 
 
 @pytest.fixture

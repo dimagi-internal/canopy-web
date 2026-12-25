@@ -1,26 +1,14 @@
 """Narrative-level visibility cascade + computed aggregate field."""
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client, override_settings
 
 from apps.reviews.models import ReviewRequest
 from apps.runs import aggregate
 from apps.walkthroughs.models import Walkthrough
-from apps.workspaces import services as wsvc
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import Workspace
+from tests.fixtures.accounts import owner_of_dimagi
 
-
-@pytest.fixture
-def owner(db):
-    u = get_user_model().objects.create_user(
-        username="owner@dimagi.com", email="owner@dimagi.com",
-    )
-    # Content is workspace-scoped; give the owner a workspace + membership so the
-    # DDD read-model (which filters by the caller's workspaces) sees it — mirrors
-    # production, where the upload API always assigns a workspace.
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=u)
-    wsvc.ensure_member(ws, u, WorkspaceMembership.OWNER)
-    return u
+owner = pytest.fixture(owner_of_dimagi)
 
 
 def _ws():

@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from apps.agents.credentials import zk_seal
 from apps.connections import wire
 from apps.harness import device_keys
+from tests.fixtures.keys import p256_from_hex as _priv
 from tests.fixtures.vault_zk import ref as zk_ref
 
 ZK_DIR = Path(__file__).resolve().parents[1] / "docs" / "vault" / "zk-v1"
@@ -50,10 +51,6 @@ GOOD = V["statement"]["statement"]
 CID = uuid.UUID(GOOD["connection"])
 SEALED = V["envelope"]["sealed"]
 SIG = V["envelope"]["device_writer"]["sig"]
-
-
-def _priv(scalar_hex: str) -> ec.EllipticCurvePrivateKey:
-    return ec.derive_private_key(int(scalar_hex, 16), ec.SECP256R1())
 
 
 def _pub(jwk: dict) -> ec.EllipticCurvePublicKey:

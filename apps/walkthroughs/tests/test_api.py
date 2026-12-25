@@ -23,11 +23,12 @@ from django.test import Client, override_settings
 from apps.walkthroughs import storage
 from apps.walkthroughs.models import Walkthrough
 from apps.walkthroughs.schemas import WalkthroughDetailOut, WalkthroughListItemOut
-from tests.fixtures.fake_drive import FakeDriveClient
 
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.services import ensure_member
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.accounts import browser_of_owner
+from tests.fixtures.fake_drive import use_fake_drive
 
 User = get_user_model()
 
@@ -39,11 +40,7 @@ BASE = "/api/walkthroughs"
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def fake_drive(monkeypatch):
-    inst = FakeDriveClient()
-    monkeypatch.setattr(storage, "get_drive_client", lambda: inst)
-    return inst
+fake_drive = pytest.fixture(use_fake_drive)
 
 
 def _editor(email):
@@ -64,11 +61,7 @@ def other_user(db):
     return _editor("other@dimagi.com")
 
 
-@pytest.fixture
-def auth_client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+auth_client = pytest.fixture(browser_of_owner)
 
 
 def _file_part(name: str, content: bytes, content_type: str) -> SimpleUploadedFile:

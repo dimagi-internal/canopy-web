@@ -35,11 +35,12 @@ from apps.agents.credentials import accounts, delegations, vault_engine
 from apps.agents.models import Agent, AgentAdmin, AgentCredential, AgentVaultEndorsement, AgentVaultWrap
 from apps.harness import drills, services
 from apps.harness.models import Runner, RunnerAssignment, Turn
-from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.accounts import stepped_up as _client
+from tests.fixtures.agents import operator_of_agent
 from tests.fixtures.device_proof import accept_device_proof
 from tests.fixtures.fake_github import FakeGitHub
 from tests.fixtures.machines import a_machine
@@ -68,13 +69,6 @@ def agent(owner):
                                 repo_url="git@github.com:dimagi-internal/echo.git")
 
 
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    grant_step_up(c)   # lending a token is a secret write: a browser steps up
-    return c
-
-
 def _lend(agent, owner, github, token="github_pat_olive"):
     return delegations.set_github(agent, owner, token)
 
@@ -86,16 +80,7 @@ def opened(entry, ecdh, key) -> str:
     return ref.open_sealed_value(entry.value_zk, str(entry.agent_id), entry.name, "device", key.ecdh_jkt, ecdh)
 
 
-@pytest.fixture
-def operator(agent):
-    # Pairs the box; a member of the agent's workspace, and NOT its owner — so a
-    # token that came back as the operator's would be caught.
-    user = User.objects.create_user("op", "op@dimagi.com", "pw")
-    wsvc.ensure_member(agent.workspace, user, WorkspaceMembership.EDITOR)
-    # Trusted with the agent: a box receives the agent's GitHub identity only
-    # when its owner is one of the agent's admins (`runner_may_hold_agent`).
-    AgentAdmin.objects.create(agent=agent, user=user)
-    return user
+operator = pytest.fixture(operator_of_agent)
 
 
 @pytest.fixture

@@ -20,9 +20,11 @@ from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.harness.models import Runner, RunnerAssignment
-from apps.passkeys.testing import give_vault_key, grant_step_up
+from apps.passkeys.testing import give_vault_key
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.agents import put_ace_credentials as _put
 from tests.fixtures.device_proof import accept_device_proof
+from tests.token_helpers import pat_token as _pat_for
 
 pytestmark = pytest.mark.django_db
 
@@ -54,14 +56,6 @@ def fleet(client):
     give_vault_key(jj)
     client.force_login(jj)
     return {"client": client, "agent": agent, "runner": runner, "user": jj, "ws": ws}
-
-
-def _put(client, values):
-    grant_step_up(client)  # a browser write needs a passkey step-up (tests/test_agent_credential_stepup.py)
-    return client.put(
-        "/api/agents/ace/credentials",
-        data={"values": values}, content_type="application/json",
-    )
 
 
 # --- write-only ----------------------------------------------------------------
@@ -287,12 +281,3 @@ def test_a_non_member_can_neither_read_nor_write(client):
         "/api/agents/secret/credentials",
         data={"values": {"x": "v"}}, content_type="application/json",
     ).status_code == 404
-
-
-def _pat_for(user) -> str:
-    """A personal token for `user` — the same credential a runner authenticates
-    with, which is what makes `resolve`'s gate the runner gate and not a new one."""
-    from apps.tokens.models import PersonalToken
-
-    raw, _ = PersonalToken.create_for_user(user=user, label="test")
-    return raw

@@ -6,17 +6,9 @@ from django.test import Client
 
 from apps.canopy_sessions.models import Session
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_w1_and_browser as _ctx
 
 pytestmark = pytest.mark.django_db
-
-
-def _ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    c = Client()
-    c.force_login(user)
-    return user, ws, c
 
 
 def test_archive_then_unarchive_round_trips():

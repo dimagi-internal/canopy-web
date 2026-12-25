@@ -14,10 +14,7 @@ from tests.fixtures.brain_world import agree, brain_world, capability, member, u
 
 pytestmark = [pytest.mark.django_db, pytest.mark.guard]
 
-
-@pytest.fixture()
-def w():
-    return brain_world()
+w = pytest.fixture(brain_world)
 
 
 def ok(w, cap, purpose, subject=None):

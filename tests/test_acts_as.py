@@ -22,6 +22,7 @@ from apps.workspaces import role_cap
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
 from tests.fixtures.device_proof import accept_device_proof
+from tests.fixtures.runners import runner_access_token as _box_token
 from tests.token_helpers import pat_client
 
 pytestmark = pytest.mark.django_db
@@ -252,14 +253,6 @@ def test_a_revoked_license_refuses_the_capped_owner_too(world):
 
 
 # --- the box's own key signs its owner's direct sessions in: no PAT on a private runner ---
-
-def _box_token(box):
-    from apps.harness.models import RunnerAccessToken, RunnerDeviceKey
-
-    key = RunnerDeviceKey.objects.create(runner=box, kind=RunnerDeviceKey.SOFTWARE,
-                                         jkt=f"jkt-{box.pk}", status=RunnerDeviceKey.ACTIVE)
-    raw, _ = RunnerAccessToken.mint(key)
-    return raw
 
 
 def test_a_private_runners_key_opens_and_closes_its_owners_local_turn(world):

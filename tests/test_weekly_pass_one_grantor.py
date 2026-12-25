@@ -28,6 +28,8 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.brain_world import set_running as _running
+from tests.fixtures.http_calls import get_with_bearer as _get
 from tests.fixtures.session_world import grant_coaching
 
 pytestmark = pytest.mark.django_db
@@ -58,12 +60,6 @@ def w():
             "bos": bos, "lilis": lilis}
 
 
-def _running(turn, w):
-    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, claimed_by=w["box"], finished_at=None)
-    turn.refresh_from_db()
-    return turn
-
-
 def _sweep(w):
     """The schedule's turn: canopy started it, nobody asked."""
     turn = Turn.objects.create(agent=w["trellis"], origin=Turn.ORIGIN_CANOPY_SCHEDULER, prompt="/trellis:coach",
@@ -90,10 +86,6 @@ def _person_turn(w, who="lili"):
     assert turn_asker.reads_for_of(turn) == w[who].pk
     Turn.objects.filter(origin=Turn.ORIGIN_CANOPY_SCHEDULER).update(status=Turn.DONE)
     return turn, turn_agent_tokens.issue(turn, w["box"])["token"]
-
-
-def _get(bearer, path):
-    return Client().get(path, HTTP_AUTHORIZATION=f"Bearer {bearer}")
 
 
 def _reads(bearer, session):

@@ -1,23 +1,12 @@
 """Tokenless review read; authenticated-only submit."""
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client, override_settings
 
 from apps.reviews.models import ReviewRequest
-from apps.workspaces.models import WorkspaceMembership
-from apps.workspaces.services import ensure_member
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.accounts import owner_who_is_an_editor
 
-
-@pytest.fixture
-def owner(db):
-    # An editor of the review's workspace: submitting a decision is the author
-    # tier, and a review with no workspace is visible to no member.
-    user = get_user_model().objects.create_user(
-        username="owner@dimagi.com", email="owner@dimagi.com",
-    )
-    ensure_member(a_workspace(), user, WorkspaceMembership.EDITOR)
-    return user
+owner = pytest.fixture(owner_who_is_an_editor)
 
 
 def _review(owner, **kw):

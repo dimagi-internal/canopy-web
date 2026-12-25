@@ -1,12 +1,12 @@
 """Shared by the agent-task suites: a family workspace with Bailey, and REST shorthands."""
 from __future__ import annotations
 
-import json
 
 
 from apps.agents.models import Agent
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.http_calls import post_json as _post
 
 SCHEMA = {
     "type": "object",
@@ -33,12 +33,6 @@ def make_world():
             "bot": bot, "agent": agent}
 
 
-def _post(c, path, body):
-    return c.post(path, data=json.dumps(body), content_type="application/json")
-
-
 def _create(c, **extra):
     body = {"agent": "bailey", "name": "gmail-triage.review", "input": INPUT, "output_schema": SCHEMA, **extra}
     return _post(c, "/api/agent-tasks/", body)
-
-

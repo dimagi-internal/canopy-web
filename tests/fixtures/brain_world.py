@@ -5,17 +5,14 @@ from __future__ import annotations
 import datetime as dt
 import itertools
 
-from django.contrib.auth.models import User
 from django.utils import timezone
 
 from apps.brain import consent, learning_reads, registry, sources, targets
 from apps.brain.models import BrainCapability, BrainRun
 from apps.canopy_sessions.models import Session, SessionParticipant
+from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
-
-
-def user(name):
-    return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
+from tests.fixtures.accounts import user_with_password as user
 
 
 def member(u, ws, role=WorkspaceMembership.EDITOR):
@@ -87,3 +84,21 @@ def brain_world():
 
 def agree(u, *classes, **kw):
     return consent.set_consent(u, classes=classes or ["individual"], **kw)
+
+
+def start_target(w):
+    """A started run of the world's target."""
+    run, why = targets.start(w["target"])
+    assert run is not None, why
+    return run
+
+
+def set_running(turn, w):
+    """`turn`, running on the world's box."""
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, claimed_by=w["box"], finished_at=None)
+    turn.refresh_from_db()
+    return turn
+
+
+def ago(**kw):
+    return timezone.now() - dt.timedelta(**kw)

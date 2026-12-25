@@ -8,14 +8,11 @@ as its verified asker — what they can see is what it can see.
 """
 from __future__ import annotations
 
-import contextlib
 import uuid
 
 import pytest
 from asgiref.sync import async_to_sync
-from django.contrib.auth.models import User
 from fastmcp.exceptions import ToolError
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.credentials import delegations
 from apps.agents.models import Agent, RepoIdentity
@@ -24,24 +21,16 @@ from apps.harness import caller_tokens, claim_payload, services
 from apps.harness import initiator as who
 from apps.harness.models import CallerToken, Turn
 from apps.mcp.auth import CanopyPATVerifier
-from apps.mcp.server import mcp
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.mcp_calls import as_token
+from tests.fixtures.mcp_calls import call_tool as _call
+from tests.fixtures.small_worlds import jj_lili_and_a_project_chat
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
 PRIVATE = "a private question in someone else's chat"
 
-
-@pytest.fixture()
-def w():
-    jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    lili = User.objects.create_user("lili", "lili@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)
-    M.objects.create(user=jj, workspace=ws, role=M.OWNER)
-    M.objects.create(user=lili, workspace=ws, role=M.EDITOR)
-    session = Session.objects.create(workspace=ws, project="canopy-web", created_by=jj,
-                                     title="project chat")
-    return {"jj": jj, "lili": lili, "ws": ws, "session": session}
+w = pytest.fixture(jj_lili_and_a_project_chat)
 
 
 def _chat_turn(w, user=None, *, assurance=who.SESSION, key=None):
@@ -51,21 +40,6 @@ def _chat_turn(w, user=None, *, assurance=who.SESSION, key=None):
     return Turn.objects.create(chat_session=w["session"], origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
                                prompt="read the stalled session", idempotency_key=key or uuid.uuid4().hex,
                                **kw)
-
-
-@contextlib.contextmanager
-def as_token(raw):
-    access = async_to_sync(CanopyPATVerifier().verify_token)(raw)
-    assert access is not None, "the token did not verify"
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield access
-    finally:
-        auth_context_var.reset(tok)
-
-
-def _call(name, args=None):
-    return async_to_sync(mcp.call_tool)(name, args or {}).structured_content
 
 
 # -- who gets a token ----------------------------------------------------------

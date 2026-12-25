@@ -18,10 +18,11 @@ from apps.capabilities.models import AgentCapability, CapabilityGrant, Capabilit
 from apps.events.models import Event
 from apps.harness.models import Turn
 from apps.workspaces.models import WorkspaceMembership as M
+from tests.fixtures.accounts import logged_in as _as
 from tests.token_helpers import pat_client
 
 from .fakes import OUTPUTS, transient
-from .helpers import MANIFEST, _acquire, _as, _grant, _json, _kinds, _publish
+from .helpers import MANIFEST, _acquire, _grant, _json, _kinds, _publish
 
 pytestmark = pytest.mark.django_db
 

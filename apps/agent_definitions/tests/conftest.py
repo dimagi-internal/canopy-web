@@ -8,8 +8,9 @@ from apps.agents.models import Agent, AgentAdmin
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from tests.access_helpers import editors_run
+from tests.fixtures.accounts import stepped_up as _browser
 from tests.fixtures.stored_agent_git import world  # noqa: F401 — a fixture for the git tests
-from tests.fixtures.stored_agents import SLUG, _browser
+from tests.fixtures.stored_agents import SLUG
 
 
 @pytest.fixture(autouse=True)
@@ -51,3 +52,12 @@ def repo_agent(w):
     a = Agent.objects.create(slug="ranger", name="Ranger", workspace=w["ws"], owner=w["owner"],
                              repo_url="https://github.com/olive/ranger", user=None)
     return a
+
+
+@pytest.fixture
+def ace(w, agent):
+    """Another agent, whose login administers `scout`."""
+    login = a_member(w["ws"], email="ace@agents.test", role=WorkspaceMembership.EDITOR)
+    ace = Agent.objects.create(slug="ace", name="ACE", workspace=w["ws"], owner=w["owner"], user=login)
+    AgentAdmin.objects.create(agent=agent, user=login, granted_by=w["owner"])
+    return ace

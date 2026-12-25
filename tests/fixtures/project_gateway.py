@@ -6,20 +6,17 @@ import json
 
 import httpx2
 from asgiref.sync import async_to_sync
+from django.contrib.auth.models import User
 from starlette.applications import Starlette
 from starlette.routing import Mount
 
 from apps.mcp.project_gateway import gateway_mcp
 from apps.mcp.projects import ProjectMcpDispatch, project_mcp
-from apps.tokens.models import PersonalToken
+from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import join
 
 BASE = "https://canopy.test"
 URL = "/api/mcp/projects/"
-
-
-def _token(user):
-    raw, _ = PersonalToken.create_for_user(user=user, label="test")
-    return raw
 
 
 def _messages(r) -> list[dict]:
@@ -67,3 +64,9 @@ def run_sessions(token: str, script):
 
 def _text(result) -> str:
     return result["content"][0]["text"]
+
+
+def a_viewer_of_connect():
+    reader = User.objects.create_user("ace-human", "c@dimagi.com", "pw")
+    join(Workspace.objects.get(slug="connect"), reader, WorkspaceMembership.VIEWER)
+    return reader

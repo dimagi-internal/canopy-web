@@ -22,29 +22,18 @@ from django.test import Client
 
 from apps.reviews.models import ReviewRequest
 from apps.session_sharing.models import Session, ShareToken
-from apps.walkthroughs import storage
 from apps.walkthroughs.models import Walkthrough
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_user, a_workspace
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.public_address import at_public_address
 
 pytestmark = pytest.mark.django_db
 
 PUBLIC = "https://canopy.example.org"
 
-
-@pytest.fixture(autouse=True)
-def _env(settings, monkeypatch):
-    settings.CANOPY_PUBLIC_BASE_URL = PUBLIC
-    settings.WALKTHROUGHS_ENABLED = True
-    monkeypatch.setattr(
-        storage, "store_upload", lambda **kw: storage.StoredFile(file_id="f", folder_id="d")
-    )
-
-
-@pytest.fixture
-def dimagi():
-    return a_workspace()  # the org default
+_env = pytest.fixture(autouse=True)(at_public_address)
+dimagi = pytest.fixture(a_workspace)
 
 
 @pytest.fixture

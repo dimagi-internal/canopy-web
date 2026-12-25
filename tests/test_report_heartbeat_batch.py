@@ -8,15 +8,13 @@ import datetime as dt
 import re
 
 import pytest
-from django.contrib.auth.models import User
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.canopy_sessions.models import RunnerBinding
 from apps.harness import session_sync
-from apps.harness.models import Runner
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import w1_and_laptop as _ctx
 
 pytestmark = pytest.mark.django_db
 
@@ -29,14 +27,6 @@ class _Reported:
         self.last_interacted_at = last
         self.recent_messages = []
         self.question = question
-
-
-def _ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    runner = Runner.objects.create(name="jj-mbp", kind=Runner.EMDASH, host="jj-mbp", owner=user, workspace=ws)
-    return ws, runner
 
 
 _ONE_ROW = re.compile(r'WHERE "canopy_sessions_runnerbinding"\."id" = \d+$')

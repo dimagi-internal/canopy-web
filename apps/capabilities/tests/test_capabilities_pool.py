@@ -16,11 +16,13 @@ from django.utils import timezone
 
 from apps.capabilities import aws, services
 from apps.capabilities.models import AgentCapability, CapabilityLease
+from apps.capabilities.tests.helpers import _no_aws, _take
 from apps.events.models import Event
 from apps.harness.models import Turn
+from tests.fixtures.accounts import logged_in as _as
 from tests.token_helpers import pat_client
 
-from .helpers import MANIFEST, _as, _json, _kinds, _publish
+from .helpers import MANIFEST, _json, _kinds, _publish
 
 pytestmark = pytest.mark.django_db
 
@@ -31,10 +33,6 @@ POOL = {
     "limits": {"max_lease_s": 14400, "idle_release_s": 900},
 }
 SLOTS = POOL["slots"]
-
-
-def _no_aws(region):
-    raise AssertionError(f"a pool capability must never call AWS (aws.get({region!r}))")
 
 
 @pytest.fixture()
@@ -50,10 +48,6 @@ def pool(tenancy, monkeypatch):
 
 def _grant_pool(c, **limits):
     return _json(c, "put", "/api/capabilities/grants", {"agent": "ace", "capability": "test-worker", **limits})
-
-
-def _take(c, **extra):
-    return _json(c, "post", "/api/capabilities/leases", {"agent": "ace", "capability": "test-worker", **extra})
 
 
 def _holders() -> dict[str, str]:

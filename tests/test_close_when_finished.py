@@ -17,9 +17,10 @@ from apps.harness import drills, services, session_sync
 from apps.harness.models import RunnerDrill, Turn
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.accounts import logged_in
+from tests.fixtures.accounts import logged_in as _as
 from tests.fixtures.brain_world import brain_world, member, user
 
-from .fixtures.session_ownership import A, U, _as, _session, w  # noqa: F401 — the fixture
+from .fixtures.session_ownership import A, U, _session, w  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
 _WORLD = w

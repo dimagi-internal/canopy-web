@@ -12,30 +12,13 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from apps.agents.models import Agent
 from apps.harness import claim, routing
 from apps.harness.models import Runner, RunnerAssignment, Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_with_a_laptop_and_a_cloud_box
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture
-def fleet():
-    jj = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
-    ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=jj)
-    WorkspaceMembership.objects.create(workspace=ws, user=jj, role=WorkspaceMembership.OWNER)
-    echo = Agent.objects.create(slug="echo", name="Echo", workspace=ws)
-    now = timezone.now()
-    laptop = Runner.objects.create(
-        name="jj-mbp", kind=Runner.EMDASH, owner=jj, workspace=ws, status=Runner.ONLINE,
-        last_heartbeat_at=now, capabilities={},
-    )
-    cloud = Runner.objects.create(
-        name="cloud-1", kind=Runner.CLOUD, owner=jj, workspace=ws, status=Runner.ONLINE,
-        last_heartbeat_at=now, capabilities={},
-    )
-    return {"user": jj, "ws": ws, "agent": echo, "laptop": laptop, "cloud": cloud}
+fleet = pytest.fixture(jj_with_a_laptop_and_a_cloud_box)
 
 
 def _turn(agent, origin, key, *, age_seconds=0):

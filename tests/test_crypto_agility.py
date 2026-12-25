@@ -10,7 +10,6 @@ is shown to dispatch through the registry and to refuse what the policy does not
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import struct
 from pathlib import Path
@@ -19,23 +18,19 @@ from unittest import mock
 
 import pytest
 from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding
 
 from apps.agents.credentials import vault_engine, zk, zk_endorse, zk_seal
 from apps.agents.credentials.zk import ZkError
 from apps.canopy_sessions import conversation_keys, private_attachments
 from apps.common import crypto_policy, crypto_registry as reg, ecdh_es
+from tests.fixtures.conversation_rsa import _rsa
+from tests.fixtures.crypto_agility import _load
+from tests.fixtures.keys import p256_from_hex as _ec
 
 ROOT = Path(__file__).resolve().parent.parent
 ZK3_DIR, CHAT3_DIR = ROOT / "docs" / "vault" / "zk-v3", ROOT / "docs" / "vault" / "chat-v3"
-
-
-def _load(path: Path, name: str):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 ref = _load(ZK3_DIR / "zk_v3_reference.py", "zk_v3_reference")
@@ -44,14 +39,6 @@ V = json.loads((ZK3_DIR / "zk_v3_vectors.json").read_text())
 C = json.loads((CHAT3_DIR / "chat_v3_vectors.json").read_text())
 I, O = V["inputs"], V["outputs"]
 V1 = json.loads((ROOT / "docs/vault/zk-v1/zk_v1_vectors.json").read_text())
-
-
-def _rsa(pkcs8_b64u: str):
-    return serialization.load_der_private_key(reg.unb64u(pkcs8_b64u), None)
-
-
-def _ec(hex32: str) -> ec.EllipticCurvePrivateKey:
-    return ec.derive_private_key(int(hex32, 16), ec.SECP256R1())
 
 
 RSA_DEVICE, RSA_USER = _rsa(I["rsa_device_pkcs8_b64u"]), _rsa(I["rsa_user_pkcs8_b64u"])

@@ -2,7 +2,6 @@
 built by the SDK's own client, through the real routes. And the owners' side: add a product, link its site."""
 from __future__ import annotations
 
-import json
 from urllib.parse import urlsplit
 
 import pytest
@@ -14,6 +13,8 @@ from django.test import Client
 from apps.products.models import AreaWeek, Product, ProductArea, ProductKey
 from apps.tokens.models import AppCredential
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.http_calls import send_json as _json
 
 User = get_user_model()
 BASE = "https://canopy.example.org"
@@ -173,15 +174,6 @@ def test_a_product_keys_requests_are_limited(acme, settings):
 
 
 # ---- the owners' side -------------------------------------------------------------------------------------------
-
-def _as(user):
-    c = Client()
-    c.force_login(user)
-    return c
-
-
-def _json(c, method, path, body):
-    return getattr(c, method)(path, data=json.dumps(body), content_type="application/json")
 
 
 def test_an_owner_adds_a_product_and_links_its_site(acme):

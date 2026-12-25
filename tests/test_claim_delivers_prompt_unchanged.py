@@ -16,11 +16,11 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 
-from apps.agents.models import Agent
 from apps.canopy_sessions import send as session_send
 from apps.canopy_sessions.models import Session
 from apps.harness.models import RunnerAssignment, Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import dimagi_of_owner
+from tests.fixtures.agents import echo_in_workspace
 
 pytestmark = pytest.mark.django_db
 
@@ -51,16 +51,8 @@ def owner():
     return User.objects.create_user("jj", "jj@dimagi.com", "pw", first_name="Jonathan")
 
 
-@pytest.fixture()
-def workspace(owner):
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
-
-
-@pytest.fixture()
-def agent(workspace):
-    return Agent.objects.create(slug="echo", name="Echo", workspace=workspace)
+workspace = pytest.fixture(dimagi_of_owner)
+agent = pytest.fixture(echo_in_workspace)
 
 
 @pytest.fixture()

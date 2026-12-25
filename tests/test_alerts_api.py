@@ -11,7 +11,6 @@ import sys
 import types
 
 import pytest
-from django.contrib.auth.models import User
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -19,6 +18,7 @@ from apps.attention import alerts
 from apps.attention.models import Alert, AlertEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import user_with_password as _user
 
 pytestmark = pytest.mark.django_db
 
@@ -43,10 +43,6 @@ def source(monkeypatch):
     monkeypatch.setitem(sys.modules, FAKE, mod)
     monkeypatch.setattr(alerts, "SOURCES", [FAKE])
     return mod
-
-
-def _user(name):
-    return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
 
 
 def _ws(slug, owner):

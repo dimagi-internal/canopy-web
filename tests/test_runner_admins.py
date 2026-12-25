@@ -12,21 +12,18 @@ explicit and per-runner, and these tests are the boundary.
 """
 from __future__ import annotations
 
-import json
-
 import pytest
 from django.contrib.auth.models import User
 
 from apps.harness.models import Runner, RunnerAdmin
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as client_for
+from tests.fixtures.accounts import owner_signs_up
+from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def runner_owner():
-    return User.objects.create_user("owner", "owner@dimagi.com", "pw")
+runner_owner = pytest.fixture(owner_signs_up)
 
 
 @pytest.fixture()
@@ -54,10 +51,6 @@ def workspace(runner_owner, agent_identity, bystander):
 def runner(runner_owner, workspace):
     return Runner.objects.create(name="cloud-ec2-1", kind=Runner.CLOUD,
                                  owner=runner_owner, workspace=workspace)
-
-
-def _post(c, url, body=None):
-    return c.post(url, data=json.dumps(body or {}), content_type="application/json")
 
 
 def base(runner) -> str:

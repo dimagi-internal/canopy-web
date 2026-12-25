@@ -16,7 +16,6 @@ The rules this file pins:
 """
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 import inspect
 import json
@@ -29,7 +28,6 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 from fastmcp.exceptions import ToolError
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session
@@ -53,6 +51,8 @@ from tests.fixtures.passkey_confirm import give_passkey
 from tests.fixtures.route_views import route_views
 from tests.token_helpers import bearer_headers
 from tests.fixtures.accounts import logged_in as _browser
+from tests.fixtures.mcp_calls import as_token as _mcp_as, tool_names as _tool_names
+from tests.fixtures.turns import asked_turn, box_login as _login
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -90,15 +90,8 @@ def _turn(w, *, by=None, assurance="session", agent=None, **kw):
         agent = agent or w["hal"]
     kw.setdefault("status", Turn.RUNNING)
     kw.setdefault("claimed_by", w["box"])
-    return Turn.objects.create(
-        agent=agent, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="tidy my board",
-        idempotency_key=uuid.uuid4().hex, initiator_kind="user",
-        initiator_via="chat", initiator_assurance=assurance,
-        initiator_user=w["jj"] if by is None else by, **kw)
-
-
-def _login(w, turn) -> str:
-    return turn_agent_tokens.issue(turn, w["box"])["token"]
+    return asked_turn(w["jj"] if by is None else by, agent=agent, prompt="tidy my board",
+                      initiator_assurance=assurance, **kw)
 
 
 def _ask(login: str, scope="either", reason="Move my three stale tasks to Done", **extra):
@@ -578,21 +571,6 @@ def test_the_token_cannot_mint_and_never_steps_up(w):
 
 
 # --- MCP: the same line --------------------------------------------------------------------------
-
-
-@contextlib.contextmanager
-def _mcp_as(token: str):
-    access = async_to_sync(CanopyPATVerifier().verify_token)(token)
-    assert access is not None
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
-
-
-def _tool_names():
-    return {t.name for t in async_to_sync(mcp.list_tools)()}
 
 
 def test_mcp_lists_no_excluded_tool_and_a_read_grant_lists_no_write(w):

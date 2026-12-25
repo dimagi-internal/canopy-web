@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import json
 
-from django.test import Client
-
 from apps.events.models import Event
 
 MANIFEST = {
@@ -15,12 +13,6 @@ MANIFEST = {
     "params": {"state": {"type": "string", "default": "cc-2.63.0", "enum": ["cc-2.62.0", "cc-2.63.0"]}},
     "exec": {"allow": ["ace-mobile"]},
 }
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _json(c, method, path, body=None):
@@ -46,3 +38,11 @@ def _acquire(c, **extra):
 def _kinds(lease_id) -> list[str]:
     return [e.kind for e in Event.objects.filter(source="capabilities").order_by("id")
             if (e.payload or {}).get("lease_id") == str(lease_id)]
+
+
+def _no_aws(region):
+    raise AssertionError(f"a pool capability must never call AWS (aws.get({region!r}))")
+
+
+def _take(c, **extra):
+    return _json(c, "post", "/api/capabilities/leases", {"agent": "ace", "capability": "test-worker", **extra})

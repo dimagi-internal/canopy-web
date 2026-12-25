@@ -16,22 +16,14 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.harness.models import Turn
 from apps.threads.models import AgentThread
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.accounts import connect_of_owner, outside_owner_signs_up
 from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@example.org", "pw")
-
-
-@pytest.fixture()
-def ws(owner):
-    w = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=w, role=WorkspaceMembership.OWNER)
-    return w
+owner = pytest.fixture(outside_owner_signs_up)
+ws = pytest.fixture(connect_of_owner)
 
 
 @pytest.fixture()

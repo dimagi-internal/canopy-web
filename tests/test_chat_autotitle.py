@@ -12,24 +12,17 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.contrib.auth.models import User
 
-from apps.agents.models import Agent
 from apps.canopy_sessions import autotitle
 from apps.canopy_sessions.models import Message, Session
 from apps.harness import ledger
 from apps.harness.models import Turn
 from apps.realtime import groups
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_canopy_and_echo
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-
-@pytest.fixture()
-def ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    agent = Agent.objects.create(slug="echo", name="Echo", workspace=ws, owner=user)
-    return user, ws, agent
+ctx = pytest.fixture(jj_canopy_and_echo)
 
 
 def test_autotitle_from_first_user_message(ctx):

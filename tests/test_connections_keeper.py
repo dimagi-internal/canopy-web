@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import logging
-import uuid
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -33,10 +32,11 @@ from apps.connections import recipients as rcpt
 from apps.connections.models import Connection, ConnectionApp
 from apps.events.models import Event
 from apps.harness import device_keys
-from apps.harness.models import Runner, RunnerAccessToken, Turn
+from apps.harness.models import Runner, RunnerAccessToken
 from apps.mcp import api_tools
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.connection_calls import _turn, reseal_body
 from tests.fixtures.connections import (
     REDIRECT,
     REVOKE_URL,
@@ -91,21 +91,6 @@ def work(world, name):
     return _call(world, name, "GET", "/vault-keeper/connections")
 
 
-def reseal_body(world, conn, name, *, to=None):
-    """What box `name` sends after opening the refresh envelope: the same plaintext
-    re-sealed to `to` (default: everyone canopy-web lists), with its writer MACs."""
-    key, _, ecdh = world.machines[name]
-    conn.refresh_from_db()
-    rs = rcpt.recipients(conn) if to is None else to
-    pubs = {(k, t): zk.public_key(j) for k, t, j in rs}
-    sealed = zk_seal.seal_to(json.dumps({"refresh_token": "same"}), agent_id=conn.binding, name="refresh", kv=0,
-                             recipients=rs)
-    return {"sealed": sealed,
-            "sealed_sig": conn_ref.writer_sig(conn.binding, "refresh", conn.sealed_digest, sealed, ecdh, "device",
-                                              key.ecdh_jkt, pubs),
-            "access_sealed": "", "access_sig": None, "expect": conn.sealed_digest}
-
-
 def reseal(world, name, conn, body):
     return _call(world, name, "PUT", f"/vault-keeper/connections/{conn.pk}", body)
 
@@ -121,11 +106,6 @@ def events(kind):
 def recorded(kind, caplog) -> bool:
     """An Event (an agent's connection) or a log line (a person's)."""
     return bool(events(kind)) or any(r.getMessage().startswith(f"connections.{kind} ") for r in caplog.records)
-
-
-def _turn(agent, runner):
-    return Turn.objects.create(agent=agent, origin=Turn.ORIGIN_EMAIL, prompt="x",
-                               idempotency_key=uuid.uuid4().hex, status=Turn.CLAIMED, claimed_by=runner)
 
 
 def material(world, name, agent=None):

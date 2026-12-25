@@ -49,15 +49,6 @@ def bob(ws, installation):
     return user
 
 
-@pytest.fixture
-def hal_bot(ws, hal):
-    bot = a_user("hal@dimagi-ai.com")
-    wsvc.ensure_member(ws, bot, WorkspaceMembership.EDITOR)
-    hal.user = bot
-    hal.save(update_fields=["user"])
-    return bot
-
-
 def _post(user, path, body):
     c = Client()
     c.force_login(user)

@@ -13,7 +13,6 @@ from __future__ import annotations
 import itertools
 
 import pytest
-from django.contrib.auth.models import User
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentAdmin
@@ -22,14 +21,11 @@ from apps.canopy_sessions.models import RunnerBinding, Session, SessionParticipa
 from apps.contacts.models import Contact
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
+from tests.fixtures.accounts import user_with_password as _user
 
 pytestmark = pytest.mark.django_db
 
 SENSITIVE = {"runner_requirements": ["sensitive_data"]}
-
-
-def _user(name):
-    return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
 
 
 def test_the_bulk_read_matches_can_write_for_every_leg():

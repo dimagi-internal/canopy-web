@@ -22,29 +22,25 @@ visited by its own users — and their token reaches no more than their own ACL.
 """
 from __future__ import annotations
 
-import contextlib
 import json
 
 import httpx2
 import pytest
-from asgiref.sync import async_to_sync
 from canopy_sdk import contract
 from canopy_sdk import site as wire
 from canopy_sdk.keys import generate_private_key, private_pem
 from django.contrib.auth.models import User
 from django.test import Client, override_settings
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.canopy_sessions.models import Session
 from apps.common.encryption import decrypt_secret
-from apps.harness import caller_tokens
 from apps.harness.models import Turn
 from apps.host_grants import client_identity, host_gateway, self_host
-from apps.mcp.auth import CanopyPATVerifier
 from apps.mcp.models import MCPAuditLog
 from apps.mcp.server import mcp
 from apps.tokens.models import HostGrant
 from tests.fixtures import passkey_confirm
+from tests.fixtures.mcp_calls import as_visitor_of as _as_visitor
 from tests.fixtures.self_host import BASE, _ctx, _in_lifespan, _mint
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("self_host_base")]
@@ -53,17 +49,6 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("self_host_base")]
 @pytest.fixture()
 def world(self_host_world):
     return self_host_world
-
-
-@contextlib.contextmanager
-def _as_visitor(turn):
-    access = async_to_sync(CanopyPATVerifier().verify_token)(caller_tokens.mint(turn))
-    assert access is not None
-    token = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(token)
 
 
 def _visitor_turn(w, backing="list_fleet_tasks"):

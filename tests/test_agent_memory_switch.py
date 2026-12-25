@@ -14,8 +14,6 @@ them, and each flip is its own audit event.
 """
 from __future__ import annotations
 
-import json
-
 import pytest
 from django.contrib.auth.models import User
 
@@ -28,21 +26,13 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.accounts import member_named as _member
+from tests.fixtures.http_calls import send_json as _json
+from tests.fixtures.people_brain import chat_of as _session
 
-pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _granted(grants_on_turn):
-    # What the switches do for an agent the person has granted; how grants come to
-    # exist is pinned in tests/test_hcp_agent_grants.py.
-    yield
-
-
-def _member(ws, username):
-    u = User.objects.create_user(username, f"{username}@dimagi.com", "pw")
-    WorkspaceMembership.objects.create(user=u, workspace=ws, role=WorkspaceMembership.EDITOR)
-    return u
+# What the switches do for an agent the person has granted; how grants come to exist is pinned
+# in tests/test_hcp_agent_grants.py.
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("grants_on_turn")]
 
 
 @pytest.fixture()
@@ -67,21 +57,11 @@ def _turn(agent, user, key, prompt="kangaroo care coach"):
     return turn
 
 
-def _json(c, method, path, body):
-    return getattr(c, method)(path, data=json.dumps(body), content_type="application/json")
-
-
 def _set(user, **switches):
     """`record=True` → available + on by default; `record=False` → unavailable."""
     body = {f: ({"available": True, "default": True} if v else {"available": False})
             for f, v in switches.items()}
     return _json(_as(user), "put", "/api/people/me/agent-memory/", body)
-
-
-def _session(user, agent):
-    from apps.canopy_sessions.models import Session
-
-    return Session.objects.create(agent=agent, created_by=user, workspace=agent.workspace)
 
 
 def _session_turn(agent, user, session, key, prompt="kangaroo care coach"):

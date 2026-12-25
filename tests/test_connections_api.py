@@ -7,7 +7,6 @@ administer an agent's connection (with a passkey step-up from a browser).
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.agents.models import Agent
@@ -15,14 +14,13 @@ from apps.connections.models import Connection, ConnectionGrant
 from apps.events.models import Event
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import stepped_up_browser_of_user
+from tests.fixtures.accounts import user_named as _mk
+from tests.fixtures.agents import eva_of_user
 from tests.fixtures.connections import FakeSF, _stored, home, sf_app
 from tests.token_helpers import pat_headers
 
 pytestmark = pytest.mark.django_db
-
-
-def _mk(username):
-    return get_user_model().objects.create_user(username=username, email=f"{username}@dimagi.com")
 
 
 @pytest.fixture
@@ -42,9 +40,7 @@ def ws(user):
     return w
 
 
-@pytest.fixture
-def eva(ws, user):
-    return Agent.objects.create(slug="eva", name="Eva", workspace=ws, owner=user)
+eva = pytest.fixture(eva_of_user)
 
 
 @pytest.fixture
@@ -52,12 +48,7 @@ def echo(ws, user):
     return Agent.objects.create(slug="echo", name="Echo", workspace=ws, owner=user)
 
 
-@pytest.fixture
-def client(user):
-    c = Client()
-    c.force_login(user)
-    grant_step_up(c)
-    return c
+client = pytest.fixture(stepped_up_browser_of_user)
 
 
 # ---- list / disconnect (mine) ---------------------------------------------------

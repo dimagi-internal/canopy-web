@@ -13,7 +13,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric import ec
 from django.contrib.auth.models import User
 
 from apps.agents.credentials import login_test_key
@@ -25,16 +24,11 @@ from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.connections import REVOKE_URL, FakeSF, ShareWorld, browser_share, sealed_to_owner, vault_key
 from tests.token_helpers import bearer_client
 from tests.fixtures.accounts import logged_in as _browser
+from tests.fixtures.keys import software_server_key
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture
-def key():
-    k = ec.generate_private_key(ec.SECP256R1())
-    server_key.use_software_key_for_tests(k)
-    yield k
-    server_key.use_software_key_for_tests(None)
+key = pytest.fixture(software_server_key)
 
 
 @pytest.fixture

@@ -25,6 +25,7 @@ from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness import services as harness
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.realtime import group_messages
 
 pytestmark = pytest.mark.django_db
 
@@ -54,13 +55,7 @@ def cloud():
     return owner, agent, runner, session, turn
 
 
-@pytest.fixture
-def published(monkeypatch):
-    from apps.realtime import groups
-
-    sent = []
-    monkeypatch.setattr(groups, "publish", lambda group, msg: sent.append((group, msg)))
-    return sent
+published = pytest.fixture(group_messages)
 
 
 def _cancel_frames(published, runner):

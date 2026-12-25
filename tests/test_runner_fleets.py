@@ -50,31 +50,25 @@ from tests.fixtures.runner_fleets import (
     GROUP,
     ROLE,
     STALE_SHA,
-    FakeAws,
     assumed,
+    fake_aws,
 )
 from tests.fixtures.runner_fleets import member as _member
+from tests.fixtures.runner_fleets import runner_jwk as _runner_jwk
 from tests.fixtures.runner_fleets import turn as _turn
 from tests.fixtures.runner_fleets import waiting_chat as _waiting_chat
 from tests.fixtures.runner_invitations import PAIR, PAIR_HTU, _pat_client, _proof, make_org
+from tests.fixtures.runner_leave import _bound_to as _on
 
 pytestmark = [pytest.mark.django_db]
 
-
-@pytest.fixture
-def aws(monkeypatch):
-    fake = FakeAws()
-    monkeypatch.setattr(fleets, "get", lambda region: fake)
-    return fake
+aws = pytest.fixture(fake_aws)
 
 
 I1, I2 = "i-0123456789abcdef0", "i-0fedcba9876543210"
 SESSIONS = "/api/runner-sessions/"
 
-
-@pytest.fixture
-def org():
-    return make_org()
+org = pytest.fixture(make_org)
 
 
 def _ask(org, **extra):
@@ -734,12 +728,6 @@ def test_a_copy_saved_while_routing_carried_a_mode_still_routes_a_new_member(wor
 
 # ---- a member built as a machine of several runners --------------------------------------
 
-def _runner_jwk() -> dict:
-    from canopy_sdk.keys import header_jwk
-    from cryptography.hazmat.primitives.asymmetric import ec
-
-    return device_keys.normalize_public_jwk(header_jwk(ec.generate_private_key(ec.SECP256R1())))
-
 
 def _join_as_member(sts, instance, jwk, *, runners=None):
     sts.arn = assumed(instance)
@@ -889,10 +877,6 @@ def full_one(world, aws):
     _sample(world["one"], why="memory")
     _sample(two)
     return {**world, "two": two}
-
-
-def _on(session):
-    return RunnerBinding.objects.get(session=session).runner_id
 
 
 def test_a_chat_waiting_on_a_full_member_moves_with_its_work_to_one_with_room(full_one):

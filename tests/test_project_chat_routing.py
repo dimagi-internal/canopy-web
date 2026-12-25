@@ -24,28 +24,18 @@ from django.utils import timezone
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness import claim, routing
 from apps.harness.models import Runner, RunnerAdmin, Turn, WorkspaceRunnerOrder
-from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
-from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.small_worlds import alice_bob_and_canopy
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture
-def team():
-    alice, bob = _user("alice"), _user("bob")
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=alice)
-    WorkspaceMembership.objects.create(workspace=ws, user=alice, role=WorkspaceMembership.OWNER)
-    WorkspaceMembership.objects.create(workspace=ws, user=bob, role=WorkspaceMembership.EDITOR)
-    return alice, bob, ws
+team = pytest.fixture(alice_bob_and_canopy)
 
 
 def _box(owner, name, projects=("canopy-web",), **caps):
-    return enrolled(Runner.objects.create(
-        name=name, kind=Runner.CLOUD, host=name, owner=owner,
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-        capabilities={"sessions": True, "projects": list(projects), **caps},
-    ))
+    return enrolled(online_runner(name, owner, kind=Runner.CLOUD, host=name,
+                                  capabilities={"sessions": True, "projects": list(projects), **caps}))
 
 
 def _chat(ws, person, project="canopy-web", *, key="c1", age_seconds=0, enqueued=True):

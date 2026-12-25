@@ -16,10 +16,10 @@ from unittest import mock
 
 import pytest
 from django.contrib.auth.models import User
-from django.utils import timezone
 
 from apps.harness import services
 from apps.harness.models import Runner
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -36,10 +36,7 @@ def shas(settings):
 
 def _runner(kind: str = Runner.EMDASH) -> Runner:
     user = User.objects.create_user(f"u-{kind}", f"{kind}@dimagi.com", "pw")
-    return Runner.objects.create(
-        name=f"box-{kind}", kind=kind, owner=user,
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-    )
+    return online_runner(f"box-{kind}", user, kind=kind)
 
 
 def test_stale_heartbeat_publishes_update_available(shas):

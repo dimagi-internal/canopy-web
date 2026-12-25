@@ -16,7 +16,6 @@ from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.test import Client
 
 from apps.agents.credentials import secret_requests, zk, zk_seal
 from apps.agents.models import Agent, AgentAdmin, AgentCredential, AgentCredentialChange, AgentSecretRequest
@@ -24,6 +23,7 @@ from apps.approvals.models import ApprovalRequest
 from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.accounts import logged_in as _browser
 from tests.fixtures.passkey_confirm import approve_approval
 from tests.fixtures.vault_zk import ref
 from tests.token_helpers import pat_client
@@ -66,12 +66,6 @@ def _requested(w, values=None):
     r = pat_client(w.ace_login).post("/api/agents/ace/credential-requests", data=json.dumps(body), content_type=J)
     assert r.status_code == 201, r.content
     return r.json()
-
-
-def _browser(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _sealed(user, card):

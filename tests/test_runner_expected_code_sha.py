@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.utils import timezone
 
 from apps.harness.models import Runner
 from apps.harness.schemas import RunnerOut
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -31,10 +31,7 @@ def shas(settings):
 
 def _runner(kind: str) -> Runner:
     user = User.objects.create_user(f"u-{kind}", f"{kind}@dimagi.com", "pw")
-    return Runner.objects.create(
-        name=f"box-{kind}", kind=kind, owner=user,
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-    )
+    return online_runner(f"box-{kind}", user, kind=kind)
 
 
 def test_cloud_runner_is_told_the_cloud_sha(shas):

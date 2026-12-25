@@ -18,13 +18,15 @@ from django.utils import timezone
 from apps.agents.models import Agent, AgentGrant
 from apps.canopy_sessions.models import Session
 from apps.contacts.models import Contact
-from apps.harness import turn_agent_tokens
 from apps.harness.models import Runner, Turn
 from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.http_calls import get_with_bearer as _get
 from tests.fixtures.session_world import grant_coaching
+from tests.fixtures.turns import asked_turn
+from tests.fixtures.turns import box_login as _login
 
 pytestmark = pytest.mark.django_db
 
@@ -59,19 +61,8 @@ def w():
 
 
 def _turn(w, agent="trellis", *, kind="user", by=None, assurance="session", status=Turn.RUNNING, **kw):
-    return Turn.objects.create(
-        agent=w["agents"][agent], origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="coach",
-        idempotency_key=uuid.uuid4().hex, status=status, claimed_by=w["box"],
-        initiator_kind=kind, initiator_via="chat", initiator_assurance=assurance,
-        initiator_user=by, **kw)
-
-
-def _login(w, turn) -> str:
-    return turn_agent_tokens.issue(turn, w["box"])["token"]
-
-
-def _get(bearer, path):
-    return Client().get(path, HTTP_AUTHORIZATION=f"Bearer {bearer}")
+    return asked_turn(by, agent=w["agents"][agent], prompt="coach", status=status, claimed_by=w["box"],
+                      initiator_kind=kind, initiator_assurance=assurance, **kw)
 
 
 def _reads(bearer, session) -> bool:

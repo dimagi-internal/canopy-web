@@ -8,21 +8,14 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
-from apps.agents.models import Agent
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_canopy_and_echo
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-
-@pytest.fixture()
-def ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    agent = Agent.objects.create(slug="echo", name="Echo", workspace=ws, owner=user)
-    return user, ws, agent
+ctx = pytest.fixture(jj_canopy_and_echo)
 
 
 @pytest.fixture()

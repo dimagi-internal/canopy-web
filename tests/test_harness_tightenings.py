@@ -25,6 +25,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.token_helpers import pat_client
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db
 
@@ -43,10 +44,6 @@ def world():
                                  repo_url="https://github.com/dimagi/echo", repo_ref="main",
                                  runtime_secrets=["gog-token"])
     return owner, editor, ws, agent
-
-
-def _post(c, url, body):
-    return c.post(url, body, content_type="application/json")
 
 
 def _email_turn(key="e-1"):

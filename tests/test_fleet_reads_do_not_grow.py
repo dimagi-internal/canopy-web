@@ -19,15 +19,12 @@ from apps.agents.models import Agent
 from apps.harness.models import Runner, RunnerAdmin, RunnerAssignment
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
 from apps.harness.testing import enrolled
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
 PATHS = ["/api/workspaces/dimagi/runner-topology", "/api/w/dimagi/harness/runners/"]
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
 
 
 @pytest.fixture

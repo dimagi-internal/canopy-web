@@ -12,17 +12,12 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from apps.agents.credentials import zk, zk_seal
 from apps.connections import server_key
 from tests.fixtures.cfn import load_template
+from tests.fixtures.keys import software_server_key
 from tests.fixtures.vault_zk import VECTORS, ref
 
 AGENT = "conn-binding-1"
 
-
-@pytest.fixture
-def key():
-    k = ec.generate_private_key(ec.SECP256R1())
-    server_key.use_software_key_for_tests(k)
-    yield k
-    server_key.use_software_key_for_tests(None)
+key = pytest.fixture(software_server_key)
 
 
 @pytest.fixture(autouse=True)

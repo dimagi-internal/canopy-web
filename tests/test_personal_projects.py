@@ -27,18 +27,12 @@ from apps.harness.models import FailureInvestigation, Turn
 from apps.huddles.models import ProjectCheckin
 from apps.storyboards.models import Storyboard
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import logged_in as _client, member_named as _member
 
 pytestmark = pytest.mark.django_db
 
 J = "application/json"
 LIST = "/api/workspace-projects/"
-
-
-def _member(ws, name, role=WorkspaceMembership.EDITOR):
-    u = User.objects.create_user(name, f"{name}@dimagi.com", "pw")
-    WorkspaceMembership.objects.create(user=u, workspace=ws, role=role)
-    return u
 
 
 @pytest.fixture()

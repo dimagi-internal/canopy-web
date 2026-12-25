@@ -19,8 +19,8 @@ from apps.api import route_gates
 from apps.events.models import SettingChange
 from apps.harness import runner_auth
 from apps.harness.models import PrivateRunner, Runner, RunnerAdmin, RunnerDeviceKey, Turn
-from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import stepped_up as _browser
 from tests.token_helpers import pat_client
 
 pytestmark = pytest.mark.django_db
@@ -41,13 +41,6 @@ def world():
                                 capabilities={"agents": ["hal"], "sessions": True})
     RunnerAdmin.objects.create(runner=box, user=admin)
     return {"ws": ws, "hal": hal, "jj": jj, "admin": admin, "box": box}
-
-
-def _browser(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    grant_step_up(c)
-    return c
 
 
 def _set_private(user, box, private=True):

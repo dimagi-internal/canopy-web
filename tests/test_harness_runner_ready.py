@@ -4,19 +4,16 @@ from __future__ import annotations
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client
-from django.utils import timezone
 
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
 
 def _runner(user, ws):
-    return Runner.objects.create(
-        name="mbp", kind=Runner.EMDASH, host="h", owner=user, workspace=ws,
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-    )
+    return online_runner("mbp", user, host="h", workspace=ws)
 
 
 @pytest.fixture

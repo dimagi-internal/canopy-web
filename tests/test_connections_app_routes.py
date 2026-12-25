@@ -23,9 +23,9 @@ from django.urls import reverse
 from apps.agents.models import Agent
 from apps.connections.models import Connection, ConnectionApp
 from apps.events.models import Event, SettingChange
-from apps.passkeys.testing import grant_step_up
 from apps.workspaces.links import base_url
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import stepped_up as _browser
 from tests.fixtures.connections import (
     CLIENT_SECRET,
     FakeSF,
@@ -68,14 +68,6 @@ def editor():
 @pytest.fixture
 def ws(admin, editor):
     return _ws("w", "Dimagi", admin=[admin], editor=[editor])
-
-
-def _browser(user, *, step_up=True):
-    c = Client()
-    c.force_login(user)
-    if step_up:
-        grant_step_up(c)
-    return c
 
 
 def _put(client, slug="w", provider="salesforce", audience="", **body):

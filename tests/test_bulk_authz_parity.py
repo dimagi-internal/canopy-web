@@ -32,13 +32,10 @@ from apps.workspaces.models import Workspace, ancestor_chains
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.harness.testing import enrolled
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
 
 
 @pytest.fixture

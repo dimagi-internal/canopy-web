@@ -16,7 +16,8 @@ import pytest
 
 from apps.workspace_apps.models import AppRoleGrant
 from apps.workspaces.models import WorkspaceMembership
-from tests.fixtures.workspace_apps import BASE, _client, _user
+from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.workspace_apps import BASE, _client
 from tests.token_helpers import bearer_client, pat_token
 
 pytestmark = pytest.mark.django_db

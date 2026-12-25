@@ -11,7 +11,8 @@ from apps.account_menu import providers
 from apps.account_menu.models import AccountMenu
 from apps.workspace_apps.models import AppInstallation, AppRoleGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.workspace_apps import _client, _user
+from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.workspace_apps import _client
 
 pytestmark = pytest.mark.django_db
 J = "application/json"

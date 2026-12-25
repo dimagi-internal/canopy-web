@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import httpx2
 import pytest
-from asgiref.sync import async_to_sync, sync_to_async
+from asgiref.sync import async_to_sync
 from canopy_sdk import contract, resources
 from canopy_sdk import site as site_doc
 from canopy_sdk.host import ViewRefused, verify_view
@@ -53,6 +53,8 @@ from tests.fixtures import site_gateway as sg
 from tests.fixtures.host_results import META_KEY, ResultStore, facts
 from tests.fixtures.sensitive import vault_key
 from tests.fixtures.accounts import logged_in as client_for
+from tests.fixtures.http_calls import post_json as post
+from tests.fixtures.site_gateway import through
 
 pytestmark = pytest.mark.django_db
 
@@ -152,13 +154,6 @@ def declared(monkeypatch):
     monkeypatch.setattr(site_needs, "needs_for", lambda app, **kw: site_needs.Needs("x", doc))
 
 
-def through(host, fn):
-    async def main():
-        async with host.lifespan():
-            return await sync_to_async(fn, thread_sensitive=True)()
-    return async_to_sync(main)()
-
-
 def _member(ws, name):
     u = User.objects.create_user(name, f"{name}@dimagi.com", "pw", first_name=name.title())
     WorkspaceMembership.objects.create(user=u, workspace=ws, role=WorkspaceMembership.EDITOR)
@@ -247,10 +242,6 @@ def _sealed_kept(link) -> dict:
 
 def base(w):
     return f"/api/canopy-sessions/{w['mine'].pk}/apps/{CALL}"
-
-
-def post(c, url, body, **extra):
-    return c.post(url, data=json.dumps(body), content_type="application/json", **extra)
 
 
 # --- what the host returns, through the gateway -----------------------------------------

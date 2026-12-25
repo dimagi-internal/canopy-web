@@ -15,8 +15,6 @@ import uuid
 
 import jwt
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
 from django.contrib.auth.models import User
 from django.test import Client
 
@@ -26,22 +24,9 @@ from apps.embedding import assertions
 from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import AppCredential, AppCredentialAgent, ContactToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.keys import ed25519_pem_pair as _keypair
 
 pytestmark = pytest.mark.django_db
-
-
-def _keypair():
-    priv = ed25519.Ed25519PrivateKey.generate()
-    pem_priv = priv.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    ).decode()
-    pem_pub = priv.public_key().public_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PublicFormat.SubjectPublicKeyInfo,
-    ).decode()
-    return pem_priv, pem_pub
 
 
 def _setup(name="connect-labs", with_key=True):

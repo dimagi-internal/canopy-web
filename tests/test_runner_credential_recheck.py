@@ -22,6 +22,7 @@ from apps.harness import services
 from apps.harness.models import Runner, RunnerCredential, RunnerAccountList, RunnerLogin
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -40,8 +41,7 @@ def ctx():
 
 
 def _runner(ctx, name, kind=Runner.CLOUD, **kw) -> Runner:
-    return Runner.objects.create(name=name, kind=kind, workspace=ctx["ws"], owner=ctx["user"],
-                                 status=Runner.ONLINE, last_heartbeat_at=timezone.now(), **kw)
+    return online_runner(name, ctx["user"], kind=kind, workspace=ctx["ws"], **kw)
 
 
 def _recheck(ctx, runner):

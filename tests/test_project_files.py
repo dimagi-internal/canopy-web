@@ -19,23 +19,15 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.canopy_sessions.models import Session
 from apps.events.models import Event
-from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import bearer_headers
-from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.accounts import stepped_up as _client, user_named as _user
 
 pytestmark = pytest.mark.django_db
 BASE = "/api/workspace-projects/dimagi/intacct/files"
 SKILL = "---\nname: intacct-login\ndescription: Sign in to Intacct read-only\n---\nRun login.py.\n"
 SCRIPT = "import os\nprint('signing in as', os.environ['INTACCT_USER'])\n"
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    grant_step_up(c)
-    return c
 
 
 def _pat(user):

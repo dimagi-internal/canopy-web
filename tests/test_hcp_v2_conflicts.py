@@ -9,8 +9,6 @@
 """
 from __future__ import annotations
 
-import json
-
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client
@@ -21,6 +19,7 @@ from apps.contacts import services as contacts
 from apps.contacts.hcp import v2
 from apps.contacts.models import EntryConfirmation, EntryRelationship, PersonAuditEvent, PersonFact
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.http_calls import send_json as _json
 
 pytestmark = pytest.mark.django_db
 
@@ -75,10 +74,6 @@ def _status(*facts):
 
 def _events(w, kind):
     return list(PersonAuditEvent.objects.filter(person=w["person"], event_type=kind).order_by("pk"))
-
-
-def _json(c, method, path, body):
-    return getattr(c, method)(path, data=json.dumps(body), content_type="application/json")
 
 
 def test_a_persons_own_declaration_has_standing_and_holds_only_the_inference(w):

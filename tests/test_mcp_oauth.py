@@ -21,24 +21,15 @@ from apps.mcp.auth import CanopyPATVerifier
 from apps.oauth_server.models import OAuthGrant
 from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
+from tests.fixtures.accounts import jj_signs_up, stepped_up_browser_of_user
 
 User = get_user_model()
 pytestmark = pytest.mark.django_db
 
 REDIRECT = "http://127.0.0.1:33418/callback"
 
-
-@pytest.fixture()
-def user():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def browser(user):
-    c = Client()
-    c.force_login(user)
-    grant_step_up(c)  # approving a client takes a passkey (`views.authorize`)
-    return c
+user = pytest.fixture(jj_signs_up)
+browser = pytest.fixture(stepped_up_browser_of_user)
 
 
 def _pkce():

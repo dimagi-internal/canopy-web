@@ -18,7 +18,7 @@ from apps.common import crypto_registry
 from apps.harness import device_keys, fleet_charters, fleets
 from apps.harness.models import FleetCharter, Runner, RunnerAssignment, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
-from tests.fixtures.runner_fleets import ECDH, FLEETS, FakeAws, approved_fleet, join_as_member, runner_jwk
+from tests.fixtures.runner_fleets import ECDH, FLEETS, approved_fleet, fake_aws, join_as_member, runner_jwk
 from tests.fixtures.runner_invitations import make_org
 
 I1, I2 = "i-0123456789abcdef0", "i-0fedcba9876543210"
@@ -41,11 +41,7 @@ def _sign(priv, msg: str) -> str:
     return _b64u(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
 
 
-@pytest.fixture
-def aws(monkeypatch):
-    fake = FakeAws()
-    monkeypatch.setattr(fleets, "get", lambda region: fake)
-    return fake
+aws = pytest.fixture(fake_aws)
 
 
 def _member(sts, aws, instance):

@@ -17,15 +17,15 @@ import os
 from types import SimpleNamespace
 
 import pytest
-from django.core.cache import cache
 from django.test import Client, TestCase
 
 from apps.agents.credentials import zk
 from apps.agents.models import Agent, AgentVaultWrap
 from apps.harness import fleets
-from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey, RunnerFleet
+from apps.harness.models import Runner, RunnerAssignment, RunnerFleet
 from apps.passkeys.models import UserVaultKeyset
-from tests.fixtures.runner_fleets import ECDH, FLEETS, FakeAws, approved_fleet, join_as_member, runner_jwk
+from tests.fixtures.fleet_charters import _member
+from tests.fixtures.runner_fleets import ECDH, FLEETS, approved_fleet, fake_aws
 from tests.fixtures.runner_invitations import make_org
 
 pytestmark = [pytest.mark.django_db]
@@ -45,25 +45,8 @@ def _wrap() -> dict:
     return {"alg": "ecdh-es", "epk": _b64(65, b"\x04"), "n": _b64(12), "ct": _b64(48)}
 
 
-@pytest.fixture
-def org():
-    return make_org()
-
-
-@pytest.fixture
-def aws(monkeypatch):
-    fake = FakeAws()
-    monkeypatch.setattr(fleets, "get", lambda region: fake)
-    return fake
-
-
-def _member(sts, aws, instance) -> tuple[Runner, RunnerDeviceKey]:
-    aws.add(instance)
-    cache.clear()
-    res = join_as_member(sts, instance, runner_jwk())
-    assert res.status_code == 201, res.content
-    runner = Runner.objects.get(pk=res.json()["runner_id"])
-    return runner, RunnerDeviceKey.objects.get(pk=res.json()["device_keys"][runner.name])
+org = pytest.fixture(make_org)
+aws = pytest.fixture(fake_aws)
 
 
 @pytest.fixture

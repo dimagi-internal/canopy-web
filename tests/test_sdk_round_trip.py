@@ -22,7 +22,6 @@ not in a host's production.
 """
 from __future__ import annotations
 
-import contextlib
 from urllib.parse import urlsplit
 
 import httpx2
@@ -47,21 +46,20 @@ from canopy_sdk.stores import MemoryCache, MemoryJtiStore, MemoryTokenStore
 from django.contrib.auth.models import User
 from django.test import Client
 from fastmcp import FastMCP
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session
 from apps.common.encryption import decrypt_secret
 from apps.embedding import assertions
-from apps.harness import caller_tokens
 from apps.harness.models import Turn
 from apps.host_grants import client_identity, host_gateway, outbound
-from apps.mcp.auth import CanopyPATVerifier
 from apps.mcp.server import mcp
 from apps.tokens.models import AppCredential, AppCredentialAgent, HostGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
 from tests.fixtures import passkey_confirm
+from tests.fixtures.mcp_calls import as_visitor_of as _as_visitor
+from tests.fixtures.sensitive import reports_sensitive as _reports_sensitive
 
 pytestmark = pytest.mark.django_db
 
@@ -194,17 +192,6 @@ def _arrive(host, *, scopes=("marketplace:read",), member=True):
     if scopes:
         body["id_jag"] = issue_id_jag(host.config, SUBJECT, scopes)
     return Client().post(contract.ARRIVAL_PATH, data=body, content_type="application/json")
-
-
-@contextlib.contextmanager
-def _as_visitor(turn):
-    access = async_to_sync(CanopyPATVerifier().verify_token)(caller_tokens.mint(turn))
-    assert access is not None
-    token = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(token)
 
 
 def _call(host, name, args):
@@ -386,13 +373,3 @@ def test_a_host_requiring_sensitive_keeps_its_visitor_off_a_ordinary_runner(site
     claimed = claim_next_turn(cloud)
     assert claimed is not None and claimed.id == turn.id
     assert claimed.capability == "connect"
-
-
-def _reports_sensitive(runner):
-    """The box reports sensitive-data mode on its heartbeat: without it a person's `sensitive_data`
-    declaration is not in force (runner_requirements.in_force)."""
-    from apps.harness.models import Runner as _Runner
-
-    runner.capabilities = {**(runner.capabilities or {}), "data_mode": "sensitive_data"}
-    _Runner.objects.filter(pk=runner.pk).update(capabilities=runner.capabilities)
-    return runner

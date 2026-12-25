@@ -19,6 +19,7 @@ from apps.realtime.consumers import RunnerConsumer
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
 from apps.harness import initiator as _initiator
+from tests.fixtures.realtime import received_frames as _received_frames
 
 # Queued by canopy itself: these tests are about the queue, not about who asked.
 _BY_CANOPY = _initiator.system(via="test")
@@ -280,35 +281,6 @@ async def test_update_available_frame_reaches_the_runner():
     frame = await comm.receive_json_from(timeout=2)
     assert frame == {"type": "update_available", "expected_sha": "a" * 40, "v": 0}
     await comm.disconnect()
-
-
-async def _received_frames(comm, window: float = 1.0, interval: float = 0.02) -> list[dict]:
-    """Collect whatever frames arrive within `window`, polling the communicator's
-    output queue directly rather than via `receive_json_from`'s timeout.
-
-    `receive_json_from(timeout=...)` times out by cancelling the CURRENT task
-    (asgiref.timeout); in this asgiref/channels combination that also tears down
-    the communicator's own background consumer task the instant nothing arrives
-    before the deadline — so a call made to prove NO frame shows up (exactly
-    what this test needs) leaves the socket unusable for anything after it.
-    `receive_nothing` sidesteps the same hazard by polling `output_queue`
-    instead of awaiting it under a cancellable timeout; this does the same,
-    while still returning what (if anything) it saw."""
-    import asyncio as _asyncio
-    import json as _json
-    import time as _time
-
-    frames = []
-    start = _time.monotonic()
-    while _time.monotonic() - start < window:
-        try:
-            msg = comm.output_queue.get_nowait()
-        except _asyncio.QueueEmpty:
-            await _asyncio.sleep(interval)
-            continue
-        assert msg["type"] == "websocket.send"
-        frames.append(_json.loads(msg["text"]))
-    return frames
 
 
 async def test_send_during_running_turn_only_queues():

@@ -7,20 +7,9 @@ from django.contrib.auth import get_user_model
 from django.test import Client, RequestFactory, override_settings
 
 from apps.common.auth_adapter import CustomSocialAccountAdapter
+from tests.fixtures.accounts import browser_of_a_tester
 
-
-@pytest.fixture
-def auth_client(db):
-    """A test Client logged in as a dimagi.com user."""
-    User = get_user_model()
-    user = User.objects.create_user(
-        username="tester",
-        email="tester@dimagi.com",
-        password="irrelevant",
-    )
-    client = Client()
-    client.force_login(user)
-    return client
+auth_client = pytest.fixture(browser_of_a_tester)
 
 
 # ──────────────────────────────────────────────────────────────────────

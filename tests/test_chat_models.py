@@ -3,20 +3,13 @@ from __future__ import annotations
 
 import pytest
 from django.apps import apps
-from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Message, Session
-from apps.workspaces.models import Workspace
+from tests.fixtures.small_worlds import canopy_and_jj as _ws_user
 
 pytestmark = pytest.mark.django_db
-
-
-def _ws_user():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=user)
-    return ws, user
 
 
 def test_chat_app_installed():

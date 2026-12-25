@@ -8,8 +8,6 @@ import datetime as dt
 import uuid
 
 import jwt
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
 from django.contrib.auth.models import User
 from django.test import Client
 
@@ -17,21 +15,7 @@ from apps.agents.models import Agent
 from apps.embedding import assertions
 from apps.tokens.models import AppCredential, AppCredentialAgent
 from apps.workspaces.models import Workspace, WorkspaceMembership
-
-
-def _keypair():
-    priv = ed25519.Ed25519PrivateKey.generate()
-    return (
-        priv.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.NoEncryption(),
-        ).decode(),
-        priv.public_key().public_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PublicFormat.SubjectPublicKeyInfo,
-        ).decode(),
-    )
+from tests.fixtures.keys import ed25519_pem_pair as _keypair
 
 
 def _world():

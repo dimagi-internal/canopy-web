@@ -14,6 +14,8 @@ from django.test import Client
 
 from apps.reviews.models import ReviewRequest
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import jj_signs_up
+from tests.fixtures.narrative_reviews import narrative_review as _review
 
 pytestmark = pytest.mark.django_db
 
@@ -24,9 +26,7 @@ def _post(client, body):
     return client.post(URL, json.dumps(body), content_type="application/json")
 
 
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
+owner = pytest.fixture(jj_signs_up)
 
 
 @pytest.fixture()
@@ -35,21 +35,6 @@ def both(owner):
         ws = Workspace.objects.create(slug=slug, display_name=name, created_by=owner)
         WorkspaceMembership.objects.create(workspace=ws, user=owner, role="owner")
     return owner
-
-
-def _review(slug: str, version: int, workspace: str):
-    return ReviewRequest.objects.create(
-        run_id=f"{slug}-2026-07-26-{version:03d}",
-        request_json={
-            "gate": "concept_change",
-            "narrative_slug": slug,
-            "narration": [{"id": "the-goal", "title": "T", "text": f"v{version}"}],
-        },
-        gate="concept_change",
-        visibility="link",
-        workspace_id=workspace,
-        version=version,
-    )
 
 
 def _split():

@@ -10,34 +10,20 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from django.contrib.auth.models import User
 from django.test import Client
-from django.utils import timezone
 
 from apps.canopy_sessions import control as chat_control
 from apps.canopy_sessions.models import RunnerBinding
-from apps.harness.models import Runner
 from apps.harness.session_sync import replace_reported_sessions
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import owned_workspace as _ws
+from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
 
-def _user(name):
-    return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
-
-
-def _ws(slug, owner):
-    ws = Workspace.objects.create(slug=slug, display_name=slug.title(), created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
-
-
 def _runner(owner, ws, name="jj-mbp", host="jj-mac"):
-    return Runner.objects.create(
-        name=name, kind=Runner.EMDASH, host=host, owner=owner, workspace=ws,
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-    )
+    return online_runner(name, owner, host=host, workspace=ws)
 
 
 def _reported(task, project="canopy-web"):

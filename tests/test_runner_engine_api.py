@@ -13,15 +13,12 @@ from django.test import Client
 from apps.events.models import Event
 from apps.harness.models import Runner, RunnerAdmin
 from apps.tokens.models import PersonalToken
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import dimagi_with_two_editors, jj_signs_up
 from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
+owner = pytest.fixture(jj_signs_up)
 
 
 @pytest.fixture()
@@ -34,13 +31,7 @@ def stranger():
     return User.objects.create_user("str", "str@dimagi.com", "pw")
 
 
-@pytest.fixture()
-def workspace(owner, admin, stranger):
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    for u in (admin, stranger):
-        WorkspaceMembership.objects.create(user=u, workspace=ws, role=WorkspaceMembership.EDITOR)
-    return ws
+workspace = pytest.fixture(dimagi_with_two_editors)
 
 
 @pytest.fixture()

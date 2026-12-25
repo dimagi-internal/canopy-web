@@ -27,15 +27,8 @@ from tests.fixtures import site_gateway as sg
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def host(monkeypatch):
-    return sg.host_mcp(monkeypatch)
-
-
-@pytest.fixture()
-def w():
-    return sg.world()
+host = pytest.fixture(sg.host_mcp)
+w = pytest.fixture(sg.world)
 
 
 def _panel_token(w, grant) -> str:

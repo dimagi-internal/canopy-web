@@ -18,9 +18,10 @@ from django.utils import timezone
 
 from apps.harness import runner_protocol
 from apps.harness import runner_requirements as rr
-from apps.harness.models import Runner, RunnerAccessToken, RunnerDeviceKey, RunnerFlag
+from apps.harness.models import Runner, RunnerFlag
 from apps.harness.schemas import HeartbeatIn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.runners import runner_access_token as _key_token
 from tests.token_helpers import pat_token
 
 pytestmark = pytest.mark.django_db
@@ -43,13 +44,6 @@ def world():
 
     return {"jj": jj, "cloud": runner("cloud-zdr-1", Runner.CLOUD),
             "laptop": runner("jj-laptop", Runner.EMDASH)}
-
-
-def _key_token(runner) -> str:
-    key = RunnerDeviceKey.objects.create(runner=runner, kind=RunnerDeviceKey.SOFTWARE,
-                                         jkt=f"jkt-{runner.pk}", status=RunnerDeviceKey.ACTIVE)
-    raw, _ = RunnerAccessToken.mint(key)
-    return raw
 
 
 def _beat(runner, raw):

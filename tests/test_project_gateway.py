@@ -15,9 +15,9 @@ from django.contrib.auth.models import User
 from apps.agents.models import AgentProject, AgentTask, ProjectService
 from apps.harness.dispatch import task_turn_prompt
 from apps.mcp.project_gateway import kb_tool_specs
-from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures import kb as kb_fixtures
-from tests.fixtures.project_gateway import _text, _token, run_sessions
+from tests.fixtures.project_gateway import _text, a_viewer_of_connect as _reader, run_sessions
+from tests.token_helpers import pat_token as _token
 
 # Committed, not rolled back: a knowledge-base call runs on a worker thread with its own
 # DB connection (projects.off_the_shared_thread), which must see the test's rows.
@@ -32,13 +32,6 @@ ALL_TOOLS = GATEWAY_TOOLS | KB_TOOLS
 
 def _publish(world, s3, tmp_path):
     kb_fixtures.full(world, s3, tmp_path, kb_fixtures.bundle(tmp_path, "bundle", kb_fixtures.ITEMS))
-
-
-def _reader():
-    reader = User.objects.create_user("ace-human", "c@dimagi.com", "pw")
-    WorkspaceMembership.objects.create(user=reader, workspace=Workspace.objects.get(slug="connect"),
-                                       role=WorkspaceMembership.VIEWER)
-    return reader
 
 
 def _names(result) -> set[str]:

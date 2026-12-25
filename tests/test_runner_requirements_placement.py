@@ -12,6 +12,7 @@ from apps.canopy_sessions.models import Session
 from apps.harness.models import Runner, RunnerFlag
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.sensitive import reports_sensitive as _reports_sensitive
 from tests.fixtures.sensitive import vault_key
 
 pytestmark = pytest.mark.django_db
@@ -140,13 +141,3 @@ def test_the_session_payload_carries_its_runner_requirements(fleet):
     c.force_login(fleet["user"])
     assert c.get(f"/api/canopy-sessions/{s.id}").json()["runner_requirements"] == ["sensitive_data"]
     assert c.get(f"/api/canopy-sessions/{plain.id}").json()["runner_requirements"] == []
-
-
-def _reports_sensitive(runner):
-    """The box reports sensitive-data mode on its heartbeat: without it a person's `sensitive_data`
-    declaration is not in force (runner_requirements.in_force)."""
-    from apps.harness.models import Runner as _Runner
-
-    runner.capabilities = {**(runner.capabilities or {}), "data_mode": "sensitive_data"}
-    _Runner.objects.filter(pk=runner.pk).update(capabilities=runner.capabilities)
-    return runner

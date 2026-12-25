@@ -9,7 +9,6 @@ another person's feed or buzz their phone when it is the colleague's to answer.
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
@@ -19,6 +18,7 @@ from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness.models import Runner
 from apps.push import services as push_services
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_with_password as _user
 
 pytestmark = pytest.mark.django_db
 
@@ -27,10 +27,6 @@ MENU = {
     "options": [{"number": 1, "label": "Yes"}, {"number": 2, "label": "No"}],
     "source": "transcript",
 }
-
-
-def _user(name):
-    return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
 
 
 @pytest.fixture()

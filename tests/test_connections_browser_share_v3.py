@@ -18,15 +18,14 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from django.contrib.auth import get_user_model
-from django.test import Client
 
 from apps.common import crypto_registry as reg
 from apps.connections import server_key_rsa, server_tokens, sharing, wire_v3
 from apps.connections.models import Connection
 from apps.connections.wire import WireError
 from apps.passkeys.models import UserVaultKeyset
-from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import stepped_up as _client
 from tests.fixtures.connections import sf_app
 from tests.fixtures.vault_zk import conn_ref
 
@@ -70,13 +69,6 @@ def _world() -> tuple[Connection, object]:
         owner_public_jwk=KEYS["owner_ec"]["public_jwk"], owner_user_id=str(person.pk), connected_by=person,
         state=Connection.UNSHARED)
     return conn, person
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    grant_step_up(c)
-    return c
 
 
 def _shared() -> tuple[Connection, object]:

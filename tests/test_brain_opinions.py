@@ -14,10 +14,7 @@ from tests.fixtures.brain_world import brain_world
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def w():
-    return brain_world()
+w = pytest.fixture(brain_world)
 
 
 def finding(w, **kw) -> BrainOutput:

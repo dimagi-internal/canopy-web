@@ -29,6 +29,7 @@ from django.utils import timezone
 from apps.common.encryption import decrypt_secret, encrypt_secret
 from apps.github_connect import github_app
 from apps.github_connect.models import GitHubConnection
+from tests.fixtures.accounts import browser_of_user
 
 pytestmark = pytest.mark.django_db
 
@@ -44,11 +45,7 @@ def user():
     return get_user_model().objects.create_user(username="gh", email="gh@dimagi.com")
 
 
-@pytest.fixture
-def client(user):
-    c = Client()
-    c.force_login(user)
-    return c
+client = pytest.fixture(browser_of_user)
 
 
 @pytest.fixture

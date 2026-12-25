@@ -13,7 +13,8 @@ from apps.brain.models import BrainOutput, BrainSource, LearningConsent
 from apps.canopy_sessions import access, audience
 from apps.canopy_sessions.models import CoachingOptIn
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.brain_project_leg import client, project_leg_world
+from tests.fixtures.accounts import logged_in as client
+from tests.fixtures.brain_project_leg import project_leg_world
 from tests.fixtures.brain_world import member, reads, user
 
 pytestmark = pytest.mark.django_db

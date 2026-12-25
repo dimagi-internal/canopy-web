@@ -12,7 +12,6 @@ from __future__ import annotations
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.urls import reverse
 
@@ -21,7 +20,7 @@ from apps.connections import providers, services
 from apps.connections.models import Connection
 from apps.connections.providers.google import AUTHORIZE_URL, TOKEN_URL, USERINFO_URL, GoogleProvider
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.connections import FakeGoogle, _stored, vault_key
+from tests.fixtures.connections import FakeGoogle, _stored, jj_with_a_vault_key
 
 pytestmark = pytest.mark.django_db
 
@@ -36,11 +35,7 @@ def google():
         yield fake
 
 
-@pytest.fixture
-def user():
-    u = get_user_model().objects.create_user(username="jj", email="jj@dimagi.com")
-    vault_key(u)  # a connection is sealed to it
-    return u
+user = pytest.fixture(jj_with_a_vault_key)
 
 
 @pytest.fixture

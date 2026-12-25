@@ -8,8 +8,6 @@ routing + consumer accept + snapshot/replay/live-tail together, in-process.
 """
 from __future__ import annotations
 
-from importlib import import_module
-
 import pytest
 from channels.db import database_sync_to_async
 from channels.routing import URLRouter
@@ -23,6 +21,7 @@ from apps.harness.models import Turn
 from apps.realtime.channels_auth import RealtimeAuthMiddleware
 from apps.realtime.routing import websocket_urlpatterns
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.realtime import browser_session_key as _make_session
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -31,18 +30,6 @@ def _ws_app():
     # The exact websocket composition config.asgi mounts, minus the origin
     # validator (Channels' own code; the uvicorn smoke test covers it live).
     return RealtimeAuthMiddleware(URLRouter(websocket_urlpatterns))
-
-
-def _make_session(user) -> str:
-    from django.contrib.auth import BACKEND_SESSION_KEY, HASH_SESSION_KEY, SESSION_KEY
-
-    engine = import_module(settings.SESSION_ENGINE)
-    session = engine.SessionStore()
-    session[SESSION_KEY] = str(user.pk)
-    session[HASH_SESSION_KEY] = user.get_session_auth_hash()
-    session[BACKEND_SESSION_KEY] = "django.contrib.auth.backends.ModelBackend"
-    session.save()
-    return session.session_key
 
 
 def _seed():

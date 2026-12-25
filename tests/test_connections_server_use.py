@@ -41,19 +41,14 @@ from tests.fixtures.connections import (
     sealed_to_owner,
 )
 from tests.fixtures.vault_zk import ref as zk_ref
+from tests.fixtures.keys import software_server_key
 
 pytestmark = pytest.mark.django_db
 
 FAKE_REFRESH = "5Aep_refresh_1"
 OTHER_KEY = "A" * 43
 
-
-@pytest.fixture
-def key():
-    k = ec.generate_private_key(ec.SECP256R1())
-    server_key.use_software_key_for_tests(k)
-    yield k
-    server_key.use_software_key_for_tests(None)
+key = pytest.fixture(software_server_key)
 
 
 @pytest.fixture

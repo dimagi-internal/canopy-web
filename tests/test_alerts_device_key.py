@@ -17,16 +17,11 @@ from apps.harness.models import Runner, RunnerAdmin, RunnerDeviceKey
 from apps.push import services as push_services
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.crypto_agility import header_jwk as _jwk
 
 pytestmark = pytest.mark.django_db
 
 SOURCE = "apps.harness.alerts.device_key"
-
-
-def _jwk(key) -> dict:
-    from canopy_sdk.keys import header_jwk
-
-    return header_jwk(key)
 
 
 @pytest.fixture

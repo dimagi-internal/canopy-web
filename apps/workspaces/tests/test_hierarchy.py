@@ -8,8 +8,6 @@ workspace exists to provide would be gone.
 """
 from __future__ import annotations
 
-import json
-
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -17,20 +15,14 @@ from django.core.exceptions import ValidationError
 from apps.workspaces import services
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.accounts import user_at as _user
+from tests.fixtures.http_calls import send_json as _json
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 OWNER, EDITOR, VIEWER = (
     WorkspaceMembership.OWNER, WorkspaceMembership.EDITOR, WorkspaceMembership.VIEWER,
 )
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
-
-
-def _json(c, method, url, data=None):
-    return getattr(c, method)(url, data=json.dumps(data or {}), content_type="application/json")
 
 
 @pytest.fixture

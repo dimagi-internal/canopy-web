@@ -7,7 +7,6 @@ import types
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents import services
@@ -15,6 +14,7 @@ from apps.agents.models import Agent, AgentProject, AgentTask, AgentTaskAction
 from apps.agents.services import stale_waits
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 DAY = dt.timedelta(days=1)
@@ -38,12 +38,6 @@ def _parked(w, key="k1", days=4, **over):
         "waiting_on_email": "ann@dimagi.com", "ask_kind": "question", "ask_body": "Which quarter?", **over}])
     AgentTask.objects.filter(pk=t.pk).update(reported_at=timezone.now() - days * DAY)
     return t
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def test_an_agent_cannot_park_a_task_on_someone_without_asking_them_something(w):

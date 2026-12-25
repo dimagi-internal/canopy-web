@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent, AgentProject, AgentTask, AgentTaskHumanWhy
 from apps.contacts.models import Person
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_owner
 
 pytestmark = pytest.mark.django_db
 
@@ -41,11 +41,7 @@ def jonathan(owner):
     return Person.objects.create(email="jj@dimagi.com", user=owner)
 
 
-@pytest.fixture()
-def client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+client = pytest.fixture(browser_of_owner)
 
 
 def _why(quote="store in tasks what a human had an opinion on directly", **who):

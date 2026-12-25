@@ -12,27 +12,19 @@ operator-facing shape ever carries a secret.
 from __future__ import annotations
 
 import datetime as dt
-import json
 
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 
 from apps.harness.models import Runner, RunnerMint
+from tests.fixtures.accounts import browser_of_owner, owner_signs_up
+from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+owner = pytest.fixture(owner_signs_up)
+client = pytest.fixture(browser_of_owner)
 
 
 @pytest.fixture()
@@ -65,10 +57,6 @@ def _held(runner, kind, name=""):
     VaultSecret.objects.create(vault=runners.open_runner_vault(runner), name=entry.vault_secret_name,
                                value_zk=ZK, kv=1)
     return entry
-
-
-def _post(client, url, body=None):
-    return client.post(url, data=json.dumps(body or {}), content_type="application/json")
 
 
 def _base(runner) -> str:

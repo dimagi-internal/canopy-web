@@ -21,6 +21,7 @@ from apps.reviews.models import ReviewRequest
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.services import ensure_member
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.accounts import browser_of_owner
 
 User = get_user_model()
 
@@ -77,11 +78,7 @@ def other_user(db):
     return _editor("other@dimagi.com")
 
 
-@pytest.fixture
-def auth_client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+auth_client = pytest.fixture(browser_of_owner)
 
 
 @pytest.fixture

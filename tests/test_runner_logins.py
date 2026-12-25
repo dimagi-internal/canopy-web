@@ -11,20 +11,12 @@ from django.contrib.auth.models import User
 from django.test import Client
 
 from apps.harness.models import Runner, RunnerMint
+from tests.fixtures.accounts import browser_of_owner, owner_signs_up
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
+owner = pytest.fixture(owner_signs_up)
+client = pytest.fixture(browser_of_owner)
 
 
 @pytest.fixture()

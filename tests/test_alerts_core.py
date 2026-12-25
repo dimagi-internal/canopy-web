@@ -19,16 +19,14 @@ from apps.attention import alerts
 from apps.attention.models import Alert, AlertEvent
 from apps.events.models import Event
 from apps.workspaces.models import Workspace
+from tests.fixtures.accounts import owner_signs_up
 
 pytestmark = pytest.mark.django_db
 
 FAKE = "tests._fake_alert_source"
 KIND = "fake_kind"
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@dimagi.com", "pw")
+owner = pytest.fixture(owner_signs_up)
 
 
 @pytest.fixture()

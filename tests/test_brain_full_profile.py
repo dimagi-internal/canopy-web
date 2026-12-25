@@ -24,6 +24,7 @@ from apps.canopy_sessions.models import Message, Session, SessionParticipant
 from apps.harness import caller_context, claim, isolation, services, turn_agent_tokens
 from apps.harness.models import Runner, Turn
 from tests.fixtures.brain_world import brain_world, member, user
+from tests.fixtures.http_calls import with_bearer as _rest
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
@@ -56,10 +57,6 @@ def _running(w):
     Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.RUNNING, claimed_by=w["box"])
     w["turn"].refresh_from_db()
     return turn_agent_tokens.issue(w["turn"], w["box"])["token"]
-
-
-def _rest(raw, method, path, **kw):
-    return getattr(Client(), method)(path, HTTP_AUTHORIZATION=f"Bearer {raw}", **kw)
 
 
 def _read(raw):

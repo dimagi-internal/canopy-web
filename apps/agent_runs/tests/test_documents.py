@@ -19,6 +19,8 @@ from apps.agents.models import Agent, AgentProject
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.http_calls import post_json as _post
+from tests.fixtures.http_calls import put_json as _put
 
 User = get_user_model()
 pytestmark = pytest.mark.django_db
@@ -34,14 +36,6 @@ def _user(ws, role=WorkspaceMembership.EDITOR, username="alice"):
     u = User.objects.create_user(username=username, email=f"{username}@dimagi.com", password="pw")
     WorkspaceMembership.objects.create(workspace=ws, user=u, role=role)
     return u
-
-
-def _post(c, url, data):
-    return c.post(url, data=json.dumps(data), content_type="application/json")
-
-
-def _put(c, url, data):
-    return c.put(url, data=json.dumps(data), content_type="application/json")
 
 
 @pytest.fixture

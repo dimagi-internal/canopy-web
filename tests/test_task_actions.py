@@ -3,21 +3,15 @@ import pytest
 from django.contrib.auth.models import User
 
 from apps.agents import services
-from apps.agents.models import Agent, AgentTask, AgentTaskAction
+from apps.agents.models import AgentTask, AgentTaskAction
 from apps.harness.dispatch_marker import DISPATCH_MARKER, HUMAN_REPLY_OPEN
 from apps.harness.models import Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.small_worlds import jj_connect_and_eva
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def world():
-    u = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=u)
-    WorkspaceMembership.objects.create(user=u, workspace=ws, role=WorkspaceMembership.OWNER)
-    agent = Agent.objects.create(slug="eva", name="Eva", workspace=ws, owner=u)
-    return u, ws, agent
+world = pytest.fixture(jj_connect_and_eva)
 
 
 def _review(agent, **over):

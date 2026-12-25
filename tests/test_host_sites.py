@@ -17,6 +17,7 @@ from apps.embedding import embed_apps
 from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import AppCredential
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.keys import ed25519_pem_pair as _keypair
 
 pytestmark = pytest.mark.django_db
 
@@ -321,24 +322,6 @@ def test_host_sites_are_read_by_admins_and_changed_by_owners():
 
 
 # --- signing keys -------------------------------------------------------------
-
-
-def _keypair():
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import ed25519
-
-    priv = ed25519.Ed25519PrivateKey.generate()
-    return (
-        priv.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.NoEncryption(),
-        ).decode(),
-        priv.public_key().public_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PublicFormat.SubjectPublicKeyInfo,
-        ).decode(),
-    )
 
 
 def test_a_site_can_register_a_signing_key():

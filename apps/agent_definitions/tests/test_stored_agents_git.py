@@ -34,14 +34,9 @@ from apps.harness import caller_tokens
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member
-from tests.fixtures.stored_agents import (
-    SLUG,
-    _browser,
-    _draft,
-    _files,
-    _post,
-    _runner_client,
-)
+from tests.fixtures.accounts import stepped_up as _browser
+from tests.fixtures.stored_agents import SLUG, _draft, _files, _post, _runner_client
+from tests.token_helpers import bearer_headers as _bearer
 from tests.token_helpers import pat_client, pat_token
 
 pytestmark = pytest.mark.django_db
@@ -159,10 +154,6 @@ def test_a_repo_agent_has_no_git_url(w, repo_agent):
 
 def _basic(token: str, user: str = "x") -> dict:
     return {"HTTP_AUTHORIZATION": "Basic " + base64.b64encode(f"{user}:{token}".encode()).decode()}
-
-
-def _bearer(token: str) -> dict:
-    return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
 
 
 def _info_refs(headers: dict, slug=SLUG, ws="scouts", service="git-upload-pack"):

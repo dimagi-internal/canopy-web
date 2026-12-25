@@ -8,7 +8,6 @@ from datetime import timedelta
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -49,12 +48,6 @@ def _create(client, w, **body):
     payload = {"agent_slug": "hal", "title": "child",
                "parent": {"turn": str(w["turn"].pk), "session": str(w["parent"].pk)}, **body}
     return client.post("/api/canopy-sessions/", payload, content_type="application/json")
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _managed_child(w):

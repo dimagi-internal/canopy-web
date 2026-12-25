@@ -18,25 +18,15 @@ and make every repo turn on that runner unclaimable.
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.harness.models import Runner
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_owner, dimagi_of_owner, outside_owner_signs_up
+from tests.fixtures.runners import heartbeat as _beat
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@example.org", "pw")
-
-
-@pytest.fixture()
-def workspace(owner):
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
+owner = pytest.fixture(outside_owner_signs_up)
+workspace = pytest.fixture(dimagi_of_owner)
 
 
 @pytest.fixture()
@@ -47,18 +37,7 @@ def runner(owner, workspace):
     )
 
 
-@pytest.fixture()
-def client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
-
-
-def _beat(client, runner, **extra):
-    body = {"active_turn_ids": [], "degraded": False, "note": "", **extra}
-    return client.post(
-        f"/api/harness/runners/{runner.id}/heartbeat", body, content_type="application/json",
-    )
+client = pytest.fixture(browser_of_owner)
 
 
 def _projects(runner) -> list[str]:

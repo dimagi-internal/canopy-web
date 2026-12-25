@@ -9,42 +9,18 @@
 """
 from __future__ import annotations
 
-import json
-
 import pytest
-from django.contrib.auth.models import User
 
-from apps.agents.models import Agent
 from apps.contacts import hcp, people
-from apps.contacts import services as contacts
 from apps.contacts.models import HcpClient, PersonAuditEvent, PersonGrant, StandingRule
-from apps.harness import initiator as who
-from apps.harness import services
-from apps.harness.models import Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
+from tests.fixtures.http_calls import send_json as _json
+from tests.fixtures.people_brain import lilis_metrics_turn as _turn
+from tests.fixtures.small_worlds import lili_and_ada
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def w(agent_memory_on):
-    owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    lili = User.objects.create_user("lili", "lili@dimagi.com", "pw")
-    WorkspaceMembership.objects.create(user=lili, workspace=ws, role=WorkspaceMembership.EDITOR)
-    person = contacts.person_for(user=lili)
-    agent = Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=owner)
-    login = User.objects.create_user("ada-login", "ada@dimagi-ai.com", "pw")
-    WorkspaceMembership.objects.create(user=login, workspace=ws, role=WorkspaceMembership.EDITOR)
-    agent.user = login
-    agent.save(update_fields=["user"])
-    return {"ws": ws, "lili": lili, "person": person, "ada": agent}
-
-
-def _json(c, method, path, body=None):
-    return getattr(c, method)(path, data=json.dumps(body or {}), content_type="application/json")
+w = pytest.fixture(lili_and_ada)
 
 
 def _session(w):
@@ -57,13 +33,6 @@ def _allow(w, session):
     r = _json(_as(w["lili"]), "post", f"/api/people/me/sessions/{session.pk}/agent-grants/",
               {"features": ["record", "use"], "duration": "session", "surface": "chat"})
     return r
-
-
-def _turn(w, session, key="t1"):
-    turn, _ = services.enqueue_turn(
-        session=session, origin=Turn.ORIGIN_API, idempotency_key=key, prompt="KC metrics",
-        initiator=who.for_user(w["lili"], via="chat", assurance=who.SESSION))
-    return turn
 
 
 def _search(w, turn, categories=("work_context",)):

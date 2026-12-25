@@ -101,3 +101,11 @@ def add_machine(f, name: str):
         runner=runner, kind=RunnerDeviceKey.SOFTWARE, status=RunnerDeviceKey.ACTIVE, jkt=f"sig-{name}",
         public_jwk={}, ecdh_public_jwk=jwk, ecdh_jkt=device_keys.thumbprint(jwk), ecdh_approved_at=timezone.now())
     return row, priv
+
+
+def give_person_rsa(w) -> None:
+    """The world's person holds the vectors' RSA key, bound to their EC vault key."""
+    ks = UserVaultKeyset.objects.get(user=w.user)
+    ks.rsa_public_jwk, ks.rsa_kid = RSA_USER_JWK, I["rsa_user_kid"]
+    ks.rsa_binding = v3.rsa_binding(w.member_priv, str(w.user.pk), RSA_USER_JWK)
+    ks.save()

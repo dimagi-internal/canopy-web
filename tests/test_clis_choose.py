@@ -11,6 +11,7 @@ from apps.harness import clis
 from apps.harness import runner_requirements as rr
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -26,8 +27,7 @@ def ws():
 
 
 def _runner(report):
-    return Runner.objects.create(name="r", kind=Runner.CLOUD, status=Runner.ONLINE,
-                                 last_heartbeat_at=timezone.now(), capabilities={"clis": report})
+    return online_runner("r", kind=Runner.CLOUD, capabilities={"clis": report})
 
 
 def _agent_turn(ws, agent_clis, **kw):

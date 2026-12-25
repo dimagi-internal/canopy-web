@@ -17,7 +17,7 @@ from apps.harness import runners, routing, claim
 from apps.harness.models import ProjectOptIn, Runner, RunnerAdmin, RunnerEnrollment, Turn
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.accounts import logged_in as _client, user_named as _user
+from tests.fixtures.accounts import join as _member, logged_in as _client, user_named as _user
 
 pytestmark = pytest.mark.django_db
 
@@ -28,10 +28,6 @@ OWNER, ADMIN, EDITOR, VIEWER = (WorkspaceMembership.OWNER, WorkspaceMembership.A
 def _ws(slug, creator, parent=None):
     return Workspace.objects.create(slug=slug, display_name=slug.title(), created_by=creator,
                                     parent=parent)
-
-
-def _member(ws, user, role):
-    return WorkspaceMembership.objects.create(workspace=ws, user=user, role=role)
 
 
 def _box(owner, ws, **kw):

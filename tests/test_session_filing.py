@@ -15,8 +15,8 @@ from apps.canopy_sessions.models import RunnerBinding, Session, SessionParticipa
 from apps.harness import session_sync
 from apps.harness import runners
 from apps.harness.models import Runner
-from apps.workspaces.models import Workspace, WorkspaceMembership as M
-from tests.fixtures.accounts import logged_in as _client
+from apps.workspaces.models import WorkspaceMembership as M
+from tests.fixtures.accounts import logged_in as _client, owned_workspace as _ws
 
 pytestmark = pytest.mark.django_db
 
@@ -34,13 +34,6 @@ class _Reported:
 
 def _user(name):
     return User.objects.create_user(name, f"{name}@example.org", "pw")
-
-
-def _ws(slug, owner, *, parent=None):
-    ws = Workspace.objects.create(slug=slug, display_name=slug.title(), created_by=owner,
-                                  parent=parent)
-    M.objects.create(user=owner, workspace=ws, role=M.OWNER)
-    return ws
 
 
 def _join(user, ws, role=M.EDITOR):

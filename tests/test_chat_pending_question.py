@@ -10,13 +10,15 @@ the source.
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness.models import Runner
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import owned_workspace as _ws
+from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.runners import online_runner
+from tests.fixtures.runners import report_sessions as _report
 
 pytestmark = pytest.mark.django_db
 
@@ -33,29 +35,8 @@ MENU = {
 }
 
 
-def _user(name):
-    return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
-
-
-def _ws(slug, owner):
-    ws = Workspace.objects.create(slug=slug, display_name=slug.title(), created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
-
-
 def _runner(runner_owner, ws):
-    return Runner.objects.create(
-        name="jj-mbp", kind=Runner.EMDASH, host="jj-mac", owner=runner_owner, workspace=ws,
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-    )
-
-
-def _report(client, runner_id, sessions):
-    return client.post(
-        f"/api/harness/runners/{runner_id}/sessions",
-        {"sessions": sessions},
-        content_type="application/json",
-    )
+    return online_runner("jj-mbp", runner_owner, host="jj-mac", workspace=ws)
 
 
 def _setup():

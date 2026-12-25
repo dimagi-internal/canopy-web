@@ -9,7 +9,6 @@ import datetime as dt
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
 
 from apps.agents import services as agent_services
 from apps.agents.models import Agent, AgentTask
@@ -20,23 +19,15 @@ from apps.events.models import Activity
 from apps.pulse import measures, weeks
 from apps.pulse.counts import count
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_at as _user
 from tests.fixtures.brain_world import brain_world
+from tests.fixtures.http_calls import get_as as _get
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
 # A Thursday afternoon, three days into its week.
 NOW = dt.datetime(2026, 12, 17, 15, 0, tzinfo=dt.UTC)
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
-
-
-def _get(user, path):
-    c = Client()
-    c.force_login(user)
-    return c.get(path)
 
 
 def _at(days_ago: int, hour: int = 12) -> dt.datetime:

@@ -14,6 +14,7 @@ from django.utils import timezone
 from apps.attention import alerts
 from apps.attention.models import Alert, AlertEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import owner_signs_up
 
 pytestmark = pytest.mark.django_db
 
@@ -22,10 +23,7 @@ KIND = "fake_tick_kind"
 FIX = alerts.Action("fix", "Fix it", closes=True)
 LOOK = alerts.Action("look", "Look", closes=False, href="/x")
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@dimagi.com", "pw")
+owner = pytest.fixture(owner_signs_up)
 
 
 @pytest.fixture()

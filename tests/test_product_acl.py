@@ -27,13 +27,12 @@ from apps.issues.models import OriginIssue
 from apps.reviews.models import ReviewRequest
 from apps.shareouts.models import Shareout
 from apps.storyboards.models import Storyboard
-from apps.walkthroughs import storage
 from apps.walkthroughs.models import Walkthrough
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.services import remove_member, set_member_role
 from apps.workspaces.testing import a_member, a_workspace
-from tests.fixtures.fake_drive import FakeDriveClient
 from tests.fixtures.accounts import logged_in as _c
+from tests.fixtures.fake_drive import use_fake_drive
 
 pytestmark = pytest.mark.django_db
 
@@ -55,11 +54,7 @@ def acl():
     }
 
 
-@pytest.fixture
-def fake_drive(monkeypatch):
-    inst = FakeDriveClient()
-    monkeypatch.setattr(storage, "get_drive_client", lambda: inst)
-    return inst
+fake_drive = pytest.fixture(use_fake_drive)
 
 
 def _json(client, method, url, body=None):

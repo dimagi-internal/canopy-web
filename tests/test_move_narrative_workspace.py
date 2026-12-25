@@ -8,6 +8,7 @@ from django.core.management.base import CommandError
 
 from apps.reviews.models import ReviewRequest
 from apps.workspaces.models import Workspace
+from tests.fixtures.narrative_reviews import narrative_review as _review
 
 pytestmark = pytest.mark.django_db
 
@@ -18,21 +19,6 @@ def workspaces():
     Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
     Workspace.objects.create(slug="connect", display_name="Connect", created_by=owner)
     return owner
-
-
-def _review(slug: str, version: int, workspace: str) -> ReviewRequest:
-    return ReviewRequest.objects.create(
-        run_id=f"{slug}-2026-07-26-{version:03d}",
-        request_json={
-            "gate": "concept_change",
-            "narrative_slug": slug,
-            "narration": [{"id": "the-goal", "title": "T", "text": f"v{version}"}],
-        },
-        gate="concept_change",
-        visibility="link",
-        workspace_id=workspace,
-        version=version,
-    )
 
 
 def _split_lineage():

@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 
+from apps.walkthroughs import storage
 from apps.walkthroughs.drive_client import DriveClient
 
 
@@ -66,3 +67,10 @@ class FakeDriveClient(DriveClient):
 
     def delete(self, file_id):
         self.files.pop(file_id, None)
+
+
+def use_fake_drive(monkeypatch) -> FakeDriveClient:
+    """Fixture body: `storage` stores in memory; returns the drive it stores in."""
+    drive = FakeDriveClient()
+    monkeypatch.setattr(storage, "get_drive_client", lambda: drive)
+    return drive

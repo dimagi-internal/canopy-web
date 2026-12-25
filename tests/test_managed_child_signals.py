@@ -30,9 +30,10 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.harness.signals import session_menu_changed, transcript_rows_streamed
 from apps.harness.turn_close import close_turn
+from tests.fixtures.accounts import logged_in as _as
 from tests.token_helpers import pat_client
 
-from .fixtures.session_ownership import _as, _managed_child, w  # noqa: F401 — the fixture
+from .fixtures.session_ownership import _managed_child, w  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
 _WORLD = w

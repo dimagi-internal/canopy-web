@@ -14,7 +14,6 @@ import uuid
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client
-from django.utils import timezone
 
 from apps.agents.models import Agent, AgentAdmin
 from apps.canopy_sessions.models import Session, SessionParticipant
@@ -26,6 +25,8 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.access_helpers import editors_run
+from tests.fixtures.runners import online_runner
+from tests.fixtures.turns import asked_turn
 
 pytestmark = pytest.mark.django_db
 JJ = "jj@dimagi.com"
@@ -54,18 +55,14 @@ def world():
 
 
 def _runner(name, owner, ws, kind):
-    return Runner.objects.create(name=name, kind=kind, owner=owner, workspace=ws,
-                                 last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
+    return online_runner(name, owner, kind=kind, workspace=ws)
 
 
 def _turn(world, *, by=None, status=Turn.RUNNING, assurance="session", **kw):
     by = world["jj"] if by is None else by
     kw.setdefault("agent", world["hal"])
-    return Turn.objects.create(
-        origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="republish it on cloud-ec2-2",
-        idempotency_key=uuid.uuid4().hex, status=status, claimed_by=world["laptop"],
-        initiator_kind="user", initiator_via="chat", initiator_assurance=assurance,
-        initiator_user=by, **kw)
+    return asked_turn(by, prompt="republish it on cloud-ec2-2", status=status, claimed_by=world["laptop"],
+                      initiator_assurance=assurance, **kw)
 
 
 def _login(world, turn, session=None) -> str:

@@ -9,7 +9,6 @@ from datetime import timedelta
 from unittest import mock
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric import ec
 from django.db import IntegrityError, transaction
 from django.test import Client
 from django.utils import timezone
@@ -25,6 +24,8 @@ from apps.workspace_apps.models import AppInstallation, AppTemplate
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import FakeSF, sealed_to_owner, sf_app
+from tests.fixtures.http_calls import error_of
+from tests.fixtures.keys import software_server_key
 
 pytestmark = pytest.mark.django_db
 #: What `Answer` sends as `Sforce-Limit-Info`, which comes back to the page as `limits`.
@@ -43,12 +44,7 @@ def entry(reads=(READ_QUERY,), writes=(), agent="eva") -> dict:
     return {"provider": "salesforce", "as": "shared", "agent": agent, "reads": list(reads), "writes": list(writes)}
 
 
-@pytest.fixture
-def key():
-    k = ec.generate_private_key(ec.SECP256R1())
-    server_key.use_software_key_for_tests(k)
-    yield k
-    server_key.use_software_key_for_tests(None)
+key = pytest.fixture(software_server_key)
 
 
 def eva_connection(world, account=None) -> Connection:
@@ -109,10 +105,6 @@ def call(world, view=None, *, client=None, surface=None, **over):
     body = {"method": "GET", "path": "query", "query": {"q": "SELECT Id FROM Lead"}, "as": "shared", "agent": "eva",
             "surface": surface or surface_of(view or world.view), **over}
     return (client or world.viewer).post(CALL, json.dumps(body), content_type=J)
-
-
-def error_of(resp) -> str:
-    return resp.json().get("error")
 
 
 def change(view, user, connections) -> None:

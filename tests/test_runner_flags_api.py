@@ -8,7 +8,6 @@ route under its own runner.
 from __future__ import annotations
 
 import json
-import time
 
 import pytest
 from canopy_sdk import contract
@@ -17,17 +16,13 @@ from django.test import Client
 
 from apps.events.models import Event
 from apps.harness.models import Runner, RunnerAccessToken, RunnerAdmin, RunnerDeviceKey, RunnerFlag
-from apps.passkeys import stepup
 from apps.harness.runner_requirements import UNSATISFIABLE
 from apps.tokens.models import PersonalToken
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import dimagi_with_two_editors, jj_signs_up, stepped_up as _client
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
+owner = pytest.fixture(jj_signs_up)
 
 
 @pytest.fixture()
@@ -40,13 +35,7 @@ def stranger():
     return User.objects.create_user("str", "str@dimagi.com", "pw")
 
 
-@pytest.fixture()
-def workspace(owner, admin, stranger):
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    for u in (admin, stranger):
-        WorkspaceMembership.objects.create(user=u, workspace=ws, role=WorkspaceMembership.EDITOR)
-    return ws
+workspace = pytest.fixture(dimagi_with_two_editors)
 
 
 @pytest.fixture()
@@ -54,16 +43,6 @@ def runner(owner, admin, workspace):
     r = Runner.objects.create(name="cloud-1", kind=Runner.CLOUD, owner=owner, workspace=workspace)
     RunnerAdmin.objects.create(runner=r, user=admin, granted_by=owner)
     return r
-
-
-def _client(user, stepped_up: bool = True) -> Client:
-    c = Client()
-    c.force_login(user)
-    if stepped_up:
-        s = c.session
-        s[stepup.SESSION_KEY] = {"user": user.pk, "until": time.time() + 60}
-        s.save()
-    return c
 
 
 @pytest.fixture()
@@ -126,7 +105,7 @@ def test_the_box_cannot_declare_itself(owner, runner):
 
 
 def test_a_browser_without_a_fresh_passkey_is_asked_for_one(owner, runner):
-    r = _put(_client(owner, stepped_up=False), runner, ["sensitive_data"])
+    r = _put(_client(owner, step_up=False), runner, ["sensitive_data"])
     assert r.status_code == 403 and r.json()["error"] == "step_up_required"
     assert not RunnerFlag.objects.exists()
 

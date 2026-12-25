@@ -18,6 +18,7 @@ from apps.events.models import SettingChange
 from apps.passkeys import services
 from apps.passkeys.models import Passkey, UserVaultKeyset
 from apps.passkeys.testing import SoftAuthenticator
+from tests.fixtures.accounts import only_dimagi_signs_in
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("_allowlist")]
 User = get_user_model()
@@ -25,10 +26,7 @@ PASSWORD = "correct-horse-battery-staple-9"
 SKD_SEAL = {"alg": "2skd", "kdf": "pbkdf2-sha256", "i": 650000, "s": "s", "n": "n", "ct": "c"}
 USERS = "/admin/auth/user/"
 
-
-@pytest.fixture()
-def _allowlist(settings):
-    settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com"
+_allowlist = pytest.fixture(only_dimagi_signs_in)
 
 
 @pytest.fixture()

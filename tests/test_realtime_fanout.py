@@ -11,25 +11,15 @@ from __future__ import annotations
 import pytest
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
-from django.contrib.auth.models import User
 
-from apps.agents.models import Agent
 from apps.harness import session_sync
 from apps.harness import ledger
 from apps.harness.models import Runner, Turn
 from apps.push.models import AgentWaitingSnapshot
 from apps.realtime import groups
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_canopy_and_echo as _fixtures
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-def _fixtures():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    agent = Agent.objects.create(slug="echo", name="Echo", workspace=ws, owner=user)
-    return user, ws, agent
 
 
 def test_turn_event_fanout():

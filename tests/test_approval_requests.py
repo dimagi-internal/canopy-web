@@ -33,12 +33,9 @@ from apps.passkeys.testing import grant_step_up
 from tests.fixtures.passkey_confirm import approve_approval, give_passkey
 from tests.fixtures.slack import ALICE, click
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.http_calls import post_json as _post
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("slack_configured")]
-
-
-def _post(client, path, body):
-    return client.post(path, body, content_type="application/json")
 
 
 @pytest.fixture

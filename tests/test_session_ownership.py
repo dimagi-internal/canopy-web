@@ -18,9 +18,10 @@ from apps.canopy_sessions import access, judging, ownership, reaper
 from apps.canopy_sessions.models import Message, Session, SessionOwnershipEvent, SessionParticipant
 from apps.harness import session_sync
 from apps.harness.models import Turn
+from tests.fixtures.accounts import logged_in as _as
 from tests.token_helpers import pat_client
 
-from .fixtures.session_ownership import _as, _create, _managed_child, _orphan, w  # noqa: F401 — the fixture
+from .fixtures.session_ownership import _create, _managed_child, _orphan, w  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
 _WORLD = w  # the shared fixture (tests/fixtures/session_ownership.py)

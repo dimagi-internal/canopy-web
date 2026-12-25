@@ -22,6 +22,7 @@ from apps.workspace_apps import manifest as mf
 from apps.workspace_apps.models import AppInstallation, AppJobRun, AppRecord, AppRecordEvent
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.accounts import logged_in as browser
 from tests.fixtures.device_proof import accept_device_proof
 from tests.fixtures.passkey_confirm import approve_approval
 from tests.fixtures.stored_agents import _runner_client
@@ -107,12 +108,6 @@ def w(sts):
     assert r.status_code == 201, r.content
     w.inst = AppInstallation.objects.get(key="ci-app")
     return w
-
-
-def browser(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def act(user, action, input=None, record=None):

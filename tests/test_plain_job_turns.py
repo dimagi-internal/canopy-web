@@ -27,6 +27,7 @@ from apps.harness.routing_orders import CASCADE_GRACE_SECONDS
 from apps.harness.models import AgentSchedule, Runner, RunnerAssignment, Turn
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -46,10 +47,8 @@ def w():
 
 
 def _box(w, name, *, kind=Runner.CLOUD, caps=None, directed=False):
-    runner = Runner.objects.create(
-        name=name, kind=kind, host=name, owner=w["user"], workspace_id=w["ws"].pk,
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(), directed=directed,
-        capabilities={"sessions": True, **(caps or {})})
+    runner = online_runner(name, w["user"], kind=kind, host=name, workspace_id=w["ws"].pk, directed=directed,
+                           capabilities={"sessions": True, **(caps or {})})
     RunnerAssignment.objects.create(agent=w["agent"], runner=runner,
                                     rank=RunnerAssignment.objects.filter(agent=w["agent"]).count())
     return runner

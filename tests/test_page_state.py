@@ -20,7 +20,7 @@ from django.test import Client
 
 from apps.canopy_sessions import page_state
 from apps.canopy_sessions.models import Session
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.small_worlds import jj_chat_and_browser as _ctx
 
 pytestmark = pytest.mark.django_db
 
@@ -34,16 +34,6 @@ INBOX_VIEW = {
     "visible_ids": [4471, 4472, 4480],
     "backing_tool": "list_tasks",
 }
-
-
-def _ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    session = Session.objects.create(workspace=ws, created_by=user, title="chat")
-    c = Client()
-    c.force_login(user)
-    return user, session, c
 
 
 def _put(c, session, state):

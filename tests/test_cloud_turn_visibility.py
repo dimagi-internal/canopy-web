@@ -25,26 +25,17 @@ from apps.canopy_sessions.staleness import SESSION_LIVE_WINDOW
 from apps.harness import services
 from apps.harness import session_sync
 from apps.harness.models import Runner, Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.small_worlds import jj_w1_and_ace as _ctx
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 
 
-def _ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    agent = Agent.objects.create(slug="ace", name="ACE", workspace=ws)
-    return user, ws, agent
-
-
 def _runner(ws, user, name, *, reports, kind=Runner.EMDASH):
-    r = Runner.objects.create(
-        name=name, kind=kind, workspace=ws, location=Runner.LOCAL, status=Runner.ONLINE,
-        last_heartbeat_at=timezone.now(), owner=user, host=name,
-        capabilities={"sessions": True},
-    )
+    r = online_runner(name, user, kind=kind, workspace=ws, location=Runner.LOCAL, host=name,
+                      capabilities={"sessions": True})
     if reports:
         Runner.objects.filter(pk=r.pk).update(sessions_reported_at=timezone.now())
         r.refresh_from_db()

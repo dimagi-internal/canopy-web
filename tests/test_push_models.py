@@ -3,17 +3,14 @@ laptop, a reinstall), and the browser's endpoint URL is the natural identity."""
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth.models import User
 from django.db import IntegrityError
 
 from apps.push.models import PushSubscription
+from tests.fixtures.accounts import jj_signs_up
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def user():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
+user = pytest.fixture(jj_signs_up)
 
 
 def test_a_user_can_have_several_subscriptions(user):

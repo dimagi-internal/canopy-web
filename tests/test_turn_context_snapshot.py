@@ -2,7 +2,6 @@
 envelope reads it."""
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 import json
 import re
@@ -14,8 +13,6 @@ from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from fastmcp.server.auth import AccessToken
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.admission.models import AdmissionRule
 from apps.agents import context_views, turn_context
@@ -31,6 +28,7 @@ from apps.harness.channels import email as email_channel
 from apps.harness.models import Runner, Turn
 from apps.mcp.server import mcp
 from apps.tokens.models import PersonalToken
+from tests.fixtures.mcp_calls import as_user as _as_user
 
 from .fixtures.turn_context import _chat
 from .fixtures.turn_context_claims import (
@@ -596,17 +594,6 @@ def test_no_turn_route_spreads_the_snapshot(world):
         response = c.get(url)
         assert response.status_code == 200, url
         assert "resolved_context" not in response.content.decode(), url
-
-
-@contextlib.contextmanager
-def _as_user(user):
-    access = AccessToken(token="t", client_id=str(user.pk), scopes=["canopy:user"],
-                         claims={"sub": str(user.pk), "user_id": user.pk, "email": user.email})
-    token = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(token)
 
 
 def test_both_are_mcp_tools_and_a_sensitive_conversation_stays_withheld_there(world):

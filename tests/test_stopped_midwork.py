@@ -14,8 +14,9 @@ from apps.canopy_sessions.models import Message, RunnerBinding, Session, Session
 from apps.harness import auto_debug, sweeps
 from apps.harness import initiator as who
 from apps.harness.models import FailureInvestigation, Runner, RunnerDrill, Turn
+from tests.fixtures.accounts import logged_in as _as
 
-from .fixtures.session_ownership import CALL, DIED, RESULT, A, U, _as, _session, w  # noqa: F401 — the fixture
+from .fixtures.session_ownership import CALL, DIED, RESULT, A, U, _session, w  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
 _WORLD = w

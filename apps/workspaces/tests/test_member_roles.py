@@ -13,13 +13,10 @@ from django.db.models.query import QuerySet
 
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.workspaces.services import MemberError, is_last_owner, remove_member, set_member_role
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-def _user(email):
-    return User.objects.create(username=email, email=email)
 
 
 def _ws(owner, slug="acme"):

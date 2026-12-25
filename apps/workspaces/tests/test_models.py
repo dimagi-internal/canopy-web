@@ -11,13 +11,10 @@ from django.db import IntegrityError
 from django.utils import timezone
 
 from apps.workspaces.models import Workspace, WorkspaceInvite, WorkspaceMembership
+from tests.fixtures.accounts import user_at as _user
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
-
-
-def _user(email="a@dimagi.com"):
-    return User.objects.create(username=email, email=email)
 
 
 def test_workspace_holds_members_and_settings():

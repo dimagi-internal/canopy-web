@@ -7,37 +7,19 @@ import json
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.harness.models import Runner, RunnerAssignment
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import browser_of_owner, canopy_of_owner, owner_signs_up
+from tests.fixtures.agents import echo_in_workspace
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def owner():
-    return User.objects.create_user("owner", "owner@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def workspace(owner):
-    ws = Workspace.objects.create(slug="canopy", display_name="Canopy", created_by=owner)
-    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    return ws
-
-
-@pytest.fixture()
-def client(owner):
-    c = Client()
-    c.force_login(owner)
-    return c
-
-
-@pytest.fixture()
-def agent(workspace):
-    return Agent.objects.create(slug="echo", name="Echo", workspace=workspace)
+owner = pytest.fixture(owner_signs_up)
+workspace = pytest.fixture(canopy_of_owner)
+client = pytest.fixture(browser_of_owner)
+agent = pytest.fixture(echo_in_workspace)
 
 
 # Owned by the agent's admin (the workspace owner): a box on an agent's list

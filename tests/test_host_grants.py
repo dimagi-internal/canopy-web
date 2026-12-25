@@ -21,7 +21,6 @@ import jwt
 import pytest
 from canopy_sdk import contract
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
 from django.contrib.auth.models import User
 from django.test import Client, override_settings
 from django.utils import timezone
@@ -34,21 +33,13 @@ from apps.host_grants import client_identity, host_grants, outbound
 from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import AppCredential, AppCredentialAgent, HostGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.keys import ed25519_pem_pair as _keypair
 
 pytestmark = pytest.mark.django_db
 
 ISSUER = "https://host.test"
 RESOURCE = "https://host.test/mcp/"
 TOKEN_ENDPOINT = "https://host.test/o/token/"
-
-
-def _keypair():
-    priv = ed25519.Ed25519PrivateKey.generate()
-    pem = priv.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                             serialization.NoEncryption()).decode()
-    pub = priv.public_key().public_bytes(serialization.Encoding.PEM,
-                                         serialization.PublicFormat.SubjectPublicKeyInfo).decode()
-    return pem, pub
 
 
 @pytest.fixture()

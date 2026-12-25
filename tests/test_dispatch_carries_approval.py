@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent, AgentAdmin
 from apps.canopy_sessions.models import Session, SessionParticipant
-from apps.harness import caller_context, dispatch_approval, turn_agent_tokens, turn_mode
+from apps.harness import caller_context, dispatch_approval, turn_mode
 from apps.harness.dispatch_marker import NOT_APPROVAL_SENTENCE, stamp_dispatched
 from apps.harness.models import Runner, RunnerAssignment, Turn
 from apps.tokens.models import PersonalToken
@@ -25,6 +25,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.access_helpers import editors_run
+from tests.fixtures.turns import box_login as _login
 
 pytestmark = pytest.mark.django_db
 JJ = "jj@dimagi.com"
@@ -57,10 +58,6 @@ def _parent(world, *, by=None, status=Turn.RUNNING, assurance="session", **kw):
         idempotency_key=uuid.uuid4().hex, status=status, claimed_by=world["box"],
         initiator_kind="user", initiator_via="chat", initiator_assurance=assurance,
         initiator_user=world["jj"] if by is None else by, chat_session=world["session"], **kw)
-
-
-def _login(world, turn) -> str:
-    return turn_agent_tokens.issue(turn, world["box"])["token"]
 
 
 def _dispatch(bearer, **body):

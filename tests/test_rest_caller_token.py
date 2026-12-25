@@ -12,7 +12,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from django.contrib.auth.models import AnonymousUser, User
+from django.contrib.auth.models import AnonymousUser
 from django.http import HttpResponse
 from django.test import RequestFactory
 from django.utils import timezone
@@ -25,7 +25,8 @@ from apps.harness import initiator as who
 from apps.harness.models import CallerToken, Turn
 from apps.mcp import api_tools
 from apps.tokens.middleware import BearerTokenAuthMiddleware
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.small_worlds import jj_lili_and_a_project_chat
 from tests.token_helpers import bearer_headers
 
 from .access_helpers import allow, declare, editors_run
@@ -36,16 +37,7 @@ DMARC = [{"name": "Authentication-Results",
           "value": "mx.google.com; dkim=pass; dmarc=pass header.from=llo-foo.org"}]
 
 
-@pytest.fixture()
-def w():
-    jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    lili = User.objects.create_user("lili", "lili@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)
-    M.objects.create(user=jj, workspace=ws, role=M.OWNER)
-    M.objects.create(user=lili, workspace=ws, role=M.EDITOR)
-    session = Session.objects.create(workspace=ws, project="canopy-web", created_by=jj,
-                                     title="project chat")
-    return {"jj": jj, "lili": lili, "ws": ws, "session": session}
+w = pytest.fixture(jj_lili_and_a_project_chat)
 
 
 def _chat_turn(w, user, *, assurance=who.SESSION, session=None):

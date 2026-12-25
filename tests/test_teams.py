@@ -4,7 +4,6 @@ from __future__ import annotations
 import re
 
 import pytest
-from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
 
@@ -13,15 +12,12 @@ from apps.agents.models import Agent
 from apps.workspaces import services as wsvc
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace, WorkspaceInvite, WorkspaceMembership
+from tests.fixtures.accounts import user_with_password as _user
 from tests.fixtures.personal_project_world import _client
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
 R = WorkspaceMembership
-
-
-def _user(name: str) -> User:
-    return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
 
 
 @pytest.fixture()

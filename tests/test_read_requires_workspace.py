@@ -17,20 +17,18 @@ membership set: opening one object you belong to mixes nothing.
 """
 from __future__ import annotations
 
-import contextlib
 
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from fastmcp.exceptions import ToolError
-from fastmcp.server.auth import AccessToken
-from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
 from apps.agents.models import Agent
 from apps.mcp.server import mcp
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.mcp_calls import as_pat_of as as_user
 
 User = get_user_model()
 
@@ -157,17 +155,6 @@ def test_tree_roots_and_read_scope(world):
 
 
 # -- MCP ---------------------------------------------------------------------------
-
-
-@contextlib.contextmanager
-def as_user(user):
-    access = AccessToken(token="t", client_id="c", scopes=["canopy:user"],
-                         claims={"sub": str(user.pk), "user_id": user.pk, "auth_method": "pat"})
-    tok = auth_context_var.set(AuthenticatedUser(access))
-    try:
-        yield
-    finally:
-        auth_context_var.reset(tok)
 
 
 def test_mcp_service_scope_follows_the_rule(world):

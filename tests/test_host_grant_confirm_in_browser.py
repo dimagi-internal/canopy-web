@@ -24,10 +24,7 @@ from tests.fixtures import site_gateway as sg
 
 pytestmark = pytest.mark.django_db
 
-
-@pytest.fixture()
-def w():
-    return sg.world()
+w = pytest.fixture(sg.world)
 
 
 def _browser(user, *, minted: bool = False) -> Client:

@@ -17,29 +17,18 @@ from apps.harness.models import Runner, RunnerAssignment, Turn
 from apps.inbound import services
 from apps.inbound.models import InboundMailbox, InboundPushConfig
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import dimagi_of_user, jj_signs_up
 from tests.fixtures.accounts import logged_in as _authed
+from tests.fixtures.agents import eva_in_workspace
 
 pytestmark = pytest.mark.django_db
 
 AUDIENCE = "https://labs.example/canopy/api/inbound/gmail/dimagi/"
 SIGNER = "push@project.iam.gserviceaccount.com"
 
-
-@pytest.fixture()
-def user():
-    return User.objects.create_user("jj", "jj@dimagi.com", "pw")
-
-
-@pytest.fixture()
-def workspace(user):
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=user)
-    WorkspaceMembership.objects.create(workspace=ws, user=user, role="owner")
-    return ws
-
-
-@pytest.fixture()
-def agent(workspace):
-    return Agent.objects.create(slug="eva", name="Eva", workspace=workspace)
+user = pytest.fixture(jj_signs_up)
+workspace = pytest.fixture(dimagi_of_user)
+agent = pytest.fixture(eva_in_workspace)
 
 
 @pytest.fixture()

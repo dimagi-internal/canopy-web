@@ -10,6 +10,7 @@ from apps.canopy_sessions.models import Session
 from apps.harness import clis
 from apps.harness.models import Runner, RunnerLogin, Turn
 from apps.workspaces.models import Workspace
+from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -54,8 +55,7 @@ from apps.harness.schemas import HeartbeatIn  # noqa: E402
 
 
 def _runner(**kw):
-    return Runner.objects.create(name="r", kind=Runner.CLOUD, status=Runner.ONLINE,
-                                 last_heartbeat_at=timezone.now(), **kw)
+    return online_runner("r", kind=Runner.CLOUD, **kw)
 
 
 def test_reported_legacy_box_is_claude_code_only():

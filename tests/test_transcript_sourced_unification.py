@@ -23,6 +23,7 @@ from apps.canopy_sessions.models import Message, RunnerBinding, Session
 from apps.harness import ledger
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _api
 
 pytestmark = pytest.mark.django_db
 
@@ -248,13 +249,6 @@ def test_reset_never_touches_turns(settings):
 
 
 # --- reset as a FIRST-CLASS action: the same rule behind an endpoint -----------
-
-
-def _api(user):
-    from django.test import Client
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def test_reset_endpoint_rebuilds_one_session(settings):

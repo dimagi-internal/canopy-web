@@ -10,7 +10,6 @@ from __future__ import annotations
 import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
-from django.utils import timezone
 
 from apps.agents.credentials import vault_engine, workspace_vaults
 from apps.agents.models import Vault, VaultAttachment, VaultKeyWrap, VaultSecret
@@ -19,6 +18,7 @@ from apps.harness import runners as harness_runners
 from apps.harness.models import Runner, RunnerAccountList, RunnerLogin
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.runners import online_runner
 
 pytestmark = [pytest.mark.django_db]
 
@@ -27,9 +27,8 @@ ZK = "zk1:" + "A" * 60   # shape-valid ciphertext; canopy-web never opens it
 
 
 def _runner(fleet, *, name, ws=None, capabilities=None, owner=None) -> Runner:
-    return Runner.objects.create(name=name, kind=Runner.CLOUD, owner=owner or fleet["user"],
-                                 workspace=ws or fleet["ws"], status=Runner.ONLINE,
-                                 last_heartbeat_at=timezone.now(), capabilities=capabilities or {})
+    return online_runner(name, owner or fleet["user"], kind=Runner.CLOUD, workspace=ws or fleet["ws"],
+                         capabilities=capabilities or {})
 
 
 def _family(fleet) -> Workspace:

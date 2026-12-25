@@ -22,15 +22,15 @@ the comment.
 import uuid
 
 import pytest
-from django.contrib.auth.models import User
 from django.db import transaction
 from django.test import Client
 
-from apps.agents.models import Agent, AgentTask
+from apps.agents.models import AgentTask
 from apps.agents.signals import TASK_RESOURCE
 from apps.canopy_sessions import invalidation, page_state
 from apps.canopy_sessions.models import Session
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.realtime import invalidations
+from tests.fixtures.small_worlds import jj_w1_chat_and_echo as _world
 
 #: `transaction=True` because `on_commit` is the SUBJECT here. pytest-django's
 #: default wraps each test in a transaction it rolls back, so commit hooks never
@@ -40,27 +40,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 _EXT = iter(range(1, 10_000))
 
-
-@pytest.fixture
-def sent(monkeypatch):
-    """Everything published to a session group."""
-    out = []
-    # The dirty set lives on the CONNECTION and is not transactional: an earlier
-    # test on this xdist worker that marked a resource inside a rolled-back
-    # transaction leaves it there, and this test's first commit would flush it
-    # (seen: a stale resource failing an unrelated test in the merge queue).
-    invalidation._dirty_set().clear()
-    monkeypatch.setattr(invalidation, "publish", lambda group, msg: out.append((group, msg)))
-    return out
-
-
-def _world():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    session = Session.objects.create(workspace=ws, created_by=user, title="chat")
-    agent = Agent.objects.create(slug="echo", name="Echo", workspace=ws)
-    return user, ws, session, agent
+sent = pytest.fixture(invalidations)
 
 
 def _showing(session, uri=TASK_RESOURCE):
