@@ -680,6 +680,30 @@ def rollback(agent: Agent, number: int, *, by, message: str = "", act_as=None,
                              by_agent=admin_agent is not None, admin_agent=admin_agent)
 
 
+# --- keeping the addresses true ---------------------------------------------
+
+
+def correct_addresses() -> list[str]:
+    """Publish a new revision of each stored agent whose live `config/agent.json` says another
+    address than canopy has: its address changed since, or it was published before canopy wrote
+    them. Nothing else of the agent's changes. Returns the slugs."""
+    done = []
+    for pk in Agent.objects.filter(source=Agent.STORED, live_revision__isnull=False).values_list("pk", flat=True):
+        try:
+            with transaction.atomic():
+                agent = _locked(Agent.objects.get(pk=pk))
+                live = agent.live_revision
+                if not agent.is_stored or live is None or store.addresses_true(agent, live):
+                    continue
+                _new_revision(agent, editable=_editable_only(store.files_of(live), agent.slug),
+                              message="canopy corrected the agent's addresses in config/agent.json",
+                              status=PUBLISHED, parent=live, by=None)
+            done.append(agent.slug)
+        except Exception:  # noqa: BLE001 — one agent canopy cannot correct must not stop the rest
+            logger.exception("correcting the addresses of stored agent %s failed", pk)
+    return done
+
+
 # --- moving to GitHub ---------------------------------------------------------
 
 

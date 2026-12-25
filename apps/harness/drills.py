@@ -65,6 +65,14 @@ link is the permission, so no login is needed):
    "fail" = you cannot work here at all."""
 
 
+def _facts_argument(facts: dict) -> str:
+    """The facts as the check's command takes them, without the secrets' names: an agent's
+    own rules may block any command that names one of its secrets, and the health check only
+    asks whether it has any (`[]`: it has none; left out: read the machine's own file)."""
+    given = {k: v for k, v in facts.items() if k != "secrets" or not v}
+    return shlex.quote(json.dumps(given))
+
+
 def drill_facts(facts: dict) -> str:
     """What an agent is made of (`apps.agents.facts.facts_of`), said in words."""
     from apps.agents import facts as agent_facts
@@ -122,6 +130,30 @@ DRILL_VIA = "drill"
 def _drill_initiator(runner, started_by=None):
     from . import initiator as who
     return who.system(via=DRILL_VIA, accountable=started_by or runner.owner)
+
+
+#: How many checks one box runs at a time. Checking every agent at once started them all
+#: together: the box was so busy that tools timed out while starting, and each agent
+#: reported them as broken.
+DRILLS_AT_ONCE = 3
+
+
+def hold_back_drills(runner: Runner, candidates: list[Turn]) -> list[Turn]:
+    """A claim's candidates, less the drill turns while this box already runs
+    `DRILLS_AT_ONCE` of them. They stay queued; everything else is claimed as ever."""
+    if not any(_is_drill(t) for t in candidates):
+        return candidates
+    if drill_turns().filter(claimed_by=runner, status__in=(Turn.CLAIMED, Turn.RUNNING)).count() < DRILLS_AT_ONCE:
+        return candidates
+    return [t for t in candidates if not _is_drill(t)]
+
+
+def _is_drill(turn: Turn) -> bool:
+    """`drill_turn_q`, for a turn already read."""
+    from . import initiator as who
+
+    return (turn.initiator_kind == who.SYSTEM and turn.initiator_via == DRILL_VIA
+            and turn.idempotency_key.startswith(DRILL_KEY_PREFIX))
 
 
 def drill_turn_q() -> Q:
@@ -191,7 +223,7 @@ def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[Runner
                                        facts=drill_facts(facts),
                                        # On its command line, so an agent with no canopy
                                        # login of its own is checked on the same facts.
-                                       facts_json=shlex.quote(json.dumps(facts))),
+                                       facts_json=_facts_argument(facts)),
             pinned_runner=runner,
             # A readiness drill is canopy checking a box; whoever started it
             # (the runner's owner by default) is the person it is run for.

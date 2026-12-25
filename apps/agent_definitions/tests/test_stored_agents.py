@@ -628,3 +628,20 @@ def test_skill_history_comes_from_published_revisions(w, agent):
     sha = agent.live_revision.root_sha256
     diff = skill_history.revision_diff(agent, sha, "trail")
     assert "+Walk it." in diff["patch"]
+
+
+def test_a_live_agent_whose_address_changed_is_corrected_once(agent):
+    """Published with a placeholder and given its mailbox after, it looked for its mail at the
+    placeholder until someone happened to publish it again."""
+    assert services.correct_addresses() == []
+    before = agent.live_revision
+    Agent.objects.filter(pk=agent.pk).update(email="scout@dimagi.test")
+
+    assert services.correct_addresses() == [SLUG] and services.correct_addresses() == []
+    agent.refresh_from_db()
+    live = agent.live_revision
+    assert live.number == before.number + 1 and live.status == AgentDefinitionRevision.PUBLISHED
+    assert json.loads(store.read_file(live, "config/agent.json"))["email"] == "scout@dimagi.test"
+    own = lambda rev: {p: e["sha256"] for p, e in rev.tree.items()  # noqa: E731
+                       if p not in sdk.generated_paths(SLUG) | sdk.merged_paths()}
+    assert own(live) == own(before)
