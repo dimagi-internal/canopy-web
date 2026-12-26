@@ -73,7 +73,7 @@ def _sessions(r: RunnerFleetReplacement) -> str:
                       .exclude(handoff.bound_task_q(same_session=True))
                       .select_related("session__agent", "session__created_by", "source_runner__fleet",
                                       "source_runner__fleet_tree")
-                      .order_by("created_at"))]
+                      .order_by("created_at")) if not handoff.fetching_late_clones(h)]
     if kept:
         here = machine_label(r.fleet.name, r.instance_id)
         parts.append("\n".join([f"These conversations have work saved only on {here}:", *_listed(kept), "",
