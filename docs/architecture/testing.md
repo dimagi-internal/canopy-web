@@ -410,6 +410,16 @@ The retry runs in a fresh worker against the same database, so a test must not d
 
 The suite runs with one worker: the specs share one database, one API process and one fake runner, which claims turns one at a time, so parallel workers would mostly queue behind it.
 
+### A picture of a page
+
+To see a page of your branch, signed in and with data in it, one command starts the seeded app, photographs each page on a desktop and a phone, light and dark, and stops the app:
+
+```bash
+cd frontend && SHOT_PAGES=/w/dimagi/tasks,/w/dimagi/agents npx playwright test -c playwright.shots.config.ts page-shot
+```
+
+The pictures land in `frontend/e2e/.shots/`; `e2e/page-shot.spec.ts` lists the options (who looks, a text to wait for). Never write your own server, seed and browser script for this. It needs no Docker and takes whichever Chromium is on the machine. For a page that is already on the web, `canopy screenshot <address> <out.png>`.
+
 ### Running it locally
 
 ```bash
@@ -424,4 +434,4 @@ E2E_IGNORE='(chat-runner|vault-new-key|agent-connect|bundle-pages)\.spec\.ts' \
   CI=1 npx playwright test --project=desktop --project=mobile                     # the app shard, as CI runs it
 ```
 
-Playwright starts the API (`frontend/e2e/backend.sh`) and the dev server itself. The API runs on Postgres: a throwaway `pgvector/pgvector` container when Docker is up, or `E2E_DATABASE_URL`; SQLite is the last resort, and on it the browser's reads and the runner's writes collide ("database is locked"), so a failure there is not evidence of a flake.
+Playwright starts the API (`frontend/e2e/backend.sh`) and the dev server itself. The API runs on Postgres: a throwaway `pgvector/pgvector` container when Docker is up, or `E2E_DATABASE_URL`; SQLite is the last resort (its tables are built from the models, `config/settings/e2e_sqlite.py`), and on it the browser's reads and the runner's writes collide ("database is locked"), so a failure there is not evidence of a flake.
