@@ -489,6 +489,19 @@ def browser_system_packages(gen: pathlib.Path, versions: set[str], env: dict, *,
     return names
 
 
+#: What agents' own tools need from Ubuntu, besides the browsers' libraries. Java runs CommCare's
+#: command-line checker, which opens a released app the way a phone would.
+TOOL_PACKAGES = frozenset({"default-jre-headless"})
+
+
+def box_packages(conf: dict, gen: pathlib.Path, pins: set[str], env: dict, *, run=subprocess.run) -> set[str]:
+    """Every Ubuntu package this box should have: the browsers' libraries and what agents' tools
+    need. None on a sensitive-data box (`browsers: false`), which stays as small as it can."""
+    if conf.get("browsers") is False:
+        return set()
+    return TOOL_PACKAGES | (browser_system_packages(gen, pins, env, run=run) if pins else set())
+
+
 def install_system_packages(names: set[str], *, run=subprocess.run) -> list[str]:
     """ROOT: apt-get install the packages not yet installed. -> what it could not install."""
     missing = sorted(n for n in names if run(["dpkg-query", "-W", "-f=${Status}", n], capture_output=True,
@@ -734,12 +747,13 @@ def build(prefix: pathlib.Path = PREFIX, *, conf: dict | None = None, run=subpro
                     else set(playwright if playwright is not None else pinned_playwright_versions()))
             failed = install_browsers(prefix, cur, pins, env, run=brun, as_user=as_user) if pins else []
             _kill_build_user(run, as_user)
-            if pins and as_user:
-                # Box-wide, so root's: the libraries the browsers load (libatk, libgbm, fonts …).
-                unmet = install_system_packages(browser_system_packages(cur, pins, env, run=brun), run=run)
+            if as_user:
+                # Box-wide, so root's: the libraries the browsers load (libatk, libgbm, fonts …) and Java.
+                needed = box_packages(conf, cur, pins, env, run=brun)
                 _kill_build_user(run, as_user)
+                unmet = install_system_packages(needed, run=run)
                 if unmet:
-                    status["errors"].append(f"browser system packages not installed: {', '.join(unmet[:10])}")
+                    status["errors"].append(f"system packages not installed: {', '.join(unmet[:10])}")
             if (prefix / "ms-playwright").exists():
                 lock_down(prefix / "ms-playwright", chown=chown)
             status["browsers"] = sorted(pins - set(failed))

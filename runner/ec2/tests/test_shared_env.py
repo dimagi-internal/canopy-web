@@ -317,6 +317,16 @@ def test_browser_system_packages_are_names_root_installs_itself(se, tmp_path):
                           "fonts-liberation", "libatk1.0-0t64"]]
 
 
+def test_a_box_gets_java_with_or_without_browsers_unless_it_is_kept_small(se, tmp_path):
+    """ACE's check that a released CommCare app opens is a Java program."""
+    def run(argv, **kw):
+        return subprocess.CompletedProcess(argv, 0, "apt-get install -y --no-install-recommends libgbm1\n", "")
+    env = {"PATH": "/usr/bin"}
+    assert se.box_packages({}, tmp_path, set(), env, run=run) == {"default-jre-headless"}
+    assert se.box_packages({}, tmp_path, {"1.59.1"}, env, run=run) == {"default-jre-headless", "libgbm1"}
+    assert se.box_packages({"browsers": False}, tmp_path, set(), env, run=run) == set()
+
+
 def test_turn_env_points_at_the_published_generation(se, tmp_path):
     assert se.turn_env(tmp_path / "none") == {}
     _build(se, tmp_path, World(se))
