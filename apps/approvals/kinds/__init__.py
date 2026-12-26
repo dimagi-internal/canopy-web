@@ -217,6 +217,10 @@ def user_by_email(email: str):
     return get_user_model().objects.filter(email__iexact=(email or "").strip(), is_active=True).first()
 
 
+def user_by_pk(pk):
+    return get_user_model().objects.filter(pk=pk, is_active=True).first()
+
+
 _loaded = False
 
 
@@ -227,6 +231,7 @@ def _load() -> None:
         return
     from . import (  # noqa: F401, PLC0415 — registers the kinds
         agent_act_as, agent_admin, agent_aws_role, agent_credential_change, agent_outbound, agent_turns,
+        agent_work_request,
         fleet_new_key, host_site_connect,
         test_account_adopt, vault_attach, workspace_members)
 

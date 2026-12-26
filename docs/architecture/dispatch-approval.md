@@ -22,7 +22,7 @@ with a sentence that says why:
 - **The person spoke in that turn.** Its initiator is that person, verified (`caller_context.is_verified`). A turn that only
   carries them, because an earlier dispatch was made on their behalf, cannot pass their yes on: they did not give it there.
 - **Their own yes approves the target agent's outbound.** The rule of [access.md](access.md) § Turn mode, read from
-  `turn_context.for_asker` for the target agent (`dispatch_approval._standing`): its owner or an admin, or a verified asker holding `write` on a
+  `turn_context.for_asker` for the target agent (`dispatch_approval.standing`): its owner or an admin, or a verified asker holding `write` on a
   line that is not `manual_only`. No new predicate.
 
 ## What it does
@@ -40,6 +40,27 @@ with a sentence that says why:
 - **The person sees it.** The parent session's info lists every approval carried out of it (`carried_approvals` on
   `GET /api/canopy-sessions/{id}/info`, `dispatch_approval.carried_from`), and the decision is recorded as an on-behalf
   event (`turn_asker.note`, `agent.on_behalf.decided`).
+
+## Another organisation
+
+A dispatch reaches only agents the dispatching agent's own login can see, and that stops at the organisation's edge. A
+person's agent in one organisation (Bailey) that needs their agent in another (Ada) asks the person instead:
+
+1. Bailey calls `POST /api/me/work-requests/` (`apps/approvals/api_work_requests.py`, the `create_work_request` tool)
+   with its turn's login: `agent`, `title`, `covers` (what the yes is for) and `brief` (everything Ada is told).
+   canopy-web works out the person from the login (`turn_asker.check`); nothing Bailey sends names them.
+2. That files an `agent.work_request` approval, seen and decided by that person alone. Its page shows the whole brief
+   word for word. Approving takes a passkey touch made for that request.
+3. canopy starts ONE turn of Ada as the person's own request (`initiator.APPROVAL`, verified), carrying the same record as
+   a dispatch above: footer, envelope, mode and the list on their conversation all read the same. The session is managed
+   by Bailey, so it reports back to the conversation that asked, which also hears a decline or an expiry (72 hours).
+
+It widens nobody's access. The person's standing on the target (`dispatch_approval.standing`) is asked when it is
+filed and again when they approve, and they could type the same words to that agent themselves. The asking agent gets
+the same 422 for an agent that does not exist and one its person cannot approve work for. A sensitive conversation cannot
+file one, since the brief is stored with the request. At most five wait on one person from one agent.
+
+Pinned in `tests/test_agent_work_request.py`.
 
 ## Why an agent cannot escalate with it
 

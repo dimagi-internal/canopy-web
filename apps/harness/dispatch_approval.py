@@ -17,6 +17,11 @@ short scope) is accepted only when ALL of these hold (`check`):
   or a verified asker holding `write` on a line that is not `manual_only` — the rule of
   `docs/architecture/access.md` § Turn mode, read from `turn_context.resolve_turn_context`.
 
+An agent whose login cannot reach the target at all (it lives in another organisation) asks the
+person instead, with an `agent.work_request` approval (`apps/approvals/kinds/agent_work_request.py`):
+they read the whole brief and approve it with their passkey, and the turn it starts carries the
+same record.
+
 Then the child turn carries the record (`origin_ref[KEY]`, server-written: `services.enqueue_turn`
 drops a client's copy), runs `auto` when the person may grant it (the existing dispatch-mode
 rung, `turn_mode.requested`, re-checked at every claim), names the approval in its caller
@@ -38,7 +43,7 @@ KEY = "dispatch_approval"
 SCOPE_MAX = 300
 
 
-def _clean_scope(raw: str) -> str:
+def clean_scope(raw: str) -> str:
     scope = " ".join((raw or "").split())
     if not scope:
         raise HttpError(422, "approved names no scope: say in a few words what the person approved")
@@ -54,7 +59,7 @@ def check(request, payload, agent) -> dict | None:
     declares none. Raises HttpError (422 for a shape it can never take, 403 for who may not)."""
     if payload.approved is None:
         return None
-    scope = _clean_scope(payload.approved)
+    scope = clean_scope(payload.approved)
     if agent is None:
         raise HttpError(422, "approved applies only to an agent turn (agent_slug), not a project")
     if payload.origin == Turn.ORIGIN_EMAIL:
@@ -76,19 +81,25 @@ def check(request, payload, agent) -> dict | None:
             f"approved is refused: {ob.user.email} did not ask in the turn this login serves (it "
             "was itself dispatched for them), so their yes was not given here. Only the turn the "
             "person spoke in can carry it"))
-    may_auto, own_yes = _standing(agent, ob.user)
+    may_auto, own_yes = standing(agent, ob.user)
     if not own_yes:
         raise HttpError(403, (
             f"approved is refused: {ob.user.email}'s yes does not approve {agent.slug}'s outbound "
             f"actions — that takes {agent.slug}'s owner or an admin, or an editor whose line is "
             "not manual-only. Dispatch without it, or file an `agent.outbound` approval"))
     turn_asker.note(ob, f"carry {ob.user.email}'s approval into {agent.slug}'s turn: {scope}")
-    return {"user_id": ob.user.pk, "email": ob.user.email, "parent_turn": str(parent.pk),
-            "dispatched_by": ob.agent.slug, "scope": scope, "at": timezone.now().isoformat(),
-            "auto": may_auto}
+    return record(ob.user, parent_turn=parent.pk, dispatched_by=ob.agent.slug, scope=scope, auto=may_auto)
 
 
-def _standing(agent, person) -> tuple[bool, bool]:
+def record(person, *, parent_turn, dispatched_by: str, scope: str, auto: bool) -> dict:
+    """The record a child turn stores of `person`'s yes. Its callers have checked the yes: `check`
+    (given in the running turn) and the `agent.work_request` approval (given with their passkey)."""
+    return {"user_id": person.pk, "email": person.email, "parent_turn": str(parent_turn),
+            "dispatched_by": dispatched_by, "scope": scope, "at": timezone.now().isoformat(),
+            "auto": auto}
+
+
+def standing(agent, person) -> tuple[bool, bool]:
     """(may grant auto, their own yes approves outbound) for `person` on `agent`, from THE rule."""
     from apps.agents import roles, turn_context  # noqa: PLC0415 — agents imports this package
 

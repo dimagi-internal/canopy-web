@@ -20819,6 +20819,52 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/me/work-requests/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Ask your person to hand work to another of their agents
+         * @description For an agent in another organisation, which your own login cannot dispatch to. Call it with the
+         *     login canopy-web issued for your turn; canopy-web works out who the turn is for and asks them. They
+         *     read the whole `brief` and what their yes `covers`, and approve with their passkey (`approve_url`);
+         *     canopy then starts that agent's turn as their own request, approved for what it covers. The work is
+         *     yours to follow: it reports back to this conversation, which is also told if they decline. Send the
+         *     same request again and you get the first one back (200). 403 when no verified person is behind your
+         *     turn; 422 when `agent` is not one they can approve work for; 409 past five waiting.
+         */
+        readonly post: operations["create_work_request"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/me/work-requests/{request_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Where a work request stands
+         * @description For the agent that asked, and for the person it asked: whether it was approved, and the turn it started.
+         */
+        readonly get: operations["get_work_request"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/me/alerts/": {
         readonly parameters: {
             readonly query?: never;
@@ -63385,6 +63431,44 @@ export interface components {
             /** Token */
             readonly token?: string | null;
         };
+        /** WorkRequestOut */
+        readonly WorkRequestOut: {
+            /** Id */
+            readonly id: number;
+            /** Status */
+            readonly status: string;
+            /** Agent */
+            readonly agent: string;
+            /** Title */
+            readonly title: string;
+            /** Covers */
+            readonly covers: string;
+            /** Approve Url */
+            readonly approve_url: string;
+            /**
+             * Turn Id
+             * @default
+             */
+            readonly turn_id: string;
+            /**
+             * Outcome
+             * @default
+             */
+            readonly outcome: string;
+            /** Expires At */
+            readonly expires_at?: string | null;
+        };
+        /** WorkRequestIn */
+        readonly WorkRequestIn: {
+            /** Agent */
+            readonly agent: string;
+            /** Title */
+            readonly title: string;
+            /** Covers */
+            readonly covers: string;
+            /** Brief */
+            readonly brief: string;
+        };
         /** AlertActionOut */
         readonly AlertActionOut: {
             /** Id */
@@ -102149,6 +102233,79 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ActAsRequestOut"];
+                };
+            };
+        };
+    };
+    readonly create_work_request: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["WorkRequestIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WorkRequestOut"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WorkRequestOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly get_work_request: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly request_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WorkRequestOut"];
                 };
             };
         };
