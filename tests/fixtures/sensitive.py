@@ -8,6 +8,7 @@ import uuid
 
 from django.contrib.auth.models import User
 from django.test import Client
+from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions import transcript_ingest as chat_transcript_ingest
@@ -183,7 +184,7 @@ def minted(user) -> Client:
     c = Client()
     c.force_login(user)
     session = c.session
-    session[DEBUG_SESSION_MARKER] = {"via": "pat"}
+    session[DEBUG_SESSION_MARKER] = {"minted_at": timezone.now().isoformat()}
     session.save()
     return c
 

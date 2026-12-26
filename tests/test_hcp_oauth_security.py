@@ -383,7 +383,7 @@ def test_a_session_minted_from_a_token_cannot_answer_the_consent_screen(lili, cl
 
     c = _as(lili)
     session = c.session
-    session[DEBUG_SESSION_MARKER] = True
+    session[DEBUG_SESSION_MARKER] = {"minted_at": timezone.now().isoformat()}
     session.save()
     _, challenge = _pkce()
     r = c.get(AUTHORIZE, _params(client_id, challenge))

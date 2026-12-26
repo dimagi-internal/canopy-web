@@ -71,6 +71,7 @@ def test_every_kind_the_bearer_entry_point_resolves_is_in_the_table():
     assert kinds.OAUTH in KIND_NAMES
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize("name", sorted(KIND_NAMES))
 def test_minting_follows_the_table(name):
     refused = minting_refusal(_request(name))

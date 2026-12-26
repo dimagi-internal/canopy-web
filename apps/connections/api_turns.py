@@ -101,7 +101,14 @@ def turn_temporary_token(request: HttpRequest, runner_id: uuid.UUID, turn_id: uu
                          provider: str) -> TemporaryTokenOut:
     """The access token the person who started this turn lent its agent. 404 unless this runner holds the
     turn and that person has one for `provider` now; never anyone else's, and never on a turn someone
-    else started. It cannot be renewed: when it runs out, they sign in again."""
+    else started. It cannot be renewed: when it runs out, they sign in again. Only with this
+    runner's own runner token: any other credential is refused."""
+    rtok = getattr(request, "runner_token", None)
+    if rtok is None:
+        raise ProblemError(403, "A runner token is required",
+                           detail="only the runner holding the turn, signed in with its device key, may ask")
+    if str(rtok.runner_id) != str(runner_id):
+        raise HttpError(404, "turn not found")
     runner, turn, agent = _turn_agent(request, runner_id, turn_id)
     row = temporary.for_turn(agent, provider, turn)
     if row is None:

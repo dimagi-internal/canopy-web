@@ -322,7 +322,10 @@ def turn_github_token(request: HttpRequest, runner_id: uuid.UUID, turn_id: uuid.
     has lent none or it has expired, and always for a confined turn (read mode or a
     host site); there is no shared fallback."""
     from apps.agents.credentials import delegations
+    from apps.tokens.middleware import issued_for_a_turn_or_machine  # noqa: PLC0415 — as above
 
+    if issued_for_a_turn_or_machine(request):
+        raise HttpError(403, "a runner asks for this; an agent's own login may not")
     runner = runner_or_404(request, runner_id)
     # Only a turn this runner holds right now. A finished turn, or one another
     # box claimed, gets the same 404 as one that does not exist.

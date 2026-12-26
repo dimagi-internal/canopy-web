@@ -299,7 +299,7 @@ def test_a_sensitive_conversation_keeps_no_title(w):
                       content_type="application/json").status_code == 200
     born = services.create_session(workspace=w["ws"], created_by=w["user"], agent=w["agent"],
                                    title="Amina's visits", metadata=dict(SENSITIVE))
-    assert born.title == "" and provenance.session_record(born)["title"] == ""
+    assert born.title == "" and "title" not in provenance.session_record(born)
     # A conversation that becomes sensitive drops the title it had.
     services.add_runner_requirements(w["cold"], {"sensitive_data"})
     w["cold"].refresh_from_db()

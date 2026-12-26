@@ -71,7 +71,8 @@ def _session_principal(scope):
 
 def _session_user_sync(scope):
     """(user, minted) for this socket's session cookie, or None."""
-    from apps.common.views_debug import DEBUG_SESSION_MARKER  # noqa: PLC0415 — loads the session models
+    from apps.common.views_debug import is_minted  # noqa: PLC0415 — as below
+    from apps.tokens.mint_session import is_live  # noqa: PLC0415 — loads the session models
 
     raw = _header(scope, b"cookie")
     if not raw:
@@ -103,11 +104,9 @@ def _session_user_sync(scope):
 
     if session_is_unfinished(session, user):
         return None
-    try:
-        minted = bool(session.get(DEBUG_SESSION_MARKER))
-    except Exception:  # noqa: BLE001 — an unreadable session is not a person
-        minted = True
-    return user, minted
+    if not is_live(session):
+        return None
+    return user, is_minted(session)
 
 
 def _bearer_raw(scope) -> str:

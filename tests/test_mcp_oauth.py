@@ -16,6 +16,7 @@ import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.test import Client, override_settings
+from django.utils import timezone
 
 from apps.mcp.auth import CanopyPATVerifier
 from apps.oauth_server.models import OAuthGrant
@@ -245,7 +246,7 @@ def test_a_session_minted_from_a_token_cannot_approve(user):
     c = Client()
     c.force_login(user)
     session = c.session
-    session[DEBUG_SESSION_MARKER] = True
+    session[DEBUG_SESSION_MARKER] = {"minted_at": timezone.now().isoformat()}
     session.save()
     client_id = _client_id()
     _, challenge = _pkce()

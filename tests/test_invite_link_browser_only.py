@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 from django.core import mail
 from django.test import Client, override_settings
+from django.utils import timezone
 
 from apps.common.views_debug import DEBUG_SESSION_MARKER
 from apps.tokens.models import PersonalToken
@@ -83,7 +84,7 @@ def test_a_browser_still_gets_the_link_everywhere(owner, minted):
         c = logged_in(user)
         if minted:
             session = c.session
-            session[DEBUG_SESSION_MARKER] = True
+            session[DEBUG_SESSION_MARKER] = {"minted_at": timezone.now().isoformat()}
             session.save()
         return c
 

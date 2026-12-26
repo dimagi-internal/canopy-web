@@ -19,8 +19,17 @@ so a leaked token cannot take over an agent — and without this, any PAT could
 walk straight past that by minting a cookie first. Every minted session carries
 `DEBUG_SESSION_MARKER`, and `is_machine(request)` treats it exactly like a
 bearer, so those gates hold for a person signed in in a browser and nobody else.
+It ends with the token that opened it (`apps/tokens/mint_session.is_live`).
 """
 DEBUG_SESSION_MARKER = "_canopy_debug_session"
+
+
+def is_minted(session) -> bool:
+    """True when a token opened this session. An unreadable session is not a person's."""
+    try:
+        return bool(session is not None and session.get(DEBUG_SESSION_MARKER))
+    except Exception:  # noqa: BLE001 — see the docstring
+        return True
 
 
 def is_machine(request) -> bool:
@@ -34,8 +43,4 @@ def is_machine(request) -> bool:
     # must not read as "a token" (it would skip every passkey step-up).
     if getattr(request, "auth_method", None) or getattr(request, "via_mcp", False):
         return True
-    session = getattr(request, "session", None)
-    try:
-        return bool(session is not None and session.get(DEBUG_SESSION_MARKER))
-    except Exception:  # noqa: BLE001 — an unreadable session is not a person
-        return True
+    return is_minted(getattr(request, "session", None))

@@ -599,7 +599,7 @@ def give_agent_canopy_login(request: HttpRequest, slug: str, payload: AgentCanop
     secret, so a browser needs a fresh passkey step-up. The owner or an admin."""
 
     agent = agent_for_admin(request, slug)
-    refused = minting_refusal(request)
+    refused = minting_refusal(request, locked=True)
     if refused:
         raise HttpError(403, refused)
     if stepup.is_browser(request):

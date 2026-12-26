@@ -1025,6 +1025,16 @@ def test_the_passkey_approval_gives_that_chat_a_token_once(w, attending):
     assert Client().get("/api/tokens/", **bearer_headers(raw)).status_code == 403  # still excluded
 
 
+def test_every_rest_request_of_a_chat_with_no_agent_is_a_call_log_row(w, attending):
+    _, _, token = _agentless_chat(w)
+    gid = _chat_ask(token).json()["id"]
+    _approve(w, gid, "write")
+    raw = Client().get(f"{REQUESTS}{gid}", **bearer_headers(token)).json()["token"]
+    Client().get("/api/me/", **bearer_headers(raw))
+    row = MCPAuditLog.objects.get(act_as_grant=gid)
+    assert (row.user, row.acting_agent, row.ok) == (w["jj"], "chat", True)
+
+
 def test_a_person_who_is_not_present_is_not_asked(w):
     _, _, token = _agentless_chat(w)
     asked = _chat_ask(token)

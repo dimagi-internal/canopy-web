@@ -390,8 +390,8 @@ def test_the_turn_log_tail_and_reads_never_carry_the_words(w, monkeypatch):
 def test_the_creation_log_line_keeps_no_prompt(w):
     from apps.harness import provenance
 
-    assert provenance.turn_record(_turn(w["hot"], prompt=ASKED))["prompt_head"] == ""
-    assert provenance.turn_record(_turn(w["cold"], prompt=ASKED))["prompt_head"] == ASKED
+    for which in ("hot", "cold"):
+        assert ASKED not in str(provenance.turn_record(_turn(w[which], prompt=ASKED)))
 
 
 def test_the_envelope_never_hands_the_words_on(w):

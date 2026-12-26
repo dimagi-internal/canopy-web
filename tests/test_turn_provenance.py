@@ -287,17 +287,19 @@ def test_turn_created_and_session_created_are_logged_on_commit(
     created = [m for m in lines if m.startswith("TURN_CREATED")]
     assert len(created) == 1, lines
     line = created[0]
-    assert f"credential=pat:{pat.pk}:scratch-script" in line
+    assert f"credential=pat:{pat.pk} " in line
     assert "client=scratch.py" in line
     assert f"parent_turn={parent.pk}" in line
     assert f"parent_session={parent_session.pk}" in line
     assert f"parent_runner=cloud-1({Runner.CLOUD})" in line
-    assert "who=user:jj@dimagi.com" in line
-    assert 'prompt_head="say \\"hi\\"\\nthen stop"' in line
+    assert f"who=user:{owner.pk} " in line
+    for written in ("say", "then stop", "jj@dimagi.com", "scratch-script", "127.0.0.1"):
+        assert not [m for m in lines if written in m], written
     session_lines = [m for m in lines if m.startswith("SESSION_CREATED")]
     assert len(session_lines) == 1 and f"parent_turn={parent.pk}" in session_lines[0]
     rec = next(r for r in records if r.getMessage().startswith("TURN_CREATED"))
-    assert rec.prov_credential == f"pat:{pat.pk}:scratch-script"
+    assert rec.prov_credential == f"pat:{pat.pk}"
+    assert not {"prov_ip", "prov_prompt_head", "prov_title"} & set(vars(rec))
     assert rec.event == "TURN_CREATED"
 
 
@@ -337,5 +339,5 @@ def test_request_id_filter_stamps_records_inside_a_request():
 
 
 def test_format_line_quotes_values_with_spaces():
-    line = provenance.format_line("TURN_CREATED", {"id": "1", "ua": "a b", "prompt_head": "x"})
-    assert line == 'TURN_CREATED id=1 ua="a b" prompt_head="x"'
+    line = provenance.format_line("TURN_CREATED", {"id": "1", "ua": "a b", "via": "x"})
+    assert line == 'TURN_CREATED id=1 ua="a b" via=x'
