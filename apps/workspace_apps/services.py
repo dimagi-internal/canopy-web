@@ -394,16 +394,22 @@ def remove_op(v: AppVersion, op_id: str) -> None:
 def review(v: AppVersion) -> dict:
     """Everything a person needs to decide on a version, in plain words: what it
     changes, what needs an admin, what the template changed, what was set aside."""
-    m, quarantine = effective(v)
     live = v.installation.live
     live_ids = {o["id"] for o in (live.overlay if live else [])}
+    widens: dict[str, str] = {}
+
+    def judge(op, before, after):
+        if op["id"] not in live_ids:
+            widens[op["id"]] = "; ".join(template_diff.changes(before, after))
+
+    m, quarantine = ov.compose(v.template_version.manifest, v.overlay, each=judge)
     changes = []
     for op in v.overlay:
         if any(q["op"]["id"] == op["id"] for q in quarantine):
             continue
         changes.append({"id": op["id"], "op": op["op"], "summary": ov.describe(op, m), "intent": op.get("intent", ""),
                         "by": op.get("by", ""), "at": op.get("at", ""), "new": op["id"] not in live_ids,
-                        "risk": ov.is_risky(op, m)})
+                        "risk": ov.is_risky(op, m) or widens.get(op["id"]) or None})
     template_change = None
     if live and v.template_version_id != live.template_version_id:
         template_change = {"from": live.template_version.version, "to": v.template_version.version,
@@ -509,6 +515,10 @@ def publish(v: AppVersion, *, user, may_approve_risk: bool, authority: str = "")
         raise Refused("this draft " + "; ".join(sorted({x["risk"] for x in r["risks"]})) + " — " + NEEDS_WIDEN)
     if r["template_change"] and r["template_change"]["risks"] and not may_approve_risk:
         raise Refused("this template update " + "; ".join(r["template_change"]["risks"]) + " — " + NEEDS_WIDEN)
+    # The whole result against the live app, as a release and a rollback are judged: a change taken OUT of
+    # the draft (one that switched a delete off) widens too, and is no op to mark.
+    if not may_approve_risk and (reach := _reach(v.installation, effective(v)[0])):
+        raise Refused("this draft " + "; ".join(reach) + " — " + NEEDS_WIDEN)
     checks = run_checks(v)
     if not checks["ok"]:
         failed = [x["name"] for x in checks["results"] if not x["ok"]]

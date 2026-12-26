@@ -261,8 +261,9 @@ def _apply(m: dict, op: dict) -> None:
         m["scenarios"].append({**op["scenario"], "origin": "workspace"})
 
 
-def compose(template_manifest: dict, overlay: list) -> tuple[dict, list]:
-    """(the manifest that runs, the quarantined ops [{op, reason}])."""
+def compose(template_manifest: dict, overlay: list, *, each=None) -> tuple[dict, list]:
+    """(the manifest that runs, the quarantined ops [{op, reason}]). `each(op, before, after)` is called
+    with the manifest around every op that applies."""
     m = copy.deepcopy(template_manifest)
     bad = [k for c in m["collections"].values() for k in c["fields"] if k.startswith(PREFIX)]
     if bad:  # pragma: no cover — templates are validated at release
@@ -280,6 +281,8 @@ def compose(template_manifest: dict, overlay: list) -> tuple[dict, list]:
         except (OpError, ValueError, KeyError, TypeError) as exc:
             quarantine.append({"op": op, "reason": str(exc)})
             continue
+        if each:
+            each(op, m, candidate)
         m = candidate
     return m, quarantine
 
@@ -294,7 +297,8 @@ def check(template_manifest: dict, overlay: list, op: dict) -> dict:
 
 
 def is_risky(op: dict, effective: dict) -> str | None:
-    """Why `op` needs an admin's eye before it goes live, or None."""
+    """Why `op` needs an admin's eye before it goes live, by its own shape, or None. What it changes about
+    who can see and do what is `template_diff`'s answer beside this one (`services.review`)."""
     kind = op["op"]
     if kind in RISK_REASONS:
         return RISK_REASONS[kind]
