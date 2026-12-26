@@ -334,7 +334,9 @@ def _log(msg: str, *, level: str = "", said: str = "") -> None:
 
 
 _TO_JOURNAL = bool(os.environ.get("JOURNAL_STREAM"))
-_WENT_WRONG = re.compile(r"^(warn|FATAL|GAVE UP)\b|\b(failed|FAILED|could not|cannot|REFUSED|refused|not delivered)\b")
+_WENT_WRONG = re.compile(
+    r"^(warn|FATAL|GAVE UP)\b|\b(failed|FAILED|could not|cannot|REFUSED|refused|not delivered)\b"
+    r"|\b(WARNING|REFUSING|COULD NOT|NOT run)\b")     # a fault said softer than any of these passes level="warning"
 
 # The journal dies with the box, and boxes are replaced daily, so a warning is also sent to canopy-web with the
 # minute's machine sample, which writes it to its log (`canopy.runner`, docs/architecture/logging.md). What an error
@@ -615,14 +617,22 @@ def _drop_runner_token() -> bool:
     return had
 
 
+#: The calls that only add to a turn. They name it as their parent, so what canopy-web logs about one says which
+#: turn it was for. No other call does: canopy-web records the parent of any turn or session a request creates as
+#: the one that ASKED for it, and a finish, a claim or a session report can create one.
+_TURN_ROW_PATH = re.compile(r"/turns/([\w-]+)/(?:start|events|transcript|live-text)")
+
+
 def _api(method: str, path: str, body: dict | None = None, *,
          prefix: str = "/api/harness",
-         headers: dict | None = None, quiet: bool = False,
+         headers: dict | None = None, quiet: bool = False, errors: bool = False,
          _retried: bool = False) -> tuple[int, dict | None]:
     """Call canopy-web. `prefix` defaults to the harness router this runner lives
     on; pass another (e.g. `/api/events`) for the few cross-router calls. `quiet`
     leaves the failure lines (an HTTP error, an unreachable canopy-web) to a
-    caller that logs its own, once; a refused token is still announced."""
+    caller that logs its own, once; a refused token is still announced. `errors`
+    returns what an HTTP error said (its JSON object), for a caller that acts on the
+    reason; every other caller gets None there and may take a body as success."""
     url = f"{BASE_URL}{prefix}{path}"
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method)
@@ -637,6 +647,8 @@ def _api(method: str, path: str, body: dict | None = None, *,
     # as the program behind anything this request creates.
     req.add_header("X-Canopy-Client", "canopy-cloud-runner")
     req.add_header("User-Agent", f"canopy-cloud-runner host={socket.gethostname()}")
+    if (turn := _TURN_ROW_PATH.fullmatch(path)) and prefix == "/api/harness":
+        req.add_header("X-Canopy-Parent-Turn", turn[1])
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             raw = resp.read()
@@ -650,9 +662,14 @@ def _api(method: str, path: str, body: dict | None = None, *,
             if bearer.startswith("crt_") and not _retried and _drop_runner_token():
                 # A runner token can die mid-hour (its device key revoked): get
                 # a fresh one — or fall back — and try this call once more.
-                return _api(method, path, body, prefix=prefix, headers=headers, quiet=quiet, _retried=True)
+                return _api(method, path, body, prefix=prefix, headers=headers, quiet=quiet, errors=errors,
+                            _retried=True)
             _note_token_refused()
-        return exc.code, None
+        said = None
+        if errors:
+            with contextlib.suppress(ValueError):
+                said = json.loads(raw)
+        return exc.code, said if isinstance(said, dict) else None
     except urllib.error.URLError as exc:
         if not quiet:
             _log(f"{method} {path} -> URLError {exc.reason}")
@@ -742,12 +759,22 @@ def _pending_finish_ids() -> list[str]:
         return list(_read_pending_finishes())
 
 
+def _holds_claim(turn: dict) -> None:
+    """This thread answers for `turn` as claimed: what it finishes is that claim."""
+    _TURN_ENV.claim = (str(turn.get("id") or ""), turn.get("claimed_at"))
+
+
 def _post_finish(turn_id: str, body: dict) -> tuple[int, dict | None]:
     """POST a turn's finish; keep it for `_retry_pending_finishes` when canopy-web
     did not take it for a reason that can pass. Returns the first attempt's answer.
-    Every way a turn ends comes through here, so its memory use goes with it here."""
+    Every way a turn ends comes through here, so its memory use goes with it here, and
+    the claim it ends (`_holds_claim`): the same turn may be claimed again before a kept
+    finish lands, and canopy-web then answers 409 and leaves the later run alone."""
     if memory := _turn_memory_take(turn_id):
         body = {**body, "memory_use": memory}
+    claimed_turn, claimed_at = getattr(_TURN_ENV, "claim", None) or ("", None)
+    if claimed_turn == turn_id and claimed_at:
+        body = {**body, "claimed_at": claimed_at}
     status, data = _api("POST", f"/turns/{turn_id}/finish", body)
     if _finish_retryable(status):
         now = time.time()
@@ -778,7 +805,7 @@ def _retry_pending_finishes(*, now: float | None = None) -> None:
             outcome[turn_id] = None
         elif not _finish_retryable(status):
             _log(f"finish of turn {turn_id[:8]}: canopy-web said {status} on attempt "
-                 f"{attempts} — not retrying")
+                 f"{attempts} — not retrying", level="warning")
             outcome[turn_id] = None
         elif now - float(rec.get("first_at") or now) >= FINISH_GIVE_UP_SECONDS:
             _log(f"GAVE UP on the finish of turn {turn_id[:8]} after {attempts} attempts "
@@ -790,8 +817,8 @@ def _retry_pending_finishes(*, now: float | None = None) -> None:
     with _PENDING_FINISH_LOCK:
         pending = _read_pending_finishes()
         for turn_id, rec in outcome.items():
-            if turn_id not in pending:
-                continue
+            if pending.get(turn_id) != due[turn_id]:
+                continue     # gone, or a later claim's finish was kept meanwhile
             if rec is None:
                 pending.pop(turn_id)
             else:
@@ -4001,7 +4028,7 @@ def enroll_aws_device_key(runner_id: str) -> dict:
         return {"error": str(exc)}
     if status not in (200, 201) or not isinstance(body, dict):
         _log(f"device key: canopy-web did not register the aws-iam key (HTTP {status}) — "
-             "an older canopy-web, or the role is not this runner's")
+             "an older canopy-web, or the role is not this runner's", level="warning")
         return {"error": f"HTTP {status}"}
     st = {"id": body.get("id"), "jkt": str(body.get("jkt") or ""),
           "status": str(body.get("status") or "pending"),
@@ -5406,7 +5433,7 @@ def heal_box(*, run=subprocess.run, now: float | None = None, boot_age: float | 
     except OSError as exc:
         _log(f"warn: could not write {BOX_HEAL_FILE}: {exc}")
     for line in problems:
-        _log(f"box: {line}")
+        _log(f"box: {line}", level="warning")
     for line in fixed:
         _log(f"box: {line}")
     return report
@@ -6437,12 +6464,12 @@ def _probe_agent_vault(slug: str) -> None:
         return
     try:
         status, payload = _api("GET", f"/{slug}/credentials/resolve", prefix="/api/agents",
-                               headers={"X-Canopy-Turn-Id": turn_id, **proof})
+                               headers={"X-Canopy-Turn-Id": turn_id, **proof}, quiet=True, errors=True)
         if status == 409 and isinstance(payload, dict) and payload.get("error") == "zk_wrap_missing":
             # A zero-knowledge agent whose vault key was never wrapped to
             # this box's ECDH key: nothing here can read its values until an admin grants it.
             _log(f"{slug}: zero-knowledge vault — this box has no wrap of its key; ask an "
-                 f"admin to grant this runner's device ('Grant pending' on {slug}'s page)")
+                 f"admin to grant this runner's device ('Grant pending' on {slug}'s page)", level="warning")
             _set_check(f"zk.{slug}", "fail", "zero-knowledge vault: this device is not "
                        "granted (zk_wrap_missing) — an admin must grant it")
         elif status == 200 and isinstance(payload, dict) and payload.get("zk"):
@@ -6451,6 +6478,11 @@ def _probe_agent_vault(slug: str) -> None:
             # box's ECDH key and writes the env, exactly as for a custodial agent.
             _set_check(f"zk.{slug}", "ok", "zero-knowledge vault: values are opened "
                        "by the canopy CLI on this box")
+        elif status == 200:
+            with _HEALTH_LOCK:
+                _HEALTH.pop(f"zk.{slug}", None)     # no longer that kind of vault
+        else:
+            _log(f"{slug}: vault probe: canopy-web said {status}")
     except Exception as exc:  # noqa: BLE001
         _log(f"warn: could not probe {slug}'s vault ({exc})")
 
@@ -6754,7 +6786,7 @@ class AcpExecutor(TurnExecutor):
 
     def interrupt(self, turn_id, handle, *, escalate, waited):
         if escalate:
-            _log(f"turn {turn_id[:8]} ignored its stop for {waited:.0f}s; closing it")
+            _log(f"turn {turn_id[:8]} ignored its stop for {waited:.0f}s; closing it", level="warning")
             _close_acp_later(turn_id, handle)
             return True
         return stop_turn(turn_id)
@@ -8172,7 +8204,7 @@ def run_acp(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
     """
     core = _acp_core()
     if core is None:
-        _log(f"turn {turn_id[:8]}: ACP requested but unavailable — using claude -p")
+        _log(f"turn {turn_id[:8]}: ACP requested but unavailable — using claude -p", level="warning")
         return run_claude(prompt, turn_id, emit, cwd=cwd, agent_slug=agent_slug,
                           resume_session_id=resume_session_id)
     from canopy_acp.turn import TurnError, drive_turn  # noqa: PLC0415 — lazy, like _acp_core
@@ -9268,7 +9300,7 @@ def run_claude(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
     workdir.mkdir(parents=True, exist_ok=True)
     if resume_session_id and not _resume_target_exists(workdir, resume_session_id):
         _log(f"resume target {resume_session_id!r} not found under {workdir} "
-             f"(turn {turn_id[:8]}); treating as a fresh spawn")
+             f"(turn {turn_id[:8]}); treating as a fresh spawn", level="warning")
         resume_session_id = None
         _starting_fresh()
     cmd = _claude_cmd(prompt, resume_session_id)
@@ -9302,7 +9334,7 @@ def run_claude(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
         # happened is a genuine task failure and must not retry (that would
         # silently duplicate work/tokens).
         _log(f"resume of session {resume_session_id!r} yielded nothing "
-             f"(turn {turn_id[:8]}); falling back to a fresh spawn")
+             f"(turn {turn_id[:8]}); falling back to a fresh spawn", level="warning")
         _starting_fresh()
         return run_claude(prompt, turn_id, emit, cwd=cwd, agent_slug=agent_slug,
                            resume_session_id=None, _resume_retried=True)
@@ -9509,14 +9541,14 @@ def _agent_token_env(runner_id: str, turn: dict) -> dict:
         return {LOGIN_FALLBACK_ENV: "opted-out"}
     if not _bearer().startswith("crt_"):
         _log(f"turn {turn_id[:8]}: no runner token, so no turn-scoped login — {slug} "
-             f"acts with its stored canopy-pat")
+             f"acts with its stored canopy-pat", level="warning")
         return {LOGIN_FALLBACK_ENV: "no-runner-token"}
     status, body = _api("POST", f"/runners/{runner_id}/turns/{turn_id}/agent-token")
     body = body if isinstance(body, dict) else {}
     token = str(body.get("token") or "") if status == 200 else ""
     if not token or body.get("agent_slug") != slug:
         _log(f"turn {turn_id[:8]}: no turn-scoped login (HTTP {status}) — {slug} acts "
-             f"with its stored canopy-pat")
+             f"with its stored canopy-pat", level="warning")
         return {LOGIN_FALLBACK_ENV: _login_fallback_reason(status)}
     d = AGENT_TOKEN_ROOT / "turn"
     try:
@@ -10731,7 +10763,7 @@ def _job_drop_capability(why: str) -> None:
     the process has gone; then that tick reports jobs again."""
     if RUNNER_CAPS.get("jobs") is False:
         return
-    _log(f"jobs: this box stops reporting them: {why}")
+    _log(f"jobs: this box stops reporting them: {why}", level="warning")
     _set_job_cap(False)
     if _RUNNER_ID:
         with contextlib.suppress(Exception):
@@ -12401,6 +12433,7 @@ def deliver_rider(turn: dict) -> bool:
     Never raises. A rider not delivered is finished `failed` with nothing reported
     as typed, which canopy-web reads as "run it when the turn ends"."""
     turn_id = str(turn["id"])
+    _holds_claim(turn)
     host = str(turn.get("rides_turn_id") or "")
     agent = _acp_agent_for(host)
     reason = _rider_refusal(turn, agent)
@@ -12737,14 +12770,14 @@ def _await_signed_in(why: str, *, max_wait: float | None = None,
     if _signed_in():
         return True
     _log(f"canopy-web refuses this box's token — waiting up to {int(max_wait // 60)} min "
-         f"for it {why} (a device key waiting on approval, or a deploy in progress)")
+         f"for it {why} (a device key waiting on approval, or a deploy in progress)", level="warning")
     deadline = time.monotonic() + max_wait
     while not _stop and time.monotonic() < deadline:
         time.sleep(poll)
         if _signed_in():
             _log(f"canopy-web accepts this box's token — going on {why}")
             return True
-    _log(f"canopy-web still refuses this box's token — going on {why} anyway")
+    _log(f"canopy-web still refuses this box's token — going on {why} anyway", level="warning")
     return False
 
 
@@ -13156,7 +13189,7 @@ def _run_bootstrap() -> None:
     try:
         rc, tail = _run_teed(cmd, env=env, timeout=BOOTSTRAP_TIMEOUT_SECONDS,
                              on_start=lambda proc: _BOOTSTRAP_PROC.update(proc=proc))
-        _log(f"bootstrap_agents.sh exited {rc}")
+        _log(f"bootstrap_agents.sh exited {rc}", level="warning" if rc else "info")
         # The last lines carry the reason. "exited 1" alone sends someone
         # to journald (e.g. `line 1024: ace: unbound variable`), which
         # is the trip this check exists to save.
@@ -13420,14 +13453,15 @@ def _seal_minted(runner_id: str, mint: dict, token: str, mint_id: str) -> None:
     stops that reports a failed sign-in with why, so nobody is told a token works when
     it was never kept."""
     if not _VAULT_STATE["open"]:
-        _log(f"mint {mint_id[:8]}: the runner has no vault this box can seal into — not kept")
+        _log(f"mint {mint_id[:8]}: the runner has no vault this box can seal into — not kept", level="warning")
         _api("POST", f"/runners/{runner_id}/mint/result", {"detail": NO_VAULT_COPY})
         return
     key = str(mint.get("login_key") or "") or secrets.token_hex(4)
-    status, body = _api("POST", f"/runners/{runner_id}/mint/entry", {"vault_key": key})
+    status, body = _api("POST", f"/runners/{runner_id}/mint/entry", {"vault_key": key},
+                        errors=True)
     if status != 200:
         why = (body or {}).get("detail") if isinstance(body, dict) else ""
-        _log(f"mint {mint_id[:8]}: canopy-web did not take the entry ({status}) — not kept")
+        _log(f"mint {mint_id[:8]}: canopy-web did not take the entry ({status}) — not kept", level="warning")
         _api("POST", f"/runners/{runner_id}/mint/result",
              {"detail": f"canopy-web would not name an entry for the token ({why or status})"[:900]})
         return
@@ -19515,6 +19549,7 @@ def _adopt_one(runner_id: str, d: pathlib.Path, summary: dict) -> None:
         summary["swept"].append(f"{turn_id[:8]} (no usable state)")
         return
     turn["_resume_id"] = turn.get("_resume_id") or ""
+    _holds_claim(turn)
     if state.get("reported"):
         # Its finish was posted; only the cleanup was cut short.
         _adopted_cleanup(turn_id, state)
@@ -19670,6 +19705,7 @@ def _adopt_turn(runner_id: str, turn_id: str, state: dict) -> None:
     """Finish a turn a previous daemon started: renew its lease, read its CLI's
     output from where that daemon was, and report it exactly as `_run_turn` would."""
     turn = state.get("turn") or {}
+    _holds_claim(turn)
     cwd = pathlib.Path(state["cwd"]) if state.get("cwd") else None
     slug = state.get("slug") or ""
     attempt = _state_attempt(TURN_STATE_ROOT / turn_id, state)
@@ -19922,6 +19958,7 @@ def _refuse_turn_user(turn_id: str, exc: TurnUserError) -> None:
 def _run_turn(runner_id: str, turn: dict) -> None:
     """Execute one claimed turn to completion. Runs on its own thread."""
     turn_id = turn["id"]
+    _holds_claim(turn)
     # What a sensitive-data turn's cleanup needs, filled in as the turn gets that
     # far; the cleanup itself runs in the `finally` below, however the turn ends.
     forget = {"cwd": None, "confined": False, "cli_session_id": "", "resumed": "", "keep": "",
@@ -20960,7 +20997,7 @@ def run_over_ws(runner_id: str) -> bool:
     try:
         import websocket
     except ImportError:
-        _log("websocket-client not installed; using REST")
+        _log("websocket-client not installed; using REST", level="warning")
         return False
     url = _ws_url(runner_id)
     connected_ever = False

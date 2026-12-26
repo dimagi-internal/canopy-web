@@ -26,7 +26,7 @@ def box(cloud_runner, monkeypatch, tmp_path):
     sleeps: list[float] = []
     monkeypatch.setattr(cloud_runner.time, "sleep", lambda s: sleeps.append(s))
     logs: list[str] = []
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: logs.append(m))
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logs.append(m))
     cloud_runner._test = {"sleeps": sleeps, "logs": logs}
     return cloud_runner
 

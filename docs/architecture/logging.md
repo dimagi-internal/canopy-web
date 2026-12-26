@@ -32,8 +32,9 @@ and canopy-web writes them here as `canopy.runner`: `runner`, `where` (file and 
 Only the runner's own fixed words are sent, with a plain name or id filled in; what an error said
 shows as `{exc}`. The whole text is in the machine's journal while it lives
 (`journalctl -u canopy-runner -p warning`). A person's computer and a machine for sensitive data
-send nothing. The root brokers' own lines stay in the machine's journal. In `runner/ec2/cloud_runner.py`, `_log` decides that a line is a warning from its
-words; pass `level=` when they mislead.
+send nothing. The root brokers' own lines stay in the machine's journal. In `runner/ec2/cloud_runner.py`, `_log` takes a line that names a
+fault in plain words (`failed`, `could not`, `REFUSED`, `NOT run`: `_WENT_WRONG`) for a warning; pass `level=` for a
+fault said any other way, and `level="info"` for one of those words on a line that repeats while nothing is wrong.
 
 ## What a line holds
 
