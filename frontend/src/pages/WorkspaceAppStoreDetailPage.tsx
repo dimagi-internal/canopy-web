@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Button } from 'canopy-ui/ui'
-import { appStoreScreenshotUrl, getAppStoreDetail, installApp, type StoreAppDetail } from '@/api/workspaceApps'
+import { Button, confirmAction } from 'canopy-ui/ui'
+import { appStoreScreenshotUrl, getAppStoreDetail, installApp, removeStoreApp, type StoreAppDetail } from '@/api/workspaceApps'
 import {
   AppAsideSection,
   AppDetailLayout,
@@ -52,6 +52,25 @@ export default function WorkspaceAppStoreDetailPage() {
     }
   }
 
+  async function remove() {
+    if (!app) return
+    const sure = await confirmAction({
+      title: `Remove ${app.name} from the store?`,
+      body: `This deletes ${app.key} and ${app.versions.length > 1 ? 'all its versions' : 'its one version'} for good. It is not installed, so no records are lost.`,
+      action: 'Remove', destructive: true,
+    })
+    if (!sure) return
+    setBusy(true)
+    setError(null)
+    try {
+      await removeStoreApp(workspace, app.key, app.key)
+      navigate(scoped('/apps'))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setBusy(false)
+    }
+  }
+
   if (!app) return <AppDetailPending back={scoped('/apps')} error={error} />
 
   const shots = app.listing.screenshots
@@ -80,6 +99,9 @@ export default function WorkspaceAppStoreDetailPage() {
             <span className="text-muted-foreground">A workspace admin can install it.</span>
           )}
           {!app.installed && <span className="max-w-xs text-right text-xs text-muted-foreground">Installs switched on, with its public pages off.</span>}
+          {manage && app.own && !app.installed && (
+            <Button variant="link-danger" size="inline" className="text-xs" disabled={busy} onClick={remove}>Remove from the store</Button>
+          )}
         </>
       }
       media={current && (
