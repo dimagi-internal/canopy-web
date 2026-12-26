@@ -122,3 +122,33 @@ def test_the_envelope_tells_a_managed_child_to_report_back(w):
     assert block["owner_agent"] == "ada" and block["reported_back"] is False
     assert "report_back_to_parent" in block["report_back"]
     assert caller_context.build(w["turn"])["managed_child"] is None
+
+
+def _nobody_dispatched(w):
+    """The dispatching turn was a schedule's: no person stands behind it."""
+    Turn.objects.filter(pk=w["turn"].pk).update(initiator_kind="system", initiator_user=None, enqueued_by=None)
+
+
+def test_with_nobody_behind_the_dispatch_the_report_is_recorded_instead_of_refused(w):
+    child = _managed_child(w)
+    turn = _dispatched_turn(child, w)
+    _nobody_dispatched(w)
+
+    r = _report(pat_client(w["hal"].user), {"turn_id": str(turn.pk), "summary": "Built: https://x/pr/1"})
+
+    assert r.status_code == 200, r.content
+    assert (r.json()["status"], r.json()["turn_id"]) == ("recorded", None)
+    assert "closing message" in r.json()["message"]
+    assert not _reports_in_parent(w).exists(), "nobody asked for a turn there"
+    child.refresh_from_db()
+    assert child.reported_back_at is not None and reaper.has_reported(child)
+
+
+def test_blocked_with_nobody_behind_the_dispatch_says_where_to_ask(w):
+    child = _managed_child(w)
+    turn = _dispatched_turn(child, w)
+    _nobody_dispatched(w)
+    r = _report(pat_client(w["hal"].user), {"turn_id": str(turn.pk), "summary": "Which one?", "kind": "blocked"})
+    assert r.status_code == 409 and "create_agent_task" in r.json()["detail"]
+    child.refresh_from_db()
+    assert child.reported_back_at is None

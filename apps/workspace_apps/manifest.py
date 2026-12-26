@@ -154,7 +154,7 @@ def check_page_code(where: str, code: str, *, fill: bool = False) -> str:
     if fill:
         code = code or ""
         if not code.strip() or len(code.encode()) > dv_services.MAX_CODE_BYTES:
-            _fail(where, "a slot fill is JSX defining `function Fill(props)`, under 200 kB")
+            _fail(where, f"a slot fill is JSX defining `function Fill(props)`, under {dv_services.MAX_CODE_BYTES // 1000} kB")
         if not _DEFINES_FILL.search(code):
             _fail(where, "a slot fill must define `function Fill(props)`")
     else:

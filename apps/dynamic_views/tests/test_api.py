@@ -229,3 +229,12 @@ def test_the_frame_shell_names_its_built_runtime(client, monkeypatch, settings, 
     nonce = body.split('nonce="')[1].split('"')[0]
     assert f"'nonce-{nonce}'" in r["Content-Security-Policy"]
     assert "'unsafe-inline'" not in r["Content-Security-Policy"].split("script-src")[1].split(";")[0]
+
+
+def test_a_page_that_has_grown_still_fits_and_one_too_large_says_by_how_much():
+    from apps.dynamic_views import services  # noqa: PLC0415
+
+    code = "function View() { return null }\n//"
+    assert services.validate_code(code + "x" * 350_000)
+    with pytest.raises(ValueError, match=r"code is 600,\d{3} bytes, and a page takes at most 500,000"):
+        services.validate_code(code + "x" * 600_000)

@@ -364,6 +364,14 @@ REPLY_RULE = (
     "report is `\"ok\": true` (or there was nothing to restore) and nothing was in flight, "
     "your whole reply is ONE short line, for example: \"Picked up on the new machine; "
     "nothing changed.\" Only when something is wrong or unfinished, say what, briefly.\n")
+#: Added when nothing else is about to run here. A move is canopy's doing, so it takes back nothing the person
+#: asked for; told only to wait, an agent asked for a go-ahead it already had. Never with a message queued
+#: behind the move: that message is its own turn, and this would do it twice. Nor when the work did not come.
+UNFINISHED_NOTE = (
+    "The move does not cancel what the person already asked for. If their latest message asked for something and "
+    "it is not done, do it now instead of asking for a go-ahead they already gave. First check what was already "
+    "done, and repeat nothing that reached outside this machine (a message sent, a post, a merge). \"Wait\" above "
+    "means only: start nothing nobody asked for.\n")
 #: Added for a parked session (`wake`): someone wrote, and that is why it starts now.
 WOKEN_NOTE = (
     "This conversation was idle when it moved, and it starts here now because someone has "
@@ -524,6 +532,10 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
             source=source_name, target=target_name)
     if not h.carry_on:
         head += "\n" + REPLY_RULE
+        came = h.capture_status == SessionHandoff.NOTHING or (h.capture_status == SessionHandoff.CAPTURED and h.manifest)
+        if (came and not h.parked_at
+                and not Turn.objects.filter(chat_session_id=h.session_id, status=Turn.QUEUED).exists()):
+            head += "\n" + UNFINISHED_NOTE
     if h.parked_at and not h.carry_on:
         head += "\n" + WOKEN_NOTE
     head = f"{MOVE_MARK}\n{move_notice(h)}\n\n{head}"

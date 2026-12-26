@@ -234,8 +234,8 @@ class RunnerMintStartIn(Schema):
 
 class GoogleMintWorkOut(Schema):
     """A Google sign-in for an agent this runner holds, at the step the runner owes
-    (`apps/agents/credentials/google_mint.py`). `requested`: make a PKCE verifier, keep
-    it, post its challenge. `completing`: exchange `code` (consumed by this read) with
+    (`apps/agents/credentials/google_mint.py`). `requested`: check the box can read
+    `client`, then make a PKCE verifier, keep it, post its challenge. `completing`: exchange `code` (consumed by this read) with
     the verifier and the OAuth client from the agent's vault, encrypt the token for the
     agent (under its vault key at `kv`, else sealed to `recipients`) and post only
     ciphertext. canopy-web never receives the token."""

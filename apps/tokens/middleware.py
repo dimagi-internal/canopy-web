@@ -392,6 +392,17 @@ def _act_as_mcp_refusal(request: HttpRequest, cred: dict) -> HttpResponse | None
     return None
 
 
+def _slash_hint(request: HttpRequest, is_tool: bool) -> str:
+    """" Did you mean …?" when the refused path is a tool route but for its last slash, else "". Only words: the
+    request stays refused, and the address it names is judged like any other when it is called."""
+    path = request.path_info
+    other = path[:-1] if path.endswith("/") else f"{path}/"
+    routes = caller_token_routes
+    if is_tool or routes is None or not routes(request.method, other):
+        return ""
+    return f". Did you mean {request.method} {other}? The slash at the end is part of the address"
+
+
 def _bound_body(request: HttpRequest, grant) -> bytes | None:
     """A BOUND act-as permission's request body, for `act_as.route_refusal` to check against
     what it is bound to; None (refused, fail closed) when it cannot be read — over Django's
@@ -424,7 +435,7 @@ def _authenticate_act_as_token(request: HttpRequest, raw: str) -> HttpResponse |
     refused = act_as.route_refusal(request.method, request.path_info, grant.scope, is_tool=is_tool,
                                    bound=grant.bound_actions, body=_bound_body(request, grant))
     if refused is not None:
-        return problem_response(403, detail=refused)
+        return problem_response(403, detail=refused + _slash_hint(request, is_tool))
     request.user = grant.person
     request.auth_method = kinds.ACT_AS
     request.auth_credential = act_as.credential(grant)
@@ -503,7 +514,7 @@ def _authenticate_caller_token(request: HttpRequest, raw: str) -> HttpResponse |
             routes is None or not routes(request.method, request.path_info)):
         return problem_response(403, detail=(
             "a caller token reaches only the routes canopy's MCP server serves as tools, "
-            "and this is not one"))
+            "and this is not one") + _slash_hint(request, False))
     if grant.read_only and request.method not in ("GET", "HEAD", "OPTIONS") \
             and not caller_tokens.drives_the_page(request.method, request.path_info):
         # Read-only, as on MCP (`mcp.turn_scope.READ_ONLY_REFUSAL`): the asker granted

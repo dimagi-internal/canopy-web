@@ -21506,6 +21506,11 @@ export interface paths {
          *     made: say what and by whom) or `final` (the work is finished). Unsaid, `final: false`
          *     is `progress` and anything else `final`.
          *
+         *     A managed child dispatched by a turn no person stands behind has nobody to post its report for:
+         *     the answer's `status` is then `recorded` instead of `sent`. The child counts as having reported,
+         *     and its outcome is read on its own page, so say it in full in your closing message. `blocked` is
+         *     a 409 there, since nobody would hear it.
+         *
          *     409 for a session that was not started from another conversation, or whose
          *     parent is closed; 403 for someone who may not write in the parent.
          *     Naming no session (`turn_id` or `session_id`) is a 422.
@@ -58331,8 +58336,8 @@ export interface components {
         /**
          * GoogleMintWorkOut
          * @description A Google sign-in for an agent this runner holds, at the step the runner owes
-         *     (`apps/agents/credentials/google_mint.py`). `requested`: make a PKCE verifier, keep
-         *     it, post its challenge. `completing`: exchange `code` (consumed by this read) with
+         *     (`apps/agents/credentials/google_mint.py`). `requested`: check the box can read
+         *     `client`, then make a PKCE verifier, keep it, post its challenge. `completing`: exchange `code` (consumed by this read) with
          *     the verifier and the OAuth client from the agent's vault, encrypt the token for the
          *     agent (under its vault key at `kv`, else sealed to `recipients`) and post only
          *     ciphertext. canopy-web never receives the token.

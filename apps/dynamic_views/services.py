@@ -11,8 +11,9 @@ from apps.connections import declarations
 from . import catalog, declared_tasks, task_actions
 from .models import DynamicView, DynamicViewRevision
 
-#: Render code larger than this is refused: a view is a screen, not an app bundle.
-MAX_CODE_BYTES = 200_000
+#: Render code larger than this is refused: a page is a screen, not an app bundle. Room for a screen that has grown
+#: for months (an app's page and its history of features), well inside one request (`DATA_UPLOAD_MAX_MEMORY_SIZE`).
+MAX_CODE_BYTES = 500_000
 _DEFINES_VIEW = re.compile(r"\bfunction\s+View\s*\(|\b(?:const|let|var)\s+View\s*=")
 
 EDITABLE = ("title", "description", "code", "sources", "agent_tasks", "connections", "task_actions", "slug",
@@ -23,8 +24,8 @@ def validate_code(code: str) -> str:
     code = code or ""
     if not code.strip():
         raise ValueError("code is required: JSX defining `function View(props)`")
-    if len(code.encode()) > MAX_CODE_BYTES:
-        raise ValueError(f"code is larger than {MAX_CODE_BYTES} bytes")
+    if (size := len(code.encode())) > MAX_CODE_BYTES:
+        raise ValueError(f"code is {size:,} bytes, and a page takes at most {MAX_CODE_BYTES:,}: split it into more pages")
     if not _DEFINES_VIEW.search(code):
         raise ValueError("code must define `function View(props)` (or `const View = ...`)")
     return code
