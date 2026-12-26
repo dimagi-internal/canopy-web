@@ -6,8 +6,8 @@ harmful first: empty fields go, then long text is clipped (each clip says how mu
 out), then lists and objects inside a row become a count, and only then are rows cut from the end. `shortened` beside the rows says what was done
 and how to read the rest. An answer that fits is untouched.
 
-A session's default tail (`SESSION_TOOL` with no `view` and not `full`) is shortened too
-(`shorten_session`): it is a window with a cursor already, so it starts later and says so. So are a
+A session's transcript (`SESSION_TOOL`, its default tail and every whole-session `view`) is shortened too
+(`shorten_session`): it starts later, says so and names the cursor for the rest. So are a
 page of its messages (`shorten_messages`), a turn's events (`shorten_events`, which stops earlier)
 and a session's info (`shorten_info`).
 Any other tool that reads one thing, or the words of a conversation, answers in full.
@@ -25,7 +25,7 @@ STEPS = ((1000, False), (300, False), (300, True), (120, True))
 #: Lists whose rows ARE the content someone came to read.
 WHOLE = frozenset({"list_messages", "list_steps"})
 
-#: The session read whose default answer is the transcript's tail.
+#: The session read: its transcript's tail, or the whole session in a named `view`.
 SESSION_TOOL = "canopy_sessions_get_session"
 #: How long a tool call's or result's string may be in a tail that does not fit.
 TOOL_ROW_CHARS = 1000
@@ -104,12 +104,8 @@ def shorten(answer: dict) -> dict | None:
     return {**answer, key: rows, "shortened": note}
 
 
-def is_session_tail(name: str, args: dict) -> bool:
-    return name == SESSION_TOOL and not args.get("view") and not args.get("full")
-
-
-def shorten_session(answer: dict) -> dict | None:
-    """A session's default tail made to fit, or None when it already does.
+def shorten_session(answer: dict, view: str = "") -> dict | None:
+    """A session's transcript made to fit, or None when it already does: its default tail, or `view`.
 
     Tool calls and results are clipped first, then the oldest rows go: the cursor moves with
     them, so `list_messages` reads on from where this starts. The newest row always stays."""
@@ -118,9 +114,11 @@ def shorten_session(answer: dict) -> dict | None:
         return None
     kept, cut = _newest_that_fit(answer)
     oldest = kept[0]["turn_index"]
-    note = (f"This session's tail was too long for one answer: tool calls and results over {TOOL_ROW_CHARS} characters "
+    hint = (" (it serves every row, not only this view)" if view not in ("", "full")
+            else ". Only what people typed: `view` \"userinput\"")
+    note = (f"This session was too long for one answer: tool calls and results over {TOOL_ROW_CHARS} characters "
             f"are clipped{f', and the {cut} oldest rows are left out' if cut else ''}. Earlier rows: `list_messages` "
-            f"with `before` {oldest}. Only what people typed: `view` \"userinput\".")
+            f"with `before` {oldest}{hint}.")
     return {**answer, "messages": kept, "oldest_loaded_turn_index": oldest,
             "has_more_before": bool(cut) or bool(answer.get("has_more_before")), "shortened": note}
 

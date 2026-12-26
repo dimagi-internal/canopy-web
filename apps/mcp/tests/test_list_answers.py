@@ -81,11 +81,15 @@ def test_one_huge_newest_row_is_clipped_not_dropped():
     assert len(got["messages"]) == 1 and _len(got) <= list_answers.MAX_LIST_CHARS
 
 
-def test_only_the_default_session_read_is_a_tail():
-    assert list_answers.is_session_tail("canopy_sessions_get_session", {"session_id": "s"})
-    for name, args in (("canopy_sessions_get_session", {"view": "conversation"}),
-                       ("canopy_sessions_get_session", {"full": True}), ("get_task", {})):
-        assert not list_answers.is_session_tail(name, args)
+def test_a_whole_session_view_too_long_for_one_answer_keeps_its_newest_rows():
+    session = {**_session(0), "messages": [{"turn_index": i * 64, "role": ("user", "assistant")[i % 2],
+                                            "plaintext": "word " * 600, "content": {}} for i in range(90)]}
+    got = list_answers.shorten_session(session, "conversation")
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    kept = [m["turn_index"] for m in got["messages"]]
+    assert kept[-1] == 89 * 64 and got["oldest_loaded_turn_index"] == kept[0] > 0
+    assert got["has_more_before"] is True
+    assert f"`before` {kept[0]} (it serves every row, not only this view)" in got["shortened"]
 
 
 def _events(n, text="word " * 600):
