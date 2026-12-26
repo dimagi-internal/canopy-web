@@ -23,7 +23,7 @@ from apps.workspaces import services as wsvc
 
 from . import facts, outcomes
 from .knowledge import project as knowledge
-from .models import BrainOutput, BrainRun
+from .models import AGGREGATE, BrainOutput, BrainRun
 
 ACT, DIGEST, HOLD, OWNER = "act", "digest", "hold", "owner"
 ROUTES = (ACT, DIGEST, HOLD, OWNER)
@@ -35,6 +35,10 @@ MAX_DUE_IN_CONTEXT = 20
 SCORED_KEPT = 20
 #: The confidence bands of the scorecard, as (from, below).
 BANDS = ((0.0, 0.5), (0.5, 0.7), (0.7, 0.9), (0.9, 1.01))
+#: How fast what a learner was sure of stops being believed: half of it every this many days since the problem last
+#: happened or somebody last checked it. Short on purpose: a problem that is still there comes back within days (95% of
+#: repeats within five), so at the usual 75% a finding stays ready to start for six days, and a repeat makes it new again.
+HALF_LIFE_DAYS = 10
 #: Body fields a restatement may not touch: what was read, and what was merged in.
 KEPT_IN_BODY = ("evidence", "examples", "merged_from", "uncounted")
 
@@ -58,6 +62,19 @@ def stated(data: dict, *, now=None) -> dict:
         raise JudgmentError(f"prediction.check_by must be a day after today ({today}) and within {MAX_CHECK_DAYS} days")
     prediction = {"claim": p["claim"], "check_by": check_by.isoformat(), "confidence": data["confidence"]}
     return {**data, "prediction": prediction, "scored": []}
+
+
+def sure_now(out: BrainOutput, happened_at: dt.datetime | None, now: dt.datetime) -> float | None:
+    """How sure to be of `out` today: its stated confidence, halved every `HALF_LIFE_DAYS` since the later of when it
+    last happened (`happened_at`, its `happened.times`) and when somebody last checked it (`checked_at`). None when
+    nobody rated it. The stated confidence itself never changes: calibration (`bands`, the audits) is scored on it.
+    An aggregate pattern never shows when it happened (`api_admin._UNTRACEABLE`), so it ages from when it was read."""
+    c = (out.judgment or {}).get("confidence")
+    if not isinstance(c, (int, float)):
+        return None
+    at = (happened_at if out.capability.purpose_class != AGGREGATE else None) or out.last_seen_at or out.created_at
+    days = max((now - max(at, out.checked_at or at)).days, 0)      # whole days: a fresh one is as sure as it was stated
+    return c * 0.5 ** (days / HALF_LIFE_DAYS)
 
 
 def over(new: dict, was: dict | None) -> dict:

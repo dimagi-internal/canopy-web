@@ -62,10 +62,10 @@ type Judgment = {
 const judgmentOf = (o: BrainOutput) => (o.judgment ?? {}) as Judgment
 /** The yes-or-no question an open finding puts to a person. */
 const questionOf = (o: BrainOutput) => (o.needs === 'answer' ? str(judgmentOf(o).question) : '')
-/** How sure learning is, 0 to 1; null when nobody rated it. */
+/** How sure to be of it today, 0 to 1 (a closed one: as sure as it was stated); null when nobody rated it. */
 export const surenessOf = (o: BrainOutput): number | null => {
   const c = judgmentOf(o).confidence
-  return typeof c === 'number' ? c : null
+  return o.sure_now ?? (typeof c === 'number' ? c : null)
 }
 const percent = (c: number) => `${Math.round(c * 100)}%`
 /** When a run last read of it, which may be a day or more after it happened. */
@@ -243,7 +243,9 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
       {str(body.success_measure) && <Field label="Fixed when">{str(body.success_measure)}</Field>}
       {typeof j.confidence === 'number' && (
         <Field label="How sure">
-          {percent(j.confidence)} sure. {str(j.basis)}
+          {percent(j.confidence)} sure{typeof o.sure_now === 'number' && percent(o.sure_now) !== percent(j.confidence)
+            ? ` when learning saw it, ${percent(o.sure_now)} now: it halves every 10 days until it happens again or someone checks it`
+            : ''}. {str(j.basis)}
           {o.record && (
             <span className="mt-1 block text-xs text-muted-foreground">
               When it was about this sure before, it was right {o.record.held} of {o.record.checked} times.

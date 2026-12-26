@@ -264,11 +264,14 @@ class BrainOutputOut(StrictModel):
     judgment: dict = Field(default_factory=dict, description="A finding's {confidence, basis, stakes, route, question, "
                            "prediction {claim, check_by, confidence} or null once marked, scored [{claim, held, why, "
                            "at}], link}.")
+    sure_now: float | None = Field(None, description="How sure to be of it today, 0 to 1: the stated confidence, "
+                                   "halved every 10 days since it last happened or was last checked, whichever is "
+                                   "later. Null when unrated or closed.")
     needs: str = Field("", description="What it needs next (`apps/brain/needs.py`). answer: a person's yes or no to "
                        "its question. start: nothing to choose; an agent can do it once asked. working: someone took it "
                        "up. wait: too little to act on yet. read: an update or page, nothing to fix. closed.")
     impact: str = Field("medium", description="How much it matters, its severity and stakes together: high, medium or low.")
-    rank: float = Field(0, description="Its impact, times how sure learning is, times how recently it happened; higher is first.")
+    rank: float = Field(0, description="Its impact, times how sure to be of it today (`sure_now`); higher is first.")
     about: str = Field("", description="The name of the project, learning group or agent it is about; empty for canopy "
                        "as a whole.")
     may_set_status: bool = Field(False, description="Whether you may change its status, or restate it.")

@@ -12,8 +12,8 @@ import math
 
 from django.utils import timezone
 
-from . import findings, happened, needs, outputs
-from .models import AGGREGATE, BrainOutput
+from . import findings, happened, judgment, needs, outputs
+from .models import BrainOutput
 
 #: How many findings one person is asked to decide in a week.
 CAP = 10
@@ -25,10 +25,6 @@ HIGH, MEDIUM, LOW = "high", "medium", "low"
 IMPACT = {HIGH: 3.0, MEDIUM: 2.0, LOW: 1.0}
 #: How sure a finding nobody rated is taken to be.
 UNRATED = 0.25
-#: What age takes away: half of `1 - OLDEST` every `HALF_LIFE_DAYS`, never below `OLDEST`, since an old problem nobody
-#: fixed is still a problem.
-OLDEST = 0.4
-HALF_LIFE_DAYS = 14
 
 
 def impact(out: BrainOutput) -> str:
@@ -41,17 +37,11 @@ def impact(out: BrainOutput) -> str:
 
 
 def score(out: BrainOutput, reach: dict, happened_at: dt.datetime | None, now: dt.datetime) -> float:
-    """Higher first, from 0 to about 3.5: its impact, times how sure learning is, times how recently it happened, the
-    three things the page shows beside it, so the order explains itself. Then a little for how many people it reached
-    and how often it was seen, which settles ties. `happened_at` is `happened.times`'; without one, when it was last
-    read (all an aggregate pattern may ever show, `api_admin._UNTRACEABLE`)."""
-    c = (out.judgment or {}).get("confidence")
-    sure = c if isinstance(c, (int, float)) else UNRATED
-    traceable = out.capability.purpose_class != AGGREGATE
-    at = (happened_at if traceable else None) or out.last_seen_at or out.created_at
-    days = max((now - at).total_seconds() / 86400, 0)
-    fresh = OLDEST + (1 - OLDEST) * 0.5 ** (days / HALF_LIFE_DAYS)
-    return (IMPACT[impact(out)] * sure * fresh + 0.03 * math.log1p(max(reach.get("people", 0), 0))
+    """Higher first, from 0 to about 3.5: its impact, times how sure to be of it today (`judgment.sure_now`, which
+    falls the longer ago it happened), the things the page shows beside it, so the order explains itself. Then a little for how many people it reached
+    and how often it was seen, which settles ties. `happened_at` is `happened.times`'."""
+    sure = judgment.sure_now(out, happened_at, now)
+    return (IMPACT[impact(out)] * (UNRATED if sure is None else sure) + 0.03 * math.log1p(max(reach.get("people", 0), 0))
             + 0.02 * math.log1p(out.seen))
 
 
@@ -69,8 +59,10 @@ def decidable(user, workspace_slugs, *, kinds=(findings.FINDING,)) -> list[Brain
 def queue(user, workspace_slugs, *, cap: int = CAP) -> tuple[list[BrainOutput], int]:
     """(what `user` should act on this week, best first, at most `cap`; how many need an answer or can be started)."""
     memo: dict = {}
-    mine = [o for o in decidable(user, workspace_slugs, kinds=None)
-            if needs.of(o, faded=findings.faded(o, findings.fade_days_of(o, memo))) in (needs.ANSWER, needs.START)]
-    reach, at, now = findings.breadth(mine), happened.times(mine), timezone.now()
+    every, now = decidable(user, workspace_slugs, kinds=None), timezone.now()
+    at = happened.times(every)
+    mine = [o for o in every if needs.of(o, faded=findings.faded(o, findings.fade_days_of(o, memo)),
+                                         sure=judgment.sure_now(o, at.get(o.pk), now)) in (needs.ANSWER, needs.START)]
+    reach = findings.breadth(mine)
     ranked = sorted(mine, key=lambda o: (-score(o, reach[o.pk], at.get(o.pk), now), o.pk))
     return ranked[:max(1, cap)], len(mine)

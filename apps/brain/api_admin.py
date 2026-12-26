@@ -380,6 +380,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     about = needs.about(rows)
     now = timezone.now()
     faded = {o.pk: findings.faded(o, findings.fade_days_of(o, fades)) for o in rows}
+    sure = {o.pk: judgment.sure_now(o, happened_at.get(o.pk), now) for o in rows}
     after = opinions.after(rows, now)
     record = opinions.records(user, rows, as_person=as_person, acting=acting)
     memo_fixer: dict = {}
@@ -407,7 +408,8 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "breadth": findings.breadth_label(o, reach[o.pk]["sessions"]),
              "sightings": findings.sighting_times(o),
              "judgment": o.judgment or {},
-             "needs": needs.of(o, faded=faded[o.pk]), "impact": review.impact(o),
+             "sure_now": round(sure[o.pk], 3) if sure[o.pk] is not None and o.status in findings.FOLDS_INTO else None,
+             "needs": needs.of(o, faded=faded[o.pk], sure=sure[o.pk]), "impact": review.impact(o),
              "rank": round(review.score(o, reach[o.pk], happened_at.get(o.pk), now), 3),
              "about": about[o.pk],
              "may_set_status": may_set(o),

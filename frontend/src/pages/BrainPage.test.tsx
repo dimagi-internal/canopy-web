@@ -458,6 +458,15 @@ describe('BrainPage', () => {
     expect(within(findings).queryByText('A merged duplicate')).toBeNull()
   })
 
+  it('shows how sure to be today on the row, and what it was when learning saw it once opened', async () => {
+    serve([finding(41, { title: 'Older', needs: 'wait', judgment: { confidence: 0.8 }, sure_now: 0.4 })])
+    setup(true, '/w/dimagi/brain?tab=findings&group=wait')
+    const card = await screen.findByRole('listitem', { name: 'Older' })
+    expect(card.textContent).toMatch(/40% sure/)
+    fireEvent.click(within(card).getByRole('button', { name: /Older/ }))
+    expect(within(card).getByText(/80% sure when learning saw it, 40% now/)).toBeTruthy()
+  })
+
   it('says how a fix has held and how right learning has been', async () => {
     serve([finding(9, { title: 'It idles', needs: 'closed', status: 'done', after: 'watching',
       judgment: { confidence: 0.9 }, record: { held: 5, checked: 9 } })])
