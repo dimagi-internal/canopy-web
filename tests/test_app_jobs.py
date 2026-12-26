@@ -184,6 +184,9 @@ def test_asked_approved_run_and_ended(w):
     got = r.json()
     assert set(got["aws"]) == {"start-role", "destroy-role"} and got["vaults"] == ["CI tokens"]
     assert {c["SourceIdentity"] for c in w.sts.calls} == {"canopy-app-dimagi-ci-app"}
+    # A trust conditioned on the source identity refuses session tags; the name says the run instead.
+    assert not any("Tags" in c for c in w.sts.calls)
+    assert {c["RoleSessionName"] for c in w.sts.calls} == {f"canopy-app-dimagi-ci-app-{run.pk}"}
     assert opened(w, run) == {"GITHUB_TOKEN": "zk1:x"}
 
     job = Client(HTTP_X_CANOPY_APP_JOB=got["token"])

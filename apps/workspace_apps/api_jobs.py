@@ -59,11 +59,12 @@ class AppJobActIn(Schema):
 
 def _keys(run: AppJobRun, name: str, entry: dict, seconds: int) -> dict[str, str]:
     app = f"{run.installation.workspace_id}-{run.installation.key}"
+    # No session tags: a role's trust names the app by `sts:SourceIdentity`, a key AWS does not give
+    # `sts:TagSession`, so that condition refuses any tag. The app and run are in the session name.
     try:
         out = sts_client().assume_role(
             RoleArn=entry["arn"], RoleSessionName=sts_name(f"canopy-app-{app}-{run.pk}"), DurationSeconds=seconds,
-            SourceIdentity=sts_name(f"canopy-app-{app}"),
-            Tags=[{"Key": "app", "Value": sts_name(app)}, {"Key": "run", "Value": str(run.pk)}])
+            SourceIdentity=sts_name(f"canopy-app-{app}"))
     except Exception as exc:  # noqa: BLE001 — botocore's errors; the message is safe to show
         logger.warning("app job %s: assume_role %s failed: %s", run.pk, entry["arn"], exc)
         raise ProblemError(502, "AWS refused the role", detail=f"{name}: {str(exc)[:300]}") from exc
