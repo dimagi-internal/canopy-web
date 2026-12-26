@@ -51,7 +51,9 @@ export function emailOutcomeText(status: EmailStatus | null | undefined, email: 
 
 // The absolute, copy-pasteable accept link — the same one the email carries,
 // and the fallback whenever the email did not go out.
-export function inviteLink(token: string): string {
+// Every invite a browser may send carries its token; '' for one it may not.
+export function inviteLink({ token }: { token?: string | null }): string {
+  if (!token) return ''
   const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
   return `${window.location.origin}${base}/invite/${token}`
 }

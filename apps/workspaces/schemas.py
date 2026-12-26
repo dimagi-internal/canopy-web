@@ -303,7 +303,9 @@ class InviteOut(StrictModel):
     role: str
     # An app-member invite's scope; empty for any other role.
     scope: dict = {}
-    token: str
+    # The accept link's token. Left out (no field at all) unless a browser that may send this
+    # invite asked: a token's or an MCP call's answer ends up in a transcript.
+    token: str | None = None
     expires_at: dt.datetime
     accepted_at: dt.datetime | None = None
     revoked_at: dt.datetime | None = None
@@ -343,9 +345,11 @@ class InvitePreviewOut(StrictModel):
 
 class MyInviteOut(StrictModel):
     """An invite addressed to the caller, not yet accepted. `token` opens
-    `/invite/<token>`, the link the invite email already sent them."""
+    `/invite/<token>`, the link the invite email already sent them; only a
+    browser is given it."""
 
-    token: str
+    id: int
+    token: str | None = None
     workspace_slug: str
     workspace_display_name: str
     role: str
