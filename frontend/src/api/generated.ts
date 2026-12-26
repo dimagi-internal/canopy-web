@@ -15758,7 +15758,8 @@ export interface paths {
          *     `allow`, the hosts beyond the box's base set — and `features`, what a runner administrator
          *     switched on for it (`apps/harness/box_features.py`). Root applies both on top of the box's
          *     own setting, never below it. `refresh_requested_at` is its last Refresh, which root answers by
-         *     checking the box's shared toolchain for updates. Any bad proof: one uniform 401.
+         *     checking the box's shared toolchain for updates. `broker_records` go to canopy-web's log, but for a
+         *     machine for sensitive data. Any bad proof: one uniform 401.
          */
         readonly post: operations["box_egress"];
         readonly delete?: never;
@@ -55758,6 +55759,13 @@ export interface components {
         readonly BoxEgressIn: {
             /** Proof */
             readonly proof: string;
+            /**
+             * Broker Records
+             * @default []
+             */
+            readonly broker_records: readonly {
+                readonly [key: string]: unknown;
+            }[];
         };
         /**
          * RunnerPairedOut
@@ -61751,6 +61759,8 @@ export interface components {
              * @default
              */
             readonly capped_attempt: string;
+            /** Claimed At */
+            readonly claimed_at?: string | null;
         };
         /**
          * TurnCappedIn
