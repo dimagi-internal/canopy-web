@@ -64,17 +64,20 @@ def stated(data: dict, *, now=None) -> dict:
     return {**data, "prediction": prediction, "scored": []}
 
 
-def sure_now(out: BrainOutput, happened_at: dt.datetime | None, now: dt.datetime) -> float | None:
-    """How sure to be of `out` today: its stated confidence, halved every `HALF_LIFE_DAYS` since the later of when it
-    last happened (`happened_at`, its `happened.times`) and when somebody last checked it (`checked_at`). None when
-    nobody rated it. The stated confidence itself never changes: calibration (`bands`, the audits) is scored on it.
-    An aggregate pattern never shows when it happened (`api_admin._UNTRACEABLE`), so it ages from when it was read."""
-    c = (out.judgment or {}).get("confidence")
-    if not isinstance(c, (int, float)):
-        return None
+def fresh(out: BrainOutput, happened_at: dt.datetime | None, now: dt.datetime) -> float:
+    """What age leaves of `out`, 1 down to 0: halved every `HALF_LIFE_DAYS` since the later of when it last happened
+    (`happened_at`, its `happened.times`) and when somebody last checked it (`checked_at`). An aggregate pattern never
+    shows when it happened (`api_admin._UNTRACEABLE`), so it ages from when it was read."""
     at = (happened_at if out.capability.purpose_class != AGGREGATE else None) or out.last_seen_at or out.created_at
-    days = max((now - max(at, out.checked_at or at)).days, 0)      # whole days: a fresh one is as sure as it was stated
-    return c * 0.5 ** (days / HALF_LIFE_DAYS)
+    days = max((now - max(at, out.checked_at or at)).days, 0)      # whole days: a new one is as sure as it was stated
+    return 0.5 ** (days / HALF_LIFE_DAYS)
+
+
+def sure_now(out: BrainOutput, happened_at: dt.datetime | None, now: dt.datetime) -> float | None:
+    """How sure to be of `out` today: its stated confidence times what age leaves of it (`fresh`). None when nobody
+    rated it. The stated confidence itself never changes: calibration (`bands`, the audits) is scored on it."""
+    c = (out.judgment or {}).get("confidence")
+    return c * fresh(out, happened_at, now) if isinstance(c, (int, float)) else None
 
 
 def over(new: dict, was: dict | None) -> dict:

@@ -265,6 +265,8 @@ def test_what_happened_lately_comes_before_the_same_thing_long_ago():
     out, now, reach = _finding(w, confidence=0.8, stakes="high"), timezone.now(), {"sessions": 1, "people": 1}
     at = {d: review.score(out, reach, now - dt.timedelta(days=d), now) for d in (0, 7, 30, 3000)}
     assert at[0] > at[7] > at[30] > at[3000]
+    unrated = BrainOutput(capability=out.capability, judgment={}, created_at=now)
+    assert review.score(unrated, reach, now - dt.timedelta(days=30), now) < review.score(unrated, reach, now, now)
     # When it happened decides, not when a run last read it; an aggregate pattern never shows when that was.
     assert review.score(out, reach, None, now) == pytest.approx(at[0], abs=0.01)
     out.capability.purpose_class = "aggregate"

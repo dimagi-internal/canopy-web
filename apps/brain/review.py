@@ -38,10 +38,11 @@ def impact(out: BrainOutput) -> str:
 
 def score(out: BrainOutput, reach: dict, happened_at: dt.datetime | None, now: dt.datetime) -> float:
     """Higher first, from 0 to about 3.5: its impact, times how sure to be of it today (`judgment.sure_now`, which
-    falls the longer ago it happened), the things the page shows beside it, so the order explains itself. Then a little for how many people it reached
-    and how often it was seen, which settles ties. `happened_at` is `happened.times`'."""
-    sure = judgment.sure_now(out, happened_at, now)
-    return (IMPACT[impact(out)] * (UNRATED if sure is None else sure) + 0.03 * math.log1p(max(reach.get("people", 0), 0))
+    falls the longer ago it happened), the things the page shows beside it, so the order explains itself. Then a little
+    for how many people it reached and how often it was seen, which settles ties. `happened_at` is `happened.times`'."""
+    c = (out.judgment or {}).get("confidence")
+    sure = (c if isinstance(c, (int, float)) else UNRATED) * judgment.fresh(out, happened_at, now)
+    return (IMPACT[impact(out)] * sure + 0.03 * math.log1p(max(reach.get("people", 0), 0))
             + 0.02 * math.log1p(out.seen))
 
 

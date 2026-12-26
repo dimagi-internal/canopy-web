@@ -1,7 +1,8 @@
 """What an output needs next, and from whom: the one rule that sorts the Learning page, so no screen works it out again.
 
 - `answer`: the fix turns on a choice only a person makes (`judgment.route` is `owner`), put to them as its question.
-- `start`: nothing is left to choose and learning is still at least `SURE` sure (`judgment.sure_now`, which falls with age); an agent can do it once it is asked.
+- `start`: nothing is left to choose and learning is still at least `SURE` sure (`judgment.sure_now`, which falls with
+  age); an agent can do it once it is asked.
 - `working`: someone took it up (`accepted`).
 - `wait`: too little to act on yet: held by its run, under `SURE` by now, never rated, or not seen again lately (faded).
 - `read`: words to read, not a problem to fix (`READING`).
