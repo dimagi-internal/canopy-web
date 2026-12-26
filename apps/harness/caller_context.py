@@ -39,6 +39,7 @@ from apps.agents.models import UNREAD, SenderTrust
 from apps.canopy_sessions.models import SessionParticipant, SessionReviewAsk
 from apps.contacts.models import Contact
 
+from . import drills
 from . import initiator as who
 from .models import Turn
 from .session_ownership import MANAGED
@@ -332,6 +333,17 @@ def sender_trust(turn) -> dict | None:
     }
 
 
+def _capability(turn, agent, context) -> dict | None:
+    if agent is None or context.profile is None:
+        return None
+    profile = context.profile.as_envelope()
+    if profile and drills.is_sample(turn):
+        # A turn with no conversation is started on its profile's entry command in place of its
+        # prompt, and a check has nothing for that command to work on. The rest of the profile stands.
+        profile = {**profile, "entry": None}
+    return profile
+
+
 def build(turn, *, reader_user=None) -> dict:
     """The envelope for one turn. Safe to call on every claim.
 
@@ -417,7 +429,7 @@ def build(turn, *, reader_user=None) -> dict:
         # role the FULL profile takes, and who can give it. Roles only, never people or
         # other callers' data. null on a full profile. Additive: no VERSION bump.
         "access_help": _access_help(turn, agent, rel, grant),
-        "capability": context.profile.as_envelope() if agent is not None and context.profile is not None else None,
+        "capability": _capability(turn, agent, context),
         # manual | auto for THIS turn, and why (apps/harness/turn_mode.py). What
         # `canopy agent mode --caller <path>` reads in preference to the agent-wide
         # switch, so a rule like "email from beth → auto" reaches the turn

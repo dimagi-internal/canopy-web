@@ -29,6 +29,7 @@ export const KIND_LABEL: Record<string, string> = {
   runner_code: 'Computer',
   runner_refresh: 'Computer',
   runner_behind: 'Computer',
+  runner_check: 'Computer',
   runner_fleet: 'Computer',
   device_key_pending: 'Computer',
   turn_failure: 'Problem',
