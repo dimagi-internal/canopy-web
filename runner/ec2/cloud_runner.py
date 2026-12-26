@@ -10610,7 +10610,8 @@ def _job_fetch_archive(repo: str, turn_id: str, env) -> bytes:
     try:
         clone = _repo_clone(repo, env=env)
     except Exception:  # noqa: BLE001
-        raise JobRefused(f"Couldn't get the {repo} repo onto the box, so the job didn't run.") from None
+        why = "" if (env or {}).get("GH_TOKEN") else " Its agent has no GitHub login here, so it can only get a public repo."
+        raise JobRefused(f"Couldn't get the {repo} repo onto the box, so the job didn't run.{why}") from None
     ref = f"refs/jobs/{turn_id}"
     sha = ""
     try:

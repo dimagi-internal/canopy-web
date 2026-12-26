@@ -1047,12 +1047,12 @@ CANOPY_AWS_SEALED_ONLY_ROLES = env.list("CANOPY_AWS_SEALED_ONLY_ROLES", default=
 # (`<workspace>/<key>`), repo and job it is for, and the line the approver reads. Never vended to an
 # agent, and never without a live approval. Each role's trust policy names canopy-web's task role.
 CANOPY_APP_JOB_AWS_ROLES = env.json("CANOPY_APP_JOB_AWS_ROLES", default={
-    "ci-burst": {"arn": "arn:aws:iam::858923557655:role/ci-burst", "app": "dimagi/github-ci", "repo": "hal",
+    "ci-burst": {"arn": "arn:aws:iam::858923557655:role/ci-burst", "app": "dimagi/github-ci", "repo": "canopy-web",
                  "job": "ci-burst",
                  "summary": "Start single-use CI machines of four small sizes from one fixed template, only in their "
                             "own network, which reaches nothing else in AWS."},
     "ci-burst-destroy": {"arn": "arn:aws:iam::858923557655:role/ci-burst-destroy", "app": "dimagi/github-ci",
-                         "repo": "hal", "job": "ci-burst",
+                         "repo": "canopy-web", "job": "ci-burst",
                          "summary": "List machines, and destroy the ones a CI burst started. Nothing else."},
 })
 CANOPY_AWS_STS_REGION = env("CANOPY_AWS_STS_REGION", default="us-east-1")

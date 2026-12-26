@@ -1,0 +1,7 @@
+# Commands canopy runs from main on a cloud machine, with no model (docs/architecture/runner-flags-and-schedules.md § Plain jobs).
+version: 1
+jobs:
+  # The "GitHub CI" app's burst. It stops itself before the limit; canopy starts it again while a burst is on.
+  ci-burst:
+    run: [python3, deploy/ci-burst/burst.py]
+    timeout_minutes: 120

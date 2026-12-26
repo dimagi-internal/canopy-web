@@ -19,7 +19,8 @@ makes the record AND asks for the approval, in one transaction. Then:
   at most `CLEANUP_HOURS` more, so clearing up never waits for a person.
 * **`tick` is the supervisor.** While the record matches `running` and no turn is on it, the job
   is started again: a plain job has a time limit and a machine can go. The job must
-  therefore be safe to start twice.
+  therefore be safe to start twice. One that never got as far as collecting its access is
+  given up after `NEVER_OPENED`, with the reason on the record.
 """
 from __future__ import annotations
 
@@ -55,6 +56,8 @@ APPROVAL_HOURS = 12
 #: A turn that ended sooner than this did not get going: the next start waits longer each time.
 SHORT_TURN = dt.timedelta(minutes=5)
 MAX_BACKOFF_SECONDS = 600
+#: How long to keep trying a job that never got as far as collecting what was unlocked.
+NEVER_OPENED = dt.timedelta(minutes=20)
 _SALT = "workspace_apps.job"
 
 
@@ -299,6 +302,15 @@ def step(run_id: int, now=None) -> None:
             wait = min(15 * 2 ** min(run.short_ends, 8), MAX_BACKOFF_SECONDS) if short else 0
             run.next_start_at = now + dt.timedelta(seconds=wait)
             run.save(update_fields=["short_ends", "next_start_at"])
+            if run.opened_at is None and turn is not None:
+                # Nothing it could leave behind was ever unlocked, so giving up needs no clean-up.
+                why, said = turn.result_note or "The job could not start.", run.spec.get("note_field")
+                note = {said: why[:300]} if said else {}
+                if now - run.approved_at > NEVER_OPENED:
+                    _end(run, AppJobRun.ENDED, why)
+                    _write(run, rec, {**run.spec["lost"], **note}, "gave up")
+                    return
+                _write(run, rec, note, "could not start")
         if now >= run.next_start_at:
             _start(run)
 

@@ -90,6 +90,7 @@ def turn_app_job(request: HttpRequest, runner_id: uuid.UUID, turn_id: uuid.UUID)
     if run is None or not runner_may_hold_agent(rtok.runner, run.turn.agent):
         raise HttpError(404, "turn not found")
     now, aws = timezone.now(), {}
+    AppJobRun.objects.filter(pk=run.pk, opened_at=None).update(opened_at=now)
     for name, entry in jobs.aws_for(run, now).items():
         until = run.hard_end if name in run.spec["aws"]["until_done"] else run.access_until
         # STS's shortest session is 15 minutes: the last keys of a role may outlast it by less than that.

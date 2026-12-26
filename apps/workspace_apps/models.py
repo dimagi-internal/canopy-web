@@ -371,6 +371,8 @@ class AppJobRun(models.Model):
     hard_end = models.DateTimeField(null=True, blank=True)
     #: The latest turn that ran (or runs) the job; only this one is given anything.
     turn = models.ForeignKey("harness.Turn", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    #: When a machine first collected what the approval unlocked. Until then there is nothing to clean up.
+    opened_at = models.DateTimeField(null=True, blank=True)
     starts = models.PositiveIntegerField(default=0)
     short_ends = models.PositiveIntegerField(default=0)
     next_start_at = models.DateTimeField(null=True, blank=True)
