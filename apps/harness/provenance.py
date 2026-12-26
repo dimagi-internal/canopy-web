@@ -25,7 +25,8 @@ Three things live here, and only here:
 * **One log line** — `log_created()`, run on commit from a `post_save`
   receiver: `TURN_CREATED …` / `SESSION_CREATED …` on the `canopy.provenance`
   logger, with the same values as structured `extra=` fields for the JSON
-  formatter.
+  formatter. Ids only: never the prompt, a title, an address or an email, which the
+  rows keep and a log line must not (docs/architecture/logging.md).
 """
 from __future__ import annotations
 
@@ -39,7 +40,6 @@ from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.common import request_context
 
 from . import runner_requirements as rr
-from . import sensitivity
 from .models import Turn
 
 logger = logging.getLogger("canopy.provenance")
@@ -48,7 +48,6 @@ logger = logging.getLogger("canopy.provenance")
 PARENT_KEYS = ("turn", "session", "claude_session")
 _SNAPSHOT_KEYS = ("credential", "client", "user_agent", "request_id", "ip", "mcp_tool")
 _BARE = re.compile(r'^[^\s"=]+$')
-PROMPT_HEAD = 80
 
 
 # -- what to record ----------------------------------------------------------
@@ -298,24 +297,21 @@ def _fmt(value) -> str:
 
 
 def credential_text(cred) -> str:
-    """`type:id:label` — `pat:42:laptop-cli`, `session`, `-` for none."""
+    """`type:id` — `pat:42`, `session`, `-` for none. Not its label, which a person wrote."""
     if not cred:
         return ""
-    parts = [str(cred.get("type") or "?")]
-    if cred.get("id") is not None or cred.get("label"):
-        parts += [str(cred.get("id") if cred.get("id") is not None else ""),
-                  str(cred.get("label") or "")]
-    return ":".join(parts)
+    kind = str(cred.get("type") or "?")
+    return kind if cred.get("id") is None else f"{kind}:{cred['id']}"
 
 
 def who_text(turn) -> str:
-    """`<kind>:<email|contact|agent>` for a turn's initiator."""
+    """`<kind>:<user id|contact#id|agent>` for a turn's initiator."""
     kind = turn.initiator_kind or "unknown"
     ident = ""
     if turn.initiator_user_id:
-        ident = getattr(turn.initiator_user, "email", "") or str(turn.initiator_user_id)
+        ident = str(turn.initiator_user_id)
     elif turn.initiator_contact_id:
-        ident = getattr(turn.initiator_contact, "email", "") or f"contact#{turn.initiator_contact_id}"
+        ident = f"contact#{turn.initiator_contact_id}"
     elif turn.initiator_agent:
         ident = turn.initiator_agent
     return f"{kind}:{ident}" if ident else kind
@@ -323,9 +319,9 @@ def who_text(turn) -> str:
 
 def _session_who(session) -> str:
     if session.created_by_id:
-        return f"user:{getattr(session.created_by, 'email', '') or session.created_by_id}"
+        return f"user:{session.created_by_id}"
     if session.contact_id:
-        return f"contact:{getattr(session.contact, 'email', '') or session.contact_id}"
+        return f"contact:{session.contact_id}"
     return "unknown"
 
 
@@ -335,7 +331,6 @@ def _common(obj) -> dict:
         "credential": credential_text(prov.get("credential")),
         "client": prov.get("client", ""),
         "ua": prov.get("user_agent", ""),
-        "ip": prov.get("ip", ""),
         "request_id": prov.get("request_id", ""),
         "mcp_tool": prov.get("mcp_tool", ""),
         "parent_turn": str(obj.parent_turn_id or "") or (prov.get("parent") or {}).get("turn", ""),
@@ -365,10 +360,6 @@ def turn_record(turn) -> dict:
     }
     if (turn.provenance or {}).get("clicked_by"):
         out["clicked_by"] = turn.provenance["clicked_by"]
-    # A sensitive turn's prompt is the person's words: the log line says only that
-    # there was one (`harness.sensitivity`).
-    out["prompt_head"] = ("" if sensitivity.is_sensitive(turn)
-                          else (turn.prompt or "")[:PROMPT_HEAD])
     return out
 
 
@@ -380,19 +371,13 @@ def session_record(session) -> dict:
         "origin": session.origin,
         "who": _session_who(session),
         **_common(session),
-        # A sensitive conversation keeps no title (`canopy_sessions.services`); the
-        # log line never carries one either way.
-        "title": "" if sensitivity.is_sensitive(session) else (session.title or "")[:PROMPT_HEAD],
     }
 
 
 def format_line(event: str, record: dict) -> str:
     parts = [event]
     for key, value in record.items():
-        if key in ("prompt_head", "title"):
-            parts.append(f"{key}={json.dumps(str(value or ''), ensure_ascii=False)}")
-        else:
-            parts.append(f"{key}={_fmt(value)}")
+        parts.append(f"{key}={_fmt(value)}")
     return " ".join(parts)
 
 

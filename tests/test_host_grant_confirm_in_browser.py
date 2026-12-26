@@ -16,6 +16,7 @@ import json
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client
+from django.utils import timezone
 
 from apps.common.views_debug import DEBUG_SESSION_MARKER
 from apps.tokens.models import DelegatedToken
@@ -32,7 +33,7 @@ def _browser(user, *, minted: bool = False) -> Client:
     client.force_login(user)
     if minted:
         session = client.session
-        session[DEBUG_SESSION_MARKER] = True
+        session[DEBUG_SESSION_MARKER] = {"minted_at": timezone.now().isoformat()}
         session.save()
     return client
 

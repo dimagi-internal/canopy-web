@@ -34,6 +34,7 @@ from collections.abc import Callable
 
 from django.http import HttpRequest, HttpResponse
 
+from apps.common.views_debug import is_minted
 from apps.tokens import kinds, stored_login
 from apps.tokens.models import stamp_last_used
 
@@ -556,15 +557,24 @@ def _sign_in_own_thread(request: HttpRequest, grant, login) -> None:
 MINTING_CREDENTIALS = kinds.names(may_mint=True) - {kinds.SESSION}
 
 
-def minting_refusal(request: HttpRequest) -> str | None:
+def minting_refusal(request: HttpRequest, *, locked: bool = False) -> str | None:
     """Why this request may not mint a credential, or None when it may.
 
     Reads the credential the middleware recorded (`auth_credential`), never a
     header, so it agrees with whatever actually authenticated the request. A
-    browser session records none and may mint; so may a plain PAT, which is
-    already the most a token can be."""
+    person's browser session records none and may mint; so may a plain PAT, which is
+    already the most a token can be. A login issued for one turn or one machine ends
+    with it, and a session minted from a token ends with that token, so neither may
+    mint something that outlives it.
+
+    `locked`: what this route mints is never handed to the caller. It is sealed to a
+    machine proved by its device key, or waits for a person's passkey, so a turn's or
+    machine's login may ask for it."""
     cred = getattr(request, "auth_credential", None)
     if not cred:
+        if not locked and is_minted(getattr(request, "session", None)):
+            return ("A credential cannot be minted from a session that a token opened: it would outlive "
+                    "that token. Sign in to canopy in a browser.")
         return None
     kind = cred.get("type") or "unknown"
     if kind not in MINTING_CREDENTIALS:
@@ -573,7 +583,21 @@ def minting_refusal(request: HttpRequest) -> str | None:
             "limits that token carries. Sign in to canopy in a browser, or use a "
             "personal access token."
         )
+    if not locked and issued_for_a_turn_or_machine(request):
+        return ("A credential cannot be minted with a login issued for one turn or one machine: it would "
+                "outlive that login. A person can mint it, signed in to canopy in a browser.")
     return None
+
+
+def issued_for_a_turn_or_machine(request: HttpRequest) -> bool:
+    """The request came with an agent login canopy-web issued for one turn, session or machine."""
+    from apps.harness.models import MachineAgentToken, TurnAgentToken  # noqa: PLC0415 — only a mint asks
+
+    kind = kinds.of_request(request)
+    token_id = (getattr(request, "auth_credential", None) or {}).get("id")
+    return kind is not None and kind.name == kinds.PAT and token_id is not None and (
+        TurnAgentToken.objects.filter(token_id=token_id).exists()
+        or MachineAgentToken.objects.filter(token_id=token_id).exists())
 
 
 def _apply_acting_cap(request: HttpRequest) -> None:

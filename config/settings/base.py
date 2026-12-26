@@ -175,6 +175,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.tokens.mint_session.MintedSessionMiddleware",  # a session a token opened ends with that token
     "apps.tokens.middleware.BearerTokenAuthMiddleware",  # PAT bearer auth (after AuthenticationMiddleware, before LoginRequired)
     # Who is in which workspace, read once per request (apps/workspaces/request_memo.py);
     # after auth, which reads memberships of its own on a token's first use.

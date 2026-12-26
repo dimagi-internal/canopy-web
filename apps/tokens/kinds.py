@@ -35,7 +35,8 @@ class Kind:
     signs_in_a_user: bool
     #: It may mint another credential (a PAT, a session, an agent's login). Only a
     #: credential at least as long-lived and as wide as what it mints: anything
-    #: narrower would launder its limit away (`tokens.middleware.minting_refusal`).
+    #: narrower would launder its limit away (`tokens.middleware.minting_refusal`, which
+    #: also refuses a PAT issued for one turn or machine, and a session a token opened).
     may_mint: bool = False
     #: It is a turn speaking for the person who asked, not that person: refused
     #: where only the person may act (their memory page, its audit and grants).

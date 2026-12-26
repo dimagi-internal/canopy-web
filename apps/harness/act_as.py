@@ -142,7 +142,7 @@ EXCLUDED_PATTERNS: dict[str, str] = {
     r"^/api/canopy-sessions/attachments/[^/]+/sealed$": "sealed attachments",
     r"^/api/canopy-sessions/[^/]+/content$": "permanently deleting a session's content",
     r"^/api/harness/runners/[^/]+/(vault|vault-keeper|mint|credential|credentials|logins|google-mint"
-    r"|delegated-checks|turns/[^/]+/agent-token)(/|$)": "the runner protocol and runner credentials",
+    r"|delegated-checks|turns/[^/]+/(agent-token|github-token|connections))(/|$)": "the runner protocol and runner credentials",
     r"^/api/(sessions|sessions/arcs|storyboards|walkthroughs)/[^/]+/rotate-token$": "rotating a share token",
     r"^/api/storyboards/[^/]+/share$": "minting a share token",
     r"^/api/slack-config/[^/]+/config-token$": "a Slack configuration token",

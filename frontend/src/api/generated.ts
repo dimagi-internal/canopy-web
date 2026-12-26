@@ -16896,7 +16896,8 @@ export interface paths {
          * The short-lived token of the person who started this turn
          * @description The access token the person who started this turn lent its agent. 404 unless this runner holds the
          *     turn and that person has one for `provider` now; never anyone else's, and never on a turn someone
-         *     else started. It cannot be renewed: when it runs out, they sign in again.
+         *     else started. It cannot be renewed: when it runs out, they sign in again. Only with this
+         *     runner's own runner token: any other credential is refused.
          */
         readonly get: operations["turn_temporary_token"];
         readonly put?: never;

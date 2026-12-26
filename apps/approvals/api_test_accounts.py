@@ -79,7 +79,7 @@ def adopt_test_account(request: HttpRequest, slug: str, payload: AdoptTestAccoun
     ws = Workspace.objects.filter(slug=slug).first()
     if ws is None or not wsvc.is_member(request.user, slug):
         raise HttpError(404, "not found")
-    refused = minting_refusal(request)
+    refused = minting_refusal(request, locked=True)
     if refused:
         raise HttpError(403, refused)
     try:

@@ -101,7 +101,7 @@ def create_test_person(request: HttpRequest, slug: str, payload: TestPersonIn) -
     (a caller, act-as or OAuth token is refused)."""
     ws = _workspace(request, slug)
     _may(request, ws)
-    refused = minting_refusal(request)  # a caller, act-as or OAuth token never mints a login
+    refused = minting_refusal(request, locked=True)  # a caller, act-as or OAuth token never mints a login
     if refused:
         raise HttpError(403, refused)
     try:
@@ -130,7 +130,7 @@ def issue_test_person_token(request: HttpRequest, slug: str, user_id: int) -> St
     409 `cli_required` without its device proof). Refused (409) while the vault holds `vault_name`."""
     ws = _workspace(request, slug)
     _may(request, ws)
-    refused = minting_refusal(request)
+    refused = minting_refusal(request, locked=True)
     if refused:
         raise HttpError(403, refused)
     tp = _one(ws, user_id)
@@ -163,7 +163,7 @@ def renew_test_person(request: HttpRequest, slug: str, user_id: int, payload: Te
     one, never with a caller, act-as or OAuth token."""
     ws = _workspace(request, slug)
     _may(request, ws)
-    refused = minting_refusal(request)  # extending a login's life is minting it again
+    refused = minting_refusal(request, locked=True)  # extending a login's life is minting it again
     if refused:
         raise HttpError(403, refused)
     return _out(testpeople.renew(_one(ws, user_id), payload.expires_in_days))

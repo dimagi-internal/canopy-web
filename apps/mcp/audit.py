@@ -123,6 +123,7 @@ def log_act_as_rest_call(request, grant, status: int) -> None:
     """The call-log row for a REST request an act-as-you token made — the same row an MCP
     call writes, so every request under the permission reads "<agent> as <person>"
     (`tokens.middleware.act_as_call_log`)."""
+    from apps.harness import act_as  # noqa: PLC0415 — the middleware loads this module before harness's models
     from .api_tools import tool_operation  # noqa: PLC0415 — api_tools loads fastmcp and the API schema; only an act-as REST request pays
 
     method = request.method.upper()
@@ -134,7 +135,7 @@ def log_act_as_rest_call(request, grant, status: int) -> None:
         ok=bool(status) and status < 400,
         error="" if status < 400 else f"HTTP {status}",
         workspace=getattr(request, "workspace_slug", None),
-        acting_agent=grant.agent.slug,
+        acting_agent=act_as.actor(grant),
         act_as_grant=str(grant.pk),
         via_mcp=False,  # the analytics fact is an MCP call's; a REST request is not one
     )
