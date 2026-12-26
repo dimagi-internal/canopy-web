@@ -1883,6 +1883,94 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/mail/domains/{workspace}/{domain_id}/products": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Which products send their own mail from a domain (admin or owner)
+         * @description The workspace's products, whether each may send, how its mail went, and the addresses canopy stopped writing
+         *     to. An address is shown as a hint, and nothing a product wrote is kept to show.
+         */
+        readonly get: operations["list_product_mail"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/mail/domains/{workspace}/{domain_id}/products/{slug}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Let a product send its own mail, from one address and up to a daily limit (admin or owner)
+         * @description The product sends as `<local_part>@<domain>` and cannot choose another. `daily_cap` is its own limit; all
+         *     products together may use at most half of the domain's.
+         */
+        readonly put: operations["set_product_mail"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/mail/domains/{workspace}/{domain_id}/products/{slug}/suppressed/{suppressed_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** Let a product write to an address again after a bounce or complaint (admin or owner) */
+        readonly delete: operations["allow_product_mail_address"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/product/v1/mail": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Whether this product could send mail now
+         * @description Checks the set-up and today's limit and sends nothing. `code` is the refusal a send would get now, "" when
+         *     `ready`.
+         */
+        readonly get: operations["product_get_mail"];
+        readonly put?: never;
+        /**
+         * Send one automatic message to one person
+         * @description Off until an admin of the product's workspace turns it on and names the address it sends from. Plain text, one
+         *     person. The same `idempotency_key` never sends twice: a retry answers what became of the first. Canopy keeps no copy
+         *     of what it says. A refusal's `detail` starts with its code: `not_enabled`, `suppressed`, `key_reused`,
+         *     `in_progress`, `outcome_unknown`, `domain_suspended`, `domain_not_verified`, `bad_recipient`, `daily_limit`,
+         *     `domain_limit`, `provider_refused` or `mail_off`.
+         */
+        readonly post: operations["product_send_mail"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/slack-config/{workspace}": {
         readonly parameters: {
             readonly query?: never;
@@ -30940,6 +31028,116 @@ export interface components {
         readonly MailEmptiedOut: {
             /** Deleted */
             readonly deleted: number;
+        };
+        /** ProductMailAdminListOut */
+        readonly ProductMailAdminListOut: {
+            /** Most */
+            readonly most: number;
+            /** Items */
+            readonly items: readonly components["schemas"]["ProductMailAdminOut"][];
+        };
+        /** ProductMailAdminOut */
+        readonly ProductMailAdminOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Enabled */
+            readonly enabled: boolean;
+            /** Local Part */
+            readonly local_part: string;
+            /** Address */
+            readonly address: string;
+            /** Daily Cap */
+            readonly daily_cap: number;
+            /** Sends Elsewhere */
+            readonly sends_elsewhere: string;
+            /** Sent Today */
+            readonly sent_today: number;
+            /** Last 7 Days */
+            readonly last_7_days: {
+                readonly [key: string]: number;
+            };
+            /** Suppressed */
+            readonly suppressed: readonly components["schemas"]["ProductMailSuppressedOut"][];
+        };
+        /** ProductMailSuppressedOut */
+        readonly ProductMailSuppressedOut: {
+            /** Id */
+            readonly id: number;
+            /** Address */
+            readonly address: string;
+            /** Reason */
+            readonly reason: string;
+            /** At */
+            readonly at: string;
+        };
+        /** ProductMailSettingIn */
+        readonly ProductMailSettingIn: {
+            /** Enabled */
+            readonly enabled: boolean;
+            /**
+             * Local Part
+             * @description The one address it sends from, before the @.
+             */
+            readonly local_part: string;
+            /**
+             * Daily Cap
+             * @description The most messages it may send in 24 hours.
+             */
+            readonly daily_cap: number;
+        };
+        /** ProductMailSentOut */
+        readonly ProductMailSentOut: {
+            /** Status */
+            readonly status: string;
+            /** Duplicate */
+            readonly duplicate: boolean;
+            /** Sent Today */
+            readonly sent_today: number;
+            /** Daily Limit */
+            readonly daily_limit: number;
+        };
+        /**
+         * ProductMailIn
+         * @description One message from a product to one person. There is no sender to name: an admin named it.
+         */
+        readonly ProductMailIn: {
+            /**
+             * To
+             * @description One email address.
+             */
+            readonly to: string;
+            /**
+             * Subject
+             * @description One line. Mail programs show it in lists, so it holds no link or code.
+             */
+            readonly subject: string;
+            /**
+             * Text
+             * @description Plain text. Canopy keeps no copy.
+             */
+            readonly text: string;
+            /**
+             * Idempotency Key
+             * @description Yours, one per message: the same key never sends twice for 30 days, however often you retry.
+             */
+            readonly idempotency_key: string;
+        };
+        /** ProductMailReadyOut */
+        readonly ProductMailReadyOut: {
+            /** Ready */
+            readonly ready: boolean;
+            /** Code */
+            readonly code: string;
+            /** Reason */
+            readonly reason: string;
+            /** From Address */
+            readonly from_address: string;
+            /** Sent Today */
+            readonly sent_today: number;
+            /** Daily Limit */
+            readonly daily_limit: number;
         };
         /** SlackChannelAllowOut */
         readonly SlackChannelAllowOut: {
@@ -76835,6 +77033,279 @@ export interface operations {
                     readonly "application/json": {
                         readonly [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    readonly list_product_mail: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly domain_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductMailAdminListOut"];
+                };
+            };
+        };
+    };
+    readonly set_product_mail: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly domain_id: number;
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProductMailSettingIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductMailAdminOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly allow_product_mail_address: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly domain_id: number;
+                readonly slug: string;
+                readonly suppressed_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductMailAdminOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly product_get_mail: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductMailReadyOut"];
+                };
+            };
+            /** @description Unauthorized */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly product_send_mail: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProductMailIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductMailSentOut"];
+                };
+            };
+            /** @description Unauthorized */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bad Gateway */
+            readonly 502: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

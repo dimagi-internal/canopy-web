@@ -11,9 +11,9 @@ Not here: IMAP, composing HTML, custom folders or labels, shared inboxes, replyi
 **Rip-out list** — the code and config to delete, in this order. It is step 4 of the runbook's removal sequence ([mail-domain-onboarding.md § Remove the feature](../runbooks/mail-domain-onboarding.md#remove-the-feature)), which first removes the domains and the `canopy-web-mail` stack:
 
 1. `uv run python manage.py migrate mail zero` on every database **first**, while the code that knows the tables still exists (reversing 0002 deletes threads whose route is gone, since 0001 needs one).
-2. Backend: delete `apps/mail/` (its daily tick and mailbox registrations go with it); the `"apps.mail"` line in `INSTALLED_APPS` and the `# --- Mail domains (apps/mail) ---` `MAIL_*` block in `config/settings/base.py`; the `mail_router` import and `api.add_router("/mail", …)` lines in `apps/api/api.py`; `"/api/mail/ses/"` in `apps/common/middleware.py`'s public prefixes; `"mail"` in `PRODUCT` in `tests/test_architecture_boundary.py` and its row in `ARCHITECTURE.md`. `enqueue_turn`'s server-only `authserv_id` kwarg is generic and may stay.
-3. Tests: `tests/test_mail_*.py`, `tests/fixtures/mail/`, and the `mail_dns` block in the root `conftest.py`.
-4. Frontend: `src/api/mail.ts`; `src/components/mail/`; `src/pages/MailInboxPage.tsx` (+ test); `src/pages/WorkspaceEmailPage.tsx` (+ test); `src/pages/agents/AgentMailSection.tsx` (+ test); the Mail tab in `src/components/agents/AgentLeftNav.tsx`; the `email` and agent `mail` entries in `src/router.tsx`; the Email section in `src/pages/WorkspaceSettingsPage.tsx`; both descriptors in `src/guide/surfaces.ts` (the agent one with `group: 'Agent workspace'`) and the agent-rail count in `src/guide/grouping.test.ts`; then regenerate `src/api/generated.ts`.
+2. Backend: delete `apps/mail/` (its daily tick and mailbox registrations go with it); the `"apps.mail"` line in `INSTALLED_APPS` and the `# --- Mail domains (apps/mail) ---` `MAIL_*` block in `config/settings/base.py`; the `mail_router` and `product_mail` imports and their `api.add_router(…)` lines in `apps/api/api.py`; `"/api/mail/ses/"` in `apps/common/middleware.py`'s public prefixes; `"mail"` in `PRODUCT` in `tests/test_architecture_boundary.py` and its row in `ARCHITECTURE.md`. `enqueue_turn`'s server-only `authserv_id` kwarg is generic and may stay.
+3. Tests: `tests/test_mail_*.py`, `tests/test_product_mail*.py`, `tests/fixtures/mail/`, and the `mail_dns` block in the root `conftest.py`.
+4. Frontend: `src/api/mail.ts`; `src/components/mail/`; `src/pages/MailInboxPage.tsx` (+ test); `src/pages/WorkspaceEmailPage.tsx` (+ test); `src/pages/ProductMail.tsx` (+ test); `src/pages/agents/AgentMailSection.tsx` (+ test); the Mail tab in `src/components/agents/AgentLeftNav.tsx`; the `email` and agent `mail` entries in `src/router.tsx`; the Email section in `src/pages/WorkspaceSettingsPage.tsx`; both descriptors in `src/guide/surfaces.ts` (the agent one with `group: 'Agent workspace'`) and the agent-rail count in `src/guide/grouping.test.ts`; then regenerate `src/api/generated.ts`.
 5. Docs: this file, the runbook, the mail lines in `CLAUDE.md`, the Mail section of `api-channels.md`, and the Email/Mail entries in `pages.md`.
 6. Deploy: remove the `Mail*` parameters and `MAIL_*` env lines from `deploy/aws/canopy-web.cfn.yaml` (`MailEnabled=false` and the stack/bucket teardown are runbook steps 2–3).
 
@@ -56,6 +56,17 @@ A team (`docs/architecture/teams.md`) may hold ONE address of kind `team` on a d
 - **An agent named directly and through the team address is woken once:** both copies land in the same mailbox, which dedupes on Message-ID.
 - **A team agent's own mail to the address wakes the others, never itself** (`team_mail._sent_it`, any of its addresses).
 - **A reply-all keeps the address:** the canopy CLI's reply-all Cc is every participant but the agent's own addresses; a reply that lets canopy pick its To also gets the team address on Cc when the thread came through it (`api._keep_team_address`). Naming the recipients explicitly is left alone.
+
+## A product's own mail
+
+A website cannot hold a mailbox, so a product (`apps/products`) sends its own automatic mail (a link to set a password) through its workspace's domain: `POST /api/product/v1/mail`, signed as it signs its reports ([connecting-a-product.md](connecting-a-product.md) § 6). `apps/mail/product_mail.py` (docstring: the rules) and `apps/mail/product_mail_api.py`.
+
+- **Off until an admin of the workspace that owns the domain turns it on** (Settings → Email → Product mail, `MailProductSender`) and names its one address, never an agent's own. Only a product of that same workspace; one that moves away can no longer send.
+- **Caps:** its own daily limit; all products together at most half of the domain's cap (`product_mail.products_cap`), so a flood cannot use up what people and agents need. Its sends count toward the domain's cap, and its bounces toward the domain's reputation.
+- **At most once:** the idempotency key is claimed in a row that commits before SES is called, with the client library's retries off. An answer that never came leaves the key spent (`outcome_unknown`).
+- **Nothing it says is kept:** no thread, no `MailMessage`, no subject; `MailProductSend` holds the time, the status, a hint of the address and keyed hashes. Mail coming in for a product's address, to any recipient, is stored and forwarded without quoted text, links, HTML, attachments or its raw copy (`product_mail.without_quotes`), so no reply or bounce notice shows an agent the link. SES's own `incoming/` object still expires after 7 days.
+- **A permanent bounce or a complaint** stops that product writing to the address (`MailProductSuppression`) until an admin allows it again on the same page.
+- **Replies** follow the address's route like any other mail: give it one, or the catch-all takes them.
 
 ## AWS side (`deploy/aws/canopy-mail.cfn.yaml`, stack `canopy-web-mail`, labs account, us-east-1)
 

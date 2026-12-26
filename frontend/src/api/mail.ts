@@ -67,6 +67,34 @@ export async function deleteMailRoute(workspace: string, domainId: number, route
   ensureOk(res, 'Failed to remove the route')
 }
 
+export type ProductMailAdminOut = components['schemas']['ProductMailAdminOut']
+export type ProductMailAdminListOut = components['schemas']['ProductMailAdminListOut']
+export type ProductMailSettingIn = components['schemas']['ProductMailSettingIn']
+
+/** Which products send their own automatic mail from a domain (admin or owner). */
+export async function listProductMail(workspace: string, domainId: number): Promise<ProductMailAdminListOut> {
+  const res = await apiV2.GET('/api/mail/domains/{workspace}/{domain_id}/products', {
+    params: { path: { workspace, domain_id: domainId } } })
+  ensureOk(res, 'Failed to load product mail')
+  return res.data as ProductMailAdminListOut
+}
+
+export async function setProductMail(workspace: string, domainId: number, slug: string,
+  body: ProductMailSettingIn): Promise<ProductMailAdminOut> {
+  const res = await apiV2.PUT('/api/mail/domains/{workspace}/{domain_id}/products/{slug}', {
+    params: { path: { workspace, domain_id: domainId, slug } }, body })
+  ensureOk(res, 'Failed to save product mail')
+  return res.data as ProductMailAdminOut
+}
+
+export async function allowProductMailAddress(workspace: string, domainId: number, slug: string,
+  suppressedId: number): Promise<ProductMailAdminOut> {
+  const res = await apiV2.DELETE('/api/mail/domains/{workspace}/{domain_id}/products/{slug}/suppressed/{suppressed_id}', {
+    params: { path: { workspace, domain_id: domainId, slug, suppressed_id: suppressedId } } })
+  ensureOk(res, 'Failed to allow the address')
+  return res.data as ProductMailAdminOut
+}
+
 // Superuser only: let `shareWith` and every workspace below it hold addresses on a
 // domain owned by `workspace`.
 export async function shareMailDomain(workspace: string, domainId: number,

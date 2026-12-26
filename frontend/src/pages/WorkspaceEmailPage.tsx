@@ -20,6 +20,7 @@ import {
 import { listMembers, type MemberOut } from '@/api/workspaces'
 import { scopedPath } from '@/lib/scopedLinks'
 import { InboundMailLog } from '@/pages/InboundMailLog'
+import { ProductMail } from '@/pages/ProductMail'
 import { errorText } from '../api/problem'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { AgentPicker } from '@/components/agents/AgentPicker'
@@ -398,6 +399,10 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
         )}
       </div>
 
+
+      {manage && owned && domain.status !== 'pending' && (
+        <ProductMail key={domain.daily_send_cap} workspace={workspace} domainId={domain.id} domainName={domain.name} />
+      )}
 
       {manage && owned && domain.status !== 'pending' && <InboundMailLog workspace={workspace} domainId={domain.id} />}
 

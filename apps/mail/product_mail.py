@@ -35,7 +35,7 @@ from apps.products.models import Product
 
 from . import domains, ses
 from .addresses import header_line, is_address
-from .models import MailDomain, MailMessage, MailProductSend, MailProductSender, MailProductSuppression, MailRoute
+from .models import MailDomain, MailProductSend, MailProductSender, MailProductSuppression, MailRoute
 
 logger = logging.getLogger(__name__)
 
