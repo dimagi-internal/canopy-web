@@ -27,6 +27,7 @@ class WorkspaceAppsConfig(AppConfig):
         from .models import AppInstallation, AppRecord  # noqa: PLC0415 — models: the app registry is not ready at module load
 
         post_delete.connect(_app_removed, sender=AppInstallation, dispatch_uid="workspace_apps.connection_shares")
+        pre_delete.connect(_app_going, sender=AppInstallation, dispatch_uid="workspace_apps.app_email_app")
         pre_delete.connect(_record_going, sender=AppRecord, dispatch_uid="workspace_apps.app_email")
         from apps.workspaces import guests  # noqa: PLC0415 — the registry of what a guest may be in for
 
@@ -106,6 +107,12 @@ def _record_going(sender, instance, **kwargs):
     from .app_email import outbox  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     outbox.forget(instance.emails.filter(erased_at__isnull=True))
+
+
+def _app_going(sender, instance, **kwargs):
+    from .app_email import control  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    control.removed(instance)
 
 
 def _email_event(event: dict) -> bool:

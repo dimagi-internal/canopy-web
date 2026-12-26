@@ -59,10 +59,16 @@ def workspace_exists(slug: str) -> bool:
     return Workspace.objects.filter(slug=slug).exists()
 
 
+def app_of(inst: AppInstallation) -> str:
+    """Which app this is, for as long as the workspace has it or installs it again."""
+    return f"{inst.workspace_id}/{inst.key}"
+
+
 def app_row(inst: AppInstallation, *, make: bool = False) -> AppEmailControl | None:
+    key = f"app:{app_of(inst)}"
     if make:
-        return AppEmailControl.objects.get_or_create(key=f"app:{inst.pk}", defaults={"installation": inst})[0]
-    return AppEmailControl.objects.filter(key=f"app:{inst.pk}").first()
+        return AppEmailControl.objects.get_or_create(key=key, defaults={"workspace_id": inst.workspace_id})[0]
+    return AppEmailControl.objects.filter(key=key).first()
 
 
 def to_hash(address: str) -> str:
@@ -149,12 +155,12 @@ def suppressed(address: str, hashed: str, inst: AppInstallation | None) -> Reaso
     if address and common_email.suppressed([address]):
         return Reason("test_person", "this is a test person: canopy sends them no email", hard=True)
     row = (AppEmailSuppression.objects.filter(to_hash=hashed)
-           .filter(Q(installation__isnull=True) | Q(installation=inst)).order_by("installation_id").first())
+           .filter(app__in=["", app_of(inst)] if inst else [""]).order_by("app").first())
     return Reason("suppressed", _SUPPRESSED[row.reason], hard=True) if row else None
 
 
-def suppress(hashed: str, reason: str, inst: AppInstallation | None = None) -> None:
-    row, made = AppEmailSuppression.objects.get_or_create(to_hash=hashed, installation=inst, defaults={"reason": reason})
+def suppress(hashed: str, reason: str, app: str = "") -> None:
+    row, made = AppEmailSuppression.objects.get_or_create(to_hash=hashed, app=app, defaults={"reason": reason})
     # A bounce or a complaint outlasts a person's own stop, which they may take back.
     if not made and row.reason == AppEmailSuppression.STOPPED and reason != AppEmailSuppression.STOPPED:
         row.reason = reason
@@ -166,7 +172,7 @@ def suppress(hashed: str, reason: str, inst: AppInstallation | None = None) -> N
 
 def limits(inst: AppInstallation | None) -> dict:
     out = dict(DEFAULTS)
-    keys = ["server"] + ([f"ws:{inst.workspace_id}", f"app:{inst.pk}"] if inst else [])
+    keys = ["server"] + ([f"ws:{inst.workspace_id}", f"app:{app_of(inst)}"] if inst else [])
     rows = {r.key: r.limits or {} for r in AppEmailControl.objects.filter(key__in=keys)}
     for k in keys:  # the narrowest wins
         out.update({n: v for n, v in rows.get(k, {}).items() if n in DEFAULTS})
@@ -190,21 +196,21 @@ def over_cap(row: AppEmail, *, now=None, waiting_too: bool = False) -> Reason | 
 
     if row.kind == AppEmail.TEST:
         return full("person", "you have sent as many as one person may", actor=row.actor) if row.actor_id else None
-    inst = row.installation
+    app = row.app
     found = (full("recipient", "this person has had as many app emails as one person may get", to_hash=row.to_hash)
              or (full("person", "you have sent as many as one person may", actor=row.actor, outside=False)
                  if row.actor_id and not row.outside else None)
-             or full("action", "this message has been sent as often as one message may", installation=inst,
+             or full("action", "this message has been sent as often as one message may", app=app,
                      action=row.action, outside=row.outside)
-             or full("app", "the app has sent as many as one app may", installation=inst)
+             or full("app", "the app has sent as many as one app may", app=app)
              or full("workspace", "the workspace has sent as many as one workspace may",
-                     installation__workspace_id=inst.workspace_id)
+                     app__startswith=app.partition("/")[0] + "/")
              or full("server", "canopy has sent as many app emails as it may"))
     if found or not row.outside:
         return found
-    if base.filter(outside=True, to_hash=row.to_hash, installation=inst, action=row.action).count() >= lim["outside_recipient"]:
+    if base.filter(outside=True, to_hash=row.to_hash, app=app, action=row.action).count() >= lim["outside_recipient"]:
         return Reason("cap", "a visitor's form has already sent this to that address today", hard=True)
-    hour = base.filter(outside=True, installation=inst, created_at__gte=now - HOUR).count()
+    hour = base.filter(outside=True, app=app, created_at__gte=now - HOUR).count()
     if hour >= lim["outside_app_hour"]:
         return Reason("cap", "visitors have set off as many emails as they may in an hour", hard=True)
     return None
@@ -225,18 +231,33 @@ def _end(qs, code: str, text: str) -> int:
 
 
 @transaction.atomic
-def set_app(inst: AppInstallation, *, on: bool, user, reply_to: str | None = None) -> int:
-    """Returns how many waiting messages turning it off cancelled. Turning it on also ends a pause."""
+def set_app(inst: AppInstallation, *, on: bool | None, user, reply_to: str | None = None) -> int:
+    """Returns how many waiting messages turning it off cancelled. Turning it on also ends a pause; `on=None` leaves
+    the switch and the pause as they are."""
     lock_server()
     row = app_row(inst, make=True)
     was_on = row.on
-    row.on, row.changed_by, row.paused_reason = on, user, ""
     if reply_to is not None:
         row.reply_to = reply_to
+    row.changed_by = user
+    if on is not None:
+        row.on, row.paused_reason = on, ""
     row.save()
-    if on and was_on:
+    if on is None or (on and was_on):
         return 0
     return _end(AppEmail.objects.filter(installation=inst), "off_app", "email was switched off for this app")
+
+
+@transaction.atomic
+def removed(inst: AppInstallation) -> None:
+    """The app is being removed: nothing of it goes out, who its emails were to and what they said is erased, and
+    installed again it starts off."""
+    mine = AppEmail.objects.filter(installation=inst)
+    if mine.exists():
+        lock_server()
+        _end(mine, "deleted", "the app was removed before it was due")
+        mine.update(to="", subject="", body="", ics="", why="", used={}, guard={}, erased_at=timezone.now())
+    AppEmailControl.objects.filter(key=f"app:{app_of(inst)}").update(on=False, reply_to="", changed_by=None)
 
 
 @transaction.atomic
@@ -245,7 +266,7 @@ def set_workspace(slug: str, *, on: bool, user) -> int:
     row = workspace_row(slug, make=True)
     row.on, row.changed_by = on, user
     row.save()
-    return 0 if on else _end(AppEmail.objects.filter(installation__workspace_id=slug), "off_workspace",
+    return 0 if on else _end(AppEmail.objects.filter(app__startswith=f"{slug}/"), "off_workspace",
                              "app email was stopped in this workspace")
 
 
@@ -289,30 +310,29 @@ def judge(row: AppEmail) -> str:
     since = timezone.now() - WEEK
     week = AppEmail.objects.filter(kind=AppEmail.APP, claimed_at__gte=since, state__in=AppEmail.WENT)
 
-    def why(qs, *, share: float, bounces: int, complaints: int) -> str:
+    def why(qs, *, share: float, bounces: int, complaints: int, least: int = 0) -> str:
         n = qs.count()
         b, c = qs.filter(delivery="bounced").count(), qs.filter(delivery="complained").count()
         if c >= complaints:
             return f"{c} people reported it as spam this week"
-        if b >= bounces and b > n * share:
+        if n >= least and b >= bounces and b > n * share:
             return f"{b} of {n} messages bounced this week"
         return ""
 
     paused = ""
-    if row.installation_id and row.outside:
-        own = week.filter(installation=row.installation_id, action=row.action, effect=row.effect, outside=True)
+    if row.app and row.outside:
+        own = week.filter(app=row.app, action=row.action, effect=row.effect, outside=True)
         said = why(own, share=PAUSE_BOUNCE_RATE, bounces=PAUSE_BOUNCES, complaints=PAUSE_COMPLAINTS)
         if said and AppEmailApproval.objects.filter(installation=row.installation_id, action=row.action, effect=row.effect,
                                                     paused_reason="").update(paused_reason=said):
             paused = "message"
-    elif row.installation_id:
-        said = why(week.filter(installation=row.installation_id, outside=False), share=PAUSE_BOUNCE_RATE,
+    elif row.app:
+        said = why(week.filter(app=row.app, outside=False), share=PAUSE_BOUNCE_RATE,
                    bounces=PAUSE_BOUNCES, complaints=PAUSE_COMPLAINTS)
-        if said and AppEmailControl.objects.filter(key=f"app:{row.installation_id}", paused_reason="") \
+        if said and AppEmailControl.objects.filter(key=f"app:{row.app}", paused_reason="") \
                 .update(paused_reason=said):
             paused = "app"
-    said = why(week, share=SERVER_BOUNCE_RATE, bounces=int(SERVER_MIN_SENDS * SERVER_BOUNCE_RATE) + 1,
-               complaints=SERVER_COMPLAINTS) if week.count() >= SERVER_MIN_SENDS else ""
+    said = why(week, share=SERVER_BOUNCE_RATE, bounces=1, complaints=SERVER_COMPLAINTS, least=SERVER_MIN_SENDS)
     if said and AppEmailControl.objects.filter(key="server", paused_reason="").update(paused_reason=said):
         paused = "server"
     return paused

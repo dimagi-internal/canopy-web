@@ -421,6 +421,8 @@ def _validate_effect(where: str, raw, fields: dict, settings: dict, params: dict
             _fail(f"{where}.ics.date_field", "must be a date field")
         if ics.get("duration_field") is not None and ics["duration_field"] not in fields:
             _fail(f"{where}.ics.duration_field", "must name a field of the collection")
+        if ics.get("location_field") is not None and ics["location_field"] not in fields:
+            _fail(f"{where}.ics.location_field", "must name a field of the collection")
         if ics.get("timezone_field") is not None and fields.get(ics["timezone_field"], {}).get("type") not in ("text", "enum"):
             _fail(f"{where}.ics.timezone_field", "must name a text field holding a zone name (Europe/London)")
         out["ics"] = {k: ics[k] for k in ("date_field", "time_field", "duration_field", "location_field",

@@ -188,6 +188,9 @@ def _confirm_email(exc: outbox.NeedsConfirmation, inst: AppInstallation, user, a
                    payload: ActionIn | BulkActionIn) -> ProblemError:
     """409: nothing was done yet. canopy (never the app's page) shows the person who this emails and what it says;
     running it again with `confirm_email` set to the token is their yes."""
+    if hasattr(user, "agent_identity"):  # it would be told the way to say yes, and nobody would have seen it
+        return ProblemError(403, "A person has to confirm this email", detail="a person has to see who this emails and "
+                            "what it says before it goes: ask them to run it in the app", type_=TYPE_CONFIRM_EMAIL)
     live = [m for m in exc.messages if m["state"] != "refused"]
     first = live[0]
     return ProblemError(

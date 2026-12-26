@@ -32,7 +32,11 @@ BATCH = 50
 ERASE_AFTER = dt.timedelta(days=30)
 HELD_FOR = dt.timedelta(days=14)
 #: The provider answered, and the answer is "not now": nothing was accepted.
-_TRY_AGAIN = {"TooManyRequestsException", "ThrottlingException", "Throttling", "LimitExceededException", "SlowDown"}
+_TRY_AGAIN = {"TooManyRequestsException", "ThrottlingException", "Throttling", "LimitExceededException", "SlowDown",
+              # This server's own login or settings, not the message: worth another try once they are put right.
+              "ExpiredToken", "ExpiredTokenException", "RequestExpired", "UnrecognizedClientException", "InvalidClientTokenId",
+              "AccessDenied", "AccessDeniedException", "SendingPausedException", "AccountSuspendedException",
+              "MailFromDomainNotVerifiedException"}
 
 
 class Later(Exception):  # noqa: N818 — an outcome, not an error
@@ -80,7 +84,7 @@ def deliver(*, sender: str, to: str, raw: bytes, uid: str) -> str:
 
 
 def stop_url(row: AppEmail) -> str:
-    token = signing.dumps({"h": row.to_hash, "i": row.installation_id}, salt=STOP_SALT, compress=True)
+    token = signing.dumps({"h": row.to_hash, "a": row.app}, salt=STOP_SALT, compress=True)
     return f"{settings.CANOPY_PUBLIC_BASE_URL.rstrip('/')}/api/public-apps/-/email-stop/{token}"
 
 
@@ -306,9 +310,6 @@ def tidy(now=None) -> dict:
     stale = AppEmail.objects.filter(state=AppEmail.HELD, created_at__lt=now - HELD_FOR, send_at__lt=now).update(
         state=AppEmail.DISCARDED, ended_at=now,
         reasons=[Reason("expired", f"nobody released it in {HELD_FOR.days} days").out()])
-    n = 0
-    for row in AppEmail.objects.filter(erased_at__isnull=True, ended_at__lt=now - ERASE_AFTER)[:2000]:
-        row.erase()
-        row.save()
-        n += 1
+    old = AppEmail.objects.filter(erased_at__isnull=True, ended_at__lt=now - ERASE_AFTER)
+    n = outbox.forget(old.filter(pk__in=list(old.values_list("pk", flat=True)[:2000])))
     return {"discarded": stale, "erased": n}

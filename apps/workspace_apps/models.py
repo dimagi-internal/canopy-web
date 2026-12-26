@@ -298,14 +298,13 @@ class AppScheduledEmail(models.Model):
 
 class AppEmailControl(models.Model):
     """One switch of app email (`app_email/control.py`): the server's, a workspace's or an app's row, by `key`
-    ("server", "ws:<slug>", "app:<installation id>"). No row means the default: server and workspace on, an app OFF.
+    ("server", "ws:<slug>", "app:<slug>/<app key>"). No row means the default: server and workspace on, an app OFF.
+    An app's row outlives its removal, switched off, so installing it again does not forget that it was paused.
     The server's row is also the lock the sender claims under, and holds the salt address hashes are made with."""
 
-    key = models.CharField(max_length=80, unique=True)
+    key = models.CharField(max_length=200, unique=True)
     workspace = models.ForeignKey("workspaces.Workspace", null=True, blank=True, on_delete=models.CASCADE,
                                   related_name="+")
-    installation = models.OneToOneField(AppInstallation, null=True, blank=True, on_delete=models.CASCADE,
-                                        related_name="email_control")
     on = models.BooleanField(default=False)
     #: canopy stopped it by itself (bounces, complaints): why, in plain words. Mail waits, held, until a person resumes.
     paused_reason = models.CharField(max_length=300, blank=True, default="")
@@ -343,20 +342,20 @@ class AppEmailApproval(models.Model):
 
 class AppEmailSuppression(models.Model):
     """An address app email is never sent to again: it bounced, it complained, or its owner said stop. A salted hash,
-    never the address. No installation: every app; else only that one (the person chose so on the stop page)."""
+    never the address. `app`: "" for every app, else only that one ("<workspace>/<app key>": the person chose so on
+    the stop page)."""
 
     BOUNCED, COMPLAINED, STOPPED = "bounced", "complained", "stopped"
     REASONS = [(BOUNCED, "bounced"), (COMPLAINED, "complained"), (STOPPED, "asked for no more")]
 
     to_hash = models.CharField(max_length=64)
-    installation = models.ForeignKey(AppInstallation, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    app = models.CharField(max_length=200, blank=True, default="")
     reason = models.CharField(max_length=12, choices=REASONS)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["to_hash", "installation"], name="app_email_suppressed_once",
-                                    nulls_distinct=False),
+            models.UniqueConstraint(fields=["to_hash", "app"], name="app_email_suppressed_once"),
         ]
 
 
@@ -377,8 +376,11 @@ class AppEmail(models.Model):
     uid = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
     #: `test`: "send me a test"; `probe`: the server's own check that bounces reach canopy (no app).
     kind = models.CharField(max_length=6, default=APP)
-    installation = models.ForeignKey(AppInstallation, null=True, blank=True, on_delete=models.CASCADE,
+    #: Null once the app is removed: the row stays, erased, so the caps and a late bounce still count.
+    installation = models.ForeignKey(AppInstallation, null=True, blank=True, on_delete=models.SET_NULL,
                                      related_name="emails")
+    #: "<workspace>/<app key>" (`control.app_of`): what the caps count by, whichever installation wrote it.
+    app = models.CharField(max_length=200, blank=True, default="")
     record = models.ForeignKey(AppRecord, null=True, blank=True, on_delete=models.SET_NULL, related_name="emails")
     record_ref = models.BigIntegerField(default=0)
     collection = models.CharField(max_length=40, blank=True, default="")
@@ -432,6 +434,7 @@ class AppEmail(models.Model):
             models.Index(fields=["installation", "state", "-created_at"]),
             models.Index(fields=["to_hash", "-created_at"]),
             models.Index(fields=["record", "to_hash"]),
+            models.Index(fields=["app", "claimed_at"]),
             models.Index(fields=["claimed_at"]),
         ]
 

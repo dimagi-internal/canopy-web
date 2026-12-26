@@ -212,8 +212,7 @@ def update_workspace_app_email(request: HttpRequest, workspace: str, key: str, p
     for one in payload.approve:
         _set_message(inst, m, one.action, one.effect, digest=one.digest, user=request.user, stopped=False)
     if payload.on is not None or payload.reply_to is not None:
-        on = payload.on if payload.on is not None else bool(now and now.on)
-        control.set_app(inst, on=on, user=request.user, reply_to=reply_to if payload.on is not False else None)
+        control.set_app(inst, on=payload.on, user=request.user, reply_to=reply_to if payload.on is not False else None)
     return _screen(inst, request.user)
 
 
@@ -261,9 +260,11 @@ def list_workspace_app_emails(request: HttpRequest, workspace: str, key: str, st
       viewer_write="a person may stop or release what they set off themselves; the rest is the app's maintainers'")
 def act_on_workspace_app_emails(request: HttpRequest, workspace: str, key: str, payload: EmailActIn) -> list[dict]:
     """`release` sends a held message past reasons a person may judge (never a cap, a suppressed address or a missing
-    approval) and records who did it. `discard` stops one that is held or has not gone yet: the undo. Maintainers act on
+    approval) and records who did it; an agent's own login cannot. `discard` stops one that is held or has not gone yet: the undo. Maintainers act on
     any; anyone else only on messages they set off."""
     inst = _installation(request, workspace, key, enabled=False, guest_ok=True)
+    if payload.do == "release" and hasattr(request.user, "agent_identity"):
+        raise HttpError(403, "a person has to release a held email")
     if not payload.ids or len(payload.ids) > 500:
         raise HttpError(422, "name 1 to 500 emails")
     rows = AppEmail.objects.filter(installation=inst, pk__in=payload.ids)
@@ -397,12 +398,15 @@ def _press(do: str, label: str, main: bool = False) -> str:
             f"{escape(label)}</button></form>")
 
 
-def _stop_token(token: str) -> tuple[str, AppInstallation | None] | None:
+def _stop_token(token: str) -> tuple[str, str, AppInstallation | None] | None:
+    """(the address's hash, the app it came from, that app if it is still here)."""
     try:
         raw = signing.loads(token, salt=sender.STOP_SALT)
-        return str(raw["h"]), AppInstallation.objects.select_related("workspace").filter(pk=raw["i"]).first()
+        hashed, app = str(raw["h"]), str(raw["a"])
     except (signing.BadSignature, KeyError, TypeError):
         return None
+    workspace, _, key = app.partition("/")
+    return hashed, app, AppInstallation.objects.select_related("workspace").filter(workspace_id=workspace, key=key).first()
 
 
 @stop_router.get("/-/email-stop/{token}", summary="The page an app email's stop link opens")
@@ -412,13 +416,13 @@ def show_app_email_stop(request: HttpRequest, token: str) -> HttpResponse:
     found = _stop_token(token)
     if found is None:
         return _page("This link is not valid", "<p>Copy the whole link from the email and try again.</p>", 404)
-    hashed, inst = found
+    hashed, app, inst = found
     rows = list(AppEmailSuppression.objects.filter(to_hash=hashed, reason=AppEmailSuppression.STOPPED))
-    if any(r.installation_id is None for r in rows):
+    if any(not r.app for r in rows):
         return _page("You get no more of these emails", "<p>No app on Canopy emails this address.</p>"
                      + _press("undo", "I want them again"))
     name = f"{inst.name} ({inst.workspace.display_name})" if inst else "this app"
-    if inst and any(r.installation_id == inst.pk for r in rows):
+    if any(r.app == app for r in rows):
         return _page("You get no more of these emails", f"<p>{escape(name)} no longer emails this address.</p>"
                      + _press("all", "Stop emails from every app on Canopy") + _press("undo", "I want them again"))
     return _page("Stop these emails?", "<p>The people who use the app may still write to you themselves.</p>"
@@ -434,13 +438,13 @@ def act_app_email_stop(request: HttpRequest, token: str) -> HttpResponse:
     found = _stop_token(token)
     if found is None:
         return _page("This link is not valid", "<p>Copy the whole link from the email and try again.</p>", 404)
-    hashed, inst = found
+    hashed, app, _inst = found
     do = request.POST.get("do") or "all"
     mine = AppEmailSuppression.objects.filter(to_hash=hashed, reason=AppEmailSuppression.STOPPED)
     if do == "undo":
         mine.delete()
         return _page("You will get them again", "<p>Emails from apps on Canopy may reach this address again.</p>")
-    control.suppress(hashed, AppEmailSuppression.STOPPED, inst if do == "app" and inst else None)
+    control.suppress(hashed, AppEmailSuppression.STOPPED, app if do == "app" else "")
     return _page("Done: no more of these emails", "<p>Anything not sent yet is stopped too.</p>"
                  + _press("undo", "I want them again"))
 

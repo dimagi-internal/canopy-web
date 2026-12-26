@@ -14,6 +14,8 @@ from uuid import uuid4
 from django.core import signing
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Q
+from django.db.models.fields.json import KeyTransform
 from django.utils import timezone
 
 from ..models import LIVE, AppEmail, AppInstallation, AppRecord
@@ -34,7 +36,7 @@ TEN_MINUTES = dt.timedelta(minutes=10)
 #: address list longer than both of these.
 BURST, SAME_TEXT, MANY_MIN, MANY_TIMES = 30, 10, 8, 2
 #: Reasons that are asked again each time; the rest are about the text and stay as first found.
-DYNAMIC = {"paused", "not_approved", "cap", "suppressed", "test_person", "changed", "follow_up"}
+DYNAMIC = {"paused", "not_approved", "rewritten", "cap", "suppressed", "test_person", "changed", "follow_up"}
 
 
 class NeedsConfirmation(Exception):  # noqa: N818 — reads as the condition
@@ -124,6 +126,11 @@ def written(inst: AppInstallation, m: dict, action: str, index: int, rec: AppRec
     body = ctx.render(text["body"]).strip()
     to_visitor = ctx.is_visitor_written(e["to_field"]) if e.get("to_field") else False
     reasons = checks.words(subject, body, values=ctx.values, missing=ctx.missing)
+    # The invite's place is text too: every rule below sees it.
+    ics_spec = e.get("ics") if e.get("ics") and ctx.raw(e["ics"]["date_field"]) else None
+    place = ctx._value(ics_spec["location_field"]) if ics_spec and ics_spec.get("location_field") else ""
+    if ics_spec and words.encrypted_app(m):
+        ctx.private.append(ics_spec["date_field"])
     if len(subject) > words.MAX_SUBJECT or len(body) > words.MAX_BODY:
         reasons.append(Reason("long", "it is longer than an app email may be", hard=True))
     if ctx.private or (custom and words.encrypted_app(m)):
@@ -133,17 +140,16 @@ def written(inst: AppInstallation, m: dict, action: str, index: int, rec: AppRec
     settled = " ".join([text["subject"], text["body"], *(str(words.setting(m, p.split(".", 1)[1]) or "")
                         for p, _ in ctx.values if p.startswith("settings."))]) if not custom else ""
     exact = {link, *ctx.links, *checks.links(settled)} - {""}
-    reasons += checks.link_reasons(f"{subject}\n{body}", hosts=set((m.get("email") or {}).get("hosts") or []),
+    reasons += checks.link_reasons(f"{subject}\n{body}\n{place}", hosts=set((m.get("email") or {}).get("hosts") or []),
                                    exact=exact)
     reasons += checks.passes_as_canopy(f"{inst.name} {inst.workspace.display_name}", subject)
     ics = ""
-    if e.get("ics") and ctx.raw(e["ics"]["date_field"]):
-        at = words.slot(ctx, e["ics"])
-        cancel = bool(e["ics"].get("cancel"))
+    if ics_spec:
+        at = words.slot(ctx, ics_spec)
+        cancel = bool(ics_spec.get("cancel"))
         found = checks.invite(start=at.start, zoned=at.zoned, now=timezone.now())
         reasons += [r for r in found if not (cancel and r.code == "past")]
         if at.start is not None:
-            place = str(ctx.raw(e["ics"].get("location_field") or "") or "") if e["ics"].get("location_field") else ""
             ics = words.ics_text(uid=f"app-{inst.pk}-{rec.pk}@canopy", title=subject, at=at, location=place,
                                  description=body, cancel=cancel, sequence=int(timezone.now().timestamp()))
     return ctx, {"subject": subject, "body": body, "ics": ics, "reasons": reasons, "custom": custom or bool(e.get("to_param")),
@@ -237,7 +243,7 @@ def write(inst: AppInstallation, m: dict, action: str, rec: AppRecord, *, space:
         if e.get("to_field"):
             used["@" + e["to_field"]] = words.sha(ctx.raw(e["to_field"]))
         row_of = dict(
-            installation=inst, record=rec, record_ref=rec.pk, collection=rec.collection, action=action, effect=i,
+            installation=inst, app=control.app_of(inst), record=rec, record_ref=rec.pk, collection=rec.collection, action=action, effect=i,
             name=name[:120], digest=words.digest(inst, m, action, i), subject=out["subject"][:300],
             body=out["body"][:words.MAX_BODY], ics=out["ics"], ics_cancel=bool(out["ics"]) and bool(e["ics"].get("cancel")),
             why=words.why(m, action, e)[:300], outside=out["outside"], confirmed=asks.confirmed, used=used,
@@ -306,18 +312,27 @@ def recheck(row: AppEmail, m: dict | None = None) -> tuple[str, list[Reason]]:
     if rec is None:
         return AppEmail.CANCELLED, [Reason("deleted", "the record was deleted before it was due", hard=True)]
     try:
-        m["actions"][row.action]["effects"][row.effect]
+        effect = m["actions"][row.action]["effects"][row.effect]
         ctx = words.Ctx(inst, m, rec, {})
         still = applies(ctx, row.guard)
         now_is = {p: words.sha(ctx.raw(p.removeprefix("@"))) for p in row.used}
     except (KeyError, IndexError):
         return AppEmail.CANCELLED, [Reason("deleted", "the app no longer has this message", hard=True)]
+    if effect.get("enabled_setting") and not words.setting(m, effect["enabled_setting"]):
+        return AppEmail.CANCELLED, [Reason("off_setting", "the app's setting for this email was switched off", hard=True)]
     if not still:
         return AppEmail.CANCELLED, [Reason("undone", "the record changed before it was due", hard=True)]
     never = control.suppressed(row.to, row.to_hash, inst)
     if never:
         return AppEmail.REFUSED, [never]
     out = control.waiting(inst, m, row.action, row.effect)
+    if not out and row.digest != words.digest(inst, m, row.action, row.effect):
+        out.append(Reason("rewritten", "it was written from wording nobody approved, or that has changed since: "
+                                       "discard it and send it again", hard=True))
+    out += checks.passes_as_canopy(f"{inst.name} {inst.workspace.display_name}", row.subject)
+    if row.ics and not row.ics_cancel and "past" not in row.waived:
+        at = words.slot(ctx, effect.get("ics") or {}) if effect.get("ics") else None
+        out += [r for r in checks.invite(start=at.start, zoned=at.zoned, now=timezone.now()) if r.code == "past"] if at else []
     moved = [p for p, v in row.used.items() if now_is[p] != v]
     if any(p.startswith("@") for p in moved):
         out.append(Reason("address_changed", "the address on the record changed: send it again from the record", hard=True))
@@ -383,10 +398,30 @@ def discard(pk: int, inst: AppInstallation, user) -> AppEmail:
     return row
 
 
+def about(inst: AppInstallation, m: dict, recs: list[AppRecord]):
+    """The emails about these records: their own, and those of records that point at one (an interview's, for the
+    person interviewed)."""
+    ids: dict[str, list[int]] = {}
+    for r in recs:
+        ids.setdefault(r.collection, []).append(r.pk)
+    mine = Q(record__in=[r.pk for r in recs])
+    for name, spec in m["collections"].items():
+        for key, f in spec["fields"].items():
+            if f["type"] == "ref" and f.get("collection") in ids:
+                points = AppRecord.objects.filter(installation=inst, collection=name).alias(_ref=KeyTransform(key, "data"))
+                mine |= Q(record__in=points.filter(_ref__in=ids[f["collection"]]).values("pk"))
+    return AppEmail.objects.filter(mine, installation=inst, erased_at__isnull=True)
+
+
+@transaction.atomic
 def forget(rows) -> int:
     """Erase who these were to and what they said; stop the ones still waiting."""
+    ids = list(rows.values_list("pk", flat=True))
+    if not ids:
+        return 0
+    control.lock_server()  # as the claim does: a message is either already going, or stopped here
     n = 0
-    for row in rows:
+    for row in AppEmail.objects.select_for_update().filter(pk__in=ids):
         if row.state in (AppEmail.QUEUED, AppEmail.HELD):
             row.state, row.ended_at = AppEmail.CANCELLED, timezone.now()
             row.reasons = [Reason("deleted", "the person's data was deleted before it was due", hard=True).out()]
@@ -420,9 +455,15 @@ def shown(row: AppEmail) -> dict:
     return out
 
 
-def kept(effects: list[dict]) -> list[dict]:
-    """What the record's history stores of `effects`: never the words."""
+def told(effects: list[dict]) -> list[dict]:
+    """What a bulk run answers: who and what became of it, without each one's words."""
     return [{k: v for k, v in e.items() if k not in ("subject", "body")} for e in effects]
+
+
+def kept(effects: list[dict]) -> list[dict]:
+    """What the record's history stores of `effects`: never the words, nor who it was to (`as_now` reads both from
+    the row, so erasing the row erases them)."""
+    return [{k: v for k, v in e.items() if k not in ("to", "subject", "body")} for e in effects]
 
 
 def as_now(effects_of: list[list[dict]]) -> list[list[dict]]:
@@ -432,6 +473,6 @@ def as_now(effects_of: list[list[dict]]) -> list[list[dict]]:
 
     def one(e: dict) -> dict:
         row = rows.get(e.get("id")) if e.get("type") == "email" else None
-        return {**e, "state": row.state, "status": status(row), "subject": row.subject} if row else e
+        return {**e, "to": row.to, "state": row.state, "status": status(row), "subject": row.subject} if row else e
 
     return [[one(e) for e in effects or []] for effects in effects_of]

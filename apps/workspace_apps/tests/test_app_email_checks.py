@@ -52,6 +52,8 @@ def test_ordinary_prose_is_not_a_mistake(body):
 @pytest.mark.parametrize("text,code", [
     ("see https://bit.ly/x", "shortener"), ("see www.tinyurl.com/x", "shortener"), ("https://1.2.3.4/a", "link_odd"),
     ("https://dimagi.com@evil.io/a", "link_odd"), ("https://dіmagi.com/", "link_odd"), ("http://evil.io/a", "link"),
+    ("https://evil.io\\.dimagi.com/x", "link_odd"), ("https://bit.ly./x", "shortener"), ("see bit.ly/x", "shortener"),
+    ("log in at evil.io/login", "link"), ("https://evil.io:443/a", "link"), ("https://[::1]/a", "link_odd"),
     ("https://notdimagi.com/", "link"), ("https://dimagi.com.evil.io/", "link")])
 def test_a_link_the_app_did_not_name(text, code):
     assert _codes(checks.link_reasons(text, hosts={"dimagi.com"}, exact=set())) == [code]
@@ -84,3 +86,9 @@ def test_an_invite_for_a_past_or_unread_time():
     assert _codes(checks.invite(start=NOW - dt.timedelta(days=2), zoned=False, now=NOW)) == ["past"]
     assert _codes(checks.invite(start=None, zoned=True, now=NOW)) == ["invite_time"]
     assert checks.invite(start=NOW + dt.timedelta(hours=1), zoned=True, now=NOW) == []
+
+
+@pytest.mark.parametrize("text", ["Either and/or both, 24/7.", "Write to a@evil.io/x", "e.g. this", "on 12.05/13.05",
+                                  "https://www.dimagi.com:443/jobs, dimagi.com/jobs."])
+def test_what_is_no_link_of_somebody_elses(text):
+    assert checks.link_reasons(text, hosts={"dimagi.com"}, exact=set()) == []

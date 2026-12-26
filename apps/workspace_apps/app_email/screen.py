@@ -200,6 +200,6 @@ def test_send(inst: AppInstallation, m: dict, action: str, effect: int, user) ->
     e = m["actions"][action]["effects"][effect]
     to = user.email.strip().lower()
     return AppEmail.objects.create(
-        kind=AppEmail.TEST, installation=inst, action=action, effect=effect, to=to, to_hash=control.to_hash(to),
+        kind=AppEmail.TEST, installation=inst, app=control.app_of(inst), action=action, effect=effect, to=to, to_hash=control.to_hash(to),
         name=(e.get("name") or m["actions"][action]["label"])[:120], subject=got["subject"][:300], body=got["body"],
         why="you asked for this test", actor=user, send_at=timezone.now())

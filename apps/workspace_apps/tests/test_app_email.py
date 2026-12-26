@@ -242,7 +242,7 @@ def test_workers_racing_send_each_email_once_and_stop_at_the_cap(world, hiring, 
         _reject(rec, _cand(rec, rec.job, email=f"c{i}@applicants.dev", name="Ada " + "ABCDEFGHIJKL"[i]))
     assert AppEmail.objects.filter(state="queued").count() == 12
     AppEmail.objects.update(send_at=timezone.now())
-    AppEmailControl.objects.filter(key=f"app:{hiring.pk}").update(limits={"app": 9})
+    AppEmailControl.objects.filter(key=f"app:{control.app_of(hiring)}").update(limits={"app": 9})
     errors = []
 
     def work():
@@ -384,7 +384,7 @@ def test_each_cap_holds_and_nobody_waives_it_from_the_screen(world, hiring, emai
     first = _cand(rec, rec.job)
     _one(_reject(rec, first))
     emailing.go()
-    key = {"workspace": "ws:dimagi", "server": "server"}.get(cap, f"app:{hiring.pk}")
+    key = {"workspace": "ws:dimagi", "server": "server"}.get(cap, f"app:{control.app_of(hiring)}")
     control.workspace_row("dimagi", make=True)
     AppEmailControl.objects.filter(key=key).update(limits={cap: 1})
     same = "ada@applicants.dev" if cap == "recipient" else "bo@applicants.dev"
@@ -456,7 +456,7 @@ def test_a_form_cannot_be_used_to_flood(hiring, careers, monkeypatch):
     assert [_apply(m, hiring, careers.job, email="one@applicants.dev")[0]["state"] for _ in range(2)] == ["queued", "held"]
     AppEmail.objects.all().update(text_hash="x")
     assert _apply(m, hiring, careers.job, email="one@applicants.dev")[0]["state"] in ("queued", "refused")
-    AppEmailControl.objects.filter(key=f"app:{hiring.pk}").update(limits={"outside_app_hour": 3})
+    AppEmailControl.objects.filter(key=f"app:{control.app_of(hiring)}").update(limits={"outside_app_hour": 3})
     n = AppEmail.objects.count()
     (e,) = _apply(m, hiring, careers.job, i=7)
     assert "too many forms" in e["status"] and AppEmail.objects.count() == n
@@ -538,7 +538,7 @@ def test_the_stop_link(world, hiring, emailing, rec):
     r = c.get(f"/{path}")
     assert r.status_code == 200 and b"ada@" not in r.content and not AppEmailSuppression.objects.exists()
     assert c.post(f"/{path}", {"do": "app"}).status_code == 200
-    assert AppEmailSuppression.objects.get().installation == hiring
+    assert AppEmailSuppression.objects.get().app == control.app_of(hiring)
     assert c.post(f"/{path}", {"List-Unsubscribe": "One-Click"}).status_code == 200  # a mail app's own button
     assert emailing.go() == {} and emailing.sent == []
     row.refresh_from_db()
@@ -621,7 +621,7 @@ def test_words_and_addresses_go_and_the_outcome_stays(world, hiring, emailing, r
     found = services.subject_export(hiring, email="ada@applicants.dev")
     assert found["emails"][0]["status"] == "sent" and "Hi Ada Lovelace" in found["emails"][0]["text"]
     assert "body" not in AppRecordEvent.objects.get(action="reject_and_email").effects[0]
-    services._forget_history([AppRecord.objects.get(pk=rid)])
+    services._forget_history(hiring, hiring.manifest, [AppRecord.objects.get(pk=rid)])
     row.refresh_from_db()
     assert (row.state, row.to, row.subject, row.body) == ("sent", "", "", "")
     assert "ada@" not in str(list(AppRecordEvent.objects.filter(record_id=rid).values("changes", "effects")))
@@ -659,3 +659,128 @@ def test_the_provider_event_route_retries_when_it_could_not_store(monkeypatch, c
         raise RuntimeError
     monkeypatch.setattr(reputation, "_SENDERS", [boom])
     assert client.post("/api/mail/ses/events/", body, content_type=J).status_code == 500
+
+
+# --- asked again when it is due ------------------------------------------------------------
+
+
+def _changed(inst, **settings):
+    m = json.loads(json.dumps(inst.manifest))
+    for k, v in settings.items():
+        m["settings"][k]["value"] = v
+    return m
+
+
+def _state(row, m=None):
+    row.refresh_from_db()
+    state, reasons = outbox.recheck(row, m)
+    return state, [r.code for r in reasons]
+
+
+def test_what_was_written_from_other_wording_is_never_the_approved_message(hiring, emailing, rec):
+    row = _one(_reject(rec, _cand(rec, rec.job)))
+    assert _state(row) == ("queued", [])
+    AppEmail.objects.filter(pk=row.pk).update(digest="0" * 64, state="held")
+    assert _state(row) == ("held", ["rewritten"])
+    with pytest.raises(outbox.NotNow, match="wording nobody approved"):
+        outbox.release(row.pk, hiring, None)
+
+
+def _interview(rec, **kw):
+    day = (timezone.now() + dt.timedelta(days=5)).date().isoformat()
+    r = _act(rec, "schedule_interview", {"application": _cand(rec, rec.job), "job": rec.job, "kind": "Technical", "date": day,
+                                         "time": "14:30", "duration": 45, "interviewers": "kim@dimagi.com",
+                                         "meeting_link": "https://meet.dimagi.com/x", **kw})
+    assert r.status_code == 200, r.content
+    return AppEmail.objects.get(to="ada@applicants.dev")
+
+
+def test_an_invite_released_too_late_does_not_go(hiring, emailing, rec, monkeypatch):
+    row = _interview(rec)
+    assert "past" not in _codes(row)
+    later = timezone.now() + dt.timedelta(days=9)
+    monkeypatch.setattr(outbox.timezone, "now", lambda: later)
+    assert "past" in _state(row)[1]
+
+
+def test_a_setting_switched_off_and_a_renamed_workspace_stop_what_waits(world, hiring, emailing, rec):
+    row = _interview(rec)
+    assert _state(row, _changed(hiring, send_interview_emails=False)) == ("cancelled", ["off_setting"])
+    type(world["ws"]).objects.filter(pk="dimagi").update(display_name="C4nopy Security")
+    assert "imitates" in _state(AppEmail.objects.get(pk=row.pk))[1]
+
+
+def test_an_invites_place_is_read_like_the_rest_of_its_text(hiring, emailing, rec):
+    from apps.workspace_apps.app_email import words
+    m = json.loads(json.dumps(hiring.manifest))
+    m["actions"]["apply"]["effects"][0]["ics"] = {"date_field": "applied_on", "time_field": "phone", "location_field": "location"}
+    m["settings"]["ack_body"]["value"] = m["settings"]["ack_subject"]["value"] = "Thank you for applying."
+    app = AppRecord.objects.get(pk=_cand(rec, rec.job))
+    app.data |= {"location": "Win at evil.io/now", "applied_on": "2030-01-01", "phone": "10:00"}
+    _, out = outbox.written(hiring, m, "apply", 0, app, {})
+    assert {"relay", "link"} <= {r.code for r in out["reasons"]}
+    assert words.encrypted_app(m) is False
+    m["collections"]["note"]["encrypted"] = True
+    _, out = outbox.written(hiring, m, "apply", 0, app, {})
+    assert "private" in {r.code for r in out["reasons"]} and "evil.io" not in out["ics"]
+
+
+# --- who may, and what a removal keeps -----------------------------------------------------
+
+
+def test_an_agents_login_neither_confirms_nor_releases(world, hiring, emailing, rec):
+    from apps.agents.models import Agent
+
+    bot = user_with_password("bot")
+    WorkspaceMembership.objects.create(user=bot, workspace=world["ws"], role=WorkspaceMembership.ADMIN)
+    Agent.objects.create(slug="bot", name="Bot", workspace=world["ws"], user=bot)
+    c, rid = _client(bot), _cand(rec, rec.job)
+    r = c.post(f"{H}/actions/email_candidate", {"record": rid, "input": {}, "params": {"subject": "Hi", "body": "Hello there"}},
+               content_type=J)
+    assert r.status_code == 403 and "token" not in r.json() and not AppEmail.objects.exists()
+    held = _one(_reject(rec, _cand(rec, rec.job, email="x@gmial.com")))
+    r = c.post(f"{E}/outbox", {"ids": [held.pk], "do": "release"}, content_type=J)
+    assert r.status_code == 403 and AppEmail.objects.get(pk=held.pk).state == "held"
+
+
+def test_changing_the_reply_to_leaves_a_pause_and_the_switch_alone(world, hiring, emailing):
+    AppEmailControl.objects.filter(key=f"app:{control.app_of(hiring)}").update(paused_reason="3 of 4 messages bounced")
+    r = _client(world["admin"]).patch(E, {"reply_to": world["admin"].email}, content_type=J)
+    assert r.status_code == 200 and r.json()["reply_to"] == world["admin"].email
+    assert r.json()["paused_reason"] == "3 of 4 messages bounced" and r.json()["on"] is True
+
+
+def test_removing_an_app_erases_its_mail_and_forgets_no_count(world, hiring, emailing, rec):
+    sent = _one(_reject(rec, _cand(rec, rec.job)))
+    emailing.go()
+    waiting = _one(_reject(rec, _cand(rec, rec.job, email="bo@applicants.dev")))
+    app = control.app_of(hiring)
+    AppEmailControl.objects.filter(key=f"app:{app}").update(paused_reason="2 people reported it as spam this week")
+    assert _client(world["admin"]).delete(H).status_code == 204
+    sent.refresh_from_db()
+    waiting.refresh_from_db()
+    assert (sent.state, sent.to, sent.body, waiting.state, waiting.to) == ("sent", "", "", "cancelled", "")
+    r = _client(world["admin"]).post(f"{BASE}/", {"template": "hiring"}, content_type=J)
+    assert r.status_code == 201
+    row = control.app_row(rec_inst())
+    assert row.on is False and row.paused_reason
+    AppEmailControl.objects.filter(pk=row.pk).update(limits={"app": 1})
+    assert control.over_cap(AppEmail(app=app, installation=rec_inst(), to_hash="z")).code == "cap"
+    _event(sent, "Bounce", bounce={"bounceType": "Permanent"})  # late, and still heard
+    assert control.suppressed("", sent.to_hash, None).code == "suppressed"
+
+
+def test_a_persons_data_going_takes_the_mail_of_records_about_them(hiring, emailing, rec):
+    row = _interview(rec)
+    app = AppRecord.objects.get(collection="application")
+    services._forget_history(hiring, hiring.manifest, [app])
+    row.refresh_from_db()
+    assert (row.state, row.to, row.body) == ("cancelled", "", "")
+    assert "applicants.dev" not in str(list(AppRecordEvent.objects.filter(collection="interview").values("effects")))
+
+
+def test_five_complaints_stop_the_server_however_little_it_sends(world, hiring, emailing, rec):
+    for i in range(5):
+        _reject(rec, _cand(rec, rec.job, email=f"c{i}@applicants.dev"))
+    AppEmail.objects.update(state="sent", claimed_at=timezone.now(), delivery="complained")
+    assert control.judge(AppEmail.objects.first()) == "server" and control.server_off().code == "paused_server"

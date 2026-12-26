@@ -1157,6 +1157,7 @@ def act(inst: AppInstallation, *, roles: set[str], action: str, record_id: int |
         effects=[], actor=user if authed else None, actor_label=label, client_ip=client_ip,
     )
     if op == "delete":
+        outbox.forget(outbox.about(inst, m, [rec]))
         rec.delete()
         return {"id": record_id}
     _then(inst, m, action, spec, rec, pvals, user, label, space)
@@ -1213,7 +1214,7 @@ def act_bulk(inst: AppInstallation, *, roles: set[str], action: str, record_ids:
         except (Refused, ValueError) as exc:
             failed.append({"id": rid, "error": str(exc)})
     asks.settle(records=len(ids))
-    return {"done": done, "failed": failed, "_effects": outbox.kept(emails)}
+    return {"done": done, "failed": failed, "_effects": outbox.told(emails)}
 
 
 # --- private links (one record, one holder) ----------------------------------------------
@@ -1412,9 +1413,9 @@ def retention_preview(inst: AppInstallation, now=None) -> list[dict]:
     return out
 
 
-def _forget_history(recs: list[AppRecord]) -> None:
+def _forget_history(inst: AppInstallation, m: dict, recs: list[AppRecord]) -> None:
     """The history kept the old values, and who its emails were to: those go too, keeping that each thing happened."""
-    outbox.forget(AppEmail.objects.filter(record__in=recs))
+    outbox.forget(outbox.about(inst, m, recs))
     events = AppRecordEvent.objects.filter(record__in=recs)
     events.update(changes={})
     # A visitor is labelled by the address they typed.
@@ -1441,12 +1442,12 @@ def retention_apply(inst: AppInstallation, now=None) -> dict:
                 cc, _, cf = c.partition(".")
                 kids, key = _data_keys(AppRecord.objects.filter(installation=inst, space=LIVE, collection=cc), cf)
                 kids = kids.filter(**{key(cf): rec.pk})
-                _forget_history(list(kids))
+                _forget_history(inst, m, list(kids))
                 kids.delete()
             if rule.get("delete"):
                 file_ids = [rec.data[k] for k, f in fields.items() if f["type"] == "file" and rec.data.get(k)]
                 AppFile.objects.filter(installation=inst, pk__in=file_ids).delete()
-                _forget_history([rec])
+                _forget_history(inst, m, [rec])
                 AppRecordEvent.objects.create(installation=inst, space=LIVE, record=None, record_ref=rec.pk,
                                               collection=rec.collection, action=f"retention:{rule['name']}",
                                               op="delete", changes={}, effects=[], actor_label="retention")
@@ -1464,7 +1465,7 @@ def retention_apply(inst: AppInstallation, now=None) -> dict:
                 data["_anonymized"] = rule["name"]
                 rec.data = data
                 rec.save(update_fields=["data"])
-                _forget_history([rec])
+                _forget_history(inst, m, [rec])
                 AppRecordEvent.objects.create(installation=inst, space=LIVE, record=rec, record_ref=rec.pk,
                                               collection=rec.collection, action=f"retention:{rule['name']}",
                                               op="update", changes={k: "removed" for k in rule["anonymize"]},

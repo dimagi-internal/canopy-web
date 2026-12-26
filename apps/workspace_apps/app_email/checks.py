@@ -10,7 +10,6 @@ import datetime as dt
 import re
 import unicodedata
 from dataclasses import dataclass
-from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
@@ -117,7 +116,9 @@ def words(subject: str, body: str, *, values: list[tuple[str, str]], missing: li
 
 # --- links ---------------------------------------------------------------------------------
 
-_LINK = re.compile(r"(?:https?://|www\.)[^\s<>\"']+", re.I)
+#: Written out, or bare with a path (`evil.org/login`), which most mail apps also make pressable.
+_LINK = re.compile(r"(?:https?://|www\.)[^\s<>\"']+|(?<![\w@.\-/])(?:[a-z0-9-]+\.)+[a-z]{2,24}/[^\s<>\"']+", re.I)
+_PLAIN_HOST = re.compile(r"[a-z0-9.-]+")
 SHORTENERS = {"bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd", "buff.ly", "rebrand.ly", "cutt.ly", "shorturl.at",
               "rb.gy", "t.ly", "tiny.cc", "lnkd.in", "bl.ink", "s.id", "v.gd", "short.io", "soo.gd", "clck.ru", "qr.ae"}
 
@@ -128,10 +129,12 @@ def links(text: str) -> list[str]:
 
 
 def host_of(link: str) -> str:
-    try:
-        return (urlsplit(link if "://" in link else f"https://{link}").hostname or "").lower().removeprefix("www.")
-    except ValueError:
+    """The host a browser would open, or "" when the link is written so that two readers could disagree."""
+    where = re.split(r"[/?#]", link.partition("://")[2] if "://" in link else link, maxsplit=1)[0]
+    host = re.sub(r":\d*$", "", where).lower().rstrip(".").removeprefix("www.")
+    if "\\" in link or not _PLAIN_HOST.fullmatch(host):
         return ""
+    return host
 
 
 def _under(host: str, allowed: str) -> bool:
@@ -146,8 +149,7 @@ def link_reasons(text: str, *, hosts: set[str], exact: set[str]) -> list[Reason]
         host = host_of(link)
         if any(_under(host, s) for s in SHORTENERS):
             return [Reason("shortener", f"{host} hides where a link goes: use the full link", hard=True)]
-        parts = link.partition("://")[2].partition("/")[0]
-        if not host or "@" in parts or re.fullmatch(r"[\d.]+|\[.*\]", host) or not host.isascii() or "xn--" in host:
+        if not host or re.fullmatch(r"[\d.]+", host) or "xn--" in host:
             return [Reason("link_odd", "a link is written in a way used to hide where it goes", hard=True)]
         if link not in exact and not any(_under(host, h) for h in hosts):
             odd.append(host)
