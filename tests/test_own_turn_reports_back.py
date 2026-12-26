@@ -1,15 +1,19 @@
-"""Reporting back and handing back by `turn_id`: a live turn with no session linked yet is told to
-try again, and naming a turn opens nobody else's session."""
+"""An agent's own live turn reports back and hands back when its session is linked only by
+`Turn.canopy_session`, as a dispatched or scheduled turn's is (`access.own_work_session`): its
+own turn only, and a turn with no session linked yet is told to try again."""
 from __future__ import annotations
 
 import pytest
 
+from apps.agents.models import Agent
+from apps.canopy_sessions import access
 from apps.canopy_sessions.models import Session
 from apps.harness.models import Turn
 from tests.token_helpers import pat_client
 
 from .fixtures.session_ownership import (  # noqa: F401 — the fixture
     _dispatched_turn,
+    _managed_child,
     _reports_in_parent,
     w,
 )
@@ -39,6 +43,30 @@ def _untouched(w, *sessions):
     for s in sessions:
         s.refresh_from_db()
         assert s.handback == "" and s.reported_back_at is None
+
+
+def test_a_turn_linked_only_by_canopy_session_reports_back(w):
+    child, turn = _work(w)
+    r = _post(w["hal"].user, "report-back", turn_id=str(turn.pk))
+    assert r.status_code == 200, r.content
+    report = _reports_in_parent(w).get()
+    assert "https://x/pr/1" in report.prompt and report.initiator_user == w["jj"]
+    child.refresh_from_db()
+    assert child.reported_back_at is not None
+
+
+@pytest.mark.parametrize("managed", [True, False])
+def test_a_turn_linked_only_by_canopy_session_hands_back_and_keeps_it(w, managed):
+    if managed:
+        child = _managed_child(w)
+        turn = _dispatched_turn(child, w)
+    else:
+        child, turn = _work(w)
+    r = _post(w["hal"].user, "handback", turn_id=str(turn.pk))
+    assert r.status_code == 200, r.content
+    child.refresh_from_db()
+    turn.refresh_from_db()
+    assert (child.handback, turn.handback) == ("finished", "finished")
 
 
 def test_a_person_names_their_session_by_a_turn_linked_only_by_canopy_session(w):
@@ -100,3 +128,11 @@ def test_nobody_else_learns_that_a_turn_has_no_session_yet(w, route, who):
     _, turn = _work(w, canopy_session=None)
     r = _post(w[who], route, turn_id=str(turn.pk))
     assert (r.status_code, r.json()["detail"]) == (404, "no session you can open matches that")
+
+
+def test_the_slack_rule_is_not_widened(w):
+    """`own_turn_session` also lets a login move a Slack thread: it stays on `chat_session`."""
+    child, turn = _work(w)
+    assert access.own_turn_session(w["hal"].user, turn.pk) is None
+    assert access.own_work_session(w["hal"].user, turn.pk) == child
+    assert Agent.objects.get(pk=turn.agent_id).user_id == w["hal"].user_id

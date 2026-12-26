@@ -98,7 +98,7 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     """
     user = request.user
     managed = _managed_child_of(user, turn_id=payload.turn_id, session_id=payload.session_id)
-    own = (access.own_turn_session(user, payload.turn_id)
+    own = (access.own_work_session(user, payload.turn_id)
            if payload.turn_id and managed is None else None)
     agent = None
     if managed is not None:
@@ -148,7 +148,7 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
     shortly.
     """
-    session = access.own_turn_session(request.user, payload.turn_id) if payload.turn_id else None
+    session = access.own_work_session(request.user, payload.turn_id) if payload.turn_id else None
     if session is None:
         session = _session_by(request, turn_id=payload.turn_id, session_id=payload.session_id)
     now = timezone.now() if payload.kind else None

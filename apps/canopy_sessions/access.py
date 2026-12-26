@@ -1243,6 +1243,24 @@ def own_turn_session(user, turn_id):
     return session
 
 
+def own_work_session(user, turn_id):
+    """`own_turn_session`, or the session an agent's own live turn runs in when only
+    `Turn.canopy_session` says so: a dispatched, scheduled or board turn has no
+    `chat_session`. For saying how its own work went (`lineage_api`: report back, hand
+    back) and nothing else, so what moves a conversation stays on `own_turn_session`.
+    Same limits, and the session must be that same agent's."""
+    session = own_turn_session(user, turn_id)
+    if session is not None:
+        return session
+    turn = _own_live_turn(user, turn_id)
+    if turn is None or turn.chat_session_id or not turn.canopy_session_id:
+        return None
+    session = turn.canopy_session
+    if session.agent_id != turn.agent_id or session.workspace_id not in _tenant_slugs(user):
+        return None
+    return session
+
+
 def own_turn_awaits_session(user, turn_id) -> bool:
     """`turn_id` is a live turn this agent's login is running, and canopy has not been told
     yet which session it runs in. False for anyone else's turn, which says nothing of it."""
