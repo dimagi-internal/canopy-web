@@ -147,6 +147,14 @@ def _git(cwd: Path, *args: str, env: dict | None = None, timeout: float = 120,
     return proc
 
 
+def _in_use_elsewhere(worktree: Path, branch: str) -> bool:
+    """Is `branch` checked out in another worktree of this clone? git 2.43 does not ask (newer refuses):
+    `checkout -B` moves the branch under that checkout, whose files then look changed."""
+    held = _git(worktree, "for-each-ref", "--format=%(worktreepath)", f"refs/heads/{branch}",
+                check=False).stdout.strip()
+    return bool(held) and os.path.isdir(held) and not os.path.samefile(held, worktree)
+
+
 def _out(cwd: Path, *args: str, **kw) -> str:
     return _git(cwd, *args, **kw).stdout.strip()
 
@@ -1160,7 +1168,8 @@ def _restore(worktree: Path, manifest: dict, members: dict, report: dict, env) -
         raise SnapshotError(f"commit {head[:12]} is neither on origin nor in the snapshot")
 
     if branch:
-        if _git(worktree, "checkout", "-q", "-B", branch, head, check=False).returncode != 0:
+        if _in_use_elsewhere(worktree, branch) or \
+                _git(worktree, "checkout", "-q", "-B", branch, head, check=False).returncode != 0:
             _git(worktree, "checkout", "-q", "--detach", head)
             report["notes"].append(f"branch {branch} is checked out elsewhere on this box; "
                                    f"restored detached at {head[:12]}")
