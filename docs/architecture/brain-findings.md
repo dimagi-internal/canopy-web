@@ -139,17 +139,22 @@ own group, `answer` first (**Your answer**), apart from `start` (**Ready to hand
 decide are not lost among the ones an agent can take:
 
 - `answer`: open, and its next step is a person's to choose (`route: owner`), however sure the learner is.
-- `start`: open, at least `needs.SURE` sure, nothing to choose: an agent can take it on.
+- `start`: open, still at least `needs.SURE` sure (`sure_now`, below), nothing to choose: an agent can take it on.
 - `working`: accepted.
-- `wait`: open but unsure, unrated, held (`route: hold`) or faded.
+- `wait`: open but unsure (by now), unrated, held (`route: hold`) or faded.
 - `read`: an update or a contributor page, which is read and not fixed.
 - `closed`: done, dismissed or a duplicate.
 
 `rank` is `review.score`, the order inside a group: `impact` (`review.impact`, severity and stakes in one word), times how
-sure the learner is, times how recently it happened (`happened_at`; an old one keeps some weight). Those three are what
-each row shows, so the order explains itself; what else a finding reached only settles ties. Deciding one takes its row
+sure to be of it today. Those, and when it last happened, are what each row shows, so the order explains itself; what else a finding reached only settles ties. Deciding one takes its row
 off the list, with an Undo (`components/UndoBar.tsx`). One handed over keeps its row, with the link to its conversation
 (`fix_session`, only when the viewer reads it).
+
+**How sure falls with age** (`judgment.sure_now`, sent as `sure_now`): the stated confidence, halved every
+`judgment.HALF_LIFE_DAYS` since it last happened (not since it was read) or was last checked, whichever is later. A
+repeat or a check makes it new again. Nothing is dismissed for being old: a dismissed finding swallows its repeats for
+its cooldown, so an old one that is still true would go quiet, where one that merely faded comes back by itself. The
+stated confidence is kept as it was, because calibration is scored on it.
 
 The outputs list takes `status=live`, `closed` or `recheck` as well as one
 status, and `GET /api/w/<ws>/brain/outputs/{id}` reads one, so a link opens a finding however old it is.
