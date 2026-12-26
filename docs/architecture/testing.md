@@ -434,4 +434,4 @@ E2E_IGNORE='(chat-runner|vault-new-key|agent-connect|bundle-pages)\.spec\.ts' \
   CI=1 npx playwright test --project=desktop --project=mobile                     # the app shard, as CI runs it
 ```
 
-Playwright starts the API (`frontend/e2e/backend.sh`) and the dev server itself. The API runs on Postgres: a throwaway `pgvector/pgvector` container when Docker is up, or `E2E_DATABASE_URL`; SQLite is the last resort (its tables are built from the models, `config/settings/e2e_sqlite.py`), and on it the browser's reads and the runner's writes collide ("database is locked"), so a failure there is not evidence of a flake.
+Playwright starts the API (`frontend/e2e/backend.sh`) and the dev server itself. An app page's sandbox is the built one, served by Django from the `dist/` that script builds (`e2e/app-pages.spec.ts`). The API runs on Postgres: a throwaway `pgvector/pgvector` container when Docker is up, or `E2E_DATABASE_URL`; SQLite is the last resort (its tables are built from the models, `config/settings/e2e_sqlite.py`), and on it the browser's reads and the runner's writes collide ("database is locked"), so a failure there is not evidence of a flake.

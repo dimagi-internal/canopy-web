@@ -42,6 +42,15 @@ export PASSKEY_ORIGINS=http://localhost:3000
 # another account's dev server, and a hardcoded port makes the suite simply
 # unrunnable there rather than failing with anything actionable.
 E2E_API_PORT="${E2E_API_PORT:-8000}"
+# The sandbox frame an app page runs in, and canopy's PDF reader, are BUILT files Django serves from dist/
+# (vite.config.ts proxies them), so build this branch's: about 15 s, while the database migrates.
+# E2E_SKIP_BUILD=1 keeps the dist/ that is there.
+BUILD_LOG="${TMPDIR:-/tmp}/e2e-build-$(id -un).log"
+BUILD_PID=""
+if [ -z "$E2E_SKIP_BUILD" ]; then
+  (cd frontend && npx vite build) >"$BUILD_LOG" 2>&1 &
+  BUILD_PID=$!
+fi
 rm -rf "${TMPDIR:-/tmp}/canopy-e2e-runner"
 rm -f e2e.sqlite3 frontend/e2e/.auth/session.txt frontend/e2e/.auth/session2.txt \
       frontend/e2e/.auth/mp-session-id.txt
@@ -51,6 +60,10 @@ uv run python manage.py migrate --noinput ${MIGRATE_ARGS:-} >"${TMPDIR:-/tmp}/e2
 uv run python manage.py shell -c "exec(open('frontend/e2e/seed.py').read())"
 uv run python manage.py shell -c "exec(open('frontend/e2e/seed_runner.py').read())"
 uv run python manage.py shell -c "exec(open('frontend/e2e/seed_connect.py').read())"
+# Before the API starts: it reads the build's manifest once.
+if [ -n "$BUILD_PID" ] && ! wait "$BUILD_PID"; then
+  echo "the frontend build failed:" >&2; tail -40 "$BUILD_LOG" >&2; exit 1
+fi
 # The fake runner starts once the API answers, and dies with this script.
 (
   until curl -sf "http://127.0.0.1:$E2E_API_PORT/health/" >/dev/null; do sleep 0.5; done

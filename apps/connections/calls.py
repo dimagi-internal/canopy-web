@@ -148,7 +148,7 @@ GOOGLE_RULES = _rules(
     ("GET", "files/{id}", "read", "files"),
     ("GET", "files/{id}/listLabels", "read", "labels"),
     ("POST", "files/{id}/modifyLabels", "write", "labels"),
-    # A file's bytes, at most `call_service.MAX_RESPONSE_BYTES`, answered as base64 (`is_content`). Its own
+    # A file's bytes, at most `call_service.MAX_CONTENT_BYTES`, answered as base64 (`is_content`). Its own
     # path, so a screen declares it by name: `files/*` is a file's details and never what is in it.
     ("GET", "files/{id}/content", "read", "content"),
     # A new file's metadata (an empty Doc: Compose's outreach drafts). Never content: no upload root.

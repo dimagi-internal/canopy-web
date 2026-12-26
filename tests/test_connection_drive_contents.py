@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
@@ -12,7 +13,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.common.encryption import encrypt_secret
-from apps.connections import calls, declarations, screen_scopes, services
+from apps.connections import call_service, calls, declarations, screen_scopes, services
 from apps.connections.calls import NotAllowed
 from apps.connections.models import TemporaryAccess
 from apps.connections.providers.google import GoogleProvider
@@ -116,6 +117,40 @@ def test_the_bytes_come_back_whole_whatever_they_are(reader, raw, caplog):
     assert drive.calls[0]["headers"]["Authorization"] == f"Bearer {TOKEN}"
     assert drive.calls[0]["allow_redirects"] is False
     assert "Amount" not in caplog.text
+
+
+def test_a_file_may_be_as_large_as_an_upload_and_no_larger(reader):
+    raw = b"x" * call_service.MAX_CONTENT_BYTES
+    with Salesforce(Answer(raw=raw)):
+        r = _post(reader, f"files/{FILE}/content")
+    assert r.status_code == 200 and r.json()["body"]["size"] == len(raw) == 10 * 1024 * 1024
+    with Salesforce(Answer(raw=raw + b"x")):
+        r = _post(reader, f"files/{FILE}/content")
+    assert r.status_code == 502 and r.json()["error"] == "response_too_large"
+    assert "over 10 MB" in r.json()["detail"]
+
+
+def test_only_a_files_contents_may_be_that_large(reader):
+    with Salesforce(Answer(raw=b"x" * (call_service.MAX_RESPONSE_BYTES + 1))):
+        r = _post(reader, "files")
+    assert r.status_code == 502 and r.json()["error"] == "response_too_large"
+
+
+def test_a_large_file_waits_for_a_place_and_a_small_one_does_not(reader, monkeypatch):
+    """Each large file is in memory several times over, so only so many at once; the place is given back."""
+    places = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(call_service, "_large_files", places)
+    monkeypatch.setattr(call_service, "TOTAL_SECONDS", 0.5)
+    large = b"x" * (call_service.MAX_RESPONSE_BYTES + 1)
+    places.acquire()
+    with Salesforce(Answer(raw=large)):
+        assert _post(reader, f"files/{FILE}/content").json()["error"] == "provider_unavailable"
+    with Salesforce(Answer(raw=b"small")):
+        assert _post(reader, f"files/{FILE}/content").status_code == 200
+    places.release()
+    for _ in range(2):
+        with Salesforce(Answer(raw=large)):
+            assert _post(reader, f"files/{FILE}/content").status_code == 200
 
 
 def test_googles_refusal_is_its_own_words_not_contents(reader):

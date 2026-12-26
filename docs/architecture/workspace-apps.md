@@ -127,8 +127,8 @@ uploaded with the version. The module docstring holds the rules; the ones to kee
 - **The same sandbox, one step wider.** `bundles.BundleMiddleware` answers before sessions, like the
   dynamic-view frame, so no cookie is read or set; every file carries `bundles.csp`: `sandbox
   allow-scripts allow-forms` (opaque origin; `allow-forms` only so a form's submit event fires, while
-  `form-action 'none'` keeps anything from being submitted), scripts only from the bundle's own path
-  and canopy's client (no inline script but canopy's nonce'd config, no `eval`), `connect-src` only the
+  `form-action 'none'` keeps anything from being submitted), scripts only from the bundle's own path,
+  canopy's client and its PDF reader (no inline script but canopy's nonce'd config, no `eval`), `connect-src` only the
   bundle's own files (it may fetch its JSON or templates; data still goes only through `canopy.*`),
   images, fonts and media from the bundle or `data:`/`blob:`, no workers, frames or plugins, and the
   same `frame-ancestors` as the frame (canopy's origins plus the browser extension's), so a bundle page
@@ -140,6 +140,9 @@ uploaded with the version. The module docstring holds the rules; the ones to kee
   as it answers a JSX one: `canopy.app` (query, act, bulk, link, history, upload, tasks),
   `canopy.connection`, `canopy.browser`, `canopy.page`, `canopy.read`, `canopy.navigate`. Because its
   code runs before canopy has spoken, it adds `canopy.ready` (a promise of `{app, scope, browser}`).
+- **`canopy.pdf.text` runs in the bundle's sandbox**, the reader a JSX page has. The client imports it from
+  canopy's build on the first call (`bundles.PDF_ENTRY`), and the document's `script-src` names that entry's
+  files one by one, never `/assets/` whole.
 - **Moving between pages** is `canopy.open(page, params, {newTab})`, by slug or by a bundle path
   (`"kanban/kanban.html?id=5"` opens the page whose `entry` that is, with `id` as a param); a click on a
   link to another file of the bundle does the same, any other link leaves through `canopy.navigate`.
