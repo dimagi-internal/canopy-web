@@ -299,7 +299,7 @@ only (release checksums checked), with every package manager and install script 
 build user (`canopy-shared-build`). Each build is a generation, `gens/<id>/`, made `current` only when whole
 and passing its audit (root-owned, nothing group/other-writable, no setuid, no hard link out of the tree);
 the previous one is kept. Same inputs as `current`: nothing is built. Browsers go in `ms-playwright/` for the
-Playwright versions runners' plugins pin, and root installs the Ubuntu packages they need (`install-deps`'s
+Playwright versions runners' plugins pin and the newest three the checked-out repos pin (`repo_playwright_versions`), and root installs the Ubuntu packages they need (`install-deps`'s
 names, run by root's own apt-get). It rebuilds hourly when a pin moves, and within a minute when a runner's
 canopy plugin is newer than its canopy CLI (`turn_upkeep.keep_canopy_in_step`): canopy refuses to send email
 from an older CLI. A Refresh asked of any runner on the box starts one too: root reads `refresh_requested_at` with
