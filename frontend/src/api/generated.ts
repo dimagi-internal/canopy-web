@@ -4657,7 +4657,13 @@ export interface paths {
         };
         /**
          * Read records of one of an app's collections
-         * @description `where` is a JSON object of field equalities (plus `id`). Needs the
+         * @description At most `limit` records (2,000 at most), saying beside them whether more match: `more`, and
+         *     `next`, which as `after` (same `where` and `order`) reads the next page. `count=true` adds the total as
+         *     `count`. (Over REST: the headers `X-Canopy-More`, `X-Canopy-Next`, `X-Canopy-Count`.)
+         *
+         *     `where` is a JSON object: a field or `id` to a value, a list (any of; at most 200 values for a field), or a
+         *     range on a number, a date, `created_at` or `updated_at`: `{"due": {"gte": "2026-01-01", "lt": "2026-02-01"}}`.
+         *     An encrypted collection matches only on `id` and its own times. Needs the
          *     collection's `read` role. `as_public` reads as a visitor would (a maintainer
          *     previewing a public page in a draft).
          */
@@ -4698,7 +4704,9 @@ export interface paths {
          * Read the tasks of the one project an app declares
          * @description The tasks of the project the app is bound to, that you may read, for a holder of the
          *     app's task `read` role. `status`, `category`: comma lists. `recurring=true` keeps the
-         *     recurring templates; `template` (a key) keeps one template's instances. 404 when the app
+         *     recurring templates; `template` (a key) keeps one template's instances. At most `limit` tasks (200 at
+         *     most), saying beside them whether `more` match (over REST, the header `X-Canopy-More`): then narrow the
+         *     read, by status or due dates. 404 when the app
          *     declares no tasks or its project is not there; 409 in a draft.
          */
         readonly get: operations["query_workspace_app_tasks"];
@@ -5054,7 +5062,10 @@ export interface paths {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** Read an app collection's public projection (anonymous) */
+        /**
+         * Read an app collection's public projection (anonymous)
+         * @description Paged and matched as `query_workspace_app` is, within the public projection.
+         */
         readonly get: operations["query_public_app"];
         readonly put?: never;
         readonly post?: never;
@@ -80449,6 +80460,8 @@ export interface operations {
                 readonly limit?: number;
                 readonly draft?: number | null;
                 readonly as_public?: boolean;
+                readonly after?: string;
+                readonly count?: boolean;
             };
             readonly header?: never;
             readonly path: {
@@ -81126,6 +81139,8 @@ export interface operations {
                 readonly where?: string;
                 readonly order?: string;
                 readonly limit?: number;
+                readonly after?: string;
+                readonly count?: boolean;
             };
             readonly header?: never;
             readonly path: {

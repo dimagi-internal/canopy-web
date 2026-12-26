@@ -26,10 +26,9 @@ from django.utils import timezone
 
 from apps.canopy_sessions import attachment_storage
 
-from . import bundles
+from . import bundles, encrypted_records, paging, template_diff
 from . import manifest as mf
 from . import overlay as ov
-from . import encrypted_records, template_diff
 from .models import (
     LIVE,
     AppFile,
@@ -749,10 +748,15 @@ def _matches(data: dict, where: dict) -> bool:
     return True
 
 
-def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dict | None = None,
-          order: str = "-created_at", limit: int = 100, public: bool = False, space: str = LIVE,
-          manifest: dict | None = None, user=None) -> list[dict]:
-    """Records of one collection the caller may read. `public=True` is the
+def query(inst: AppInstallation, **kwargs) -> list[dict]:
+    """The rows of `read_page`, for a caller inside canopy that needs no more than them."""
+    return read_page(inst, **kwargs).rows
+
+
+def read_page(inst: AppInstallation, *, roles: set[str], collection: str, where: dict | None = None,
+              order: str = "-created_at", limit: int = 100, public: bool = False, space: str = LIVE,
+              manifest: dict | None = None, user=None, after: str = "", count: bool = False) -> paging.Page:
+    """Records of one collection the caller may read, a page at a time (`paging.py`). `public=True` is the
     anonymous public page: the collection's public projection, its `where` always
     applied on top of the caller's and only its fields returned."""
     m = manifest or manifest_for(inst, space)
@@ -766,15 +770,17 @@ def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dic
             raise Refused(f"'{collection}' is not public", status=404)
         # Both apply: a caller asking for what the projection excludes gets nothing.
         if any(k in where and where[k] != v for k, v in pub["where"].items()):
-            return []
+            return paging.Page(count=0 if count else None)
         where.update(pub["where"])
         projection = pub["fields"]
     elif not may_read(spec, roles):
         raise Refused(f"reading '{collection}' needs the '{spec['read']}' role")
     else:
         projection = readable(spec, roles)
+    limit = max(1, min(int(limit or 100), MAX_QUERY_LIMIT))
     if space == LIVE and spec.get("encrypted"):
-        return encrypted_records.query(inst, collection, where=where, order=order, limit=limit)
+        return encrypted_records.read_page(inst, collection, where=where, order=order, limit=limit, after=after,
+                                           count=count)
     fields = spec["fields"]
     qs = _own(AppRecord.objects.filter(installation=inst, space=space, collection=collection), spec, user)
     qs, key = _data_keys(qs, *(k for k in [*where, order.lstrip("-")] if k in fields))
@@ -786,6 +792,9 @@ def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dic
         if k == "id":
             qs = qs.filter(pk__in=v) if isinstance(v, list) else qs.filter(pk=v)
             continue
+        if k in paging.OWN_TIMES and isinstance(v, dict):
+            qs = qs.filter(paging.in_range(k, "time", k, v))
+            continue
         if k not in fields:
             raise ValueError(f"'{k}' is not a field of '{collection}'")
         if fields[k]["type"] == "json":
@@ -793,22 +802,25 @@ def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dic
         if k not in projection and not (public and k in spec["public"]["where"]):
             raise ValueError(f"'{k}' is not a field you may read on '{collection}'")
         if isinstance(v, list):
-            q = Q()
-            for one in v[:50]:
-                q |= Q(**{key(k): one})
-            qs = qs.filter(q)
+            paging.check_list(k, v)
+            qs = qs.filter(paging.any_of(key(k), v))
+        elif isinstance(v, dict):
+            qs = qs.filter(paging.in_range(k, fields[k]["type"], key(k), v))
         else:
             qs = qs.filter(**{key(k): v})
-    desc = order.startswith("-")
     name = order.lstrip("-")
-    if name in ("created_at", "updated_at"):
-        qs = qs.order_by(order, "-id")
+    if name in paging.OWN_TIMES:
+        column = name
     elif name in fields and name in projection and fields[name]["type"] != "json":
-        qs = qs.order_by((f"-{key(name)}" if desc else key(name)), "-id")
+        column = key(name)
     else:
         raise ValueError(f"cannot order by '{order}'")
-    limit = max(1, min(int(limit or 100), MAX_QUERY_LIMIT))
-    return [_row(r, projection) for r in qs[:limit]]
+    return paging.page(qs, column=column, order=order, limit=limit, after=after, count=count,
+                       row=lambda r: _row(r, projection), value_of=lambda r: _sort_value(r, name))
+
+
+def _sort_value(rec: AppRecord, name: str):
+    return getattr(rec, name).isoformat() if name in paging.OWN_TIMES else rec.data.get(name)
 
 
 def history(inst: AppInstallation, *, roles: set[str], record_id: int, space: str = LIVE, user=None) -> list[dict]:

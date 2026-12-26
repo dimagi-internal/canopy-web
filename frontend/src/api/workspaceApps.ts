@@ -3,7 +3,7 @@ import { apiV2 } from "./client.v2";
 import { apiUrl, getCsrfToken } from "./base";
 import type { components } from "./generated";
 import { unwrap } from "./problem";
-import type { AppOp } from "../dynamicViews/protocol";
+import { asRows, type AppOp, type Rows } from "../dynamicViews/protocol";
 
 export type StoreApp = components["schemas"]["StoreAppOut"];
 export type StoreAppDetail = components["schemas"]["StoreAppDetailOut"];
@@ -317,6 +317,17 @@ async function callLink(workspace: string, key: string, token: string, op: AppOp
   return unwrap(res, "That did not work");
 }
 
+/** A list answer with what its headers say beside it (apps/workspace_apps/paging.py). */
+function rowsOf(res: Parameters<typeof unwrap>[0] & { response: Response }, fallback: string): Rows {
+  const rows = Array.from(unwrap(res, fallback) as readonly Record<string, unknown>[]);
+  const count = res.response.headers.get("X-Canopy-Count");
+  return asRows(rows, {
+    more: res.response.headers.get("X-Canopy-More") === "true",
+    next: res.response.headers.get("X-Canopy-Next"),
+    count: count === null ? undefined : Number(count),
+  });
+}
+
 /**
  * Answer a page's task call: the ONE project the app declares, as the viewer. Live work only —
  * never on a public or link page, and never in a draft's test copy (its records are samples; the
@@ -331,7 +342,7 @@ async function callTasks(workspace: string, key: string, op: Extract<AppOp, { op
     const res = await apiV2.GET("/api/workspace-apps/{workspace}/{key}/tasks", {
       params: { path, query: { ...(op.filters ?? {}) } },
     });
-    return unwrap(res, "Could not read the tasks");
+    return rowsOf(res, "Could not read the tasks");
   }
   const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/tasks/actions/{name}", {
     params: { path: { ...path, name: op.name } }, body: { key: op.key ?? null, input: op.input ?? {} },
@@ -367,11 +378,12 @@ export async function callApp(workspace: string, key: string, op: AppOp,
   const base = isPublic ? `/api/public-apps/${encodeURIComponent(workspace)}/${encodeURIComponent(key)}`
     : `/api/workspace-apps/${encodeURIComponent(workspace)}/${encodeURIComponent(key)}`;
   if (op.op === "query") {
-    const query = { collection: op.collection, where: whereParam(op.where), order: op.order ?? "-created_at", limit: op.limit ?? 100 };
+    const query = { collection: op.collection, where: whereParam(op.where), order: op.order ?? "-created_at", limit: op.limit ?? 100,
+      ...(op.after ? { after: op.after } : {}), ...(op.count ? { count: true } : {}) };
     const res = isPublic
       ? await apiV2.GET("/api/public-apps/{workspace}/{key}/query", { params: { path, query } })
       : await apiV2.GET("/api/workspace-apps/{workspace}/{key}/query", { params: { path, query: { ...query, draft: d, as_public: asPublic } } });
-    return unwrap(res, "The read failed");
+    return rowsOf(res, "The read failed");
   }
   if (op.op === "act") {
     const body = { record: op.record ?? null, input: op.input ?? {}, params: op.params ?? {} };
