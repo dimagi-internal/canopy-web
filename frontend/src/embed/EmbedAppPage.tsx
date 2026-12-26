@@ -127,6 +127,7 @@ export function EmbedAppPage({ link, site, workspace, appKey, page: firstPage }:
           key={`${page}?${new URLSearchParams(params).toString()}`}
           workspace={{ slug: workspace, name: workspace }}
           app={{ key: app.key, name: app.name }}
+          version={app.live_version}
           page={current}
           roles={[...app.my_roles]}
           params={params}

@@ -153,6 +153,7 @@ export default function WorkspaceAppPage() {
       key={`${draft}:${p.slug}?${search.toString()}${unsent ? hash : ''}`}
       workspace={{ slug: workspace, name: workspaceName }}
       app={{ key: app.key, name: app.name }}
+      version={app.live_version}
       page={p}
       roles={p.audience === 'public' ? ['public'] : [...app.my_roles]}
       params={params}

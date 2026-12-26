@@ -1,7 +1,7 @@
 """Schemas for workspace apps. App entries: docs/architecture/host-sites.md § App entries."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from ninja import Schema
@@ -304,6 +304,43 @@ class TaskActionIn(Schema):
     key: str | None = None
     #: The declared fields (`create`, `patch`), `body` (`comment`) or `due` (`spawn`).
     input: dict[str, Any] = {}
+
+
+class PageReportIn(Schema):
+    """One opening of a page, or one error in it. No message, stack or content: there is no field for one."""
+    page: str = Field(max_length=60)
+    #: The app version the browser drew; none on a public page (the live one).
+    version: int | None = Field(None, ge=1, le=1_000_000)
+    opened: bool = False
+    error: str = Field("", max_length=40)
+    line: int = Field(0, ge=0)
+
+
+class PageReportOut(Schema):
+    recorded: bool
+
+
+class PageOpensOut(Schema):
+    page: str
+    title: str
+    opened: int
+    errors: int
+
+
+class PageErrorOut(Schema):
+    page: str
+    title: str
+    error: str
+    line: int
+    version: int
+    times: int
+    last_day: date
+
+
+class PageHealthOut(Schema):
+    days: int
+    pages: list[PageOpensOut]
+    errors: list[PageErrorOut]
 
 
 class CreateManyIn(Schema):

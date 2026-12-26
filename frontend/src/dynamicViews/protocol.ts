@@ -280,6 +280,8 @@ export type FrameMessage =
   /** `source` (file:line:col) and `stack` come from a bundle page's own script error, so the
    *  next one is diagnosable from the host's console. */
   | { channel: typeof CHANNEL; type: 'error'; message: string; source?: string; stack?: string }
+  /** The same error, or one the page did not catch, as canopy counts it: its type and line, no message. */
+  | { channel: typeof CHANNEL; type: 'fault'; error: string; line: number }
 
 /** What a view's promise rejects with: `message` the sentence, `error` and `connect_url` when the page sent them. */
 export function frameRejection(msg: { error: string; code?: string; connect_url?: string }): Error & { error?: string; connect_url?: string } {

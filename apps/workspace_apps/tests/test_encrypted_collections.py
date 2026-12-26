@@ -10,6 +10,7 @@ import os
 from types import SimpleNamespace
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 from django.db import connection
 from django.utils import timezone
 
@@ -18,15 +19,14 @@ from apps.agents.credentials import vault_members, workspace_vaults
 from apps.agents.models import Vault, VaultKeyWrap, VaultSecret
 from apps.passkeys.models import UserVaultKeyset
 from apps.passkeys.testing import give_vault_key, grant_step_up
-from apps.workspace_apps import manifest as mf
 from apps.workspace_apps import encrypted_records, services, template_diff
+from apps.workspace_apps import manifest as mf
 from apps.workspace_apps.agent_host import Host
 from apps.workspace_apps.models import AppInstallation, AppRecord, AppRecordEvent, AppEmail, AppRoleGrant
 from apps.workspaces.models import WorkspaceMembership
-from cryptography.hazmat.primitives.asymmetric import ec
+from tests.fixtures.accounts import user_with_password as _user
 from tests.fixtures.vault_zk import ref
 from tests.fixtures.workspace_apps import BASE, J, _act, _client
-from tests.fixtures.accounts import user_with_password as _user
 
 pytestmark = pytest.mark.django_db
 

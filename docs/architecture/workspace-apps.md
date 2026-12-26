@@ -325,6 +325,22 @@ the read instead. What an encrypted collection can do of this is in [`app-encryp
 There is no index on a record's fields: a match or an order on one reads the app's records of that collection, which
 stays well under a tenth of a second at 20,000 small ones. Reads by `created_at` use an index.
 
+## How the live pages are doing (`page_health.py`)
+
+canopy counts, for each page, version and day, how often it was opened and in how many of those openings each error
+happened (`AppPageTotal`): the error's type and its line in the page's code. Never who, the message, the stack or a
+record. The app's settings screen shows the totals to its maintainers and admins (`GET …/{key}/page-health`).
+
+The page is sandboxed code reporting on itself, so nothing it says is believed. The frame sends a type and a line
+(`frame/faults.ts`; `bundle_client.js` for a bundle page); the canopy page around it lets only known types and a plain
+number leave the browser (`pageReport.ts`), and the server checks them again, against the app's own pages and versions.
+An app with encrypted collections keeps no line: a page that can read them could spell something out in numbers. A line
+in a minified bundle says little; build with line breaks kept.
+
+Only live pages count, never a draft's test copy, a visitor preview or a private link's page. When a new version makes a
+page fail (`page_health.failing`), whoever maintains the app is told once for that version, or its workspace's admins
+when nobody does (`alerts_failing.py`).
+
 ## Jobs: work outside canopy, started from an app (`jobs.py`)
 
 A manifest's `jobs` names a **plain job** (a command from a repo's `main`, run on a cloud machine with no model:

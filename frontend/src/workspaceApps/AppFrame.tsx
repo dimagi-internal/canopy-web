@@ -20,6 +20,7 @@ import type { AppContext, AppOp, ViewScope } from '@/dynamicViews/protocol'
 import { trackAppView } from '@/lib/uiAnalytics'
 import type { EmailOutcome } from '@/api/appEmail'
 import { EmailNotice, outcomesOf, useEmailAsk } from './appEmail'
+import { openingOf } from './pageReport'
 import { sealedCalls, type AppKey } from './sealedCalls'
 
 export type Surface = 'member' | 'preview' | 'public' | 'link'
@@ -27,6 +28,8 @@ export type Surface = 'member' | 'preview' | 'public' | 'link'
 interface Props {
   workspace: { slug: string; name: string }
   app: { key: string; name: string }
+  /** The live version being drawn, for the app's page totals. */
+  version?: number
   page: AppPage
   roles: string[]
   params: Record<string, string>
@@ -64,7 +67,7 @@ function isCollection(s: Record<string, unknown>): s is CollectionSource {
   return typeof s.collection === 'string'
 }
 
-export function AppFrame({ workspace, app, page, roles, params, surface, draft, link, dataModel, settings, connections, viewer, appKey, onGo, onParams, fill, pageHref, pages, browser, embed }: Props) {
+export function AppFrame({ workspace, app, version, page, roles, params, surface, draft, link, dataModel, settings, connections, viewer, appKey, onGo, onParams, fill, pageHref, pages, browser, embed }: Props) {
   const [error, setError] = useState<string | null>(null)
   // canopy's own words about the emails this app writes: the frame can neither draw nor hide them.
   const [written, setWritten] = useState<EmailOutcome[]>([])
@@ -98,6 +101,15 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
       workspace: workspace.slug, app: app.key, page: page.slug, surface: shownSurface,
     })
   }, [workspace.slug, app.key, page.slug, shownSurface])
+
+  // The app's own totals: openings and errors, with nobody's name (`pageReport.ts`). Live use only.
+  const fault = useRef<((error: unknown, line: unknown) => void) | null>(null)
+  const counted = !draft && (surface === 'member' || surface === 'public')
+  useEffect(() => {
+    fault.current = counted
+      ? openingOf({ workspace: workspace.slug, app: app.key, page: page.slug, version, isPublic: surface === 'public', encrypted })
+      : null
+  }, [workspace.slug, app.key, page.slug, version, surface, encrypted, counted])
 
   const hosted = useMemo(() => {
     const raw = async (op: AppOp) => {
@@ -184,7 +196,7 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
           <EmailNotice workspace={workspace.slug} app={app.key} rows={written} onClose={() => setWritten([])} />
         </div>
       )}
-      <DynamicViewFrame view={view} scope={scope} onError={setError} app={hosted} pagePanel={surface === 'member' && !draft && !embed && !encrypted}
+      <DynamicViewFrame view={view} scope={scope} onError={setError} onFault={(e, line) => fault.current?.(e, line)} app={hosted} pagePanel={surface === 'member' && !draft && !embed && !encrypted}
         browser={surface === 'member' && !draft ? browser : undefined} fill={fill}
         host={surface === 'member' && !draft ? embed?.host : undefined} frameQuery={frameQuery} />
     </>

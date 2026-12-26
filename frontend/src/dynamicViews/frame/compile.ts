@@ -9,6 +9,7 @@
  */
 import * as React from 'react'
 import { transform } from 'sucrase'
+import { VIEW_FILE } from './faults'
 import { KIT } from './kit'
 
 export type ViewComponent = React.ComponentType<Record<string, unknown>>
@@ -39,7 +40,7 @@ export function compile(code: string, name: 'View' | 'Fill' = 'View'): ViewCompo
   const js = transpile(code)
   const names = ['React', ...Object.keys(HOOKS), ...Object.keys(KIT)]
   const values = [React, ...Object.values(HOOKS), ...Object.values(KIT)]
-  const body = `"use strict";\n${js}\n;return typeof ${name} === "undefined" ? undefined : ${name};`
+  const body = `"use strict";\n${js}\n;return typeof ${name} === "undefined" ? undefined : ${name};\n//# sourceURL=${name === 'View' ? VIEW_FILE : 'canopy-fill.js'}`
   const factory = new Function(...names, body) as (...args: unknown[]) => unknown
   const View = factory(...values)
   if (typeof View !== 'function') {

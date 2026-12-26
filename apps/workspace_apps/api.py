@@ -49,7 +49,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace
 
-from . import access, bundles, encrypted_records, guide, paging, services
+from . import access, bundles, encrypted_records, guide, page_health, paging, services
 from . import ai as app_ai
 from . import manifest as mf
 from . import tasks as app_tasks
@@ -67,9 +67,9 @@ from .schemas import (
     AppToResealOut,
     AppVaultOut,
     BulkActionIn,
-    CreateManyIn,
     BundleBlobOut,
     BundleBlobsIn,
+    CreateManyIn,
     DraftIn,
     DraftInfoOut,
     DraftOut,
@@ -87,7 +87,10 @@ from .schemas import (
     LinkPageOut,
     MaintainerIn,
     MaintainerOut,
+    PageHealthOut,
     PageOut,
+    PageReportIn,
+    PageReportOut,
     PublicAppOut,
     ReleaseIn,
     RollbackIn,
@@ -1299,6 +1302,27 @@ def create_many_workspace_app(request: HttpRequest, workspace: str, key: str, ac
         raise HttpError(422, str(exc)) from exc
 
 
+@router.post("/workspace-apps/{workspace}/{key}/opened", response=PageReportOut,
+             summary="Count one opening of an app's page, or one error in it (the page's own canopy screen sends this)")
+@gate("member", "app-guest", kind="telemetry",
+      viewer_write="adds one to a total with nobody's name on it; changes nothing the app holds")
+def report_workspace_app_page(request: HttpRequest, workspace: str, key: str, payload: PageReportIn) -> dict:
+    inst = _installation(request, workspace, key, guest_ok=True)
+    return {"recorded": page_health.record(inst, **payload.dict(), who=str(request.user.pk))}
+
+
+@router.get("/workspace-apps/{workspace}/{key}/page-health", response=PageHealthOut,
+            summary="How an app's live pages are doing: openings and errors, as totals (maintainers)")
+@gate("member")
+def get_workspace_app_page_health(request: HttpRequest, workspace: str, key: str) -> dict:
+    """The last 30 days: how often each page was opened, and each error by type, line in the page's code and version,
+    with the number of openings it happened in. For maintainers and admins. Never who, what the error said, or any
+    record. An app with encrypted collections has no lines."""
+    inst = _installation(request, workspace, key, enabled=False)
+    _require_maintain(request, inst)
+    return page_health.summary(inst)
+
+
 @router.post("/workspace-apps/{workspace}/{key}/links/{link}/{record_id}", response=LinkOut,
              summary="Make a record's private link (to send a candidate by hand)")
 @gate("member", kind="content", viewer_write="needs the app role that reads the link's collection",
@@ -1451,6 +1475,14 @@ def upload_public_app_file(request: HttpRequest, workspace: str, key: str, colle
         raise HttpError(422, str(exc)) from exc
     return Status(201, FileOut(id=f.pk, name=f.name, size=f.size, content_type=f.content_type))
 
+
+@public_router.post("/public-apps/{workspace}/{key}/opened", response=PageReportOut, auth=None,
+                    summary="Count one opening of a public page, or one error in it (anonymous, rate-limited)")
+@gate("anonymous", kind="telemetry")
+def report_public_app_page(request: HttpRequest, workspace: str, key: str, payload: PageReportIn) -> dict:
+    inst = _public(workspace, key)
+    return {"recorded": page_health.record(inst, **{**payload.dict(), "version": None}, who=client_ip(request) or "",
+                                           public=True)}
 
 
 @public_router.get("/public-apps/{workspace}/{key}/feed/{collection}.json", response=list[dict], auth=None,

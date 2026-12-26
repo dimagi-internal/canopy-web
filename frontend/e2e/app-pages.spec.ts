@@ -73,3 +73,44 @@ test('a JSX page and a bundle page draw in the built frame and read a PDF there'
     await api(page, 'DELETE', `/api/workspace-apps/dimagi/${key}`)
   }
 })
+
+const MANY = `function View({ app, canopy }) {
+  const [said, setSaid] = useState('')
+  const [broken, setBroken] = useState(false)
+  async function make() {
+    await app.createMany('add_note', Array.from({ length: 120 }, (_, i) => ({ body: 'n' + i })))
+    const first = await app.query('note', { order: 'created_at', limit: 100, count: true })
+    const rest = await app.query('note', { order: 'created_at', limit: 100, after: first.next })
+    setSaid([first.length, first.more, first.count, rest.length, rest.more].join(' '))
+  }
+  if (broken) {
+    return <p>{broken.none.name}</p>
+  }
+  return <Card title="Many"><Button onClick={make}>Make</Button><Button onClick={() => setBroken(true)}>Break</Button><p id="said">{said}</p></Card>
+}`
+
+test('a page makes many records, reads them a page at a time, and its error is counted by line alone', async ({ page }) => {
+  const key = `many-${Date.now().toString(36)}`
+  await api(page, 'POST', '/api/workspace-apps/dimagi/', {
+    manifest: {
+      key, name: 'Many e2e',
+      collections: { note: { fields: { body: { type: 'text' } } } },
+      actions: { add_note: { role: 'member', op: 'create', collection: 'note', input: ['body'] } },
+      pages: [{ slug: 'many', title: 'Many', code: MANY }],
+    },
+  })
+  try {
+    await page.goto(`/w/dimagi/apps/${key}/many`)
+    const frame = page.frameLocator('iframe[title="Dynamic view"]')
+    await frame.getByRole('button', { name: 'Make' }).click()
+    await expect(frame.locator('#said')).toHaveText('100 true 120 20 false')
+    await frame.getByRole('button', { name: 'Break' }).click()
+    await expect(frame.getByText('This view crashed')).toBeVisible()
+    await page.goto(`/w/dimagi/apps/${key}/customize`)
+    const row = page.getByRole('row').filter({ hasText: 'TypeError' })
+    await expect(row).toContainText('Many')
+    await expect(row.getByRole('cell').nth(2)).toHaveText('11')
+  } finally {
+    await api(page, 'DELETE', `/api/workspace-apps/dimagi/${key}`)
+  }
+})

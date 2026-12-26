@@ -27,6 +27,7 @@ import {
 } from '../protocol'
 import { compile, compileFill, type ViewComponent } from './compile'
 import { pdfText } from './pdf'
+import { faultOf, isPages, isPagesRejection } from './faults'
 import { AppKitContext, NavigateContext, setFillCompiler, type AppApi, type FieldSpec } from './kit'
 
 setFillCompiler(compileFill as Parameters<typeof setFillCompiler>[0])
@@ -389,13 +390,23 @@ function appApi(ctx: AppContext): AppApi {
   }
 }
 
+const fault = (e: unknown) => toHost({ channel: CHANNEL, type: 'fault', ...faultOf(e) })
+/** The page can't go on, or a handler of its own threw: say so on the page, and count it. */
+function failed(e: unknown) {
+  toHost({ channel: CHANNEL, type: 'error', message: e instanceof Error ? e.message : String(e) })
+  fault(e)
+}
+// What nothing caught (a click handler, a read nobody waited for) is counted; the page goes on, so nothing is drawn.
+window.addEventListener('error', (ev) => { if (isPages(ev.error)) fault(ev.error) })
+window.addEventListener('unhandledrejection', (ev) => { if (isPagesRejection(ev.reason)) fault(ev.reason) })
+
 class Boundary extends Component<{ children: ReactNode; resetKey: unknown }, { error: Error | null }> {
   state = { error: null as Error | null }
   static getDerivedStateFromError(error: Error) {
     return { error }
   }
   componentDidCatch(error: Error) {
-    toHost({ channel: CHANNEL, type: 'error', message: error.message })
+    failed(error)
   }
   componentDidUpdate(prev: { resetKey: unknown }) {
     if (prev.resetKey !== this.props.resetKey && this.state.error) this.setState({ error: null })
@@ -448,9 +459,8 @@ function App() {
           currentApp = api
           setState({ kind: 'ready', View, data: quietData(msg.data), scope: msg.scope, code: msg.code, api })
         } catch (e) {
-          const message = e instanceof Error ? e.message : String(e)
-          toHost({ channel: CHANNEL, type: 'error', message })
-          setState({ kind: 'failed', message })
+          failed(e)
+          setState({ kind: 'failed', message: e instanceof Error ? e.message : String(e) })
         }
       } else if (msg.type === 'data') {
         setState((s) => (s.kind === 'ready' ? { ...s, data: quietData(msg.data) } : s))
@@ -458,7 +468,7 @@ function App() {
         try {
           statusListeners.get(msg.id)?.(msg.task)
         } catch (e) {
-          toHost({ channel: CHANNEL, type: 'error', message: e instanceof Error ? e.message : String(e) })
+          failed(e)
         }
       } else if (msg.type === 'mode') {
         modeNow = msg.mode
@@ -466,7 +476,7 @@ function App() {
           try {
             handler({ ...modeNow, available: [...modeNow.available] })
           } catch (e) {
-            toHost({ channel: CHANNEL, type: 'error', message: e instanceof Error ? e.message : String(e) })
+            failed(e)
           }
         }
       } else if (msg.type === 'browser-event') {
@@ -474,7 +484,7 @@ function App() {
           try {
             handler(msg.data)
           } catch (e) {
-            toHost({ channel: CHANNEL, type: 'error', message: e instanceof Error ? e.message : String(e) })
+            failed(e)
           }
         }
       } else if (msg.type === 'page-action') {
