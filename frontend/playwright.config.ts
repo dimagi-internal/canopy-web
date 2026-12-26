@@ -12,9 +12,9 @@ const CI = !!process.env.CI
 // raising this means seeding more copies (SEEDED_ATTEMPTS in seed.py and seed_connect.py).
 const RETRIES = CI ? 1 : 0
 
-// What a run leaves out: mp-shot always (a screenshot harness that asserts nothing), and
+// What a run leaves out: mp-shot and page-shot always (they photograph pages and assert nothing), and
 // E2E_IGNORE, a file pattern CI's app shard sets to leave the chat shard's specs to it.
-const IGNORE = [/mp-shot\.spec\.ts/, ...(process.env.E2E_IGNORE ? [new RegExp(process.env.E2E_IGNORE)] : [])]
+const IGNORE = [/(mp|page)-shot\.spec\.ts/, ...(process.env.E2E_IGNORE ? [new RegExp(process.env.E2E_IGNORE)] : [])]
 
 export default defineConfig({
   testDir: './e2e',

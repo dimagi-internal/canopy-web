@@ -18,6 +18,9 @@ elif docker info >/dev/null 2>&1; then
   export DATABASE_URL="postgres://e2e:e2e@127.0.0.1:$E2E_PG_PORT/canopy_e2e"
 else
   export DATABASE_URL="sqlite:///$(pwd)/e2e.sqlite3"
+  # Replaying the migrations on SQLite outlasts Playwright's wait: build the tables from the models.
+  export DJANGO_SETTINGS_MODULE=config.settings.e2e_sqlite
+  MIGRATE_ARGS=--run-syncdb
 fi
 # As production's database (RDS has jit off). The session list's query has hundreds of
 # expressions, and on a fresh database's stale statistics its estimated cost passes JIT's
@@ -44,7 +47,7 @@ rm -f e2e.sqlite3 frontend/e2e/.auth/session.txt frontend/e2e/.auth/session2.txt
       frontend/e2e/.auth/mp-session-id.txt
 # Per-user log for the same shared-Mac reason as the port: a fixed /tmp path
 # left by the other account is not writable, and `set -e` then kills the suite.
-uv run python manage.py migrate --noinput >"${TMPDIR:-/tmp}/e2e-migrate-$(id -un).log" 2>&1
+uv run python manage.py migrate --noinput ${MIGRATE_ARGS:-} >"${TMPDIR:-/tmp}/e2e-migrate-$(id -un).log" 2>&1
 uv run python manage.py shell -c "exec(open('frontend/e2e/seed.py').read())"
 uv run python manage.py shell -c "exec(open('frontend/e2e/seed_runner.py').read())"
 uv run python manage.py shell -c "exec(open('frontend/e2e/seed_connect.py').read())"
