@@ -13,7 +13,9 @@ Playwright boots two servers itself (`webServer` in `playwright.config.ts`):
   container when Docker is up; `E2E_DATABASE_URL` overrides; SQLite as the last resort), `REQUIRE_AUTH=False`,
   migrated + seeded (`e2e/seed.py`), which also **mints a Django session** and writes the key
   to `e2e/.auth/session.txt`. No Google OAuth needed.
-- **SPA** on :3000 via `npm run dev` (proxies `/api` → :8000).
+- **SPA** on :3000 via `npm run dev` (proxies `/api` → :8000). The sandbox an app page or dynamic view is drawn
+  in is the BUILT one: `backend.sh` runs `vite build` and the dev server proxies `/dynamic-views` and `/assets` to
+  Django (`E2E_SKIP_BUILD=1` keeps the `dist/` you have).
 
 `e2e/global-setup.ts` turns the minted session key into a Playwright `storageState`
 cookie, so requests are authenticated exactly like a logged-in user (CSRF included).

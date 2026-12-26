@@ -258,6 +258,8 @@ export default defineConfig({
         // The sandboxed frame a dynamic view's code runs in. Its shell is
         // rendered by Django from this manifest entry (apps/dynamic_views/frame.py).
         dynamicView: path.resolve(__dirname, 'src/dynamicViews/frame/main.tsx'),
+        // `canopy.pdf` for a workspace app's bundle page (apps/workspace_apps/bundles.py::PDF_ENTRY).
+        bundlePdf: path.resolve(__dirname, 'src/dynamicViews/frame/bundlePdf.ts'),
       },
     },
   },
@@ -302,6 +304,10 @@ export default defineConfig({
       // Keep the browser's Host: the server names it in the files' frame-ancestors and in the origins
       // canopy's client may talk to, and the string shorthand would rewrite it to the API's.
       '/app-bundles': { target: API_ORIGIN, changeOrigin: false },
+      // The sandbox frame a JSX page runs in, and the built files it and `canopy.pdf` load: Django serves
+      // them from `dist/`, so run `npx vite build` first (the browser suite does, e2e/backend.sh).
+      '/dynamic-views': { target: API_ORIGIN, changeOrigin: false },
+      '/assets': { target: API_ORIGIN, changeOrigin: false },
     },
   },
 })

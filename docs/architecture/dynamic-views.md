@@ -45,6 +45,7 @@ response never carries a `Set-Cookie`.
 **A PDF is read in the frame.** `canopy.pdf.text` (`frame/pdf.ts`) runs pdf.js in the sandbox, on its main
 thread (`worker-src 'none'`), loaded on the first call and left out of the service worker's precache. The
 file never reaches the canopy page or canopy-web, and a hostile one reaches only what the view's code could.
+A workspace app's bundle page has the same call ([`workspace-apps.md`](workspace-apps.md) § Bundle pages).
 
 **Every read is a catalog read, as the viewer, in the view's workspace.** `resolveRead`
 (`bridge.ts`) refuses an unknown model, a parameter the model does not list, a non-scalar value, a

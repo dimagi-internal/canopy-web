@@ -149,6 +149,11 @@
     download: function (name, mime, data) {
       return ask(function (id) { return { type: 'download', id: id, name: name, mime: mime, data: data } })
     },
+    /** A PDF's text and where it sits, read in this frame: nothing is sent anywhere. The same reader, answer and
+     *  error codes as a JSX page (frontend/src/dynamicViews/frame/pdf.ts), fetched on the first call. */
+    pdf: {
+      text: function (data, options) { return pdfReader().then(function (read) { return read(data, options || {}) }) },
+    },
     runAgentTask: function (request) {
       request = request || {}
       var onStatus = request.onStatus
@@ -253,6 +258,23 @@
         act: function (name, opts) { return call(Object.assign({ op: 'tasks_act', name: name }, opts || {})) },
       },
     }
+  }
+
+  // canopy's PDF reader is a module of canopy's build; the server names its address (`bundles.py::PDF_ENTRY`)
+  // and the frame's policy admits its files. It leaves its function on the window, as an entry exports nothing.
+  var reader = null
+  function pdfReader() {
+    if (reader) return reader
+    var from = window.CANOPY_DV && window.CANOPY_DV.pdf
+    reader = (from ? import(new URL(from, location.origin).href) : Promise.reject(new Error('no reader'))).then(function () {
+      return window.CANOPY_PDF_TEXT
+    }).catch(function () {
+      reader = null // the next call tries again
+      var e = new Error("canopy's PDF reader could not be loaded. Try again.")
+      e.code = 'unavailable'
+      throw e
+    })
+    return reader
   }
 
   function googleRun(op, args) {

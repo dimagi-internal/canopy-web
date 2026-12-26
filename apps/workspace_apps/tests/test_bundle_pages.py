@@ -10,6 +10,7 @@ import pytest
 from django.test import Client, RequestFactory, override_settings
 from django.utils import timezone
 
+from apps.embedding import views_embed
 from apps.workspace_apps import bundles
 from apps.workspace_apps import manifest as mf
 from apps.workspace_apps import overlay as ov
@@ -251,11 +252,12 @@ def test_the_entry_is_served_sandboxed_with_canopys_client_first(world):
     head = body.index("<head>") + len("<head>")
     assert body[head:].startswith("<script nonce=")
     assert body.index("/app-bundles/client.js?v=") < body.index("../shared/app.js")
-    assert "window.CANOPY_DV = { origins: [" in body
+    assert 'window.CANOPY_DV = {"origins": [' in body
     assert r["Cache-Control"] == "no-store" and r["X-Content-Type-Options"] == "nosniff"
 
 
-def test_the_policy_allows_only_the_bundle_and_canopys_client(world):
+def test_the_policy_allows_only_the_bundle_and_canopys_client(world, monkeypatch):
+    monkeypatch.setattr(views_embed, "_manifest", dict)  # no build: nothing of canopy's but its client
     url = _page(_installed(world), "kanban")["bundle_url"]
     bundle_id = url.split("/")[2]
     d = _directives(Client().get(url)["Content-Security-Policy"])
@@ -271,6 +273,21 @@ def test_the_policy_allows_only_the_bundle_and_canopys_client(world):
     assert d["style-src"] == f"{own} 'unsafe-inline'"
     for name in ("object-src", "frame-src", "worker-src", "form-action", "base-uri"):
         assert d[name] == "'none'"
+
+
+def test_the_policy_adds_only_the_pdf_readers_own_files(world, monkeypatch):
+    reader = {"file": "assets/pdf-a.js", "imports": ["_dep"], "dynamicImports": ["worker"]}
+    monkeypatch.setattr(views_embed, "_manifest", lambda: {
+        bundles.PDF_ENTRY: reader, "_dep": {"file": "assets/dep-b.js"}, "worker": {"file": "assets/worker-c.js"},
+        "index.html": {"file": "assets/index-d.js"}})
+    url = _page(_installed(world), "kanban")["bundle_url"]
+    r = Client().get(url)
+    script = _directives(r["Content-Security-Policy"])["script-src"].split()
+    built = [s for s in script if "/assets/" in s]
+    assert built == [f"{o}/assets/{f}.js" for o in _origins() for f in ("pdf-a", "dep-b", "worker-c")]
+    assert '"pdf": "/assets/pdf-a.js"' in r.content.decode()
+    other = Client().get(f"{url.rsplit('/', 2)[0]}/shared/app.js")
+    assert "/assets/" not in other["Content-Security-Policy"]
 
 
 def test_a_nonce_is_fresh_each_time(world):
