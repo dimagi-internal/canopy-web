@@ -301,7 +301,7 @@ def test_a_task_packed_at_last_closes_only_when_it_held_no_work(ctx, over, close
         assert due["close"] and not due["capture"] and alerts == []
     else:
         assert _due(ctx) == [] and h.close_status == SessionHandoff.KEPT
-        assert "restore it into the session" in alerts[0].details and "Save anything you need" in alerts[0].body
+        assert "restore it into the session" in alerts[0].details and "Leaving it breaks nothing" in alerts[0].body
 
 
 @pytest.mark.parametrize("over, closes", [(CLEAN, True), ({**CLEAN, "untracked_files": ["notes.md"]}, False)])
@@ -441,11 +441,27 @@ def test_a_failed_restore_keeps_the_source_open_and_raises_an_alert(ctx):
     assert _due(ctx) == []
     (raised,) = alerts_handoff.reconcile(timezone.now())
     assert raised.title == 'An old copy of a session started by jj@dimagi.com ("export-audit") is still open'
+    assert "may not have copied across" in raised.body and "clears other files in time" in raised.body
     alert = SimpleNamespace(subject_key=raised.subject_key)
     assert [a.id for a in alerts_handoff.actions(alert, ctx.user)] == ["close", "dismiss"]
     alerts_handoff.perform(alert, ctx.user, "close")
     (due,) = _due(ctx)
     assert due["close"], "a person said close it anyway"
+
+
+def test_an_old_copy_kept_for_a_clone_says_so_without_naming_it(ctx):
+    """An administrator who may not read the chat sees the alert's words too."""
+    from apps.canopy_sessions import alerts_handoff
+
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = _upload(ctx, s.handoffs.get())
+    handoff.record_restore(h, {"ok": False, "restored": True, "mismatch": [
+        {"what": "the clone /home/x/secret-plan", "why": "something is already there"}]})
+    (raised,) = alerts_handoff.reconcile(timezone.now())
+    assert "Some code it had been working on did not copy across" in raised.body
+    assert "leave it: canopy keeps code that is saved nowhere else" in raised.body
+    assert "secret-plan" not in raised.body and "secret-plan" in raised.details
 
 
 def test_a_late_restore_that_succeeds_lets_the_source_close_its_kept_task(ctx):
@@ -487,6 +503,7 @@ def test_a_close_that_keeps_failing_is_an_alert_not_a_silent_column(ctx):
                content_type="application/json")
     (raised,) = alerts_handoff.reconcile(timezone.now())
     assert "will not close" in raised.title and "still in the sidebar" in raised.details
+    assert "It keeps trying" in raised.body and "close the old copy." not in raised.body
     (due,) = _due(ctx)
     assert due["close"] and "still in the sidebar" in due["close_error"], "it keeps retrying"
 
