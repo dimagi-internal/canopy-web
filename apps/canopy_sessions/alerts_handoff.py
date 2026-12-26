@@ -50,6 +50,28 @@ def _left_open(now):
             .select_related("session__agent", "session__created_by", "source_runner__fleet", "target_runner"))
 
 
+def _body(h, source: str) -> str:
+    """What happened, whether anything is wrong, and what leaving it does: the person cannot
+    open a shared computer's folder, so they are never told to go and look in it. What stayed
+    behind is said by kind, not by name: an administrator who may not read the chat sees this."""
+    moved = "This chat moved to another computer and carries on there."
+    if h.close_status == SessionHandoff.PENDING:
+        return (f"{moved} Canopy tried to close the old copy on {source} and could not. It keeps trying, "
+                "so you can leave this.")
+    return (f"{moved} {_left_behind(h)}, so the old copy on {source} was kept. If you know that chat's earlier work "
+            "is finished or saved elsewhere, close the old copy. If you are not sure, leave it: "
+            "canopy does not delete it unless you close it.")
+
+
+def _left_behind(h) -> str:
+    if h.capture_status == SessionHandoff.CAPTURED:
+        whats = [str(m.get("what") or "") for m in (h.restore_report or {}).get("mismatch") or []]
+        if whats and all(w.startswith(("the clone ", "clones ")) for w in whats):
+            return "Some code it had been working on did not copy across"
+        return "Some of its files may not have copied across"
+    return "Its files were not copied across"
+
+
 def reconcile(now) -> list[Raise]:
     # A task the session came back into is its live one: settle it, never offer to close it.
     handoff.settle_superseded()
@@ -71,8 +93,7 @@ def reconcile(now) -> list[Raise]:
             scopes=(f"workspace:{h.session.workspace_id}",
                     *([f"runner:{h.source_runner_id}"] if h.source_runner_id else []),
                     *([f"agent:{h.session.agent.slug}"] if h.session.agent_id else [])),
-            body=(f"The conversation moved to another computer. {source} still has the old copy, which may hold "
-                  "files that were not moved. Save anything you need from it, then close it."),
+            body=_body(h, source),
             details="\n".join(x for x in (h.close_error,
                                            f"Its task there: {h.source_session_key}" if h.source_session_key else "")
                             if x),
