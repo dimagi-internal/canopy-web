@@ -1341,6 +1341,34 @@ def act_bulk(inst: AppInstallation, *, roles: set[str], action: str, record_ids:
     return {"done": done, "failed": failed}
 
 
+@transaction.atomic
+def create_many(inst: AppInstallation, *, roles: set[str], action: str, inputs: list[dict], params: dict | None,
+                user, space: str = LIVE, manifest: dict | None = None) -> list[dict]:
+    """One create action once per row of `inputs`, all or nothing: each row is its own `act` (same role, checks and
+    history), and one refused undoes them all, naming its row. Not for an action that sends email or asks for a job:
+    one call must not send hundreds of emails; nor for a visitor's or a link's, whose limits count single calls."""
+    m = manifest or manifest_for(inst, space)
+    spec = m["actions"].get(action)
+    if spec is None or not spec.get("enabled", True):
+        raise Refused(f"no action '{action}'", status=404)
+    if spec["op"] != "create" or spec["role"] in ("public", "link"):
+        raise Refused(f"'{action}' cannot make many records in one call", status=409)
+    if spec.get("effects") or spec.get("job"):
+        raise Refused(f"'{action}' sends email or starts a job, so it makes one record at a time", status=409)
+    if not inputs or len(inputs) > MAX_BULK:
+        raise ValueError(f"give 1 to {MAX_BULK} rows")
+    out = []
+    for n, row in enumerate(inputs, 1):
+        try:
+            out.append(act(inst, roles=roles, action=action, record_id=None, input=row, params=params, user=user,
+                           space=space, manifest=m))
+        except Refused as exc:
+            raise Refused(f"row {n}: {exc}. Nothing was saved", status=exc.status) from exc
+        except ValueError as exc:
+            raise ValueError(f"row {n}: {exc}. Nothing was saved") from exc
+    return out
+
+
 # --- private links (one record, one holder) ----------------------------------------------
 
 _LINK_SALT = "workspace_apps.link"

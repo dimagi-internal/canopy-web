@@ -361,6 +361,7 @@ function appApi(ctx: AppContext): AppApi {
     query: (collection, opts = {}) => call({ op: 'query', collection, ...opts }) as Promise<Rows>,
     act: (action, opts = {}) => call({ op: 'act', action, ...opts }) as Promise<Record<string, unknown>>,
     bulk: (action, opts) => call({ op: 'bulk', action, ...opts }) as Promise<{ done: number[]; failed: { id: number; error: string }[] }>,
+    createMany: (action, inputs, params) => call({ op: 'create_many', action, inputs, params }) as Promise<Record<string, unknown>[]>,
     link: (link, record) => call({ op: 'link', link, record }) as Promise<{ url: string; days: number }>,
     history: (record) => call({ op: 'history', record }) as Promise<Record<string, unknown>[]>,
     async upload(collection, name, file) {

@@ -93,6 +93,8 @@ export type AppOp =
   | { op: 'act'; action: string; record?: number | null; input?: Record<string, unknown>; params?: Record<string, unknown> }
   /** One bulk action over many records; each runs alone ({done, failed}). */
   | { op: 'bulk'; action: string; records: number[]; input?: Record<string, unknown>; params?: Record<string, unknown> }
+  /** One create action once per input, all or none: the new records, in order. */
+  | { op: 'create_many'; action: string; inputs: Record<string, unknown>[]; params?: Record<string, unknown> }
   /** A record's private link (to copy to a candidate): {url, days}. */
   | { op: 'link'; link: string; record: number }
   | { op: 'history'; record: number }

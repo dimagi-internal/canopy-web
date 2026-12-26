@@ -293,6 +293,11 @@ class TaskActionIn(Schema):
     input: dict[str, Any] = {}
 
 
+class CreateManyIn(Schema):
+    inputs: list[dict[str, Any]]
+    params: dict[str, Any] = {}
+
+
 class BulkActionIn(Schema):
     records: list[int]
     input: dict[str, Any] = {}

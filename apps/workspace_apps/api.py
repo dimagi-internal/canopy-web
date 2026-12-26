@@ -61,6 +61,7 @@ from .schemas import (
     AppToResealOut,
     AppVaultOut,
     BulkActionIn,
+    CreateManyIn,
     BundleBlobOut,
     BundleBlobsIn,
     DraftIn,
@@ -1130,6 +1131,27 @@ def bulk_act_workspace_app(request: HttpRequest, workspace: str, key: str, actio
         return services.act_bulk(inst, roles=_roles(request, inst, space, m), action=action,
                                  record_ids=payload.records, input=payload.input, params=payload.params,
                                  user=request.user, space=space, manifest=m)
+    except services.Refused as exc:
+        raise _refusal(exc) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
+
+
+@router.post("/workspace-apps/{workspace}/{key}/actions/{action}/create-many", response=list[dict],
+             summary="Create up to 200 records with one of an app's create actions, all or none")
+@gate("member", "app-guest", kind="content",
+      viewer_write="an app action declares its own role; services.act refuses a caller without it")
+def create_many_workspace_app(request: HttpRequest, workspace: str, key: str, action: str, payload: CreateManyIn,
+                              draft: int | None = None) -> list[dict]:
+    """`inputs` holds one action input per record (1 to 200). Each is checked and recorded in the history as if created
+    alone; if one is refused none is saved, and the error names its row, counted from 1. An action that sends email or
+    starts a job is refused: call it once per record. Answers the new records in the order given."""
+    inst = _installation(request, workspace, key, guest_ok=True)
+    try:
+        space = _space(request, inst, draft)
+        m = services.manifest_for(inst, space)
+        return services.create_many(inst, roles=_roles(request, inst, space, m), action=action, inputs=payload.inputs,
+                                    params=payload.params, user=request.user, space=space, manifest=m)
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:

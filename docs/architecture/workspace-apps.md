@@ -292,6 +292,13 @@ says what exists (the data model's `_tasks`). A row is `tasks.task_out`; a query
 `comments` (the newest `ROW_COMMENTS`, oldest first), read for the whole page in two queries
 (`tasks.annotate_activity`). An action's response leaves them null / empty.
 
+## Creating many records in one call (`services.create_many`)
+
+`app.createMany(action, inputs)` in a page, `POST …/actions/{action}/create-many` over REST: any member create action, up
+to `MAX_BULK` rows, in one transaction. Each row runs through `services.act`, so roles, checks, limits and history are
+those of one create; one refused row undoes the rest and the error names it. An action that sends email or starts a job
+is refused, as are a visitor's and a link's. For an encrypted collection the page seals each row first (`sealedCalls.ts`).
+
 ## Reading more than one page (`paging.py`)
 
 Every read of records or tasks says when it was cut. The body stays a plain list; whether more match, where the next

@@ -252,6 +252,9 @@
       query: function (collection, opts) { return call(Object.assign({ op: 'query', collection: collection }, opts || {})) },
       act: function (action, opts) { return call(Object.assign({ op: 'act', action: action }, opts || {})) },
       bulk: function (action, opts) { return call(Object.assign({ op: 'bulk', action: action }, opts || {})) },
+      createMany: function (action, inputs, params) {
+        return call({ op: 'create_many', action: action, inputs: inputs, params: params })
+      },
       link: function (link, record) { return call({ op: 'link', link: link, record: record }) },
       history: function (record) { return call({ op: 'history', record: record }) },
       upload: function (collection, field, file) {
