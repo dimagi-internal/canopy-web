@@ -58,6 +58,10 @@ problem waits on the page and in its managers' alerts. Each problem has one `Fai
 agent holds it and nobody is told; it ends it with `resolve_failure_investigation` (naming a `pr` or `fix_commit` means
 fixed in the next release) or `hand_off_failure_investigation`, the one time a person hears.
 
+The prompt also names what that agent already has running on the product's repositories, with the pull requests canopy
+saw it open, so one fault is not fixed twice (`apps/canopy_sessions/work_under_way.py`; a failed turn's prompt has the
+same). Only the agent's own work, and only ids, times and pull request numbers: never a title, a branch or a word.
+
 **Brakes** (`problem_work.blocked`): one turn carries everything waiting, up to 20 problems; turns of a product are 30
 minutes apart, and at most 4 a day; a product that stopped reporting does not wait for tomorrow behind them. The rest is `held` and rides in the next turn. They are separate
 from the failed-turn caps, so a bad release cannot stop failed turns being looked at. After two looks a problem that

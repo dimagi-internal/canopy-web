@@ -960,6 +960,21 @@ def session_title(inv: FailureInvestigation, turn: Turn) -> str:
     return f"Investigate #{inv.pk}: {who} {reason or 'failed'}"
 
 
+def _under_way(turn: Turn) -> list[str]:
+    """What the debugger already has running on the code a failed turn points to: canopy's own, and the failed
+    turn's agent's. Ids, times and pull request numbers only, and only the debugger's own work."""
+    from apps.agents.credentials.delegations import agent_repo  # noqa: PLC0415 — cycle: delegations -> harness
+    from apps.canopy_sessions import work_under_way  # noqa: PLC0415 — cycle: canopy_sessions -> harness
+    from apps.products.models import Product  # noqa: PLC0415 — cycle: products -> this
+
+    debugger = debugger_agent()
+    if debugger is None:
+        return []
+    canopy, agent = Product.own(), turn.acting_agent
+    repos = [*(canopy.repos if canopy is not None else []), agent_repo(agent) if agent is not None else ""]
+    return work_under_way.prompt_lines(debugger, repos)
+
+
 def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=None) -> str:
     """Self-contained: the debugger must not need to look anything up to start.
 
@@ -1051,6 +1066,7 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
             sample = _SPACE.sub(" ", r.sample_note or "")[:300]
             lines.append(f"- investigation {r.pk} [{why}] {r.occurrences}x, last seen "
                          f"{iso(r.last_seen)}: {sample}")
+    lines += _under_way(turn)
     lines += [
         "",
         "Finish each investigation with exactly one of:",
