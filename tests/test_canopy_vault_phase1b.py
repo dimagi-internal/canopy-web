@@ -293,8 +293,8 @@ def test_a_refused_device_proof_alerts_the_owner_once_an_hour(fleet, sts):
     assert _resolve(fleet).status_code == 401
     [alert] = _alerts("device-proof")
     assert alert.occurrences == 1 and alert.notified == {"unified": "vault_read_anomaly"}
-    assert mail.outbox == []  # no vault email: the unified alert tells the owner
-    told = _unified("device-proof")
+    assert mail.outbox == []  # no vault email: the unified alert asks the person whose login it was
+    told = _unified(f"device-proof:{fleet['user'].pk}")
     assert told.handler_user_id == fleet["user"].pk and "Eva" in told.title
     assert told.url == "/w/connect/agents/eva/settings/security#cred-device-keys"
     assert _resolve(fleet).status_code == 401

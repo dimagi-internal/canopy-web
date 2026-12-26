@@ -8,6 +8,7 @@ import {
   type Alert, type AlertAction, type AlertEvent, type AlertSeverity,
 } from '@/api/alerts'
 import { ApiError } from '@/api/problem'
+import { openInBrowser, passkeysWorkHere } from '@/auth/passkeyHere'
 import { usePolled } from '@/hooks/usePolled'
 import { relativeAge } from '@/lib/relativeAge'
 
@@ -131,6 +132,7 @@ export function AlertList({
     })
 
   async function run(alert: Alert, action: AlertAction) {
+    if (action.passkey && !passkeysWorkHere()) return openInBrowser(alert.page)
     setActError(null)
     busy(alert.id, true)
     // A closing action takes the row off at once; the next read confirms it.
@@ -361,6 +363,7 @@ function AlertDetail({ alert, now }: { alert: Alert; now: Date }): JSX.Element {
     alert.occurrences > 1 ? `${alert.occurrences} times` : '',
     alert.last_notify,
     alert.handler_agent ? `handled by ${alert.handler_agent}` : '',
+    alert.needs_you === 'no' && alert.handler_email ? `waiting for ${alert.handler_email}` : '',
   ].filter(Boolean)
 
   return (

@@ -80,8 +80,8 @@ def test_list_shows_only_alerts_with_actions(world):
     rows = world.ca.get("/api/me/alerts/").json()
     assert {r["id"] for r in rows} == {shown.pk, hidden.pk}
     r = next(r for r in rows if r["id"] == shown.pk)
-    assert r["actions"] == [{"id": "fix", "label": "Fix it", "closes": True, "href": ""},
-                            {"id": "open", "label": "Open", "closes": False, "href": "/somewhere"}]
+    assert r["actions"] == [{"id": "fix", "label": "Fix it", "closes": True, "href": "", "passkey": False},
+                            {"id": "open", "label": "Open", "closes": False, "href": "/somewhere", "passkey": False}]
     assert r["organisation"] == "org-a" and r["workspace"] == "org-a" and r["last_notify"] == ""
 
 

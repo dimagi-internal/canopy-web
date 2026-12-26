@@ -81,6 +81,7 @@ import { KnowledgeBasePage } from './pages/projects/KnowledgeBasePage'
 import { McpServersPage } from './pages/projects/McpServersPage'
 import { ProjectsPage } from './pages/projects/ProjectsPage'
 import { TaskPage } from './pages/work/TaskPage'
+import { AlertPage } from './pages/AlertPage'
 import { ApprovalPage } from './pages/ApprovalPage'
 import { TasksPage } from './pages/work/TasksPage'
 import { TriagePage } from './pages/work/TriagePage'
@@ -327,6 +328,9 @@ export const routeTable: RouteObject[] = [
       // root, because it is addressed to you alone and you may not be in the agent's workspace.
       // Signed-in only; approving takes a passkey touch made for it.
       { path: '/approvals/:approvalId', element: <ApprovalPage /> },
+      // /alerts/:alertId — one alert and its buttons: where a question sent to a person opens. Root:
+      // it is addressed to them, whichever workspace it is about.
+      { path: '/alerts/:alertId', element: <AlertPage /> },
       // /confirm/page-permission/:grantId — confirm a page's act-as-you permission
       // in the browser, for a panel that cannot use a passkey (the Runner app).
       // Root, for the same reason as /approvals/:approvalId: it is about you. Signed-in only.

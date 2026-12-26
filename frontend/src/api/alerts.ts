@@ -32,6 +32,12 @@ export async function loadAlerts(scope?: string, status: AlertStatus = 'open'): 
   return Array.from(body, normalize)
 }
 
+/** One alert, open or closed: what its own page (`/alerts/:id`) shows. */
+export async function loadAlert(id: number): Promise<Alert> {
+  const res = await apiV2.GET('/api/me/alerts/{id}', { params: { path: { id } } })
+  return normalize(unwrap(res, 'getAlert') as unknown as AlertWire)
+}
+
 /** Run one of the alert's actions (dismiss included). The server re-checks the
  *  action is still yours: 409 `action-not-offered` when it is not, 409
  *  `action-failed` (its message is the reason) when the handler refused. */

@@ -20735,9 +20735,35 @@ export interface paths {
          *     those whose `scopes` include it. `status=dismissed` lists what was dismissed
          *     in the last 7 days that you could dismiss (so you can `undismiss` it). A
          *     `workspace:<slug>` scope also keeps alerts in any workspace below that one;
-         *     other scopes match exactly.
+         *     other scopes match exactly. `for_asker=true` is for an agent in a turn a person asked for: the
+         *     open alerts that person has been handed, with the actions that are theirs, so you can explain one.
+         *     You can't act on those as yourself.
          */
         readonly get: operations["list_alerts"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/me/alerts/{id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * One alert
+         * @description One alert, open or closed: what happened, what to do (`body`), and in `details` what an
+         *     assistant needs to help. When a person sends you an alert's number or link, read it here: in a turn
+         *     they asked for, you can read an alert handed to them. Explain it in their words and give them `page`, where the
+         *     buttons are. To press one for them, get their permission with `create_act_as_request`; an action
+         *     with `passkey` is only ever theirs. 404 if it is neither yours nor theirs.
+         */
+        readonly get: operations["get_alert"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -20761,7 +20787,8 @@ export interface paths {
          *     the browser; calling this for one only records that you followed it. 404 if you cannot see the alert; 409
          *     `action-not-offered` if the action is not (or no longer) yours to run; 409
          *     `action-failed` (with the reason) if its handler refused — nothing was
-         *     changed.
+         *     changed. An action with `passkey` is the person's own answer: 403 for any token, and in a
+         *     browser 403 `step_up_required` until they confirm with their passkey.
          */
         readonly post: operations["act_on_alert"];
         readonly delete?: never;
@@ -63111,6 +63138,11 @@ export interface components {
              * @default
              */
             readonly href: string;
+            /**
+             * Passkey
+             * @default false
+             */
+            readonly passkey: boolean;
         };
         /** AlertOut */
         readonly AlertOut: {
@@ -63140,6 +63172,11 @@ export interface components {
              * @default
              */
             readonly url: string;
+            /**
+             * Page
+             * @default
+             */
+            readonly page: string;
             /** Workspace */
             readonly workspace: string;
             /** Organisation */
@@ -101554,6 +101591,7 @@ export interface operations {
             readonly query?: {
                 readonly scope?: string | null;
                 readonly status?: "open" | "dismissed";
+                readonly for_asker?: boolean;
             };
             readonly header?: never;
             readonly path?: never;
@@ -101568,6 +101606,28 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["AlertOut"][];
+                };
+            };
+        };
+    };
+    readonly get_alert: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AlertOut"];
                 };
             };
         };

@@ -67,6 +67,7 @@ from apps.events import services as events
 from apps.workspaces import links as wslinks
 
 from ..models import Agent, AgentCredentialAlert
+from . import refused_login
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +160,7 @@ def device_proof_refused(agent, request, *, reason: str, runner=None):
         return raise_alert(
             agent, "device-proof", user=request.user, runner=runner, request=request,
             turn_id=request.META.get("HTTP_X_CANOPY_TURN_ID", "")[:120],
-            detail=detail[:500])
+            detail=detail[:500], credential=refused_login.login_to_cancel(agent, request, runner))
     except Exception:  # noqa: BLE001
         logger.exception("vault device-proof alert failed for %s", agent.slug)
         return None
@@ -313,7 +314,7 @@ MAX_REPEATS = 20
 
 
 def raise_alert(agent, kind: str, *, detail: str, refs=(), user=None, runner=None,
-                turn_id: str = "", request=None, route: str = "", device_key=None):
+                turn_id: str = "", request=None, route: str = "", device_key=None, credential: dict | None = None):
     """Record an alert row and tell it through its unified alert (`UNIFIED`). Returns the
     new row, or None when it only counted against an open one this hour.
 
@@ -326,7 +327,11 @@ def raise_alert(agent, kind: str, *, detail: str, refs=(), user=None, runner=Non
     (`apps/agents/alerts_vault_key.py`, one alert per machine; `zk` raises it); a read
     anomaly by `vault_read_anomaly` (`apps/agents/alerts_vault_read.py`, one per agent
     and kind), raised here at once. Rows are debounced per agent, kind AND runner, so
-    each box a source names has its own row; `device_key` names a refused key."""
+    each box a source names has its own row; `device_key` names a refused key.
+
+    `credential` makes a `device-proof` row a question for the person whose login it is
+    (`refused_login`): it has a row per login and computer, so one person's request, or one
+    they can vouch for, never hides another inside the hour."""
 
     now = timezone.now()
     context = request_context(request, turn_id) if request is not None else {}
@@ -337,12 +342,19 @@ def raise_alert(agent, kind: str, *, detail: str, refs=(), user=None, runner=Non
         context["route"] = route
     if device_key is not None:
         context["device_key"] = str(device_key)
+    if credential:
+        context[refused_login.CREDENTIAL] = credential
     with transaction.atomic():
         # Serialise per agent so two concurrent reads cannot both open an alert.
         Agent.objects.select_for_update().filter(pk=agent.pk).first()
-        open_ = (AgentCredentialAlert.objects
-                 .filter(agent=agent, kind=kind, runner=runner, created_at__gte=now - DEBOUNCE)
-                 .order_by("-created_at").first())
+        recent = (AgentCredentialAlert.objects
+                  .filter(agent=agent, kind=kind, runner=runner, created_at__gte=now - DEBOUNCE)
+                  .order_by("-created_at"))
+        if credential:
+            this = refused_login.same_request(AgentCredentialAlert(context=context))
+            open_ = next((r for r in recent.filter(user=user) if refused_login.same_request(r) == this), None)
+        else:
+            open_ = next((r for r in recent if not refused_login.person_asked(r)), None)
         if open_ is not None:
             repeats = list(open_.repeats or [])
             if len(repeats) < MAX_REPEATS:
@@ -357,11 +369,11 @@ def raise_alert(agent, kind: str, *, detail: str, refs=(), user=None, runner=Non
             notified={"unified": UNIFIED.get(kind, "")},
         )
     _record_event(agent, alert)
-    _raise_unified(agent, kind)
+    _raise_unified(agent, kind, refused_login.person_asked(alert))
     return alert
 
 
-def _raise_unified(agent, kind: str) -> None:
+def _raise_unified(agent, kind: str, person: int | None = None) -> None:
     """Raise (or update) a read anomaly's unified alert now, not at the next tick: its
     person is told as the read happens, as the email used to. Best-effort — the tick's
     reconcile reports the same alert."""
@@ -372,7 +384,7 @@ def _raise_unified(agent, kind: str) -> None:
 
         from .. import alerts_vault_read  # noqa: PLC0415 — alerts_vault_read imports this module
 
-        raised = alerts_vault_read.raise_one(agent, kind)
+        raised = alerts_vault_read.raise_one(agent, kind, person)
         if raised is not None:
             raise_now(READ_ANOMALY, raised)
     except Exception:  # noqa: BLE001 — an alert hiccup must not deny a runner its secrets
@@ -417,6 +429,8 @@ def request_context(request, turn_id: str = "") -> dict:
             out["refusal"] = refusal_kind(request)
         if getattr(request, SIGNER_ATTR, ""):
             out["signer"] = getattr(request, SIGNER_ATTR)
+        if getattr(request, FACTS_ATTR, None):
+            out[refused_login.FACTS] = getattr(request, FACTS_ATTR)
         login = _login_facts(request)
         if login:
             out["login"] = login
@@ -623,6 +637,8 @@ def refusal_kind(request) -> str:
 REFUSAL_ATTR = "canopy_proof_refusal"
 #: The name of the approved computer whose key signed a refused proof, set there too.
 SIGNER_ATTR = "canopy_proof_signer"
+#: What `refused_login.nothing_to_do` judges, set there too.
+FACTS_ATTR = "canopy_refusal_facts"
 
 
 def what_to_do(alert) -> str:
