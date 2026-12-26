@@ -25,9 +25,10 @@ pressed the button hears the answer, and again when it is claimed, because time 
 - **Not sent if the record moved on.** The row keeps a fingerprint of the record values its text and
   recipient came from, taken after the action's `then` steps, plus the message's `when` and the literals the
   action set. When it is due: a deleted record or a guard that no longer holds cancels it; a changed address or
-  changed text holds it; so does an earlier message to that person about that record that was undone.
-- The action's result and the record's history carry the row's id, and read its state from the row. So
-  history shows the outcome, not what was hoped at the time.
+  changed text holds it; so does an earlier message to that person about that record that was undone, wording that is not what the
+  admin approved, and an invite whose time has passed. A message whose own setting was switched off is cancelled.
+- The action's result and the record's history carry the row's id, and read its state and its address from the
+  row. So history shows the outcome, not what was hoped at the time, and erasing the row erases the address.
 
 ## Four switches
 
@@ -61,7 +62,7 @@ A person reads it and releases or discards it. Release waives only the reasons s
 | Invite | a time that has passed, cannot be read, or has no time zone (`ics.timezone_field`) |
 | Many recipients | more than 8 addresses, and over twice the most that message has had |
 | Burst | over 30 messages from the app in ten minutes |
-| Link | a link to a host the app did not declare |
+| Link | a link to a host the app did not declare, written out or bare (`example.org/page`) |
 | Same text | the same words to more than 10 people in a day |
 | Not approved | the message is new or has changed: only an admin's approval clears it, never a release |
 
@@ -71,8 +72,8 @@ A placeholder that may be blank is written `{{field?}}`; when it is, its whole l
 nothing at all: a bulk action over more than 5 records, one send whose words or address the person typed
 rather than an admin approved, and the 21st press of one message in ten minutes. canopy's own dialog, outside
 the app's frame, shows it and repeats the call with the token it got. The token is good once, for ten minutes,
-for that person running exactly that. A confirmed batch skips the many, same-text and burst checks. An agent
-acting for a person cannot confirm: it is told the person must.
+for that person running exactly that. A confirmed batch skips the many, same-text and burst checks. An agent,
+by its own login or acting for a person, can neither confirm nor release: it is told a person must.
 
 ## Refused: cannot be waived there
 
@@ -83,7 +84,9 @@ acting for a person cannot confirm: it is told the person must.
   with a line break in it. These stay held: they can only be discarded.
 - **canopy's name.** An app, workspace or subject may not pass as canopy or its security mail.
 - **An encrypted app's fields.** A message in an app with encrypted collections carries fixed wording,
-  settings and its own link only: a page could otherwise hand a decrypted value to an action.
+  settings and its own link only, and no invite: a page could otherwise hand a decrypted value to an action.
+
+An invite's place is read by the same rules as the text.
 
 ## A visitor cannot use canopy as a relay
 
@@ -128,7 +131,9 @@ above the app. Maintainers get one summary a day of what is held, never one emai
 ## Keeping and deleting
 
 - Address, subject and text are erased 30 days after a message ends; when its record is deleted or
-  anonymized they go at once. The outcome, times, reasons and a hash of the address stay.
+  anonymized they go at once, for it and for the records that point at it (an interview's, for the person
+  interviewed). Removing the app erases them too. The outcome, times, reasons and a hash of the address stay,
+  so installing an app again resets no cap, no pause and nobody's stop.
 - A held message not released in 14 days is discarded.
 - No address, subject or text is ever logged.
 - `subject-export` includes messages to that person.

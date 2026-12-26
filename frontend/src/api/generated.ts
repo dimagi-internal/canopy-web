@@ -5093,7 +5093,7 @@ export interface paths {
         /**
          * Release or discard an app's waiting emails, one or many
          * @description `release` sends a held message past reasons a person may judge (never a cap, a suppressed address or a missing
-         *     approval) and records who did it. `discard` stops one that is held or has not gone yet: the undo. Maintainers act on
+         *     approval) and records who did it; an agent's own login cannot. `discard` stops one that is held or has not gone yet: the undo. Maintainers act on
          *     any; anyone else only on messages they set off.
          */
         readonly post: operations["act_on_workspace_app_emails"];

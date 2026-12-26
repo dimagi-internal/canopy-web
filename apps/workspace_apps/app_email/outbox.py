@@ -466,6 +466,10 @@ def kept(effects: list[dict]) -> list[dict]:
     return [{k: v for k, v in e.items() if k not in ("to", "subject", "body")} for e in effects]
 
 
+#: What history says for an address that was erased, or never kept.
+NOBODY = "an address not kept"
+
+
 def as_now(effects_of: list[list[dict]]) -> list[list[dict]]:
     """Stored effects with each email's outcome as it is now."""
     ids = {e["id"] for effects in effects_of for e in effects or [] if e.get("type") == "email" and e.get("id")}
@@ -473,6 +477,8 @@ def as_now(effects_of: list[list[dict]]) -> list[list[dict]]:
 
     def one(e: dict) -> dict:
         row = rows.get(e.get("id")) if e.get("type") == "email" else None
-        return {**e, "to": row.to, "state": row.state, "status": status(row), "subject": row.subject} if row else e
+        if row is None:  # never written (a switch was off), so who it would have gone to was not kept
+            return {"to": NOBODY, **e} if e.get("type") == "email" else e
+        return {**e, "to": row.to or NOBODY, "state": row.state, "status": status(row), "subject": row.subject}
 
     return [[one(e) for e in effects or []] for effects in effects_of]
