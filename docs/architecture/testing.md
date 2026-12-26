@@ -73,6 +73,11 @@ in-memory SQLite database by default on your machine (`config/settings/test.py`)
   list.
 - **A test that commits** (`transaction=True`) is cleaned up by deleting from the tables that hold
   rows, not by Django's TRUNCATE of every table (`conftest.py::_empty_the_tables_with_rows`).
+- **One rate-limit window per test** (`conftest.py::_one_rate_window`): windows count from the test's
+  start, so the minute turning over in the middle does not hand it a fresh budget. A limit counts
+  through `apps/common/rate_limit.py`, or this does not hold for it.
+- **No plan of a slow statement** (`conftest.py::_no_plan_of_a_slow_statement`): explaining one runs
+  three more queries, in a test that may be counting them.
 - **Settings restored:** change settings through pytest-django's `settings` fixture, never with
   `@override_settings` on the same test (`conftest.py::_settings_are_restored`).
 - **No network:** DNS, GitHub plugin and release reads and passkey waits are stubbed for every test

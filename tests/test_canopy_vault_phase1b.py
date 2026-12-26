@@ -40,10 +40,10 @@ from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey
 from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.aws_proof import ASSUMED, BODY, ENROLL, ENROLL_HTU, HTU, RESOLVE, ROLE, _active_role, _enroll, _proof
 from tests.fixtures.built_once import built_once
 from tests.fixtures.device_proof import accept_device_proof
 from tests.fixtures.vault_mint import a_machine
-from tests.fixtures.aws_proof import ASSUMED, BODY, ENROLL, ENROLL_HTU, HTU, RESOLVE, ROLE, _active_role, _enroll, _proof
 
 pytestmark = [pytest.mark.django_db]
 
@@ -654,15 +654,7 @@ def test_reading_a_stored_ref_the_agent_does_not_declare_raises_no_alert(proven_
     assert _alerts("undeclared-ref") == []
 
 
-def test_a_burst_of_reads_alerts_once(proven_box, fleet, settings, monkeypatch):
-    from types import SimpleNamespace
-
-    from apps.agents.credentials import vault_alerts
-
-    # The count is per 5-minute window on the wall clock: six reads that straddle a
-    # window boundary would restart it. One instant for the alert code alone.
-    frozen = timezone.now()
-    monkeypatch.setattr(vault_alerts, "timezone", SimpleNamespace(now=lambda: frozen))
+def test_a_burst_of_reads_alerts_once(proven_box, fleet, settings):
     settings.CANOPY_VAULT_READ_BURST_LIMIT = 3
     for _ in range(6):
         assert _resolve(fleet).status_code == 200

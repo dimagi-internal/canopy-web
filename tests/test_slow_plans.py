@@ -30,6 +30,7 @@ def test_the_summary_is_structure_and_never_a_value():
 
 
 def test_only_slow_reads_are_explained_and_each_once(monkeypatch, caplog):
+    monkeypatch.setattr(slow_plans, "PLAN_MS", 300)
     monkeypatch.setattr(slow_plans, "_seen", {})
     monkeypatch.setattr(slow_plans, "_spent", [])
     monkeypatch.setattr(slow_plans.connection, "vendor", "postgresql")
@@ -45,6 +46,7 @@ def test_only_slow_reads_are_explained_and_each_once(monkeypatch, caplog):
 
 
 def test_a_failing_explain_is_logged_and_swallowed(monkeypatch, caplog):
+    monkeypatch.setattr(slow_plans, "PLAN_MS", 300)
     monkeypatch.setattr(slow_plans, "_seen", {})
     monkeypatch.setattr(slow_plans, "_spent", [])
     monkeypatch.setattr(slow_plans.connection, "vendor", "postgresql")

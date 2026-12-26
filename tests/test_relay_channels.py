@@ -8,8 +8,6 @@ contact; and the limits that bound what one site or one person can spend.
 from __future__ import annotations
 
 import datetime as dt
-import time
-import types
 import uuid
 
 import jwt
@@ -20,7 +18,6 @@ from django.core.cache import cache
 from django.test import Client, override_settings
 
 from apps.canopy_sessions.models import Session
-from apps.common import rate_limit
 from apps.embedding import assertions
 from apps.harness.models import Turn
 from apps.tokens.models import AppCredential, ContactToken
@@ -30,15 +27,6 @@ from tests.fixtures.contact_websocket import _world
 from tests.token_helpers import bearer_client as _client
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _one_rate_window(monkeypatch):
-    """The limits count in fixed windows (`apps.common.rate_limit.slot`: time // window). A test
-    that fills a budget and then expects a 429 must make every call inside ONE window, or a call
-    after the minute (or the day) turns over starts a fresh count and is let through."""
-    frozen = time.time()
-    monkeypatch.setattr(rate_limit, "time", types.SimpleNamespace(time=lambda: frozen))
 
 
 @built_once

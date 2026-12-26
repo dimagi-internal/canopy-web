@@ -62,6 +62,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
+from apps.common.rate_limit import slot
 from apps.events import services as events
 from apps.workspaces import links as wslinks
 
@@ -298,8 +299,7 @@ def wrap_waiting_for_keeper(agent, request, *, device_key) -> None:
 
 def _count_read(agent) -> int:
     """This resolve's place in the agent's current 5-minute window."""
-    window = int(timezone.now().timestamp() // BURST_WINDOW_S)
-    key = f"vault-reads:{agent.pk}:{window}"
+    key = slot(f"vault-reads:{agent.pk}", BURST_WINDOW_S)
     cache.add(key, 0, timeout=BURST_WINDOW_S * 2)
     try:
         return int(cache.incr(key))
