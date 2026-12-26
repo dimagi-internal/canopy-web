@@ -2776,12 +2776,13 @@ def _claude_cmd(prompt: str, resume_session_id: str | None = None) -> list[str]:
     if settings:
         cmd += ["--settings", str(settings)]
     connection_mcp = getattr(_TURN_ENV, "connection_mcp", None)
+    refused = list(ONE_SHOT_REFUSED_TOOLS)
     if connection_mcp and not SENSITIVE_DATA_MODE:
         # The provider MCP servers this turn's agent is given with its connections
         # (`_connection_mcp`), beside the plugins' own; their refused tools by name.
         cmd += ["--mcp-config", connection_mcp[0]]
-        if connection_mcp[1]:
-            cmd += ["--disallowedTools", ",".join(connection_mcp[1])]
+        refused += connection_mcp[1]
+    cmd += ["--disallowedTools", ",".join(refused)]
     if SENSITIVE_DATA_MODE:
         # canopy-web's MCP and nothing else (`_sensitive_data_mcp_config`): no
         # plugin's, project's or user's server is loaded. With no config written,
@@ -8238,6 +8239,8 @@ def run_acp(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
             meta = _with_connection_mcp(extra.get("session_meta"), connection_mcp)
             if meta is not None:
                 extra["session_meta"] = meta
+        if takes_meta:
+            extra["session_meta"] = _without_one_shot_tools(extra.get("session_meta"))
         live = getattr(_TURN_ENV, "live_text", None)
         live_kw = {"on_text": live} if live is not None and _takes_kwarg(drive_turn, "on_text") else {}
         def make_agent(**kwargs):
@@ -17638,6 +17641,19 @@ def profiles_supported(plugin_root: pathlib.Path | None = None) -> int:
 #: for, this keeps Claude Code from doing it on its own. Every turn here is one-shot,
 #: so no turn kind is left needing background tasks.
 ONE_SHOT_TURN_ENV = {"CANOPY_ONE_SHOT_TURN": "1", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+
+#: Built-in tools that only work by waking the session later. one_shot_turn_guard refuses each of them on every
+#: turn here, so the turn is started without them: an agent offered one loads it, writes a script for it, is
+#: refused and starts over. The guard stays as the backstop.
+ONE_SHOT_REFUSED_TOOLS = ("CronCreate", "Monitor", "ScheduleWakeup")
+
+
+def _without_one_shot_tools(meta: dict | None) -> dict:
+    """`meta` (a session's `_meta`, or None) with `ONE_SHOT_REFUSED_TOOLS` beside any tools it already refuses."""
+    out = copy.deepcopy(meta) if meta else {}
+    options = out.setdefault("claudeCode", {}).setdefault("options", {})
+    options["disallowedTools"] = sorted({*(options.get("disallowedTools") or ()), *ONE_SHOT_REFUSED_TOOLS})
+    return out
 
 #: A turn canopy-web marks `isolated` (a learning run's: it read other people's sessions through `brain_read`)
 #: keeps nothing on this box for the agent's later turns: Claude Code's auto memory is off for it, so what it read
