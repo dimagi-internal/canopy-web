@@ -111,6 +111,19 @@ To roll back, pause schedules with a job from Triggers; a box whose `canopy-job-
 
 The workflow's `concurrency` group (`deploy-labs-canopy-web`) serialises runs and never cancels one mid-flight, but a newer pending run replaces an older pending one, and every run deploys main's tip as of when it starts. After merging, confirm what shipped rather than assuming your run landed: `gh run list --workflow="Deploy to Labs (AWS)" --limit 3 --json headSha,conclusion`, then check the feature is live (e.g. a new endpoint in `https://canopy.dimagi.com/api/openapi.json`).
 
+## Alarms
+
+`deploy/aws/canopy-web-alarms.cfn.yaml` defines them: a high share of 5xx answers, many ERROR log lines, no healthy task, and many refused requests for an agent's credentials. No pipeline deploys it, because canopy-web's deploy role may write only its autoscaling alarms. An admin of the labs account runs, from an up-to-date `main`:
+
+```bash
+TG=$(aws elbv2 describe-target-groups --profile labs --region us-east-1 --names labs-jj-canopy-web-tg \
+  --query 'TargetGroups[0].TargetGroupArn' --output text | sed 's/.*:targetgroup/targetgroup/')
+aws cloudformation deploy --profile labs --region us-east-1 --stack-name canopy-web-alarms \
+  --template-file deploy/aws/canopy-web-alarms.cfn.yaml --parameter-overrides "TargetGroupFullName=$TG"
+```
+
+That starts the two log counts (CloudWatch namespace `canopy-web`) and no alarm. After about a week, compare them with the limits in the template's parameters, then run the same `deploy` command with `AlarmTopicArn=<SNS topic ARN>` and any limit to change added to `--parameter-overrides`. The topic must be in the same account and region, with a confirmed subscription. The same command with `AlarmTopicArn=` switches the alarms off. The root brokers' own refusals stay in each machine's journal, so no alarm sees them.
+
 ## AWS IAM
 
 ### One deploy role per deployment

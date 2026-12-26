@@ -67,5 +67,5 @@ tool that said no is a WARNING (`fastmcp`), one that crashed an ERROR.
    will sort on in `extra=`.
 3. On a path that runs every few seconds, say it once a period: `apps/common/log_every.due`.
 4. Do not log what a caller already sees and nobody else needs, or both the raise and the catch.
-5. `deploy/aws/post_deploy_watch.py` matches words in these lines to roll back a bad release: search
-   it before rewording one.
+5. `deploy/aws/post_deploy_watch.py` matches words in these lines to roll back a bad release, and
+   `deploy/aws/canopy-web-alarms.cfn.yaml` counts some of them: search both before rewording one.
