@@ -38,6 +38,7 @@ vi.mock('@/auth/passkeyHere', () => ({
 import { ApprovalPage } from './ApprovalPage'
 import type * as ApprovalsApi from '@/api/approvals'
 import type { ApprovalCard } from '@/api/approvals'
+import { fmtDateTime } from '@/lib/format'
 import { partial } from '@/testing/partial'
 
 afterEach(() => {
@@ -64,6 +65,30 @@ function open(path = '/w/connect/approvals/7', route = '/w/:workspace/approvals/
 }
 
 describe('ApprovalPage', () => {
+  it('says first that it replaces one already approved, by whom and when', async () => {
+    const earlier = {
+      url: '/w/connect/approvals/6', status: 'done' as const, names: ['SIGNING_KEY'], at: '2026-12-26T22:16:00Z',
+      by: 'Sam', by_you: true,
+    }
+    get.mockResolvedValue({ ...CARD, replaces: earlier })
+    open()
+    const note = await screen.findByTestId('approval-replaces')
+    expect(note.textContent).toContain(`Replaces the one you approved on ${fmtDateTime(earlier.at)}: SIGNING_KEY.`)
+    expect(note.textContent).toContain('That approval does not cover this one.')
+    expect(note.compareDocumentPosition(screen.getByRole('heading', { level: 1 })))
+      .toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(note.querySelector('a')?.getAttribute('href')).toBe('/w/connect/approvals/6')
+    cleanup()
+    get.mockResolvedValue({ ...CARD, replaces: { ...earlier, by_you: false, status: 'failed' } })
+    open()
+    expect((await screen.findByTestId('approval-replaces')).textContent).toContain('the one Sam approved')
+    expect(screen.getByTestId('approval-replaces').textContent).toContain('which could not be done')
+    cleanup()
+    get.mockResolvedValue({ ...CARD, replaces: { ...earlier, by: '', by_you: false, status: 'pending' } })
+    open()
+    expect((await screen.findByTestId('approval-replaces')).textContent).toContain('which is still waiting')
+  })
+
   it('leads with what approving will do, and keeps the requester words apart and labelled as theirs', async () => {
     get.mockResolvedValue(CARD)
     open()

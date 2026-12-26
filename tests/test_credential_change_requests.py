@@ -8,12 +8,14 @@ a length and fingerprint, and shows a value only when it was filed as non-secret
 who manages the vault approves, with a passkey made for THAT request, never an agent's login; approving
 writes exactly the change (set + delete) and records it in the settings audit; asking again is
 idempotent; a request can be withdrawn, declined or expire, and then applies nothing and drops its
-ciphertext; a vault whose key rotated since makes it lapse.
+ciphertext; a vault whose key rotated since makes it lapse; a value no turn of the agent could be handed
+is refused as it is asked; one that follows an earlier request for the same name says so.
 """
 from __future__ import annotations
 
 import datetime as dt
 import json
+from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -274,6 +276,95 @@ def test_a_value_too_long_to_store_for_its_readers_is_refused_when_filed(w, monk
     assert "characters fit" in body and "readers" in body
     assert AgentCredentialChange.objects.count() == 0
     assert _ask(pat_client(w.ace_login), values={"SMALL": "x" * 100}, delete=[]).status_code == 201
+
+
+PEM = "-----BEGIN FAKE KEY-----\nabc\n-----END FAKE KEY-----"
+
+
+@pytest.mark.parametrize("name,value,status,says", [
+    ("signing.pem", SECRET, 422, "signing.pem: a turn gets each value as an environment variable"),
+    ("signing.key-1", SECRET, 422, "letters, digits and underscores, such as SIGNING_KEY_1"),
+    ("BLOB", "a\0b-hidden", 400, "NUL byte, which cannot be stored: send binary data base64-encoded"),
+])
+def test_a_value_no_turn_could_be_handed_is_refused_as_it_is_asked(w, name, value, status, says):
+    r = _ask(pat_client(w.ace_login), values={name: value, "FINE": "x"}, delete=[])
+    assert r.status_code == status, r.content
+    body = r.content.decode()
+    assert says in body and "FINE" not in body
+    assert SECRET not in body and "hidden" not in body
+    assert not AgentCredentialChange.objects.exists() and not ApprovalRequest.objects.exists()
+
+
+def test_what_a_turn_does_not_need_from_its_environment_is_still_filed(w):
+    # An entry canopy reads by name, and the removal of a badly named one.
+    set_agent_credentials(w.ace, {"old-key.pem": "x"}, user=w.owner)
+    _requested(w, values={"gog-token": "{}"}, delete=["old-key.pem"])
+
+
+@pytest.mark.parametrize("versions,status", [
+    (["0.2.900"], 422), (["0.2.900", ""], 201), (["0.2.900", "0.2.1118"], 201), ([], 201)])
+def test_line_breaks_are_refused_only_while_every_machine_is_too_old_for_them(w, monkeypatch, versions, status):
+    keys = [SimpleNamespace(runner=SimpleNamespace(health={"canopy_version": v})) for v in versions]
+    monkeypatch.setattr(cc.zk, "eligible_device_keys", lambda agent, facts=None: keys)
+    monkeypatch.setattr(cc.zk_seal, "seal_for_agent", lambda agent, name, value: "zks1:sealed")
+    monkeypatch.setattr(cc, "_refuse_too_long_to_store", lambda *a: None)
+    r = _ask(pat_client(w.ace_login), values={"SIGNING_KEY": PEM}, delete=[])
+    assert r.status_code == status, r.content
+    if status == 422:
+        assert "0.2.1118 or later" in r.json()["detail"] and "FAKE" not in r.content.decode()
+
+
+def _card(user, approval_id):
+    c = Client()
+    c.force_login(user)
+    return c.get(f"/api/approvals/{approval_id}").json()
+
+
+def test_a_request_that_follows_an_approved_one_for_the_same_name_says_so(w):
+    first = _requested(w, values={"NEW_KEY": SECRET}, delete=[])
+    assert _card(w.owner, first["approval_id"])["replaces"] is None
+    assert approve_approval(w.owner, first["approval_id"]).json()["status"] == "done"
+    at = dt.datetime(2026, 12, 26, 22, 16, tzinfo=dt.UTC)
+    AgentCredentialChange.objects.filter(pk=first["id"]).update(decided_at=at)
+    ApprovalRequest.objects.filter(pk=first["approval_id"]).update(decided_at=at)
+
+    second = _requested(w, values={"NEW_KEY": "another value", "OTHER": "x"}, delete=[])
+    mine = _card(w.owner, second["approval_id"])
+    assert mine["title"] == "Replaces the one approved 26 Dec 22:16 UTC: change ACE's vault: set NEW_KEY, OTHER"
+    assert mine["replaces"]["names"] == ["NEW_KEY"] and mine["replaces"]["status"] == "done"
+    assert mine["replaces"]["by_you"] and mine["replaces"]["at"].startswith("2026-12-26T22:16")
+    assert mine["replaces"]["url"].endswith(f"/approvals/{first['approval_id']}")
+    theirs = _card(w.admin, second["approval_id"])["replaces"]
+    assert not theirs["by_you"] and theirs["by"]
+    # Another name is not a replacement, and neither is one after a request nobody approved.
+    other = _requested(w, values={"UNRELATED": "x"}, delete=[])
+    _decide(w.owner, other["approval_id"], "decline")
+    again = _requested(w, values={"UNRELATED": "y"}, delete=[])
+    for card in (other, again):
+        got = _card(w.owner, card["approval_id"])
+        assert got["replaces"] is None and got["title"] == "Change ACE's vault: set UNRELATED"
+
+
+def test_a_request_that_follows_one_still_waiting_says_so_and_then_that_it_was_approved(w):
+    first = _requested(w, values={"NEW_KEY": SECRET}, delete=[])
+    second = _requested(w, values={"NEW_KEY": "another value"}, delete=[])
+    card = _card(w.owner, second["approval_id"])
+    assert card["title"].startswith("Another request, not the one asked ")
+    assert card["replaces"]["status"] == "pending" and not card["replaces"]["by_you"]
+    approve_approval(w.owner, first["approval_id"])
+    now = _card(w.owner, second["approval_id"])["replaces"]
+    assert now["status"] == "done" and now["by_you"]
+
+
+def test_a_request_that_follows_one_that_failed_when_approved_says_so(w, monkeypatch):
+    first = _requested(w, values={"NEW_KEY": SECRET}, delete=[])
+    with monkeypatch.context() as m:
+        m.setattr(cc, "apply", lambda *a, **kw: (_ for _ in ()).throw(cc.ChangeError("simulated", 409)))
+        assert approve_approval(w.owner, first["approval_id"]).json()["status"] == "failed"
+    card = _card(w.owner, _requested(w, values={"NEW_KEY": SECRET}, delete=[])["approval_id"])
+    assert card["title"].startswith("Replaces the one approved ")
+    assert " (it failed): change ACE's vault" in card["title"]
+    assert card["replaces"]["status"] == "failed" and card["replaces"]["by_you"]
 
 
 def test_nobody_to_seal_to_is_refused(w):

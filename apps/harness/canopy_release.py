@@ -110,6 +110,18 @@ def reads_vault_v3(health: dict | None) -> bool:
     return bool(have) and have >= parse(VAULT_V3_MIN_CLI)
 
 
+#: The first canopy CLI that hands a turn a vault value with line breaks (docs/architecture/vault.md
+#: § A value with line breaks); an older one leaves such a value out of the turn.
+MULTILINE_MIN_CLI = "0.2.1118"
+
+
+def drops_multiline(health: dict | None) -> bool:
+    """Does the box report a canopy CLI too old to hand a turn a value with line breaks? One that
+    reports none is not assumed to."""
+    have = parse(reported(health))
+    return bool(have) and have < parse(MULTILINE_MIN_CLI)
+
+
 #: The first canopy CLI that reads and writes connections v3 (docs/vault/connections-v3/: `zks3`
 #: envelopes, the RSA grant statement, writer signatures). An owner's browser writes a v3 share only
 #: when every machine it is sealed to runs this or later (`reads_connections_v3`); otherwise the

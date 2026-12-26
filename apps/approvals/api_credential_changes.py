@@ -137,7 +137,9 @@ def request_credential_change(request: HttpRequest, slug: str, payload: Credenti
     the agent's vault approves with a passkey on its page (`approval_url`); approving writes exactly
     this. Asking again for the same change while it is pending returns it (200). 409 `zk_no_recipients`
     when nobody can read the agent's values yet; 409 for a delegated entry or a name with nothing to
-    delete; 422 for a bad name or value."""
+    delete; 422 for a bad name or value, or one the agent's turns could not be handed (a name that is no
+    environment variable's, or line breaks while its machines are too old for them): nobody is asked, and
+    the message says what to file instead."""
     agent = _agent(request, slug)
     try:
         changes, sealed, kv = cc.plan(agent, payload.values, payload.delete, payload.show)

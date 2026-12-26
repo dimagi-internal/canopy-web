@@ -111,6 +111,12 @@ class Kind:
             raise KindError(f"{self.slug} takes nothing with its approval")
         return None
 
+    def replaces(self, p) -> dict | None:
+        """The earlier request this one follows for the same thing, which a person could take it for:
+        `{"request": ApprovalRequest, "names": [what both are about]}`, or None. The page says so
+        first; the kind says it in `title` too, for the channels that show little else."""
+        return None
+
     def lapsed(self, p) -> str | None:
         """Why a pending request can no longer be approved (what it asks for is gone or over), or None.
         `services.expire_due` closes a lapsed request as expired, and the page and the asking

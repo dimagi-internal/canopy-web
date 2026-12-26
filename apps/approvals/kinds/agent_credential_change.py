@@ -11,6 +11,8 @@ encrypts it under the vault key, and the approval carries those `zk1` values (`a
 """
 from __future__ import annotations
 
+import datetime as dt
+
 from pydantic import Field, ValidationError
 
 from apps.agents.credentials import credential_changes as cc
@@ -63,6 +65,20 @@ def _title(row: AgentCredentialChange) -> str:
     return f"Change {name}'s vault: {'; '.join(parts)}"
 
 
+def _after(row: AgentCredentialChange) -> str:
+    """What the title opens with when an earlier request set the same name (`cc.previous`), so this one
+    is not taken for it; "" when none did. In UTC: a title goes to people in any time zone, and the
+    page says it in the reader's own (`replaces`)."""
+    prior = cc.previous(row)
+    if prior is None:
+        return ""
+    at = f"{(prior.decided_at or prior.created_at).astimezone(dt.UTC):%d %b %H:%M} UTC"
+    if prior.status == AgentCredentialChange.PENDING:
+        return f"Another request, not the one asked {at}: "
+    failed = " (it failed)" if prior.status == AgentCredentialChange.FAILED else ""
+    return f"Replaces the one approved {at}{failed}: "
+
+
 def _login_described(row: AgentCredentialChange, name: str, scopes: list[str], about: str) -> Described:
     """The card for a login canopy-web itself made and filed (`pat_rotation`): what it is and why, in plain
     words, since no agent wrote a reason for it."""
@@ -108,10 +124,12 @@ class AgentCredentialChangeKind(Kind):
         about = (getattr(agent.user, "email", "") or "").lower()
         if row.purpose in pat_rotation.PURPOSES:
             return _login_described(row, name, scopes, about)
+        after = _after(row)
+        title = _title(row)
         lines = [f"{c['name']}: {cc.word(c)}; {cc.describe_value(c)}" for c in row.changes]
         return Described(
             workspace=agent.workspace_id,
-            title=_title(row)[:300],
+            title=f"{after}{title[0].lower()}{title[1:]}"[:300] if after else title[:300],
             summary=(f"{name} asks to change {len(row.changes)} value{'s' if len(row.changes) != 1 else ''} in its "
                      "own vault. Approving writes exactly these, as you; secret values stay hidden from everyone."),
             plan=[f"The agent {name} ({agent.workspace_id}) gets these changes in its own vault:", *lines,
@@ -141,6 +159,13 @@ class AgentCredentialChangeKind(Kind):
         if row.status != AgentCredentialChange.PENDING:
             return f"the request is {row.status}"
         return cc.lapsed(row)
+
+    def replaces(self, p: Params) -> dict | None:
+        row = _row(p.request)
+        prior = cc.previous(row)
+        if prior is None or prior.approval is None:
+            return None
+        return {"request": prior.approval, "names": sorted(set(row.names(cc.SET)) & set(prior.names(cc.SET)))}
 
     def client_step(self, p: Params) -> dict | None:
         row = _row(p.request)
