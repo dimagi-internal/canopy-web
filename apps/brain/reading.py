@@ -400,12 +400,19 @@ def read_whole(run: BrainRun, *, source: int, index: int | None = None, after: i
                          "projects": tied_to(run, src), "provenance": provenance.of(src.session)}]}
 
 
+def _set_aside(run: BrainRun, source: int) -> BrainRunRead | None:
+    """This run's read of a long source it moved on from before its last part (its last page ended inside it)."""
+    return BrainRunRead.objects.filter(run=run, source_id=source, page_after=source - 1,
+                                       page_index__isnull=False).first()
+
+
 def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_id: str = "",
               index: int | None = None, source: int | None = None) -> dict:
     """Serve the next sources due (best first: `ordered`), or the one due source named by `source` (`NotDueError`
     when it is not due), and record them, with how far each was read (`BrainRunRead.through`). `next_after` is what to pass back; `done` says nothing is left. A source larger than a whole call is served in parts: its last part's `next_index` (and the
     response's) is what to pass as `index`, with `next_after`, to read on in it. With a `source` other than that one,
-    the position only confirms the page and `source` is served. The caller carries the position:
+    the position only confirms the page and `source` is served (one this run set aside part-read, from where it
+    stopped). The caller carries the position:
     reading a source twice discloses nothing new."""
     if (learning_reads.run_refusal(run.capability, run.subject, run.scope) or not run.capability.enabled
             or run.state != BrainRun.OPEN):
@@ -418,16 +425,19 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
     wanted = source
     if index is not None and wanted is not None and wanted != after + 1:
         index = None                                    # the position of the page before; `source` is what comes next
-    if index is not None:
+    onward = after + 1 if index is not None else None   # a source this run left part-way, to read on in
+    if onward is None and wanted is not None and (aside := _set_aside(run, wanted)) is not None:
+        onward, index = wanted, aside.received_through  # from what is known to have arrived
+    if onward is not None:
         limit = 1                                       # the rest of a source already served (and counted)
     elif left["sources"] <= 0:
         return _stopped(run, after, left)
     else:
         limit = 1 if wanted is not None else min(limit, left["sources"])
     view = view_of(run)
-    if index is not None:
-        # The rest of the source the last call left part-way: the one right past `after`, read by this run already.
-        page = list(eligible_for(run).filter(pk=after + 1, pk__in=BrainRunRead.objects.filter(run_id=run.pk)
+    if onward is not None:
+        # The rest of a source left part-way: the one right past `after`, or one it names, read by this run already.
+        page = list(eligible_for(run).filter(pk=onward, pk__in=BrainRunRead.objects.filter(run_id=run.pk)
                                              .values("source_id")).select_related("session")[:1])
     elif wanted is not None:
         # Any due session, by id: triage orders what is due, it never decides what may be read.

@@ -170,3 +170,18 @@ def test_the_runs_page_and_the_line_people_get_say_why(w):
     assert said in health.what(health.of_run(run))
     [shown] = [r for r in state.run_page(w["carol"], [w["ws"].pk])["runs"] if r["id"] == run.pk]
     assert shown["unconfirmed"] == [{"reason": reading.WAITING, "count": 1, "text": said}]
+
+
+def test_a_run_goes_back_to_a_long_session_it_set_aside(w, monkeypatch):
+    other, long = _chat(w, "other", 1), _chat(w, "long", 5)
+    run = _run(w)
+    page = reading.read_next(run, source=long.pk)
+    aside = reading.read_next(run, after=page["next_after"], index=page["next_index"], source=other.pk)
+    with monkeypatch.context() as m:                                   # it is already counted against the budget
+        m.setattr(reading.budget, "run_left", lambda run: {"sources": 0, "outputs": 5})
+        back = reading.read_next(run, after=aside["next_after"], source=long.pk)
+    assert [m["index"] for m in back["sources"][0]["messages"]] == [2, 3]
+    rest = reading.read_next(run, after=back["next_after"], index=back["next_index"])
+    assert [m["index"] for m in rest["sources"][0]["messages"]] == [4]
+    with pytest.raises(reading.NotDueError):                           # finished: nothing to go back to
+        reading.read_next(run, after=rest["next_after"], source=long.pk)
