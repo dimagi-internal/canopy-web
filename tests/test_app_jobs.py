@@ -292,7 +292,7 @@ def test_a_job_aws_refused_has_collected_nothing(w, monkeypatch):
     monkeypatch.setattr(w.sts, "assume_role", refused)
     assert access(w, run).status_code == 502
     run.refresh_from_db()
-    assert run.opened_at is None
+    assert run.opened_at is None and "AccessDenied" in run.note
 
 
 def test_another_machine_and_an_older_turn_get_nothing(w):

@@ -67,6 +67,8 @@ def _keys(run: AppJobRun, name: str, entry: dict, seconds: int) -> dict[str, str
             SourceIdentity=sts_name(f"canopy-app-{app}"))
     except Exception as exc:  # noqa: BLE001 — botocore's errors; the message is safe to show
         logger.warning("app job %s: assume_role %s failed: %s", run.pk, entry["arn"], exc)
+        # The machine only learns the status code, so the reason is kept here for the app's record.
+        AppJobRun.objects.filter(pk=run.pk).update(note=f"AWS refused the role {name}: {exc}"[:300])
         raise ProblemError(502, "AWS refused the role", detail=f"{name}: {str(exc)[:300]}") from exc
     creds = out["Credentials"]
     ends = creds["Expiration"]

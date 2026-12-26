@@ -264,7 +264,7 @@ def _start(run: AppJobRun) -> None:
         ownership=own(agent))
     if not made or not _is_its_job(run, turn):
         raise RuntimeError(f"app job run {run.pk}: the queue answered with a turn that is not its own")
-    run.turn, run.next_start_at = turn, None
+    run.turn, run.next_start_at, run.note = turn, None, ""
     run.save(update_fields=["starts", "turn", "next_start_at", "note"])
 
 
@@ -304,7 +304,7 @@ def step(run_id: int, now=None) -> None:
             run.save(update_fields=["short_ends", "next_start_at"])
             if run.opened_at is None and turn is not None:
                 # Nothing it could leave behind was ever unlocked, so giving up needs no clean-up.
-                why, said = turn.result_note or "The job could not start.", run.spec.get("note_field")
+                why, said = run.note or turn.result_note or "The job could not start.", run.spec.get("note_field")
                 note = {said: why[:300]} if said else {}
                 if now - run.approved_at > NEVER_OPENED:
                     _end(run, AppJobRun.ENDED, why)
