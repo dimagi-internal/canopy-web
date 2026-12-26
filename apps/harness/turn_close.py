@@ -204,13 +204,16 @@ def close_riders(turn: Turn, status: str | None = None, *, now=None) -> None:
     agent answered them in this turn's reply, or the turn's failure/stop took
     them with it. Closed here rather than through `finish_turn`, whose
     sessionless requeue would re-type a message that was already delivered.
-    No chat hooks (the turn they rode already armed the push and retracted the
-    ask) and no debugger (its failure is the turn's, already reported)."""
+    No chat hooks: the turn they rode already armed the push and retracted the
+    ask. An agent or project turn has no chat to do that for, so there the newest
+    rider runs them, once. No debugger (its failure is the turn's, already reported)."""
     from .routing import EXECUTING
 
     status = status or turn.status
     note = f"delivered into the running turn {str(turn.pk)[:8]} — {status}"
-    for rider in Turn.objects.filter(rides_turn=turn, status__in=EXECUTING):
+    ending = list(Turn.objects.filter(rides_turn=turn, status__in=EXECUTING).order_by("created_at"))
+    for rider in ending:
         close_turn(rider, status, note, from_states=EXECUTING, now=now,
-                   event={"rode": str(turn.pk)}, riders=False, chat_hooks=False,
+                   event={"rode": str(turn.pk)}, riders=False,
+                   chat_hooks=turn.chat_session_id is None and rider is ending[-1],
                    auto_debug=False)

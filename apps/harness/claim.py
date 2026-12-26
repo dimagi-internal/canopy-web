@@ -375,8 +375,9 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         .filter(Q(chat_session_id__in=staying) if staying is not None else Q())
         .filter(Q(chat_session_id__in=list(ridable)) if riders_only else Q())
         .exclude(chat_session_id__in=busy_sessions)
-        # A conversation an agent or project turn is still running in waits for it.
-        .exclude(chat_session_id__in=agent_held_session_ids())
+        # A conversation an agent or project turn is still running in waits for it, unless
+        # this runner can deliver into that turn; the claim below then makes it a rider.
+        .exclude(Q(chat_session_id__in=agent_held_session_ids()) & ~Q(chat_session_id__in=list(ridable)))
         # A session mid-transfer runs its transfer turn first (`transfer_held_q`).
         .exclude(transfer_held_q())
         # The AGENT hold (Agent.held): none of a held agent's turns — its own or a
