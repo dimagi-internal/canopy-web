@@ -166,7 +166,7 @@ jobs:
       #
       # Fails OPEN: if the live image cannot be read for any reason, deploy as
       # before. A guard that could block deploys would be worse than the waste.
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         if: ${{ inputs.force != true }}
         continue-on-error: true
         with:
@@ -278,12 +278,12 @@ jobs:
             echo "::warning::canopy plugin clone failed — /system will show an empty catalog."
           fi
 
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+      - uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
 
       # The Dockerfile's base images come from public.ecr.aws. Pulled anonymously
       # they share a per-IP data quota with every other GitHub-hosted runner, and
@@ -293,7 +293,7 @@ jobs:
       # (deploy/aws/deploy_roles.py `PublicEcrLoginTakesNoResource`, applied by
       # hand), the build falls back to today's anonymous pull rather than stopping.
       - name: Log in to public ECR (higher pull limit)
-        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
         continue-on-error: true
         with:
           registry-type: public
@@ -363,7 +363,7 @@ jobs:
           ref: ${{ needs.guard.outputs.sha }}
           fetch-depth: 0
 
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
