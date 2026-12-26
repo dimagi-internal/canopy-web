@@ -2459,6 +2459,9 @@ TURN_SELF_CHECK_DIR = pathlib.Path(os.environ.get("CANOPY_TURN_SELF_CHECK_DIR", 
 #: Root's build looks for new versions every hour (`shared_env.TIMER`); this long without a look
 #: means it has stopped, and what it holds is no longer current.
 SHARED_ENV_OVERDUE_SECONDS = 6 * 3600
+#: The box checks its turn users every 6 hours (`turn_self_check.SELF_CHECK_EVERY`): past two of those,
+#: what the last check found says nothing about now.
+TURN_CHECK_OVERDUE_SECONDS = 12 * 3600
 
 
 def _box_feature_checks() -> None:
@@ -2486,15 +2489,20 @@ def _box_feature_checks() -> None:
             _set_check("turn_users", "warn", "no self check of turn users on this box yet")
         else:
             failed = rep.get("failed") or []
+            age = time.time() - float(rep.get("at") or 0)
+            overdue = age > TURN_CHECK_OVERDUE_SECONDS
             detail = (f"{rep.get('passed', 0)} passed, {len(failed)} failed"
                       + (": " + "; ".join(str(f) for f in failed)[:600] if failed else "")
-                      + f" (checked {_ago(time.time() - float(rep.get('at') or 0))} ago)")
+                      + f" (checked {_ago(age)} ago{', and it does so every 6 hours' if overdue else ''})")
             tally = TURN_USER_RECORD.tally()
             detail += f". Turns {tally}" if tally else ""
             detail += _home_sweeps_note()
             failures = TURN_USER_RECORD.failure_note()
-            _set_check("turn_users", "fail" if not rep.get("ok") else "warn" if failures else "ok",
+            _set_check("turn_users", "fail" if not rep.get("ok") else "warn" if failures or overdue else "ok",
                        detail + (f". {failures}" if failures else ""))
+    elif os.environ.get(SETTINGS_UNREAD_FLAG, "").strip():
+        _set_check("turn_users", "warn", "off only because this box has not read its settings from canopy-web yet: "
+                                         "agents' turns run as the runner until it has")
 
 
 def _slow_checks() -> None:
@@ -4229,6 +4237,8 @@ def runner_env(runner: dict, runners: list[dict], box: dict, *, uid: int, locked
     env["CANOPY_EGRESS_PORT"] = str(egress_port(uid))
     if str(box.get("RUNNER_TURN_USERS") or "").strip():   # turn_broker.py
         env["RUNNER_TURN_USERS"] = str(box["RUNNER_TURN_USERS"]).strip()
+    if box.get(SETTINGS_UNREAD_FLAG):
+        env[SETTINGS_UNREAD_FLAG] = "1"
     if shared_env_on(box):
         # The box's root-owned toolchain (`shared_env.py`) goes before ~/.local/bin, for
         # what it holds (`tools/`: Claude Code, the ACP adapter, tsx, uv, gog), so this
@@ -4419,7 +4429,8 @@ def egress_rules(runners: list[dict], *, locked: bool | set = False, run=subproc
     """ROOT: rebuild CANOPY-EGRESS. Each locked runner (`locked`: True for all, or a
     set of runner ids) may send only on loopback — not to port 53 there, nor to another
     runner's proxy port; everything else it sends is rejected. Nothing locked: the chain
-    is emptied, which lets everything through. Returns the tools it wrote. Raises if
+    is emptied, which lets everything through. One load replaces the whole chain, so a
+    locked runner is never without its rules. Returns the tools it wrote. Raises if
     iptables refuses a locked runner's rules: a runner asked to be locked does not come
     up open."""
     lock_ids = {u["id"] for u in runners} if locked is True else set(locked or ())
@@ -4434,14 +4445,7 @@ def egress_rules(runners: list[dict], *, locked: bool | set = False, run=subproc
             return run([_tool, *args], capture_output=True)
 
         try:
-            ipt("-N", EGRESS_CHAIN)          # exists already: harmless
-            res = ipt("-F", EGRESS_CHAIN)
-            if res.returncode != 0:
-                raise RuntimeError(f"{tool} -F {EGRESS_CHAIN}: {res.stderr!r}")
-            if ipt("-C", "OUTPUT", "-j", EGRESS_CHAIN).returncode != 0:
-                res = ipt("-I", "OUTPUT", "1", "-j", EGRESS_CHAIN)
-                if res.returncode != 0:
-                    raise RuntimeError(f"{tool} could not jump OUTPUT to {EGRESS_CHAIN}: {res.stderr!r}")
+            lines = []
             for runner in runners:
                 if runner["id"] not in lock_ids:
                     continue
@@ -4451,10 +4455,17 @@ def egress_rules(runners: list[dict], *, locked: bool | set = False, run=subproc
                 rules += [[*own, "-o", "lo", "-p", "tcp", "--dport", str(port), "-j", "REJECT"]
                           for uid_, port in sorted(ports.items()) if uid_ != runner["id"]]
                 rules += [[*own, "-o", "lo", "-j", "RETURN"], [*own, "-j", "REJECT"]]
-                for rule in rules:
-                    res = ipt("-A", EGRESS_CHAIN, *rule)
-                    if res.returncode != 0:
-                        raise RuntimeError(f"{tool} refused an egress rule: {res.stderr!r}")
+                lines += [" ".join(["-A", EGRESS_CHAIN, *rule]) for rule in rules]
+            # Naming the chain empties it (or makes it) in the same step as the new rules go in; a
+            # refusal leaves the rules there were.
+            load = "\n".join(["*filter", f":{EGRESS_CHAIN} - [0:0]", *lines, "COMMIT", ""])
+            res = run([f"{tool}-restore", "-w", "5", "--noflush"], input=load.encode(), capture_output=True)
+            if res.returncode != 0:
+                raise RuntimeError(f"{tool}-restore refused the egress rules: {res.stderr!r}")
+            if ipt("-C", "OUTPUT", "-j", EGRESS_CHAIN).returncode != 0:
+                res = ipt("-I", "OUTPUT", "1", "-j", EGRESS_CHAIN)
+                if res.returncode != 0:
+                    raise RuntimeError(f"{tool} could not jump OUTPUT to {EGRESS_CHAIN}: {res.stderr!r}")
         except (OSError, RuntimeError) as exc:
             if tool == "iptables" or any_locked:
                 raise RuntimeError(f"cannot install the egress rules: {exc}") from exc
@@ -4538,7 +4549,7 @@ def fetch_box_egress(base_url: str, *, post=None, proof=None, records: list | tu
         _log(f"egress-sync: canopy-web answered {status}; keeping the last settings")
         return None
     return {r["name"]: {"locked": bool(r.get("locked")), "allow": list(r.get("allow") or []),
-                        "features": r.get("features") if isinstance(r.get("features"), dict) else {},
+                        "features": r.get("features") if isinstance(r.get("features"), dict) else None,
                         "refresh": str(r.get("refresh_requested_at") or "")}
             for r in body.get("runners") or [] if r.get("name")}
 
@@ -4642,13 +4653,13 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
     applied = dict(state.get("applied") or {})
     # What canopy-web switched on for each runner (`box_for_runner`), as applied: a change is
     # applied like a lock change, only while the runner carries no turn.
-    boxes = {r["id"]: box_for_runner(box, server.get(r["name"])) for r in runners}
     features = dict(state.get("features") or {})
+    wanted = {r["id"]: feature_env_for(box, r, server.get(r["name"]), features.get(r["id"])) for r in runners}
     restart = []
     handoffs: list[tuple[dict, int]] = []
     for runner in runners:
         want = plan[runner["id"]]["locked"]
-        feat = runner_feature_env(boxes[runner["id"]])
+        feat = wanted[runner["id"]]
         if boot or runner["id"] not in applied:
             applied[runner["id"]] = want
             features[runner["id"]] = feat
@@ -4893,6 +4904,7 @@ def setup_runners(box: dict, *, run=subprocess.run, chown=os.chown, uid_of=None,
     runners = parse_runners(box.get("RUNNERS", ""), workspace=box.get("RUNNER_WORKSPACE", ""),
                             box=box.get("RUNNER_NAME", ""))
     _mkdir_owned(etc, uid=0, gid=0, mode=0o755, chown=chown)
+    applied = _read_json(etc / EGRESS_STATE_FILE.name).get("features") or {}
     for runner in runners:
         if run(["id", "-u", runner["user"]], capture_output=True).returncode != 0:
             res = run(["useradd", "--create-home", "--home-dir", runner["home"], "--shell", "/bin/bash",
@@ -4907,7 +4919,9 @@ def setup_runners(box: dict, *, run=subprocess.run, chown=os.chown, uid_of=None,
         _mkdir_owned(home, uid=uid, gid=gid, mode=0o700, chown=chown)
         for sub in ("work", "agents", ".canopy-runner"):
             _mkdir_owned(home / sub, uid=uid, gid=gid, mode=0o700, chown=chown)
-        env = runner_env(runner, runners, box, uid=uid)
+        # As last applied: `apply_egress` asks canopy-web next, and a runner may start meanwhile.
+        mine = {**box, **feature_env_for(box, runner, None, applied.get(runner["id"]))}
+        env = runner_env(runner, runners, mine, uid=uid)
         _write_owned(etc / f"{runner['id']}.env", _env_text(env).encode(), uid=uid, gid=gid, mode=0o600,
                      chown=chown)
         secret = etc / f"{runner['id']}.gog-secret"
@@ -5669,6 +5683,32 @@ def runner_feature_env(box: dict) -> dict:
     """The part of a runner's box that the features decide: what a change restarts it for."""
     return {flag: str(box.get(flag) or "") for flag in BOX_FEATURE_FLAGS.values()}
 
+
+#: In a runner's env while canopy-web's settings for it have never been read: a feature that is off
+#: then is unknown, not switched off.
+SETTINGS_UNREAD_FLAG = "RUNNER_SETTINGS_UNREAD"
+
+
+def _had_turn_users(runner: dict) -> bool:
+    """Has an agent of this runner a user of its own on this box (`turn_names.turn_home`)?"""
+    try:
+        return any(p.is_dir() for p in (pathlib.Path(TURN_USERS_ROOT) / runner["id"] / "home").iterdir())
+    except OSError:
+        return False
+
+
+def feature_env_for(box: dict, runner: dict, said: dict | None, saved: dict | None) -> dict:
+    """`runner_feature_env` of one runner: what canopy-web says; when it says nothing of this runner
+    (unreachable, or an answer without it), what was last applied; when nothing ever was, box.env, and
+    turn users on where the runner's agents have users of their own."""
+    if _box_data_mode(box) or isinstance((said or {}).get("features"), dict):
+        return runner_feature_env(box_for_runner(box, said))
+    feat = runner_feature_env(box)
+    if saved and not saved.get(SETTINGS_UNREAD_FLAG):
+        return {flag: str(saved.get(flag) or "") or on for flag, on in feat.items()}
+    if not feat["RUNNER_TURN_USERS"] and _had_turn_users(runner):
+        feat["RUNNER_TURN_USERS"] = "1"
+    return {**feat, SETTINGS_UNREAD_FLAG: "1"}
 
 
 def _shared_env_files(run, box: dict | None = None) -> dict[str, str] | None:
@@ -18863,10 +18903,15 @@ def _require_worktree_of(path: pathlib.Path, clone: pathlib.Path) -> None:
         raise OSError(f"{path} is a worktree of another repo than {clone.name}'s")
 
 
+#: What `TurnUserRecord` counts a turn with no agent under (work in a repo): a turn user is an agent's.
+NO_AGENT = "(no agent)"
+
+
 class TurnUserRecord:
     """Whose user this runner's turns ran as, for its `turn_users` check: `ran` as their agent's
-    own (when, agent), `by_design` as the runner (`_runs_as_own_user`; without them "none failed"
-    also reads as "no turns"), and the `failures` that could not run, so did not (when, turn, why).
+    own (when, agent), `by_design` as the runner (when, agent or NO_AGENT: `_runs_as_own_user`;
+    without them "none failed" also reads as "no turns"), and the `failures` that could not run,
+    so did not (when, turn, why).
     On disk too: a daemon is replaced at every release, several times a day."""
     WINDOW = 24 * 3600
     SIZES = {"failures": 3, "ran": 2, "by_design": 2}
@@ -19220,25 +19265,33 @@ def open_to_runner(tree: pathlib.Path, deadline: float | None = None) -> int:
     nor clean the folder up. Links are not followed. -> how many it changed."""
     uid, changed = os.getuid(), 0
 
-    def fix(path: str) -> None:
+    def fix(name: str, dir_fd: int | None = None) -> None:
         nonlocal changed
         try:
-            st = os.lstat(path)
+            # Opened, then changed through what was opened: the other user may put a link in its place.
+            fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+        except OSError:
+            return
+        try:
+            st = os.fstat(fd)
             want = 0o070 if stat.S_ISDIR(st.st_mode) else 0o060 if stat.S_ISREG(st.st_mode) else 0
             if want and st.st_mode & 0o200 == 0:
                 want &= ~0o020   # read-only for its owner (a git object): so for the runner
             if st.st_uid == uid and want & ~st.st_mode:
-                os.chmod(path, stat.S_IMODE(st.st_mode) | want)
+                os.chmod(f"/proc/self/fd/{fd}", stat.S_IMODE(st.st_mode) | want)
                 changed += 1
         except OSError:
             pass
+        finally:
+            os.close(fd)
 
     fix(str(tree))
-    for top, dirs, files in os.walk(tree, onerror=lambda e: None):
-        if deadline is not None and time.monotonic() > deadline:
-            break
-        for name in dirs + files:
-            fix(os.path.join(top, name))
+    with contextlib.suppress(OSError, RecursionError):   # its top is gone or a link, or it is too deep to walk
+        for _top, dirs, files, dir_fd in os.fwalk(tree):
+            if deadline is not None and time.monotonic() > deadline:
+                break
+            for name in dirs + files:
+                fix(name, dir_fd)
     return changed
 
 
@@ -20053,8 +20106,8 @@ def _run_turn(runner_id: str, turn: dict) -> None:
     _TURN_ENV.relay_turn = turn_id if adoptable_turn(turn) else ""
     _TURN_ENV.relay_slug = str(turn.get("agent_slug") or "")
     _TURN_ENV.own_user = _runs_as_own_user(turn)
-    if not _TURN_ENV.own_user and not turn.get("job") and TURN_USERS and _TURN_ENV.relay_slug:
-        TURN_USER_RECORD.note("by_design", turn_id, _TURN_ENV.relay_slug)
+    if not _TURN_ENV.own_user and not turn.get("job") and TURN_USERS:
+        TURN_USER_RECORD.note("by_design", turn_id, _TURN_ENV.relay_slug or NO_AGENT)
     # A lean page turn (`_lean_page`): never a confined one, which has its own profile.
     _TURN_ENV.lean = False
     _TURN_ENV.live_text = None

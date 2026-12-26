@@ -608,7 +608,8 @@ DNS on loopback (a lookup is itself a way out) and the other runners' proxy port
 included — so a tool that ignores the proxy fails instead of getting out. Root and the
 proxy's user are outside the chain; runners cannot become either. A refused host is
 logged by name (`journalctl -u canopy-egress`), never content. The proxy narrows hosts,
-not paths.
+not paths. The chain is replaced in one load (`iptables-restore`), so a locked runner is never
+without its rules, and a load that is refused leaves the ones there were.
 
 **Who locks a runner — it only ratchets up:**
 

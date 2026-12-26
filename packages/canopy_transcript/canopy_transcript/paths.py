@@ -25,6 +25,8 @@ import glob
 import re
 from pathlib import Path
 
+from .files import is_plain
+
 # emdash appends a short random suffix to a worktree dir name to de-dupe it
 # (e.g. the task "ace-nutrition-demo-9619-0720-1352" lives in a worktree dir
 # "...-1352-cysov"). The Claude transcript project dir therefore ends in the
@@ -164,7 +166,7 @@ def resolve_cli_transcript(
         return None
     try:
         path = claude_home / encode_project_dir(cwd) / f"{session_id}.jsonl"
-        return path if path.is_file() else None
+        return path if is_plain(path) else None
     except OSError:
         return None
 
@@ -236,7 +238,7 @@ def transcript_for_session_id(session_id: str, *, claude_home: Path) -> Path | N
     """The transcript a Claude session id names, wherever its project dir is."""
     if not session_id or "/" in session_id:
         return None
-    hits = sorted(claude_home.glob(f"*/{glob.escape(session_id)}.jsonl"))
+    hits = sorted(p for p in claude_home.glob(f"*/{glob.escape(session_id)}.jsonl") if is_plain(p))
     return hits[0] if hits else None
 
 

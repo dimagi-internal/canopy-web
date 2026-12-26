@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 import os
 
+from .files import open_plain
+
 
 class TailReader:
     """Stateful incremental reader for one transcript path.
@@ -40,7 +42,8 @@ class TailReader:
 
     def seek_end(self) -> None:
         try:
-            self.offset = os.path.getsize(self.path)
+            with open_plain(self.path) as f:
+                self.offset = os.fstat(f.fileno()).st_size
         except OSError:
             self.offset = 0
         self._partial = b""
@@ -48,16 +51,13 @@ class TailReader:
     def read_new(self) -> list[dict]:
         self.last_raw = []
         try:
-            size = os.path.getsize(self.path)
-        except OSError:
-            return []
-        if size < self.offset:  # truncated / rotated — start over
-            self.offset = 0
-            self._partial = b""
-        if size <= self.offset:
-            return []
-        try:
-            with open(self.path, "rb") as f:
+            with open_plain(self.path) as f:
+                size = os.fstat(f.fileno()).st_size
+                if size < self.offset:  # truncated / rotated — start over
+                    self.offset = 0
+                    self._partial = b""
+                if size <= self.offset:
+                    return []
                 f.seek(self.offset)
                 chunk = f.read()
         except OSError:

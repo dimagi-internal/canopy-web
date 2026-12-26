@@ -40,7 +40,9 @@ RUNNERS = {
     1001: {"id": "dimagi", "kind": "tree", "name": "fleet-1", "uid": 1001, "kms_key": "k-ec", "rsa_kms_key": "k-rsa"},
     1002: {"id": "agent-hal", "kind": "agent", "slug": "hal", "name": "own", "uid": 1002, "kms_key": "k-ec"},
 }
-USERS = {2001: "ct-dimagi-eva", 2002: "ct-dimagi-hal", 2003: "ct-agent-hal-hal", 2004: "someone"}
+H = "/var/lib/canopy-turns"
+USERS = {2001: ("ct-dimagi-eva", f"{H}/dimagi/home/eva"), 2002: ("ct-dimagi-hal", f"{H}/dimagi/home/hal"),
+         2003: ("ct-agent-hal-hal", f"{H}/agent-hal/home/hal"), 2004: ("someone", "/home/someone")}
 SESSION = {"Version": 1, "AccessKeyId": "ASIAEVA", "SecretAccessKey": "very-secret", "SessionToken": "tok-secret",
            "Expiration": "2099-01-01T00:00:00Z"}
 RW = f"arn:aws:sts::{ACCOUNT}:assumed-role/labs-jj-agent-readwrite/canopy-eva"
@@ -97,7 +99,7 @@ def seal(fmt="zks1", doc=SESSION, binding="aws-grant:87", name="AWS_SESSION", ke
 def ask(uid=2001, sts=None, **req):
     req = {"op": "open_session", "agent": "eva", "role": "labs-readwrite", "binding": "aws-grant:87", **req}
     return ab.answer(json.dumps(req).encode(), uid, RUNNERS, sts or Sts(), ab.Cache(), Kms(),
-                     user_of=lambda u: USERS.get(u, ""))
+                     user_of=lambda u: USERS.get(u, ("", "")))
 
 
 @pytest.mark.parametrize("fmt", ["zks1", "zks3-ec", "zks3-rsa"])

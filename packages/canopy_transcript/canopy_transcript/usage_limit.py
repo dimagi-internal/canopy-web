@@ -167,11 +167,14 @@ def capped_before_any_reply(path) -> bool:
     True when every assistant record in the transcript is Claude Code's cap notice:
     no reply, no tool call. That is what makes running the same message again on
     another runner repeat no work. Unreadable or empty reads False."""
+    import io  # noqa: PLC0415
     import json  # noqa: PLC0415
+
+    from .files import open_plain  # noqa: PLC0415
 
     seen_cap = False
     try:
-        with open(path, encoding="utf-8") as fh:
+        with io.TextIOWrapper(open_plain(path), encoding="utf-8") as fh:
             for line in fh:
                 try:
                     record = json.loads(line)
