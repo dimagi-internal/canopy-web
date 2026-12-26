@@ -2485,6 +2485,16 @@ def _slow_checks() -> None:
     _canopy_cli_check()
 
 
+def _adapter_check() -> None:
+    """The `acp_adapter` check: the ACP adapter a turn here starts, beside the one this box's code
+    pins. Nothing on a box that runs no adapter, or while the imported canopy_acp cannot say."""
+    core = _acp_core() if isinstance(_executor(), AcpExecutor) else None
+    if core is None or not hasattr(core, "adapter_status"):
+        return
+    got = core.adapter_status(wanted=_clone_adapter_pin())
+    _set_check("acp_adapter", {"ok": "ok", "missing": "fail"}.get(got["status"], "warn"), got["detail"])
+
+
 def health_report() -> dict:
     """The `health` block for a heartbeat. Never raises: health is decoration on
     a liveness call, and a check that throws must not cost the beat."""
@@ -2502,6 +2512,7 @@ def health_report() -> dict:
             # Before bootstrap the packages are not exposed yet; reporting them
             # as failed would be a false alarm on every start.
             _package_checks()
+            _adapter_check()
         now = time.time()
         if now - _HEALTH_SLOW_AT >= HEALTH_SLOW_SECONDS:
             _HEALTH_SLOW_AT = now
