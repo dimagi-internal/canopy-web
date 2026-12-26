@@ -19,6 +19,15 @@ describe('RunDots', () => {
     expect(document.querySelector('title')?.textContent).toContain('Run 19: None arrived, 4 of 4 not read\nread: answer too large')
   })
 
+  it('says why sessions did not arrive', () => {
+    render(<RunDots runs={[
+      { run: 18, health: 'partial', served: 13, unreceived: 3, problems: [], created_at: at,
+        unconfirmed: [{ reason: 'skipped', count: 3, text: 'the run confirmed a different page' }] },
+    ]} />)
+    expect(document.querySelector('title')?.textContent).toContain(
+      '3 of 13 not read\n3 not read: the run confirmed a different page')
+  })
+
   it('counts a run that failed, and not one still running', () => {
     render(<RunDots runs={[
       { run: 3, health: 'running', served: 0, unreceived: 0, problems: [], created_at: at },
