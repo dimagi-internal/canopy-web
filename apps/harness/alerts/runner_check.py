@@ -152,7 +152,7 @@ def _subject(alert):
         return None
     if rest.startswith("github:"):
         pk = rest.partition(":")[2]
-        return Agent.objects.filter(pk=pk).select_related("owner").first() if pk.isdigit() else None
+        return Agent.objects.filter(pk=pk).select_related("owner").first() if pk.isdecimal() else None
     try:
         return Runner.objects.filter(pk=uuid.UUID(rest)).select_related("owner").first()
     except ValueError:
