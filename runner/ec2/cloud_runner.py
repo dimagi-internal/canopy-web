@@ -19286,7 +19286,7 @@ def open_to_runner(tree: pathlib.Path, deadline: float | None = None) -> int:
             os.close(fd)
 
     fix(str(tree))
-    with contextlib.suppress(OSError):   # the walk's own top is gone, or a link
+    with contextlib.suppress(OSError, RecursionError):   # its top is gone or a link, or it is too deep to walk
         for _top, dirs, files, dir_fd in os.fwalk(tree):
             if deadline is not None and time.monotonic() > deadline:
                 break

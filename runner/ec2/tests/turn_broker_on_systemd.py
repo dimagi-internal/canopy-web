@@ -111,12 +111,41 @@ def load(name: str, path: pathlib.Path):
     return mod
 
 
+def egress_for_real(cr) -> None:
+    """The egress rules on real iptables: one runner locked, loaded again, refused, then let go."""
+    uid = pwd.getpwnam("canopy-t").pw_uid
+    runners = [{"id": RUNNER, "uid": uid}, {"id": "other", "uid": uid + 1}]
+    probe = ["/usr/bin/python3", "-c", "import socket; socket.create_connection(('1.1.1.1', 443), 5)"]
+
+    def chain() -> list:
+        return subprocess.run(["iptables", "-S", cr.EGRESS_CHAIN], capture_output=True, text=True).stdout.split("\n")
+
+    def jumps() -> int:
+        out = subprocess.run(["iptables", "-S", "OUTPUT"], capture_output=True, text=True).stdout
+        return out.count(f"-j {cr.EGRESS_CHAIN}")
+    say(as_runner(probe).returncode == 0, "a runner that isn't locked reaches the internet")
+    say("iptables" in cr.egress_rules(runners, locked={RUNNER}), "the egress rules load")
+    first = chain()
+    say(as_runner(probe).returncode != 0, "a locked runner does not")
+    cr.egress_rules(runners, locked={RUNNER})
+    say(chain() == first and jumps() == 1, f"loading them again changes nothing ({first})")
+    try:
+        cr.egress_rules([{"id": RUNNER, "uid": "no-such-user"}], locked={RUNNER})
+        say(False, "rules iptables refuses are an error")
+    except RuntimeError:
+        say(chain() == first, "rules iptables refuses leave the ones there were")
+    cr.egress_rules(runners)
+    say(as_runner(probe).returncode == 0, "and let go, it reaches it again")
+
+
 def main() -> int:
     if os.geteuid() != 0 or os.environ.get("CANOPY_THROWAWAY_MACHINE") != "1":
         print("Run this as root on a throwaway machine, with CANOPY_THROWAWAY_MACHINE=1.", file=sys.stderr)
         return 2
     set_up()
-    load("cloud_runner", OPT / "cloud_runner.py").imds_rules()      # as the box's own setup does
+    cr = load("cloud_runner", OPT / "cloud_runner.py")
+    cr.imds_rules()      # as the box's own setup does
+    egress_for_real(cr)
     sys.path.insert(0, str(OPT / "turn-broker"))
     import turn_broker as tb  # noqa: PLC0415  (root's installed copy)
     import turn_folders  # noqa: PLC0415
