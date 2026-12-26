@@ -8,7 +8,8 @@ it lapses every call the agent makes with it fails. So within `WARN_WITHIN` of t
 newest stored login token, with rotation off, its admins are told how to re-mint it.
 
 Resolves when a token that lives past the window exists (re-minted), or rotation is
-turned on. Logins issued for hours (a turn's `TurnAgentToken`, a machine's
+turned on. Never raised for an agent whose stored login needs a machine's signature
+(`stored_login.needs_machine`). Logins issued for hours (a turn's `TurnAgentToken`, a machine's
 `MachineAgentToken`) are not stored logins and never count.
 """
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from apps.attention.alerts import DISMISS, Action, Raise
+from apps.tokens import stored_login
 from apps.tokens.models import PersonalToken
 
 from .models import Agent
@@ -43,6 +45,8 @@ def expiring(agent, now):
     and nothing will replace it; else None."""
     if agent.user_id is None or agent.pat_rotation_enabled:
         return None
+    if stored_login.needs_machine(agent.slug):
+        return None  # its work runs on per-turn and signed-for logins; this one is only a backup
     tokens = _stored_tokens(agent, now)
     if tokens.filter(expires_at__isnull=True).exists():
         return None  # a token minted before agent tokens expired: nothing lapses

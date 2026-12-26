@@ -497,7 +497,7 @@ Resources:
             - { Name: CANOPY_STRIP_PREFIX, Value: /canopy }
             # Agents whose stored canopy login works only with an approved machine's signature
             # (apps/tokens/stored_login.py). Comma-separated slugs, or "*"; empty = nobody.
-            - { Name: CANOPY_STORED_LOGIN_NEEDS_MACHINE, Value: "ada,hal,eva" }
+            - { Name: CANOPY_STORED_LOGIN_NEEDS_MACHINE, Value: "ace,ada,atul-gawande-ai,bailey,ben-horowitz-ai,connect-coach,connect-guide,connect-helper,echo,eric-ries-ai,eva,github-ci,hal,labsdata,max,paul-graham-ai,stored-probe-t279,trellis,warren-buffett-ai" }
             # The Dimagi Canopy extension ids allowed to frame /ext/panel/: the Chrome Web Store
             # listing first, then the unpacked dev build (its `key` pins that id).
             - { Name: BROWSER_EXTENSION_IDS, Value: "eaoepjnnalggpigmhmbbkmpafeloaicl,lkbpnpoflndilnhefmhjpmdibdcopcfo" }

@@ -65,3 +65,11 @@ def test_a_reminted_token_resolves_it(w):
     _token(w["bot"], 180)
     alerts.tick(timezone.now() + timedelta(minutes=1))
     assert Alert.objects.get(kind=src.KIND).status != Alert.OPEN
+
+
+@pytest.mark.parametrize("switched, raised", [(["eva"], 0), (["*"], 0), (["hal"], 1)])
+def test_a_login_that_needs_a_machine_is_only_a_backup_so_its_expiry_is_not_raised(
+        w, settings, switched, raised):
+    settings.CANOPY_STORED_LOGIN_NEEDS_MACHINE = switched
+    _token(w["bot"], 10)
+    assert len(src.reconcile(timezone.now())) == raised
