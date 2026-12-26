@@ -4419,7 +4419,8 @@ def egress_rules(runners: list[dict], *, locked: bool | set = False, run=subproc
     """ROOT: rebuild CANOPY-EGRESS. Each locked runner (`locked`: True for all, or a
     set of runner ids) may send only on loopback — not to port 53 there, nor to another
     runner's proxy port; everything else it sends is rejected. Nothing locked: the chain
-    is emptied, which lets everything through. Returns the tools it wrote. Raises if
+    is emptied, which lets everything through. One load replaces the whole chain, so a
+    locked runner is never without its rules. Returns the tools it wrote. Raises if
     iptables refuses a locked runner's rules: a runner asked to be locked does not come
     up open."""
     lock_ids = {u["id"] for u in runners} if locked is True else set(locked or ())
@@ -4434,14 +4435,7 @@ def egress_rules(runners: list[dict], *, locked: bool | set = False, run=subproc
             return run([_tool, *args], capture_output=True)
 
         try:
-            ipt("-N", EGRESS_CHAIN)          # exists already: harmless
-            res = ipt("-F", EGRESS_CHAIN)
-            if res.returncode != 0:
-                raise RuntimeError(f"{tool} -F {EGRESS_CHAIN}: {res.stderr!r}")
-            if ipt("-C", "OUTPUT", "-j", EGRESS_CHAIN).returncode != 0:
-                res = ipt("-I", "OUTPUT", "1", "-j", EGRESS_CHAIN)
-                if res.returncode != 0:
-                    raise RuntimeError(f"{tool} could not jump OUTPUT to {EGRESS_CHAIN}: {res.stderr!r}")
+            lines = []
             for runner in runners:
                 if runner["id"] not in lock_ids:
                     continue
@@ -4451,10 +4445,17 @@ def egress_rules(runners: list[dict], *, locked: bool | set = False, run=subproc
                 rules += [[*own, "-o", "lo", "-p", "tcp", "--dport", str(port), "-j", "REJECT"]
                           for uid_, port in sorted(ports.items()) if uid_ != runner["id"]]
                 rules += [[*own, "-o", "lo", "-j", "RETURN"], [*own, "-j", "REJECT"]]
-                for rule in rules:
-                    res = ipt("-A", EGRESS_CHAIN, *rule)
-                    if res.returncode != 0:
-                        raise RuntimeError(f"{tool} refused an egress rule: {res.stderr!r}")
+                lines += [" ".join(["-A", EGRESS_CHAIN, *rule]) for rule in rules]
+            # Naming the chain empties it (or makes it) in the same step as the new rules go in; a
+            # refusal leaves the rules there were.
+            load = "\n".join(["*filter", f":{EGRESS_CHAIN} - [0:0]", *lines, "COMMIT", ""])
+            res = run([f"{tool}-restore", "-w", "5", "--noflush"], input=load.encode(), capture_output=True)
+            if res.returncode != 0:
+                raise RuntimeError(f"{tool}-restore refused the egress rules: {res.stderr!r}")
+            if ipt("-C", "OUTPUT", "-j", EGRESS_CHAIN).returncode != 0:
+                res = ipt("-I", "OUTPUT", "1", "-j", EGRESS_CHAIN)
+                if res.returncode != 0:
+                    raise RuntimeError(f"{tool} could not jump OUTPUT to {EGRESS_CHAIN}: {res.stderr!r}")
         except (OSError, RuntimeError) as exc:
             if tool == "iptables" or any_locked:
                 raise RuntimeError(f"cannot install the egress rules: {exc}") from exc
