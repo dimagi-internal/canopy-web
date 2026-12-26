@@ -22,6 +22,12 @@ import re
 MAX_LIST_CHARS = 45_000
 #: How long a string may be, and whether what is nested in a row becomes a count: tried in turn until the answer fits.
 STEPS = ((1000, False), (300, False), (300, True), (120, True))
+#: Pages that carry their rows under a name of their own: tool -> that name. `apps/mcp/tests/test_list_answers.py`
+#: holds this to the routes, so a new page is either here or named there with why it answers in full.
+PAGES = {"search_sessions": "sessions", "brain_state_runs": "runs", "brain_state_links": "links",
+         "list_meetings": "meetings", "list_capability_leases": "leases", "list_timeline": "events",
+         "list_my_memory_searches": "searches", "get_memory_page_searches": "searches",
+         "get_memory_page_audit": "events", "knowledge_search": "entities"}
 #: Lists whose rows ARE the content someone came to read.
 WHOLE = frozenset({"list_messages", "list_steps"})
 
@@ -36,11 +42,13 @@ EVENTS_TOOL, INFO_TOOL = "read_turn_events", "get_session_info"
 _TOOL_ROLES = ("tool_use", "tool_result")
 
 _LIST_NAME = re.compile(r"(?:^|_)list_")
+#: What a page calls the position its next one starts from.
+_CURSORS = ("next_cursor", "next_before")
 _EMPTY = (None, "", [], {})
 
 
 def is_list_tool(name: str, method: str) -> bool:
-    return method.upper() == "GET" and bool(_LIST_NAME.search(name)) and name not in WHOLE
+    return method.upper() == "GET" and (name in PAGES or bool(_LIST_NAME.search(name))) and name not in WHOLE
 
 
 def _size(value) -> int:
@@ -69,12 +77,12 @@ def _counted(row):
             for k, v in row.items()}
 
 
-def shorten(answer: dict) -> dict | None:
+def shorten(answer: dict, tool: str = "") -> dict | None:
     """`answer` made to fit, or None when it already does (or holds no one list to shorten).
 
     `answer` is a tool's structured content: `{"result": [...]}` for a route that answers a
-    list, or a page object with its rows in `items`."""
-    key = next((k for k in ("result", "items") if isinstance(answer.get(k), list)), None)
+    list, or a page object with its rows in `items` (`PAGES` names the `tool`s that call them something else)."""
+    key = next((k for k in ("result", "items", PAGES.get(tool)) if isinstance(answer.get(k), list)), None)
     if key is None or _size(answer) <= MAX_LIST_CHARS:
         return None
     total = len(answer[key])
@@ -99,6 +107,8 @@ def shorten(answer: dict) -> dict | None:
             kept.append(row)
         rows = kept
         did.append(f"only the first {len(rows)} of these {total} rows are here")
+        if any(answer.get(c) for c in _CURSORS):
+            did.append(f"its cursor goes on after all {total}, so for the rest ask again with `limit` {max(1, len(rows))}")
     note = (f"This list was too long for one answer: {'; '.join(did)}. Ask for less (a filter, or `limit` where "
             "the tool has one), or read one row with its own tool, to get everything. Never write clipped text back.")
     return {**answer, key: rows, "shortened": note}
