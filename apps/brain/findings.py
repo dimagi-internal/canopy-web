@@ -372,9 +372,10 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
     the number that should move, put on its body, only with `done`; `initiative` (`facts.initiative_of`) is how the
     change was started, on its decided and done facts. A done finding set back to open or accepted is reopened
     (`facts.reopened`): the people saying a fix did not do it. `worth_knowing` is the fixer's one line for the people who
-    read it, put on its body (`WORTH_KNOWING`). `why` is the reason in the person's words (`status_why`): the next status
-    replaces it, and given with the status it already has it only adds the reason. Any call says somebody looked
-    (`checked_at`, `recheck`), so an open finding set open again is one found still true."""
+    read it, put on its body (`WORTH_KNOWING`); sent again with `done` it replaces the old line.
+    `why` is the reason in the person's words (`status_why`): the next status replaces it, and given with the status it
+    already has it only adds the reason. Any call says somebody looked (`checked_at`, `recheck`), so an open finding set
+    open again is one found still true."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {', '.join(STATUSES)}")
     if (refs or signal or worth_knowing) and status != DONE:
@@ -387,7 +388,10 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
         was, now = row.status, timezone.now()
         same = status == was and not keep
         if same:
-            BrainOutput.objects.filter(pk=out.pk).update(checked_at=now, **({"status_why": why} if why else {}))
+            body = row.body if isinstance(row.body, dict) else {}
+            note = worth_knowing if worth_knowing != body.get(WORTH_KNOWING) else ""     # a corrected one is kept
+            BrainOutput.objects.filter(pk=out.pk).update(checked_at=now, **({"status_why": why} if why else {}),
+                                                         **({"body": {**body, WORTH_KNOWING: note}} if note else {}))
         if not same:
             why = why or (row.status_why if status == was else "")     # a faded one kept: the reason still stands
             extra = {"fix_refs": evidence.merged(row.fix_refs, refs)} if refs else {}
@@ -400,11 +404,15 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
                                                          **({"last_seen_at": now} if keep else {}), **extra)
     if same:
         out.refresh_from_db()
-    if same and not (why or refs or signal):
+    if same and note:
+        _record(out, was, by, {**(acting or {}), "worth_knowing": True},
+                summary=f"{out.capability.slug} output {out.pk}: its note for readers corrected")
+    if same and not (why or refs or signal or note):
         _record(out, was, by, acting or {}, kind="output.checked",
                 summary=f"{out.capability.slug} output {out.pk}: checked, still {was}")
     if same and why:
         _record(out, was, by, {**(acting or {}), "why": True}, summary=f"{out.capability.slug} output {out.pk}: a reason given")
+    if same and (why or note):
         knowledge.after_commit(output_ids=[out.pk])
     if same:
         return add_refs(out, refs or [], by=by, acting=acting, initiative=initiative,

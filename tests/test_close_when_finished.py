@@ -264,6 +264,15 @@ def test_the_button_and_the_brief_say_so(brain):
     assert "closes itself" not in plan["check"]["what_happens"] and "set_handback" not in plan["check"]["brief"]
 
 
+def test_a_corrected_line_replaces_the_one_on_a_finished_finding(brain):
+    """It answered 200 and kept the old line, so readers went on seeing one its writer knew was wrong."""
+    _fix(brain)
+    _done(brain, worth_knowing="Live tonight.")
+    got = _done(brain, worth_knowing="Live now.").json()
+    assert got["body"]["worth_knowing"] == "Live now." and got["status"] == "done"
+    assert _done(brain).json()["body"]["worth_knowing"] == "Live now."      # sent without one, it stays
+
+
 def test_the_fixers_one_line_is_kept_on_the_finding(brain):
     _fix(brain)
     got = _done(brain, worth_knowing="Kept one\nexception.").json()
