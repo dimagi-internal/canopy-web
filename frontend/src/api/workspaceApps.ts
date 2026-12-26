@@ -74,7 +74,7 @@ export async function getInstalledApp(workspace: string, key: string, draft?: nu
 export async function installApp(workspace: string, template: string): Promise<InstalledApp> {
   const res = await apiV2.POST("/api/workspace-apps/{workspace}/", {
     params: { path: { workspace } },
-    body: { template, manifest: null },
+    body: { template, manifest: null, enabled: true },
   });
   return unwrap(res, "Failed to install the app") as unknown as InstalledApp;
 }

@@ -1465,6 +1465,26 @@ def refuse_new_dunder_fields(m: dict, *earlier: dict) -> None:
             _fail(f"collections.{c}.fields.{f}", "a field's name may not hold '__' (two underscores in a row)")
 
 
+#: Given with their default, these are left out of the stored manifest: written down, but not ignored.
+_DEFAULTS = {"layout": "page", "chrome": "fixed", "kind": "jsx"}
+
+
+def ignored(raw, kept, where: str = "") -> list[str]:
+    """What `validate` dropped from `raw` without a word, as paths: a misspelt key does nothing, and nothing says so."""
+    if isinstance(raw, list) and isinstance(kept, list) and len(raw) == len(kept):
+        return [x for i, (a, b) in enumerate(zip(raw, kept, strict=True)) for x in ignored(a, b, f"{where}[{i}]")]
+    if not isinstance(raw, dict) or not isinstance(kept, dict):
+        return []
+    out = []
+    for k, v in raw.items():
+        at = f"{where}.{k}" if where else str(k)
+        if k in kept:
+            out += ignored(v, kept[k], at)
+        elif v not in (None, "", False, [], {}) and _DEFAULTS.get(k) != v and at != "bundle":
+            out.append(at)
+    return out
+
+
 def validate(raw) -> dict:
     """A normalised copy of `raw`, or ValueError naming what is wrong."""
     if not isinstance(raw, dict):
