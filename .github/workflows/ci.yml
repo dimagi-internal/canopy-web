@@ -610,18 +610,28 @@ jobs:
             exit 1
           fi
 
+      # A test may read a doc: a PR that changes one runs the tests whose code names it, the
+      # runner's included.
+      - name: What reads the docs this PR changed
+        id: docs
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git diff --name-only --no-renames "$BASE_SHA"...HEAD | python3 scripts/ci_scope.py --docs
+
       # The source-walking ratchets (seconds each), plus every Django-suite
-      # test file this PR touched. A file deleted by the PR is skipped. The
+      # test file this PR touched, or that reads a doc it touched. A file deleted by the PR is skipped. The
       # ratchets listed are the ones that fail a PR on its own; in the queue
       # each such failure also fails every entry built on top of it.
       - name: Guard tests
         id: guards
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DOC_READERS: ${{ steps.docs.outputs.backend }}
           PYTHONPYCACHEPREFIX: /tmp/pycache
         run: |
           CHANGED=$(git diff --name-only --diff-filter=d "$BASE_SHA"...HEAD \
             | grep -E '^(tests|apps/[^/]+/tests)/(.*/)?test_[^/]*\.py$' || true)
+          CHANGED=$(printf '%s\n' $CHANGED $DOC_READERS | sort -u)
           # Every guard (a ratchet over the source, docs or a registry) runs here,
           # so one breaks its own PR instead of ejecting every merge-queue entry
           # behind it. The guard marker picks them: a new guard needs no edit here.
@@ -633,6 +643,26 @@ jobs:
             CHANGED=
           fi
           echo "changed=$(echo $CHANGED)" >> "$GITHUB_OUTPUT"
+
+      # What a doc says must hold: what it cites exists, its links land, and it tells no history.
+      - name: The docs' own checks
+        if: steps.docs.outputs.checks != ''
+        env:
+          CHECKS: ${{ steps.docs.outputs.checks }}
+        run: uv run pytest -n auto --dist loadfile -q $CHECKS
+
+      - name: The runner and package tests that read those docs
+        if: steps.docs.outputs.others != ''
+        env:
+          OTHERS: ${{ steps.docs.outputs.others }}
+        run: |
+          failed=0
+          while read -r suite files; do
+            echo "== $suite: $files"
+            (cd "$suite" && uv run --all-extras --with pytest --with pytest-timeout --with pytest-xdist --with psutil \
+              pytest -q -n auto $files </dev/null) || failed=1
+          done < <(echo "$OTHERS" | tr ';' '\n')
+          exit $failed
 
       # The PR's own test files, on PostgreSQL as in the queue: SQLite would pass what the queue
       # then refuses.
@@ -649,7 +679,7 @@ jobs:
         with:
           workers: "4"
 
-      - name: The test files this PR changed
+      - name: The test files this PR changed, or that read a doc it changed
         if: steps.guards.outputs.changed != ''
         env:
           CHANGED: ${{ steps.guards.outputs.changed }}
