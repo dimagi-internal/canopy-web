@@ -1,7 +1,7 @@
-# Cryptography inventory: canopy-web, connect-labs, ace-web, canopy
+# Cryptography inventory: canopy-web and canopy
 
-The canopy-web rows describe this repo and name files, not lines. The other repos' rows were read at
-connect-labs `6c2ad0b`, ace-web `4683448` and canopy `cc05a3c`: check there before acting on one. Built for the post-quantum (PQ) migration, then re-targeted by
+The canopy-web rows describe this repo and name files, not lines. The canopy rows were read at
+`cc05a3c`: check there before acting on one. Built for the post-quantum (PQ) migration, then re-targeted by
 the crypto-agility decision of 10 December 2026: **no Ed25519 / X25519, no NIST P-256 / P-384 /
 P-521, RSA-4096 wherever we can, be ready to switch algorithm or rotate keys, no post-quantum yet**.
 Keys that cannot be RSA-4096 stay as they are: Secure Enclave keys (P-256 only), most Windows TPM
@@ -38,16 +38,7 @@ Paths are relative to each repo's root.
    chat secrets) and sensitive conversations (`cc1`, `cf1`). Everything is stored. Target: RSA-4096
    (`rsa-oaep-4096`) for every recipient that can hold it, P-256 only for Secure Enclave / TPM
    machines. Readers built; keys, writers and rotation Q1-Q2 2027.
-2. **connect-labs `sealed_output`** (X25519) prints sealed prod command output into the
-   GitHub Actions log of a **public** repo. Anyone can harvest it. Two demo seed scripts do the
-   same with RSA-2048. Phase weeks.
-3. **TLS at the shared labs ALB** is classical for labs, ace-web and canopy-web. It carries
-   PHI pages, session cookies, uploaded OAuth blobs, and the PersonalID channel keys sent to
-   workers' phones. Phase now (a policy change).
-4. **connect-labs messaging channel keys** (AES-256) are sent to phones over that classical TLS
-   and never rotate. One broken handshake opens a worker's whole channel history. Phase weeks
-   (needs the mobile app, see the connect-labs issue).
-5. **KMS P-256 keys** (canopy-web's connections recipient key, cloud runner ECDH keys) cannot be
+2. **KMS P-256 keys** (canopy-web's connections recipient key, cloud runner ECDH keys) cannot be
    rotated in place. KMS has `RSA_4096` keys (`RSAES_OAEP_SHA_256`), so each gets a new RSA key and,
    for the connections key, every owner re-shares. Phase Q1-Q2 2027.
 
@@ -87,36 +78,6 @@ HNDL · algorithm or version field · rotation path · migration target and phas
 | canopy-web | `config/db_tls.py`; `deploy/aws/canopy-web.cfn.yaml` (`DB_SSLMODE`, `REDIS_URL`) | Postgres `sslmode=verify-full` against the bundled RDS CA; Redis over `rediss://` with AUTH | all DB traffic; cache and Channels | transit (VPC) | med | n/a | n/a | done |
 | canopy-web | `Dockerfile` (`python:3.13-slim-trixie`, pinned by digest) | OpenSSL of the base image | outbound TLS | transit | med | n/a | rebuild | done |
 
-### connect-labs (repo is **public**)
-
-| system | file:line | primitive | protects | rest / transit | HNDL | alg/version field | rotation | target, phase |
-|---|---|---|---|---|---|---|---|---|
-| connect-labs | `connect_labs/utils/sealed_output.py:9-14,28-33,51-68`; `labs/management/commands/run_sealed.py:49-66`; `.github/workflows/run-labs-command.yml:15-18,234-238` | X25519 ephemeral ECDH + HKDF-SHA256 + ChaCha20-Poly1305 over zlib | stdout/stderr of `manage.py` commands run on prod (audit rows, usernames, visit values) | transit, then kept ~90 days in a **public** Actions log (ciphertext, and only when the workflow is given a recipient) | **high** (world-readable ciphertext) | yes, version byte `0x01` | new recipient key per run; published ciphertext cannot be recalled | v2 = X25519 + ML-KEM-768 in the same envelope; or stop printing envelopes to a public log. weeks |
-| connect-labs | `connect_labs/mcp/agent_requests.py:9-17`; `mcp/models.py:477-519` | same envelope | 1-hour MCP tokens sealed to an agent | rest and transit | low (expire) | version byte | per request | follows v2 |
-| connect-labs | `.claude/skills/labs-token-setup/request_agent_token.py:11,168-187` | X25519 private key in a 0600 state file | the recipient key above | rest (laptop) | — | — | — | keep in memory as `sealed_output.py:10-12` says (hygiene) |
-| connect-labs | `scripts/walkthroughs/supply-sophie-rutf/seed.py:183-191,271-276,350-353`; `supply-sophie-unanswered-round/seed.py:77-83,133` | RSA-2048 OAEP-SHA256 | demo user's Django session key, printed into the public Actions log | transit / public log | med (hours-long session; public ciphertext) | no | new key per run | switch to `sealed_output`. weeks |
-| connect-labs | `connect_labs/messaging/crypto.py:21-72`; key `Address.key` (`messaging/models.py:67`); served by `messaging/personalid_views.py:98-127` | AES-256-GCM, 12-byte nonce, no AAD; one 32-byte key per PersonalID channel | messages and attachments between labs and a worker's phone, relayed through PersonalID | transit (ciphertext via connect-id); key served to the phone over TLS | AES: low. **Key delivery over classical TLS: high** | no key id in the wire format | **no**; the phone never refetches a key it has | see the connect-labs channel-key issue. weeks (needs mobile) |
-| connect-labs | `connect_labs/connect_web/messaging.py:382-399`; `connect_web/models.py:255` | same channel format, labs acting as the worker's client | channel keys fetched from other message servers | rest (Fernet) and transit | as above | no | refetch with `force` | follows the issue |
-| connect-labs | `connect_labs/utils/encrypted_fields.py:20-93`; `config/settings/base.py:115-119` | Fernet via MultiFernet; `fernet1:` prefix | OAuth tokens (Connect, HQ, OCS), PersonalID secrets, channel keys, message text, customer DB passwords | rest | low | yes, `fernet1:` | yes, `rotate_encrypted_values` | optional AES-256-GCM via a new prefix. 2028-31 |
-| connect-labs | ALB `labs-jj-alb` (not in repo: `infra/README.md:21-23`); `Dockerfile:10-11` (`python:3.13-slim-bookworm`) | classical TLS at the ALB; OpenSSL 3.0 (bookworm) for outbound | all browser and API traffic (PHI), channel-key delivery, outbound calls to Connect / HQ / OCS / canopy | transit | **high** | n/a | ALB policy; image rebuild | ALB `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`: now. trixie base (OpenSSL 3.5): Q1-Q2 2027 |
-| connect-labs | `config/settings/base.py:80-100`; `infra/labs-audit-analytics.yml:30-31` | libpq TLS without CA verification | all DB traffic | transit (VPC) | med | n/a | secret URL | `sslmode=verify-full` + RDS CA bundle. now |
-| connect-labs | `deploy/task-definitions/web.json:47,127`; `worker.json:53,77`; `infra/labs-formplayer.yml:101,345` | **none**: `redis://`, no AUTH | cache, Celery broker and results, formplayer state | transit (VPC) | med (plaintext today) | n/a | n/a | `rediss://` + in-transit encryption + AUTH. now |
-| connect-labs | `config/settings/base.py:898-908`; `connect_web/canopy_lease.py:150-165`; `embed/keys.py` | Ed25519 / ES256 / RS256 JWS | assertions to canopy, embed client tokens | transit | low | JWS `alg`, `kid` | JWKS | ML-DSA. 2028-31 |
-| connect-labs | `messaging/personalid_views.py:54-68`; `connect_web/formplayer.py:142-160`; `labs/deid/transforms.py:62-83` | HMAC-SHA256 | webhook authenticity, formplayer request signing, de-identification pseudonyms | transit / rest | low | formplayer `v2` prefix | secret rotation | fine |
-| connect-labs | `config/settings/base.py:233-238`; `mcp/models.py:19-27` | Argon2 passwords; `token_urlsafe(32)` stored as SHA-256 | passwords, PATs | rest | low | hash prefix | upgrade on login; revoke | fine |
-
-### ace-web
-
-| system | file:line | primitive | protects | rest / transit | HNDL | alg/version field | rotation | target, phase |
-|---|---|---|---|---|---|---|---|---|
-| ace-web | `apps/service_accounts/encryption.py:14-27`; `models.py:21,43,48` | Fernet; key = `b64url(SHA256(SECRET_KEY))`, no separation | `ServiceAccount.credential_encrypted`: Google service-account JSON (RSA private keys) and API keys | rest | low (symmetric) | no key id | **no**: no MultiFernet, no re-encrypt command; rotating `SECRET_KEY` breaks every row | dedicated key, key id, re-encrypt command. weeks |
-| ace-web | `apps/common/models.py:3,37`; `config/settings/base.py:16-23`; `production.py:5-9` | django-cryptography Fernet. Key = PBKDF2-SHA256(**SECRET_KEY**, salt `django-cryptography`, 30k), because the library reads `CRYPTOGRAPHY_KEY` and the repo sets only `FIELD_ENCRYPTION_KEY` | `UserCredential.blob_encrypted`: each user's Claude CLI OAuth blob | rest | low | no | **no** | set `CRYPTOGRAPHY_KEY`, re-encrypt existing rows. now |
-| ace-web | `config/settings/base.py:366-379`; `config/canopy_host.py:18-54`; `apps/canopy/grant.py:170-180` | Ed25519 JWS (canopy SDK); DPoP / `private_key_jwt` verification | assertions to canopy; delegated MCP access | transit | low | JWS `alg`, `kid` | `CANOPY_RETIRED_PUBLIC_KEYS` | ML-DSA via the SDK. 2028-31 |
-| ace-web | `apps/auth/google_oauth.py:19-138` | Google ID tokens (RS256), PKCE S256 | sign-in | transit | low | JWT `alg` | Google | vendor. 2028-31 |
-| ace-web | `config/settings/base.py:195-200`; `apps/auth/models.py:66,77` | Argon2 (PBKDF2-SHA1 still accepted); PATs stored as SHA-256 | passwords, PATs | rest | low | hash prefix | upgrade on login | drop PBKDF2SHA1. Q1-Q2 2027 |
-| ace-web | `config/settings/production.py:38-60`; `base.py:112-121` | no `sslmode`; `redis://` | DB traffic; Channels and cache | transit (VPC) | med | n/a | n/a | `sslmode=verify-full`, `rediss://`. now |
-| ace-web | shared labs ALB; `Dockerfile:2` (`python:3.12-slim`), `Dockerfile.frontend:4,21` | classical TLS; floating base tags | all user traffic, including uploaded OAuth blobs | transit | **high** | n/a | ALB policy | ALB PQ policy: now. Pin base images by digest: weeks |
-
 ### canopy (CLI, plugin; repo `dimagi-internal/canopy`)
 
 | system | file:line | primitive | protects | rest / transit | HNDL | alg/version field | rotation | target, phase |
@@ -136,28 +97,11 @@ and hash and MAC strength is unaffected in practice.
 
 - **AES-256-GCM**: vault values `zk1`, keyset seals, recovery wraps, messaging channel
   ciphertext, listen frames.
-- **SHA-2 and HMAC-SHA256**: token hashes (canopy-web `apps/tokens/models.py`, connect-labs
-  `mcp/models.py:19-27`, ace-web `apps/auth/models.py:66`), webhook signatures, Django signing,
+- **SHA-2 and HMAC-SHA256**: token hashes (`apps/tokens/models.py`), webhook signatures, Django signing,
   de-identification pseudonyms, connection writer MACs.
-- **Argon2** first in `PASSWORD_HASHERS` (connect-labs `base.py:233`, ace-web `base.py:195`).
 - **Random bearer tokens** from `secrets.token_urlsafe(32)`.
 - **Fernet** (AES-128-CBC + HMAC-SHA256) everywhere it is used. AES-128 is still approved;
   moving to AES-256-GCM is optional and can follow key rotation (2028-31).
-- **pyca `cryptography` 50.0.1** (canopy-web and connect-labs lock files) already ships ML-KEM-768
+- **pyca `cryptography` 50.0.1** (canopy-web's lock file) already ships ML-KEM-768
   and ML-KEM-1024 (`cryptography.hazmat.primitives.asymmetric.mlkem`) and ML-DSA, so the
   Python side of the migration needs no new dependency.
-
-## Non-PQ hygiene findings
-
-Found while building this. None is quantum-related; several are more urgent than the PQ work.
-
-| Finding | Where | Fix |
-|---|---|---|
-| Redis without TLS (and, in labs, without AUTH) on the shared ElastiCache | connect-labs `deploy/task-definitions/web.json:47,127`, `worker.json:53,77`; ace-web `config/settings/base.py:112` | ElastiCache in-transit encryption, `rediss://`, AUTH |
-| No `sslmode=verify-full` on RDS in connect-labs or ace-web | connect-labs `config/settings/base.py:80-100`; ace-web `config/settings/production.py:38-60` | add `sslmode=verify-full` + the RDS CA bundle (or put it in each `DATABASE_URL` and check) |
-| ace-web: two encrypted columns are keyed by `SECRET_KEY` | `apps/service_accounts/encryption.py:16` (SHA-256 of it); `apps/common/models.py:37` (django-cryptography falls back to PBKDF2 of it, because `CRYPTOGRAPHY_KEY` is unset and `FIELD_ENCRYPTION_KEY` is never read) | set `CRYPTOGRAPHY_KEY`; give service accounts a dedicated, versioned key; add re-encrypt commands. Until then `SECRET_KEY` cannot be rotated |
-| connect-labs is public; prod output and a demo session key are printed (sealed) into its Actions logs | `.github/workflows/run-labs-command.yml`; walkthrough `seed.py` scripts | keep envelopes out of public logs, or make the repo private |
-| The `sealed_output` recipient private key is written to disk | connect-labs `.claude/skills/labs-token-setup/request_agent_token.py:168-187` | keep it in memory |
-| No `SECRET_KEY_FALLBACKS` in connect-labs or ace-web | settings | add, so `SECRET_KEY` can rotate |
-| Floating base-image tags; connect-labs on bookworm (OpenSSL 3.0, no PQ TLS) | connect-labs `Dockerfile:10-11`; ace-web `Dockerfile:2` | pin by digest; move to trixie (OpenSSL 3.5) |
-| ALB TLS policy is not in any repo | `labs-jj-alb` | bring the listener into CloudFormation with the PQ policy |
