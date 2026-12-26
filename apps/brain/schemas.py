@@ -1255,10 +1255,15 @@ class BrainAutonomyOut(StrictModel):
     judged: int = Field(description="Recent fixes old enough to tell whether the problem stopped.")
     held: int = Field(description="Of those, the ones whose problem has not come back.")
     level: str = Field(description="The level that record earns.")
-    per_day: int = Field(description="How many fixes a day that allows.")
+    per_day: int = Field(description="How many fixes a day that allows, in all runs together.")
+    started_today: int = Field(description="Findings an agent took up since midnight UTC with nobody asking.")
+    left_today: int = Field(description="How many more may be started today.")
+    early_days: int = Field(description="A first look at the newest fixes is taken after this many days. It earns nothing.")
+    early_judged: int = Field(description="Recent fixes that have had `early_days` to fail.")
+    early_held: int = Field(description="Of those, the ones whose problem has not come back.")
     levels: list[BrainAutonomyLevel] = Field(description="Every level, least first.")
     may_fix: list[BrainOutputOut] = Field(description="The open findings the level allows, best first, at most 50; "
-                                          "`per_day` says how many of them to start in a day.")
+                                          "`left_today` says how many of them to start.")
 
 
 class BrainAuditOut(StrictModel):

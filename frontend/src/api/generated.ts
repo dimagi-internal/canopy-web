@@ -24958,7 +24958,8 @@ export interface paths {
         /**
          * What learning may fix with nobody asked
          * @description How many of learning's recent fixes stopped their problem, the level that has earned, and what the level lets an
-         *     operator agent fix with nobody asked: how many a day, and the open findings that qualify now (`may_fix`, best first,
+         *     operator agent fix with nobody asked: how many a day, how many of those are left today whichever run started the others,
+         *     and the open findings that qualify now (`may_fix`, best first,
          *     only the ones you may decide), more than one day's worth when there are. High stakes and anything that needs a
          *     person's choice are never among them. Pinned to a workspace, that workspace's and the ones below it.
          */
@@ -69809,9 +69810,34 @@ export interface components {
             readonly level: string;
             /**
              * Per Day
-             * @description How many fixes a day that allows.
+             * @description How many fixes a day that allows, in all runs together.
              */
             readonly per_day: number;
+            /**
+             * Started Today
+             * @description Findings an agent took up since midnight UTC with nobody asking.
+             */
+            readonly started_today: number;
+            /**
+             * Left Today
+             * @description How many more may be started today.
+             */
+            readonly left_today: number;
+            /**
+             * Early Days
+             * @description A first look at the newest fixes is taken after this many days. It earns nothing.
+             */
+            readonly early_days: number;
+            /**
+             * Early Judged
+             * @description Recent fixes that have had `early_days` to fail.
+             */
+            readonly early_judged: number;
+            /**
+             * Early Held
+             * @description Of those, the ones whose problem has not come back.
+             */
+            readonly early_held: number;
             /**
              * Levels
              * @description Every level, least first.
@@ -69819,7 +69845,7 @@ export interface components {
             readonly levels: readonly components["schemas"]["BrainAutonomyLevel"][];
             /**
              * May Fix
-             * @description The open findings the level allows, best first, at most 50; `per_day` says how many of them to start in a day.
+             * @description The open findings the level allows, best first, at most 50; `left_today` says how many of them to start.
              */
             readonly may_fix: readonly components["schemas"]["BrainOutputOut"][];
         };

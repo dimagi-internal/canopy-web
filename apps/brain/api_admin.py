@@ -324,7 +324,8 @@ def review_queue(request: HttpRequest, cap: int = review.CAP) -> dict:
 @gate("authenticated")  # visible_to, then only the ones you may decide; the counts carry no words
 def get_autonomy(request: HttpRequest) -> dict:
     """How many of learning's recent fixes stopped their problem, the level that has earned, and what the level lets an
-    operator agent fix with nobody asked: how many a day, and the open findings that qualify now (`may_fix`, best first,
+    operator agent fix with nobody asked: how many a day, how many of those are left today whichever run started the others,
+    and the open findings that qualify now (`may_fix`, best first,
     only the ones you may decide), more than one day's worth when there are. High stakes and anything that needs a
     person's choice are never among them. Pinned to a workspace, that workspace's and the ones below it."""
     as_person = manager_leg_open(request)
@@ -332,13 +333,17 @@ def get_autonomy(request: HttpRequest) -> dict:
     acting = acting if acting is not None and acting.is_agent else None
     slugs, memo = scope.of_request(request), {}
     held, judged = autonomy.fixes_judged(slugs)
+    early_held, early_judged = autonomy.fixes_judged(slugs, days=autonomy.EARLY_DAYS)
     at = autonomy.level(held, judged)
+    started = autonomy.started_today(slugs)
     rows = [o for o in outputs.visible_to(request.user, as_person=as_person, acting=acting)
             .select_related("capability", "status_by", "run__session__agent")
             .filter(workspace_id__in=slugs, status=findings.OPEN)
             if (findings.actor_may_set(acting, o) if acting is not None
                 else as_person and findings.acts_for(request.user, o, memo))]
     return {"held": held, "judged": judged, "level": at.name, "per_day": at.per_day,
+            "started_today": started, "left_today": max(0, at.per_day - started),
+            "early_days": autonomy.EARLY_DAYS, "early_held": early_held, "early_judged": early_judged,
             "levels": [{**asdict(lv), "now": lv is at} for lv in (autonomy.STOPPED, *autonomy.LEVELS)],
             "may_fix": outputs_out(request.user, autonomy.may_fix(rows, at)[:50], as_person=as_person, acting=acting)}
 

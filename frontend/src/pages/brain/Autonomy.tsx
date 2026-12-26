@@ -37,7 +37,9 @@ export function Autonomy({ ws }: { ws: string }): JSX.Element {
         <>
           <p className="text-[13px] text-foreground">
             {data.judged ? `${data.held} of the last ${data.judged} fixes held. ` : 'No fix is old enough to judge yet. '}
-            {(data.may_fix ?? []).length} open {(data.may_fix ?? []).length === 1 ? 'finding qualifies' : 'findings qualify'} now.
+            {data.early_judged > data.judged &&
+              `Counting every fix at least ${data.early_days} days old, ${data.early_held} of ${data.early_judged} have held so far. `}
+            {(data.may_fix ?? []).length} open {(data.may_fix ?? []).length === 1 ? 'finding qualifies' : 'findings qualify'} now, and {data.left_today} more may start today.
           </p>
           <Table>
             <thead><Tr head="label"><Th>Level</Th><Th>Earned when</Th><Th>May fix, low stakes only</Th></Tr></thead>
