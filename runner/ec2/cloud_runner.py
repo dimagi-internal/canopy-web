@@ -279,6 +279,9 @@ BOOTSTRAPPED_MARKER = STATE_FILE.with_name(".canopy-bootstrapped-at")
 #: `setting_up`. A file because the script is another process; older than
 #: SETUP_HOLD_MAX_SECONDS it is what a killed script left, and means nothing.
 SETUP_HOLD_FILE = STATE_FILE.with_name(".canopy-setup-hold")
+#: Why the last bootstrap could not update Claude Code; empty or absent when it could. The
+#: bootstrap goes on without it, so this is how the `claude.version` check knows.
+CLAUDE_UPDATE_FILE = STATE_FILE.with_name(".canopy-claude-update")
 SETUP_HOLD_MAX_SECONDS = int(os.environ.get("SETUP_HOLD_MAX_SECONDS", "600"))
 
 # Where this runner's bytes live, and the two files the auto-updater
@@ -2426,6 +2429,11 @@ def _ago(seconds: float) -> str:
 TURN_SELF_CHECK_DIR = pathlib.Path(os.environ.get("CANOPY_TURN_SELF_CHECK_DIR", "/opt/canopy-runner/turn-self-check"))
 
 
+#: Root's build looks for new versions every hour (`shared_env.TIMER`); this long without a look
+#: means it has stopped, and what it holds is no longer current.
+SHARED_ENV_OVERDUE_SECONDS = 6 * 3600
+
+
 def _box_feature_checks() -> None:
     """What the box's root found for this runner, as checks canopy-web shows: the shared
     toolchain's last build (`shared_env`) and the turn users' self check (`turn_users`). Only
@@ -2440,7 +2448,11 @@ def _box_feature_checks() -> None:
             detail = f"current {st.get('current') or 'none'}; browsers {', '.join(st.get('browsers') or []) or 'none'}"
             if st.get("errors"):
                 detail += "; " + "; ".join(str(e) for e in st["errors"])[:400]
-            _set_check("shared_env", "ok" if st.get("ok") else ("warn" if st.get("current") else "fail"), detail)
+            good = bool(st.get("ok"))
+            if time.time() - float(st.get("at") or 0) > SHARED_ENV_OVERDUE_SECONDS:
+                good = False
+                detail += f"; last checked for updates {_ago(time.time() - float(st.get('at') or 0))} ago, and it does so hourly"
+            _set_check("shared_env", "ok" if good else ("warn" if st.get("current") else "fail"), detail)
     if TURN_USERS:
         rep = _read_json(TURN_SELF_CHECK_DIR / f"{RUNNER_INSTANCE or 'default'}.json")
         if not rep:
@@ -2462,8 +2474,13 @@ def _slow_checks() -> None:
     _box_feature_checks()
     _plugins_check()
     claude = _version_of([CLAUDE_BIN, "--version"])
-    _set_check("claude.version", *(("ok", f"Claude Code {claude}") if claude
-                                   else ("fail", f"`{CLAUDE_BIN} --version` did not run")))
+    try:
+        stuck = CLAUDE_UPDATE_FILE.read_text().strip()
+    except OSError:
+        stuck = ""
+    _set_check("claude.version", *(("fail", f"`{CLAUDE_BIN} --version` did not run") if not claude
+                                   else ("warn", f"Claude Code {claude}: not updated, {stuck}") if stuck
+                                   else ("ok", f"Claude Code {claude}")))
     _CANOPY_CLI["v"] = _version_of(["canopy", "--version"])
     _canopy_cli_check()
 
@@ -4432,7 +4449,8 @@ def fetch_box_egress(base_url: str, *, post=None, proof=None) -> dict | None:
         _log(f"egress-sync: canopy-web answered {status}; keeping the last settings")
         return None
     return {r["name"]: {"locked": bool(r.get("locked")), "allow": list(r.get("allow") or []),
-                        "features": r.get("features") if isinstance(r.get("features"), dict) else {}}
+                        "features": r.get("features") if isinstance(r.get("features"), dict) else {},
+                        "refresh": str(r.get("refresh_requested_at") or "")}
             for r in body.get("runners") or [] if r.get("name")}
 
 
@@ -4608,11 +4626,19 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
         _log("egress-sync: the AWS broker is older than this box's code; reinstalling it")
         install_aws_broker(run=run)
     if (not boot and installed == (state.get("installed") or {}) and shared_env_on(wide)
-            and (shared_stale or (lambda: shared_env_stale(run=run)))()):
+            and (shared_stale or (lambda: shared_env_stale(wide, run=run)))()):
         # The same for the shared toolchain. It builds a new generation beside the current one,
         # so a running turn keeps the tools it started with.
         _log("egress-sync: the shared toolchain's pins are older than this box's code; rebuilding it")
         install_shared_env(wide, run=run)
+    # A Refresh asked of any runner here covers the toolchain, which only root can build. Which
+    # one was last acted on is kept, so each asks for one build; not recorded until systemd takes it.
+    refreshed = dict(state.get("refreshed") or {})
+    asked = {r["id"]: at for r in runners if (at := str((server.get(r["name"]) or {}).get("refresh") or ""))}
+    if not boot and shared_env_on(wide) and any(refreshed.get(rid) != at for rid, at in asked.items()):
+        if run(["systemctl", "start", "--no-block", "canopy-shared-env.service"], capture_output=True).returncode == 0:
+            _log("egress-sync: a refresh was asked for; checking the shared toolchain for updates now")
+            refreshed.update(asked)
     if str(wide.get("RUNNER_TURN_USERS") or "").strip():
         # The box checks itself (turn_self_check.py --due, a no-op unless due) and its
         # runners report what it found (`_box_feature_checks`).
@@ -4632,7 +4658,7 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
             _log(f"egress-sync: {runner['id']}: could not signal its supervisor ({exc})")
     _write_owned(etc / EGRESS_STATE_FILE.name,
                  json.dumps({"server": server, "applied": applied, "features": features,
-                             "installed": installed}, indent=1).encode(),
+                             "installed": installed, "refreshed": refreshed}, indent=1).encode(),
                  uid=0, gid=0, mode=0o600, chown=chown)
     return applied
 
@@ -5497,6 +5523,10 @@ SHARED_ENV_DIR = RUNNER_HOME / "shared-env"
 _ADAPTER_PIN = re.compile(r'^ADAPTER_VERSION = "([0-9][0-9A-Za-z.+-]*)"', re.M)
 
 
+def _box_data_mode(box: dict) -> str:
+    return str(box.get("RUNNER_DATA_MODE") or "").strip()
+
+
 def shared_env_on(box: dict) -> bool:
     return str(box.get("RUNNER_SHARED_ENV") or "").strip().lower() not in ("", "0", "false", "no")
 
@@ -5504,14 +5534,19 @@ def shared_env_on(box: dict) -> bool:
 #: What canopy-web switches on for each runner of a box (`apps/harness/box_features.py`: both,
 #: unless an administrator said otherwise; read by root with the egress answer,
 #: `fetch_box_egress`): the box.env flag each sets. The box's own box.env stands, and a
-#: sensitive-data box takes none of them.
+#: sensitive-data box takes none of them: it decides for itself (`box_for_runner`).
 BOX_FEATURE_FLAGS = {"shared_env": "RUNNER_SHARED_ENV", "turn_users": "RUNNER_TURN_USERS"}
 
 
 def box_for_runner(box: dict, said: dict | None) -> dict:
-    """box.env as it stands for one runner, with what canopy-web switched on for it."""
+    """box.env as it stands for one runner, with what canopy-web switched on for it.
+
+    A sensitive-data box ignores canopy-web here and always has the shared toolchain: its
+    runners' egress lock closes the npm registry, so root's build is the only way they get a
+    new Claude Code. Never turn users: its turns are confined, and those run as the runner."""
     out = dict(box)
-    if str(box.get("RUNNER_DATA_MODE", "")).strip():
+    if _box_data_mode(box):
+        out["RUNNER_SHARED_ENV"] = "1"
         return out
     features = (said or {}).get("features") or {}
     if not isinstance(features, dict):
@@ -5528,9 +5563,10 @@ def runner_feature_env(box: dict) -> dict:
 
 
 
-def _shared_env_files(run) -> dict[str, str] | None:
+def _shared_env_files(run, box: dict | None = None) -> dict[str, str] | None:
     """What SHARED_ENV_DIR holds at this box's code (`_broker_refs`): the script, and the pins
-    it builds from. None when they cannot be read."""
+    it builds from. None when they cannot be read. A sensitive-data box gets no browsers: its
+    turns have no shell to start one with, and they bring system packages with them."""
     for ref in _broker_refs(run):
         got = _git_root("show", f"{ref}:runner/ec2/shared_env.py", run=run)
         client = _git_root("show", f"{ref}:runner/canopy_acp/canopy_acp/client.py", run=run)
@@ -5546,17 +5582,19 @@ def _shared_env_files(run) -> dict[str, str] | None:
             hold = ""
         if hold:
             conf["claude_code_hold"] = str(hold)
+        if _box_data_mode(box or {}):
+            conf["browsers"] = False
         return {"shared_env.py": got.stdout, "shared_env.json": json.dumps(conf) + "\n"}
     return None
 
 
-def shared_env_stale(*, run=subprocess.run) -> bool:
+def shared_env_stale(box: dict | None = None, *, run=subprocess.run) -> bool:
     """Are the installed shared-toolchain files other than this box's code's? As
     `turn_broker_stale`: root's setup writes them, and a busy box takes new code without it, so
     a new adapter pin never reached the toolchain. False when not installed or unreadable."""
     try:
         have = {n: (SHARED_ENV_DIR / n).read_text() for n in ("shared_env.py", "shared_env.json")}
-        want = _shared_env_files(run)
+        want = _shared_env_files(run, box)
     except Exception:  # noqa: BLE001 — unknown: leave it as it is
         return False
     return want is not None and want != have
@@ -5574,7 +5612,7 @@ def install_shared_env(box: dict, *, run=subprocess.run) -> bool:
             return False
         if not (pathlib.Path(CANOPY_WEB_REPO_DIR) / ".git").is_dir():
             return False
-        files = _shared_env_files(run)
+        files = _shared_env_files(run, box)
         if files is None:
             return False
         SHARED_ENV_DIR.mkdir(mode=0o755, exist_ok=True)
@@ -13109,6 +13147,7 @@ def _run_bootstrap() -> None:
     if bearer:
         env["CANOPY_TOKEN"] = bearer
     env["CANOPY_SETUP_HOLD_FILE"] = str(SETUP_HOLD_FILE)
+    env["CANOPY_CLAUDE_UPDATE_FILE"] = str(CLAUDE_UPDATE_FILE)
     cmd = [*(_low_priority_prefix() if _BOOTSTRAP_BESIDE else []), "bash", str(script)]
     _log(f"running {script}")
     try:

@@ -15753,7 +15753,8 @@ export interface paths {
          *     runner on that machine with its egress lock — `locked` (a sensitive-data box always is) and
          *     `allow`, the hosts beyond the box's base set — and `features`, what a runner administrator
          *     switched on for it (`apps/harness/box_features.py`). Root applies both on top of the box's
-         *     own setting, never below it. Any bad proof: one uniform 401.
+         *     own setting, never below it. `refresh_requested_at` is its last Refresh, which root answers by
+         *     checking the box's shared toolchain for updates. Any bad proof: one uniform 401.
          */
         readonly post: operations["box_egress"];
         readonly delete?: never;
@@ -55629,6 +55630,8 @@ export interface components {
             readonly features: {
                 readonly [key: string]: unknown;
             };
+            /** Refresh Requested At */
+            readonly refresh_requested_at?: string | null;
         };
         /** BoxEgressIn */
         readonly BoxEgressIn: {

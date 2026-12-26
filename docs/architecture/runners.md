@@ -292,7 +292,8 @@ the previous one is kept. Same inputs as `current`: nothing is built. Browsers g
 Playwright versions runners' plugins pin, and root installs the Ubuntu packages they need (`install-deps`'s
 names, run by root's own apt-get). It rebuilds hourly when a pin moves, and within a minute when a runner's
 canopy plugin is newer than its canopy CLI (`turn_upkeep.keep_canopy_in_step`): canopy refuses to send email
-from an older CLI. A turn user's PATH names `current/`, so a running turn gets the new CLI too. `shared_env.py --check` says what is current and whether it is sound.
+from an older CLI. A Refresh asked of any runner on the box starts one too: root reads `refresh_requested_at` with
+the egress answer (`apply_egress`), one build per ask. A turn user's PATH names `current/`, so a running turn gets the new CLI too. `shared_env.py --check` says what is current and whether it is sound.
 
 On unless switched off from canopy-web (below), or with `RUNNER_SHARED_ENV=1` in box.env whatever canopy-web says
 (`cloud_runner.install_shared_env`). Each runner puts the
@@ -318,7 +319,12 @@ the ones that join later included: `PUT /api/harness/runner-fleets/{id}/box-feat
 runners, `PUT /api/harness/runner-fleets/trees/{id}/box-features` (`RunnerFleetTree.box_features`), set by the tree's
 owner or an admin of its root workspace. A runner's own setting, once made, is what counts for
 that runner, so one member can be ahead of or behind its fleet. The box-wide pieces (the toolchain's timer, the turn broker) are installed when any runner needs
-them. They only switch pieces on (box.env stands), and a sensitive-data box takes none.
+them. They only switch pieces on (box.env stands).
+
+**A sensitive-data box takes neither from canopy-web, and always has the shared toolchain** (`box_for_runner`): its
+egress lock closes the npm registry, so nothing its runner does can install a newer Claude Code, and root's build is
+the only way it gets one. The lock is unchanged: root and the build user are outside it, the runner reads the result
+and cannot write it. It builds no browsers there (`shared_env.json` `browsers: false`), and never has turn users.
 
 The box then checks itself: with turn users on, root runs the self check (`turn_self_check.py --due`,
 `canopy-turn-self-check.service`, started every minute, a no-op unless due) when what it tests changed (the

@@ -10,6 +10,7 @@ import json
 import os
 import pathlib
 import subprocess
+import time
 
 import pytest
 import turn_self_check
@@ -67,9 +68,62 @@ def test_canopy_web_cannot_switch_off_what_box_env_says(cloud_runner):
     assert cloud_runner.box_for_runner(box, {"features": {"turn_users": False}})["RUNNER_TURN_USERS"] == "1"
 
 
-def test_a_sensitive_data_box_takes_no_features(cloud_runner):
-    box = {**BOX, "RUNNER_DATA_MODE": "sensitive_data"}
-    assert cloud_runner.box_for_runner(box, {"features": ON}) == box
+@pytest.mark.parametrize("said", [None, {"features": {}}, {"features": ON}, {"features": {"shared_env": False}}])
+@pytest.mark.parametrize("mode", ["sensitive_data", "a typo"])
+def test_a_sensitive_data_box_always_has_the_shared_toolchain_and_never_turn_users(cloud_runner, said, mode):
+    """Its egress lock closes the npm registry, so without root's build its Claude Code stayed the
+    one it was built with. canopy-web can neither take that away nor add turn users."""
+    box = {**BOX, "RUNNER_DATA_MODE": mode}
+    assert cloud_runner.box_for_runner(box, said) == {**box, "RUNNER_SHARED_ENV": "1"}
+
+
+def test_a_sensitive_data_boxs_runner_stays_locked_and_takes_roots_tools(cloud_runner):
+    box = cloud_runner.box_for_runner({**BOX, "RUNNER_DATA_MODE": "sensitive_data"}, None)
+    env = cloud_runner.runner_env(RUNNERS[0], RUNNERS, box, uid=1001, locked=True)
+    assert env["PATH"].startswith(f"{cloud_runner.SHARED_ENV_PREFIX}/current/tools:")
+    assert env["RUNNER_EGRESS"] and env["RUNNER_DATA_MODE"] == "sensitive_data"
+    assert "RUNNER_TURN_USERS" not in env
+
+
+def test_the_boxs_toolchain_is_checked_once_for_each_refresh_asked(cloud_runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_runner.shutil, "which", lambda t: None)
+    monkeypatch.setattr(cloud_runner, "install_shared_env", lambda box, run=None: None)
+    monkeypatch.setattr(cloud_runner, "install_turn_broker", lambda box, run=None: None)
+    build = ["systemctl", "start", "--no-block", "canopy-shared-env.service"]
+    on = {"features": {"shared_env": True, "turn_users": False}}
+
+    def sync(refresh, **kw):
+        return _apply(cloud_runner, tmp_path, {"fleet-1-a": {**on, "refresh": refresh}}, **kw).calls.count(build)
+
+    assert sync("", boot=True) == 0 and sync("") == 0
+    assert sync("2026-12-26T10:00:00Z", idle=False) == 1       # busy or not: a build disturbs no turn
+    assert sync("2026-12-26T10:00:00Z") == 0
+    assert sync("2026-12-26T11:00:00Z") == 1
+    # A box with no shared toolchain has nothing for root to build.
+    (tmp_path / "off").mkdir()
+    off = _apply(cloud_runner, tmp_path / "off", {"fleet-1-a": {"features": {}, "refresh": "2026-12-26T11:00:00Z"}})
+    assert build not in off.calls
+
+
+def test_a_refresh_systemd_did_not_take_is_tried_again(cloud_runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_runner.shutil, "which", lambda t: None)
+    monkeypatch.setattr(cloud_runner, "install_shared_env", lambda box, run=None: None)
+    monkeypatch.setattr(cloud_runner, "install_turn_broker", lambda box, run=None: None)
+    server = {"fleet-1-a": {"features": {"shared_env": True}, "refresh": "t1"}}
+    tries = []
+
+    def run(argv, **kw):
+        if argv[-1] == "canopy-shared-env.service":
+            tries.append(1)
+            return subprocess.CompletedProcess(argv, 5 if len(tries) == 1 else 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    for _ in range(3):
+        cloud_runner.apply_egress(BOX, RUNNERS, boot=False, run=run, chown=lambda *a: None, etc=tmp_path,
+                                  systemd=tmp_path, fetch=lambda: server, idle=lambda u: True,
+                                  hand_off=lambda u: 0, kill=lambda *a: None, broker_stale=lambda: False,
+                                  shared_stale=lambda: False, aws_stale=lambda: False)
+    assert len(tries) == 2
 
 
 def test_the_egress_answer_carries_the_features(cloud_runner):
@@ -77,6 +131,10 @@ def test_the_egress_answer_carries_the_features(cloud_runner):
                         {"name": "fleet-1-a-marshellis", "locked": False, "allow": [], "features": "junk"}]}
     got = cloud_runner.fetch_box_egress("https://x", post=lambda url, data: (200, body), proof=lambda u: "p")
     assert got["fleet-1-a"]["features"] == ON and got["fleet-1-a-marshellis"]["features"] == {}
+    assert got["fleet-1-a"]["refresh"] == ""
+    body["runners"][0]["refresh_requested_at"] = "2026-12-26T10:00:00Z"
+    got = cloud_runner.fetch_box_egress("https://x", post=lambda url, data: (200, body), proof=lambda u: "p")
+    assert got["fleet-1-a"]["refresh"] == "2026-12-26T10:00:00Z"
 
 
 # ── applying them ─────────────────────────────────────────────────────────────
@@ -262,7 +320,11 @@ def test_the_runner_reports_the_boxs_self_check(cloud_runner, monkeypatch, tmp_p
     (tmp_path / "dimagi.json").write_text(json.dumps({"at": 0, "ok": False, "passed": 14,
                                                       "failed": ["cannot see /etc/canopy-runner"]}))
     (tmp_path / "shared").mkdir()
-    (tmp_path / "shared" / "status.json").write_text(json.dumps({"ok": True, "current": "g1", "browsers": ["1.59.1"]}))
+    status = {"ok": True, "current": "g1", "browsers": ["1.59.1"], "at": time.time() - 7 * 3600}
+    (tmp_path / "shared" / "status.json").write_text(json.dumps(status))
+    cloud_runner._box_feature_checks()
+    assert checks["shared_env"][0] == "warn" and "last checked for updates" in checks["shared_env"][1]
+    (tmp_path / "shared" / "status.json").write_text(json.dumps({**status, "at": time.time()}))
     cloud_runner._box_feature_checks()
     assert checks["turn_users"][0] == "fail" and "14 passed, 1 failed" in checks["turn_users"][1]
     assert checks["shared_env"] == ("ok", "current g1; browsers 1.59.1")
