@@ -57,6 +57,7 @@ def test_a_fix_is_judged_after_two_weeks_and_held_only_if_the_problem_stayed_awa
     fixed(w, 200)                                                                   # too long ago
     assert autonomy.fixes_judged(["acme"]) == (1, 3)
     assert autonomy.fixes_judged(["other"]) == (0, 0)
+    assert autonomy.fixes_judged(["acme"], days=autonomy.EARLY_DAYS) == (2, 4)      # the five-day-old one, looked at early
 
 
 @pytest.mark.parametrize(("held", "judged", "name"), [
@@ -66,6 +67,26 @@ def test_a_fix_is_judged_after_two_weeks_and_held_only_if_the_problem_stayed_awa
 ])
 def test_the_level_rises_and_falls_with_the_fixes_that_hold(held, judged, name):
     assert autonomy.level(held, judged).name == name
+
+
+def test_every_run_of_a_day_shares_one_number(w):
+    def take_up(initiative, status="accepted"):
+        out = finding(w)
+        findings.set_status(out, status, by=w["owner"], initiative=initiative)
+        return out
+
+    mine = take_up(facts.UNPROMPTED)
+    findings.set_status(mine, "open", by=w["owner"], initiative=facts.UNPROMPTED)
+    findings.set_status(mine, "accepted", by=w["owner"], initiative=facts.UNPROMPTED)       # one finding, taken up twice
+    take_up(facts.UNPROMPTED)
+    take_up(facts.ASKED)                                                                    # somebody asked for it
+    take_up(facts.PERSON)
+    take_up(facts.UNPROMPTED, "dismissed")                                                  # nothing was started
+    assert autonomy.started_today(["acme"]) == 2
+    assert autonomy.started_today(["other"]) == 0
+    assert autonomy.started_today(["acme"], timezone.now() + dt.timedelta(days=1)) == 0     # a new day
+    body = logged_in(w["owner"]).get("/api/w/acme/brain/autonomy").json()
+    assert (body["per_day"], body["started_today"], body["left_today"]) == (5, 2, 3)
 
 
 def test_only_the_safe_the_recent_and_the_repeated_are_offered(w):

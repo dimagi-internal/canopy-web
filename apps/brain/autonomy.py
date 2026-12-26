@@ -9,7 +9,10 @@ The share that held is read as the lower end of its Wilson interval (`bounds`), 
 decides the level (`level`), in both directions. Each says how many fixes a day an operator may start by itself, and of
 what. Whatever the level, only a finding that is low stakes, needs nobody's choice, and is still likely true (`needs.START`)
 is ever offered (`may_fix`). High stakes (who may see or do what, consent, money, messages to people) is a person's at every
-level. This starts nothing: an operator reads it and works what it lists."""
+level. This starts nothing: an operator reads it and works what it lists.
+
+The number a day is one number however many runs share it: `started_today` counts the findings an agent already took up with
+nobody asked. The same record after only `EARLY_DAYS` says sooner how the newest fixes are doing; it earns nothing."""
 from __future__ import annotations
 
 import datetime as dt
@@ -19,13 +22,15 @@ from dataclasses import dataclass
 from django.utils import timezone
 
 from apps.events import activity
-from apps.events.models import Activity
+from apps.events.models import Activity, Event
 
-from . import bounds, findings, happened, judgment, needs, opinions, review
+from . import bounds, budget, facts, findings, happened, judgment, needs, opinions, review
 from .knowledge.consolidate import GRACE
 from .models import SYSTEM, BrainOutput
 
 RECENT_DAYS = 90
+#: How soon a fix is worth a first look: most problems that come back do so within this many days.
+EARLY_DAYS = 5
 #: The only stakes a fix nobody asked for may have.
 LOW_STAKES = "low"
 #: Stop when even the upper end of the interval is under this: more fixes fail than hold.
@@ -56,8 +61,16 @@ LEVELS = (
 )
 
 
-def fixes_judged(slugs, now=None) -> tuple[int, int]:
-    """(held, judged) over the recent fixes in the workspaces `slugs`."""
+def started_today(slugs, now=None) -> int:
+    """How many findings in the workspaces `slugs` an agent took up since midnight UTC with nobody asking for it."""
+    return (Event.objects.filter(workspace_id__in=list(slugs), source="brain.output", kind="output.status",
+                                 first_seen_at__gte=budget.day_start(now), payload__to=findings.ACCEPTED,
+                                 payload__initiative=facts.UNPROMPTED)
+            .values("payload__output").distinct().count())
+
+
+def fixes_judged(slugs, now=None, *, days: int = opinions.WATCH_DAYS) -> tuple[int, int]:
+    """(held, judged) over the recent fixes in the workspaces `slugs` that have had `days` to fail."""
     now = now or timezone.now()
     history: dict[int, list] = defaultdict(list)
     for kind, at, meta in (Activity.objects.filter(
@@ -75,7 +88,7 @@ def fixes_judged(slugs, now=None) -> tuple[int, int]:
         if pk not in outs or reach[pk]["sessions"] < 2:
             continue
         for i, (kind, at) in enumerate(events):
-            if kind != activity.BRAIN_FINDING_DONE or at > now - dt.timedelta(days=opinions.WATCH_DAYS):
+            if kind != activity.BRAIN_FINDING_DONE or at > now - dt.timedelta(days=days):
                 continue
             undone = next((then for k, then in events[i + 1:] if k == activity.BRAIN_FINDING_REOPENED), None)
             if undone is not None and undone <= at + GRACE:

@@ -122,14 +122,14 @@ def dismiss_cooldown_days(target: BrainTarget | None) -> int:
     return (target.dismiss_cooldown_days if target is not None else None) or DISMISS_COOLDOWN_DAYS
 
 
-def _today_start(now=None) -> dt.datetime:
+def day_start(now=None) -> dt.datetime:
     now = now or timezone.now()
     return now.astimezone(dt.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 def today(target: BrainTarget, now=None) -> dict:
     """What `target` spent since midnight UTC: runs started, outputs written, tokens its runs' conversations used."""
-    since = _today_start(now)
+    since = day_start(now)
     runs = BrainRun.objects.filter(target=target, created_at__gte=since)
     outputs = BrainOutput.objects.filter(run__target=target, created_at__gte=since).count()
     sessions = [s for s in runs.values_list("session_id", flat=True) if s]

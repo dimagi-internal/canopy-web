@@ -410,7 +410,8 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
         return add_refs(out, refs or [], by=by, acting=acting, initiative=initiative,
                         signal=signal) if refs or signal else out
     out.refresh_from_db()
-    _record(out, was, by, {**(acting or {}), **({"refs": len(refs)} if refs else {}),
+    _record(out, was, by, {**(acting or {}), **({"initiative": initiative} if initiative else {}),
+                           **({"refs": len(refs)} if refs else {}),
                            **({"signal": signal} if signal else {})})
     if was == OPEN and status != OPEN:
         facts.decided(out, by=by, initiative=initiative)

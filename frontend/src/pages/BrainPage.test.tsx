@@ -157,7 +157,8 @@ function setup(owner = false, url = '/w/dimagi/brain?tab=setup') {
   if (!listBrainOutputs.getMockImplementation()) serve(OUTPUTS)
   if (!getBrainOutput.getMockImplementation()) getBrainOutput.mockRejectedValue(new Error('No such output'))
   getBrainScorecard.mockResolvedValue(SCORECARD)
-  getBrainAutonomy.mockResolvedValue({ held: 9, judged: 13, level: 'Starting', per_day: 5, may_fix: [OUTPUTS[0]], levels: [
+  getBrainAutonomy.mockResolvedValue({ held: 9, judged: 13, level: 'Starting', per_day: 5, started_today: 2, left_today: 3,
+    early_days: 5, early_held: 30, early_judged: 36, may_fix: [OUTPUTS[0]], levels: [
     { name: 'Stopped', now: false, judged: 20, held: 0, per_day: 0, days: 0, sessions: 0, sure: 1 },
     { name: 'Starting', now: true, judged: 0, held: 0, per_day: 5, days: 7, sessions: 2, sure: 0.5 },
     { name: 'Trusted', now: false, judged: 40, held: 0.75, per_day: 20, days: 14, sessions: 1, sure: 0.7 }] })
@@ -381,7 +382,7 @@ describe('BrainPage', () => {
 
   it('says what learning may fix by itself, and the share of fixes that held that earned it', async () => {
     setup(false, '/w/dimagi/brain?tab=setup')
-    expect(await screen.findByText(/9 of the last 13 fixes held\. 1 open finding qualifies now\./)).toBeTruthy()
+    expect(await screen.findByText(/9 of the last 13 fixes held\. Counting every fix at least 5 days old, 30 of 36 have held so far\. 1 open finding qualifies now, and 3 more may start today\./)).toBeTruthy()
     const row = (name: string) => screen.getByText(name).closest('tr')?.textContent
     expect(row('Starting')).toContain('Up to 5 a day, from the last 7 days, seen in 2 or more sessions')
     expect(row('Trusted')).toContain('75% or more hold, over 40 or more fixes')
