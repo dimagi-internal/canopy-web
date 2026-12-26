@@ -39,7 +39,8 @@ pytestmark = pytest.mark.django_db
 BASE = "https://canopy.example.org"
 TOKEN = "Zx81sPq7LmN4vTb2"
 SECRET = f"https://games.example.org/reset?token={TOKEN}"
-TEXT = f"Set a new password:\n\n{SECRET}\n"
+CODE = "zebrafinch"                                               # a secret that is a plain word, not a link
+TEXT = f"Set a new password:\n\n{SECRET}\nor say {CODE}\n"
 
 
 @pytest.fixture
@@ -467,15 +468,15 @@ def test_nothing_it_said_nor_the_address_is_stored_or_logged(w, caplog):
         bounce()
     stored = everything_stored()
     assert "p***@home.example" in stored                          # the search sees these tables
-    for private in (TOKEN, "pat@home.example", "Your new password", "reset-0001"):
+    for private in (TOKEN, CODE, "pat@home.example", "Your new password", "reset-0001"):
         assert private not in stored and private not in caplog.text, private
     assert not MailMessage.objects.exists()
 
 
-QUOTED = f"On Sat, Marsh Games <games@marsh.org> wrote:\n> Set a new password:\n>\n> {SECRET}\n"
+QUOTED = f"On Sat, Marsh Games <games@marsh.org> wrote:\n> Set a new password:\n>\n> {SECRET}\n> or say {CODE}\n"
 REPLIES = {
     "quoted lines": f"This was not me!\n\n{QUOTED}",
-    "answered below": f"> Set a new password: {SECRET}\n\nThis was not me!\n",
+    "answered below": f"> Set a new password: {SECRET}\n> or say {CODE}\n\nThis was not me!\n",
     "another language, unquoted": f"This was not me!\n\nLe sam., Marsh Games <games@marsh.org> a écrit :\n{TEXT}",
     "outlook": f"This was not me!\n\n-----Original Message-----\nSubject: x\n{TEXT}",
     "wrapped link": f"This was not me!\nhttps://games.example.org/reset?\ntoken={TOKEN}abcdef",
@@ -524,7 +525,7 @@ def test_a_reply_reaches_the_agent_without_what_it_quotes(w, replies_to_bailey, 
     msg = MailMessage.objects.get()
     assert "This was not me!" in msg.text and "canopy left out what this message quoted" in msg.text
     assert (msg.html, msg.raw_key, msg.attachments.count(), msg.subject) == ("", "", 0, "Re: Your new password")
-    assert TOKEN not in everything_stored()
+    assert TOKEN not in everything_stored() and CODE not in everything_stored()
 
 
 def test_a_copy_to_another_address_and_spam_are_stripped_too(w, replies_to_bailey, monkeypatch):
