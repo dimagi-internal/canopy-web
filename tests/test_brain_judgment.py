@@ -279,3 +279,21 @@ def test_restated_facts_meet_the_rule_an_emit_meets(w):
     out = _emit(run, src)
     with pytest.raises(judgment.JudgmentError, match="no agent"):
         judgment.restate(out, _j(), body={"facts": [{"predicate": "affects", "object": "agent:nobody"}]})
+
+
+def test_a_later_check_that_a_fix_did_not_hold_opens_the_finding_again(w):
+    run, [src] = _run(w)
+    old, fresh, held = (_emit(run, src, key=k) for k in "abc")
+    pr = [{"kind": "pr", "url": "https://github.com/acme/relay/pull/9"}]
+    for o in (old, fresh, held):
+        _due(o)
+        findings.set_status(BrainOutput.objects.get(pk=o.pk), "done", by=w["owner"], refs=pr)
+    BrainOutput.objects.filter(pk__in=(old.pk, held.pk)).update(status_at=timezone.now() - dt.timedelta(days=5))
+    nxt = _later(w, run)
+    judgment.mark(nxt, old.pk, held=False, why="two sessions hit it again")
+    judgment.mark(nxt, fresh.pk, held=False, why="seen just before the fix")
+    judgment.mark(nxt, held.pk, held=True, why="no session hit it")
+    for o in (old, fresh, held):
+        o.refresh_from_db()
+    assert (old.status, fresh.status, held.status) == ("open", "done", "done")
+    assert "two sessions hit it again" in old.status_why and old.fix_refs == pr       # what was tried stays on it

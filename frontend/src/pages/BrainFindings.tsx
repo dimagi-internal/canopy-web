@@ -20,10 +20,10 @@ import {
 // learning is, times how recently it happened), and each row shows those three. The groups after them are what can be
 // left alone; which group one is in comes from the server too (`needs`, `apps/brain/needs.py`). Deciding one takes it off the
 // list, with an Undo; handing one over leaves it, with the link to its conversation. One finding is `BrainFinding.tsx`.
-// The open ones are all read; the closed ones, which only grow, are read when their group is opened. A link to one
+// The open ones are all read; the fixed and closed ones, which only grow, are read when a group of them is opened. A link to one
 // finding (`?finding=<id>`) opens it in the group it is in, however old it is.
 
-type Need = 'answer' | 'start' | 'working' | 'wait' | 'read' | 'closed'
+type Need = 'answer' | 'start' | 'working' | 'watch' | 'wait' | 'read' | 'closed'
 const BY_IMPACT: Facts = { rated: true, when: 'happened' }
 const GROUPS: { id: Need; label: string; means: string; none: string; facts: Facts }[] = [
   { id: 'answer', label: 'Your answer', none: 'Nothing needs your answer.', facts: BY_IMPACT,
@@ -32,13 +32,17 @@ const GROUPS: { id: Need; label: string; means: string; none: string; facts: Fac
     means: 'Nothing left to choose: ask an agent to fix them. Best first.' },
   { id: 'working', label: 'Being fixed', none: 'Nothing is being fixed.', facts: BY_IMPACT,
     means: 'An agent or a person has these.' },
+  { id: 'watch', label: 'Fixed, watching', none: 'No fix is waiting to be proven.', facts: { rated: true, when: 'closed' },
+    means: 'A fix went out in the last two weeks. One that comes back opens again; one that does not is done.' },
   { id: 'wait', label: 'Not sure yet', none: 'Nothing is waiting for more evidence.', facts: BY_IMPACT,
     means: 'You can leave these. One moves up when it happens again and learning is surer.' },
   { id: 'read', label: 'Updates', none: 'No updates to read.', facts: { rated: false, when: 'happened' },
     means: 'Drafts learning wrote. There is nothing to fix.' },
   { id: 'closed', label: 'Closed', none: 'Nothing is closed yet.', facts: { rated: true, when: 'closed' },
-    means: 'Fixed or dismissed, the newest first.' },
+    means: 'Stopped or dismissed, the newest first.' },
 ]
+/** The groups of what is no longer open, which only grow and are read when one of them is opened. */
+const PAST: Need[] = ['watch', 'closed']
 /** How many a group shows before "Show all". */
 const TOP = 10
 /** How many are handed over at once: each is a conversation of its own to follow. */
@@ -57,6 +61,7 @@ const SORTS: { value: string; label: string; order: Order }[] = [
 ]
 /** The groups where what is newest is all that orders them, which offer no other order. */
 const BY_DATE: Partial<Record<Need, Order>> = {
+  watch: (a, b) => at(b.status_at) - at(a.status_at),
   read: (a, b) => at(b.created_at) - at(a.created_at),
   closed: (a, b) => at(b.status_at ?? b.created_at) - at(a.status_at ?? a.created_at),
 }
@@ -94,7 +99,7 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
   const named = GROUPS.find((g) => g.id === wanted)?.id
   const opens: Need = (live.data ?? []).some((o) => groupOf(o) === 'answer') ? 'answer' : 'start'
   const group: Need = named ?? (linked.data ? groupOf(linked.data) : opens)
-  const closed = useLoad(() => (group === 'closed' ? listBrainOutputs(ws, 'closed') : Promise.resolve(null)), [ws, group === 'closed'],
+  const closed = useLoad(() => (PAST.includes(group) ? listBrainOutputs(ws, 'closed') : Promise.resolve(null)), [ws, PAST.includes(group)],
     { keepData: true })
   // What was changed here since it was read. One handed over stays in the group it was in until another is opened, so its
   // conversation is there to follow; one decided goes to its own group at once.
@@ -136,7 +141,7 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
   if (!live.data) return live.error ? <Failed words={live.error.message} /> : <Loading rows={2} />
   if (asked && linked.loading) return <Loading rows={2} />
   const tabs = GROUPS.map((g) => ({ id: g.id, label: g.label,
-    count: (g.id !== 'closed' && rows.filter((o) => groupOf(o) === g.id).length) || undefined }))
+    count: (!PAST.includes(g.id) && rows.filter((o) => groupOf(o) === g.id).length) || undefined }))
   return (
     <section className="space-y-3" aria-label="Findings">
       {asked > 0 && !linked.data && (
@@ -144,10 +149,10 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
       )}
       <ViewTabs label="What it needs" tabs={tabs} value={group} onChange={choose} />
       {error && <Failed words={error} />}
-      {group === 'closed' && !closed.data ? (closed.error ? <Failed words={closed.error.message} /> : <Loading rows={2} />) : (
+      {PAST.includes(group) && !closed.data ? (closed.error ? <Failed words={closed.error.message} /> : <Loading rows={2} />) : (
         <Group key={group} ws={ws} group={GROUPS.find((g) => g.id === group)!} asked={asked}
                rows={rows.filter((o) => (changed.get(o.id)?.stays ?? groupOf(o)) === group)}
-               cut={group === 'closed' && (closed.data?.length ?? 0) >= OUTPUTS_READ} onChange={change} onError={setError} />
+               cut={PAST.includes(group) && (closed.data?.length ?? 0) >= OUTPUTS_READ} onChange={change} onError={setError} />
       )}
       {undo && (
         <UndoBar busy={undoing} onUndo={() => void putBack()} onClose={() => setUndo(null)}>

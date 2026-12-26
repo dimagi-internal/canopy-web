@@ -7,9 +7,9 @@ import type { BrainLevels } from '@/api/brain'
 import { partial } from '@/testing/partial'
 
 const getBrainLevels = vi.fn<typeof BrainApi.getBrainLevels>()
-const getBrainReview = vi.fn<typeof BrainApi.getBrainReview>()
+const getBrainAutonomy = vi.fn<typeof BrainApi.getBrainAutonomy>()
 const getBrainAudits = vi.fn<typeof BrainApi.getBrainAudits>()
-vi.mock(import('@/api/brain'), () => ({ getBrainLevels, getBrainReview, getBrainAudits }))
+vi.mock(import('@/api/brain'), () => ({ getBrainLevels, getBrainAutonomy, getBrainAudits }))
 
 const { BrainPage } = await import('./BrainPage')
 

@@ -244,7 +244,7 @@ def test_the_scorecard_counts_each_target_s_findings_by_week_and_status(w):
     assert len(body["weeks"]) == scorecard.WEEKS
     [t] = body["targets"]
     assert t["target"] == w["target"].pk and t["learner"] == "sys" and len(t["weeks"]) == scorecard.WEEKS
-    assert (t["accepted"], t["done"], t["dismissed"], t["open"]) == (1, 1, 2, 2)
+    assert (t["accepted"], t["fixed"], t["done"], t["dismissed"], t["open"]) == (1, 1, 0, 2, 2)     # shipped, not stopped
     assert t["precision"] == 0.5 and t["came_back"] == 1
     assert (t["open_now"], t["faded_now"]) == (2, 1)
     assert t["by_people"] == 4

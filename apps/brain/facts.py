@@ -86,8 +86,8 @@ def _initiative(initiative: str | None) -> dict:
 
 def decided(out: BrainOutput, *, by, status: str | None = None, at=None, initiative: str | None = None):
     """`out` left `open` for `status` (default its status now), recorded once per finding: its first decision. The
-    shadow proposal it carried, if any, and whether the decision agreed with it, are what tells whether the
-    auto-decider could be trusted (`autodecide.agreement`); `initiative` (`initiative_of`) is how it was started."""
+    shadow proposal it carried, if any, and whether the decision agreed with it, are how the
+    auto-decider is compared with people; `initiative` (`initiative_of`) is how it was started."""
     status = status or out.status
     if Activity.objects.filter(kind=activity.BRAIN_FINDING_DECIDED,
                                ref__startswith=f"brain-output:{out.pk}:").exists():

@@ -5,28 +5,29 @@
 - `working`: someone took it up (`accepted`).
 - `wait`: too little to act on yet: held by its run, under `SURE` by now, never rated, or not seen again lately (faded).
 - `read`: words to read, not a problem to fix (`READING`).
-- `closed`: done, dismissed or merged away.
+- `watch`: a fix went out and it is too soon to say the problem stopped (`opinions.after`).
+- `closed`: stopped, dismissed or merged away, or done and since come back as a finding of its own.
 
 A question waits for its answer however unsure learning is of it: only the ranking (`review.score`) puts it lower."""
 from __future__ import annotations
 
 from apps.agents.models import Agent, AgentProject
 
-from . import findings, judgment
+from . import findings, judgment, opinions
 from .models import BrainOutput, LearningGroup
 
-ANSWER, START, WORKING, WAIT, READ, CLOSED = "answer", "start", "working", "wait", "read", "closed"
+ANSWER, START, WORKING, WATCH, WAIT, READ, CLOSED = "answer", "start", "working", "watch", "wait", "read", "closed"
 #: The kinds of output that are something to read.
 READING = ("update_draft", "contributor_page")
 #: How sure learning must be before a finding is offered as ready to start: more likely right than not.
 SURE = 0.5
 
 
-def of(out: BrainOutput, *, faded: bool, sure: float | None) -> str:
-    """What `out` needs next; `faded` is `findings.faded` of it and `sure` its `judgment.sure_now`, which the caller
-    reads once per page."""
+def of(out: BrainOutput, *, faded: bool, sure: float | None, after: str = "") -> str:
+    """What `out` needs next; `faded` is `findings.faded` of it, `sure` its `judgment.sure_now` and `after` its
+    `opinions.after`, which the caller reads once per page (`after` only where done ones are among them)."""
     if out.status not in findings.FOLDS_INTO:
-        return CLOSED
+        return WATCH if after == opinions.WATCHING else CLOSED
     if out.kind in READING:
         return READ
     if out.status == findings.ACCEPTED:

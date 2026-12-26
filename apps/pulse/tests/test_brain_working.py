@@ -22,12 +22,7 @@ NOW = dt.datetime(2026, 12, 17, 15, 0, tzinfo=dt.UTC)
 # ---- bounds ----------------------------------------------------------------------------------------------------
 
 def test_bounds_are_exact_and_conservative():
-    assert bounds.clopper_pearson_upper(0, 0) == 1.0 and bounds.wilson_lower(0, 0) == 0.0
-    # no disagreement in 100 decisions still allows up to ~3% (the rule of three: 3/n)
-    assert 0.028 < bounds.clopper_pearson_upper(0, 100) < 0.031
-    # 5 disagreements in 100: the bound sits near 10.2%, so 100 decisions with 5 misses do NOT open a 10% gate
-    assert 0.10 < bounds.clopper_pearson_upper(5, 100) < 0.11
-    assert bounds.clopper_pearson_upper(2, 100) < 0.10
+    assert bounds.wilson_lower(0, 0) == 0.0
     # 9 of 10 right is not "90%": the lower bound is far below
     assert bounds.wilson_lower(9, 10) < 0.6
     assert bounds.wilson_lower(95, 100) > 0.88
@@ -84,7 +79,7 @@ def test_a_faded_finding_seen_once_is_proposed_for_dismissal():
     assert autodecide.propose(fresh, {"sessions": 1, "people": 1}) == ("", "")
 
 
-def test_the_sweep_records_proposals_changes_nothing_and_agreement_is_measured_from_decisions():
+def test_the_sweep_records_proposals_changes_nothing_and_the_decision_says_whether_it_agreed():
     w = brain_world()
     old = _finding(w, created=timezone.now() - dt.timedelta(days=60))
     assert autodecide.sweep() == 1 and autodecide.sweep() == 0          # idempotent
@@ -94,10 +89,6 @@ def test_the_sweep_records_proposals_changes_nothing_and_agreement_is_measured_f
     findings.set_status(old, findings.DISMISSED, by=w["owner"])
     decided = Activity.objects.get(kind=activity.BRAIN_FINDING_DECIDED)
     assert decided.meta["shadow"] == "dismiss" and decided.meta["agreed"] is True
-    [row] = autodecide.agreement()
-    assert row == {"would": "dismiss", "type": "friction", "decided": 1, "agreed": 1,
-                   "disagreement_upper": row["disagreement_upper"], "gate_open": False}
-    assert row["disagreement_upper"] > 0.9                                 # one decision proves nothing
 
 
 # ---- Brain's facts ---------------------------------------------------------------------------------------------

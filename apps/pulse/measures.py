@@ -189,7 +189,7 @@ MEASURES: tuple[Measure, ...] = (
             lambda c, p: _pct(c.predictions_held, c.predictions_checked), href="brain"),
     Measure("shadow_agreed_pct", LEARNING, "Agreed with the auto-decider", PERCENT, UP,
             "Of the findings people decided that the shadow auto-decider had a proposal for, the share decided as it "
-            "proposed. It must stay high, over many decisions, before it may act.",
+            "proposed. It is only a comparison: the auto-decider decides nothing.",
             lambda c, p: _pct(c.shadow_agreed, c.shadow_decided), href="brain"),
     # ---- you: what it did for the person looking -------------------------------------------------------
     Measure("you_messages", YOU, "Messages you sent", COUNT, NEUTRAL,

@@ -71,7 +71,8 @@ run read still reaches it. A `dismissed` one takes a repeat the same way while i
 (`budget.dismiss_cooldown_days`, from when it was dismissed) and **stays
 dismissed**: a sighting, not news; after the cooldown a repeat is a new output. A `done` one never takes a repeat: the
 repeat is a new output naming it (`BrainOutput.recurs_of`, `findings.came_back_of`; `came_back` on the page), a fix that
-did not hold. A repeat spends no output of the run's budget. Every emit that makes or folds into an output adds a
+did not hold. It carries what was tried (`tried`, `opinions.tried`), and an agent asked to fix it is told to find out why
+that failed and make a different fix. A repeat spends no output of the run's budget. Every emit that makes or folds into an output adds a
 sighting (`BrainOutput.sightings`, `findings.sighted`). A finding's reach (`findings.breadth`) is its distinct cited
 sessions and the distinct people in them across every fold (`OutputLineage.participant_scope`): a `system` finding in
 one session is a `single session`, in two or more a `pattern` (`findings.breadth_label`); a one-off is labelled, never
@@ -141,9 +142,10 @@ decide are not lost among the ones an agent can take:
 - `answer`: open, and its next step is a person's to choose (`route: owner`), however sure the learner is.
 - `start`: open, still at least `needs.SURE` sure (`sure_now`, below), nothing to choose: an agent can take it on.
 - `working`: accepted.
+- `watch`: a fix went out and it is too soon to say the problem stopped (`after` is `watching`).
 - `wait`: open but unsure (by now), unrated, held (`route: hold`) or faded.
 - `read`: an update or a contributor page, which is read and not fixed.
-- `closed`: done, dismissed or a duplicate.
+- `closed`: stopped, dismissed or a duplicate.
 
 `rank` is `review.score`, the order inside a group: `impact` (`review.impact`, severity and stakes in one word), times how
 sure to be of it today. Those, and when it last happened, are what each row shows, so the order explains itself; what else a finding reached only settles ties. Deciding one takes its row
@@ -163,9 +165,16 @@ status, and `GET /api/w/<ws>/brain/outputs/{id}` reads one, so a link opens a fi
 
 Status says what was done with a finding, and an operator agent sets most of them, so status alone never says a learner is
 good. Nobody is asked whether a finding was useful: what they do with it, and the reason they give (Why, above), says
-so. Beside it stand what happened after a finding was done (`after`: watching, quiet or came back) and the learner's own
+so. Beside it stand what happened after a finding was done (`after`) and the learner's own
 record at that confidence (`record`). The scorecard counts, per target, how many findings a person decided, how many
 came back, and why a target that is on has never run.
+
+**A fix is done when the problem stops, not when it ships.** `status` `done` records that a fix went out. The page shows it
+as **Fixed, watching** for `opinions.WATCH_DAYS`, and as stopped only if it has not come back by then; the scorecard counts it
+under `done` only from then (`fixed` before). It came back (`opinions.returned`) when a repeat cites a session that began after
+the fix was in place, or when a check of its prediction made after the fix found it had not held. The second matters: a run
+that names the repeat with another key folds into nothing, so "not seen again" alone flatters. Such a check opens the finding
+again by itself (`judgment.mark`, `findings.reopen`), with the reason as its `why`.
 
 ## Run health (`apps/brain/health.py`, `alerts_run_health.py`)
 
@@ -178,23 +187,29 @@ where its budget ended. While a target's latest finished run could not read (`he
 `learning_run_health` alert, which the next run that reads ends: the operator agent's and silent after one such run, the
 accountable person's after two in a row. A run that read what it was served and left notes raises no alert.
 
-## The shadow auto-decider (`apps/brain/autodecide.py`, `bounds.py`)
+## What learning may fix by itself (`apps/brain/autonomy.py`, `GET /api/brain/autonomy`)
 
-People's attention is the loop's bottleneck, but a rule earns the right to decide only by agreeing with them, measured.
+Earned by fixes that hold, never by agreement with people, who decide too few findings to earn anything with. The module
+docstring says which fixes are judged and how; `LEVELS` says what each level allows. The share that held is read as the
+lower end of its Wilson interval (`bounds.wilson_lower`), so few fixes earn little, and the level falls as it rises, down to
+nothing when more fixes fail than hold (`STOPPED`). The read returns the record, the level, how many fixes a day it allows and
+the open findings that qualify (`may_fix`); an operator agent works from that list and never from a rule of its own. High
+stakes, and anything that needs a person's choice, are on it at no level. The Setup and audit tab shows it
+(`frontend/src/pages/brain/Autonomy.tsx`).
+
+## The shadow auto-decider (`apps/brain/autodecide.py`)
+
 Every hour `autodecide.sweep` proposes `accept` or `dismiss` for each open finding by deterministic rules (the module
 docstring) and stores it on the finding (`BrainOutput.shadow`, with a `brain.finding.shadowed` fact). **It changes no
-status.** When a person later makes the finding's first decision, the decision fact records the proposal and whether
-they agreed; `autodecide.agreement` turns those into, per proposal and type, an exact upper bound on disagreement
-(`bounds.clopper_pearson_upper`). A rule may act only when that bound is at most `GATE_DISAGREEMENT` over at least
-`GATE_MIN_DECISIONS` decisions, and switching it on is its own deliberate change. The accept rule trusts a confidence band
-only by the Wilson lower bound of people's acceptance in it (`MIN_BAND_PRECISION`, `MIN_BAND_DECIDED`).
+status and opens no gate.** When a person makes the finding's first decision, the decision fact records the proposal and
+whether they agreed, which Pulse counts. The accept rule trusts a confidence band only by the Wilson lower bound of people's
+acceptance in it (`MIN_BAND_PRECISION`, `MIN_BAND_DECIDED`).
 
 ## The weekly review (`apps/brain/review.py`, `GET /api/brain/review`)
 
 A person is asked to decide at most `review.CAP` findings a week, never the whole inbox: those that need an answer or
 are ready to start (`needs`), ranked by `review.score`. Only findings they may
-decide (`findings.acts_for`), as themselves only. On the Learning page each group is in the same order; the
-auto-decider's agreement, sent with it, is on the Setup and audit tab (`frontend/src/pages/brain/AutoDecider.tsx`).
+decide (`findings.acts_for`), as themselves only. On the Learning page each group is in the same order.
 
 A question (`needs.ANSWER`) also goes to Home (`apps/brain/attention.py`), to one person: whoever looks after what it is
 about (`attention.asked`), never every admin who could answer it. Three at a time; the rest wait on the Learning page. It

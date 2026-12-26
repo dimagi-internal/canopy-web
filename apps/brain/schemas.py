@@ -234,7 +234,7 @@ class BrainOutputOut(StrictModel):
     body: dict
     state: str = Field(description="active | stale (a source it came from was removed).")
     status: str = Field("open", description="open | accepted | dismissed | done: where it stands with the people who "
-                        "act on it.")
+                        "act on it. done says a fix went out; `after` says whether the problem stopped.")
     status_at: dt.datetime | None = None
     status_by: str = Field("", description="Who set its status.")
     status_why: str = Field("", description="Why, in their words, if they said. Its learner's next runs are told it.")
@@ -269,7 +269,8 @@ class BrainOutputOut(StrictModel):
                                    "later. Null when unrated or closed.")
     needs: str = Field("", description="What it needs next (`apps/brain/needs.py`). answer: a person's yes or no to "
                        "its question. start: nothing to choose; an agent can do it once asked. working: someone took it "
-                       "up. wait: too little to act on yet. read: an update or page, nothing to fix. closed.")
+                       "up. watch: a fix went out, too soon to say the problem stopped. wait: too little to act on yet. "
+                       "read: an update or page, nothing to fix. closed: it stopped, or was dismissed.")
     impact: str = Field("medium", description="How much it matters, its severity and stakes together: high, medium or low.")
     rank: float = Field(0, description="Its impact, times how sure to be of it today (`sure_now`); higher is first.")
     about: str = Field("", description="The name of the project, learning group or agent it is about; empty for canopy "
@@ -285,11 +286,15 @@ class BrainOutputOut(StrictModel):
     fix_refs: list[BrainFixRef] = Field(default_factory=list, description="What fixed it, as given when it was marked "
                                         "done or added after (`/refs`): pull requests, commits, tasks, regression "
                                         "tests, links.")
+    tried: list[BrainFixRef] = Field(default_factory=list, description="For an open or accepted finding fixed before (it "
+                                     "was reopened, or repeats a done one): what those fixes were. The next one "
+                                     "should be different.")
     outcome: BrainOutcomeOut | None = Field(None, description="For a done finding with an outcome signal (its "
                                             "`body.outcome_signal`, else its `fix_belongs.agent`'s failed runs): "
                                             "whether that number moved after the fix.")
-    after: str = Field("", description="For a done finding, what happened since: came_back (a later finding repeats it), "
-                       "watching (done less than two weeks ago) or quiet (not seen again).")
+    after: str = Field("", description="For a done finding, what happened since: came_back (seen again, or a later "
+                       "check found it still there), watching (done less than two weeks ago: a fix went out) or quiet "
+                       "(it stopped).")
     record: BrainRecord | None = Field(None, description="Of the predictions its learner made as sure as this and "
                                        "checked since, how many held; null while too few were checked.")
     created_at: dt.datetime
@@ -1167,7 +1172,8 @@ class BrainScoreWeek(StrictModel):
     week: dt.date = Field(description="The week's Monday (UTC).")
     open: int = 0
     accepted: int = 0
-    done: int = 0
+    fixed: int = Field(0, description="A fix went out: too soon to say the problem stopped, or it came back.")
+    done: int = Field(0, description="Fixed, and the problem stopped.")
     dismissed: int = 0
 
 
@@ -1200,9 +1206,10 @@ class BrainTargetScore(StrictModel):
     weeks: list[BrainScoreWeek] = Field(description="The findings made each week, by where each stands now.")
     open: int = Field(0, description="Made in these weeks and still open.")
     accepted: int = 0
-    done: int = 0
+    fixed: int = Field(0, description="A fix went out: too soon to say the problem stopped, or it came back.")
+    done: int = Field(0, description="Fixed, and the problem stopped.")
     dismissed: int = 0
-    precision: float | None = Field(None, description="(accepted + done) / (accepted + done + dismissed) over these "
+    precision: float | None = Field(None, description="The share accepted, fixed or done of those and the dismissed, over these "
                                     "weeks; null while none was decided.")
     by_people: int = Field(0, description="Of those decided, how many a person decided; an agent decided the rest.")
     quiet: str = Field("", description="Why it has never run, in words, for one that is on and has not; else empty.")
@@ -1220,15 +1227,18 @@ class BrainScorecardOut(StrictModel):
     targets: list[BrainTargetScore]
 
 
-class BrainShadowAgreementOut(StrictModel):
-    """How often people agreed with the shadow auto-decider, for one proposal and finding type (`autodecide.agreement`)."""
+class BrainAutonomyLevel(StrictModel):
+    """One step of what learning may fix by itself (`autonomy.Level`)."""
 
-    would: str = Field(description="The proposal: accept or dismiss.")
-    type: str = Field(description="The finding type word; empty when the finding named none.")
-    decided: int = Field(description="Findings with this proposal that a person has since decided.")
-    agreed: int = Field(description="Of those, how many the person decided as proposed.")
-    disagreement_upper: float = Field(description="The exact 95% upper bound on how often people disagree.")
-    gate_open: bool = Field(description="Whether the bound is low enough, over enough decisions, to let the rule act.")
+    name: str
+    now: bool = Field(description="Whether this is the level today.")
+    judged: int = Field(description="How many fixes must have been judged to be here.")
+    held: float = Field(description="The least share of them that must have held, allowing for how few there are (the "
+                        "lower end of a 95% interval).")
+    per_day: int = Field(description="How many fixes a day an operator may start with nobody asked.")
+    days: int = Field(description="Only findings that happened, or were checked, within this many days.")
+    sessions: int = Field(description="Only findings seen in at least this many sessions, or that came back after a fix.")
+    sure: float = Field(description="Only findings learning is at least this sure of today.")
 
 
 class BrainReviewOut(StrictModel):
@@ -1237,7 +1247,18 @@ class BrainReviewOut(StrictModel):
     open: int
     cap: int
     findings: list[BrainOutputOut]
-    shadow: list[BrainShadowAgreementOut]
+
+
+class BrainAutonomyOut(StrictModel):
+    """What learning may fix with nobody asked, and the record that earned it (`apps/brain/autonomy.py`)."""
+
+    judged: int = Field(description="Recent fixes old enough to tell whether the problem stopped.")
+    held: int = Field(description="Of those, the ones whose problem has not come back.")
+    level: str = Field(description="The level that record earns.")
+    per_day: int = Field(description="How many fixes a day that allows.")
+    levels: list[BrainAutonomyLevel] = Field(description="Every level, least first.")
+    may_fix: list[BrainOutputOut] = Field(description="The open findings the level allows, best first, at most 50; "
+                                          "`per_day` says how many of them to start in a day.")
 
 
 class BrainAuditOut(StrictModel):

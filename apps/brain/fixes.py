@@ -29,7 +29,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path
 
 from . import actor as actor_mod
-from . import evidence, facts, findings, fix_done, happened, needs, outcomes, registry
+from . import evidence, facts, findings, fix_done, happened, needs, opinions, outcomes, registry
 from .models import BrainOutput
 
 #: The session metadata key naming the finding a conversation is about.
@@ -196,6 +196,9 @@ def brief(out: BrainOutput, user, agent: Agent, purpose: str, *, answered: bool 
         lines.append(f"Fix belongs in: {where}")
     if str(body.get("severity") or "").strip():
         lines.append(f"Severity: {body['severity']}")
+    before = [str(r.get("url") or "") for r in opinions.tried([out]).get(out.pk, [])]
+    if before:
+        lines.append(f"Fixed before by: {', '.join(before)}")
     closes = may_close(agent, user, out)
     what = {FIX: "fix", CHECK: "check whether something is already fixed:", TALK: "talk with them about"}[purpose]
     whole = (f"Read it whole, evidence included, with `get_output` (workspace {out.workspace_id})." if closes else
@@ -249,6 +252,9 @@ def brief(out: BrainOutput, user, agent: Agent, purpose: str, *, answered: bool 
                        "done: one line, shown on the finding." if closes else ""),
             f"- If you conclude it should not be fixed, tell {person} why here and leave the finding as it is.",
         ]
+    if before and purpose == FIX:
+        how.insert(0, "- It was fixed before and is open again. Find out first why that fix did not stop it (not live, too "
+                      "narrow, or the wrong cause), say so here, and make a different one.")
     if asks and purpose == FIX:
         how.insert(0, f"- {person} read the question in the fence and answered yes. That yes covers what it asks and "
                       "nothing wider." if answered else

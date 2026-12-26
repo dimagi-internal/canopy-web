@@ -68,7 +68,8 @@ export function Sightings({ times, now = Date.now() }: { times: readonly string[
 
 /** The statuses a scorecard week stacks, bottom first, with the token each is drawn in (the Findings tab's tones). */
 export const SCORE_LAYERS = [
-  { key: 'done', label: 'Done', className: 'fill-success' },
+  { key: 'done', label: 'Done, it stopped', className: 'fill-success' },
+  { key: 'fixed', label: 'Fixed, not proven', className: 'fill-warning' },
   { key: 'accepted', label: 'Accepted', className: 'fill-special' },
   { key: 'open', label: 'Open', className: 'fill-info' },
   { key: 'dismissed', label: 'Dismissed', className: 'fill-muted-foreground' },

@@ -24935,12 +24935,34 @@ export interface paths {
         /**
          * The findings you should decide this week
          * @description At most `cap` (1-50) open findings that need your answer or can be started now, best first: how much each
-         *     matters times how sure learning is. `open` is how many there are in all. `shadow` says, per proposal and
-         *     type, how often people have agreed with the auto-decider so far and whether its gate to act would open. As yourself
+         *     matters times how sure learning is. `open` is how many there are in all. As yourself
          *     only: a turn's or agent's token reads nothing here. Pinned to a workspace, only that workspace's and the ones below
          *     it.
          */
         readonly get: operations["review_queue"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/autonomy": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * What learning may fix with nobody asked
+         * @description How many of learning's recent fixes stopped their problem, the level that has earned, and what the level lets an
+         *     operator agent fix with nobody asked: how many a day, and the open findings that qualify now (`may_fix`, best first,
+         *     only the ones you may decide), more than one day's worth when there are. High stakes and anything that needs a
+         *     person's choice are never among them. Pinned to a workspace, that workspace's and the ones below it.
+         */
+        readonly get: operations["get_autonomy"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -53014,7 +53036,7 @@ export interface components {
             readonly state: string;
             /**
              * Status
-             * @description open | accepted | dismissed | done: where it stands with the people who act on it.
+             * @description open | accepted | dismissed | done: where it stands with the people who act on it. done says a fix went out; `after` says whether the problem stopped.
              * @default open
              */
             readonly status: string;
@@ -53124,7 +53146,7 @@ export interface components {
             readonly sure_now?: number | null;
             /**
              * Needs
-             * @description What it needs next (`apps/brain/needs.py`). answer: a person's yes or no to its question. start: nothing to choose; an agent can do it once asked. working: someone took it up. wait: too little to act on yet. read: an update or page, nothing to fix. closed.
+             * @description What it needs next (`apps/brain/needs.py`). answer: a person's yes or no to its question. start: nothing to choose; an agent can do it once asked. working: someone took it up. watch: a fix went out, too soon to say the problem stopped. wait: too little to act on yet. read: an update or page, nothing to fix. closed: it stopped, or was dismissed.
              * @default
              */
             readonly needs: string;
@@ -53172,11 +53194,16 @@ export interface components {
              * @description What fixed it, as given when it was marked done or added after (`/refs`): pull requests, commits, tasks, regression tests, links.
              */
             readonly fix_refs?: readonly components["schemas"]["BrainFixRef"][];
+            /**
+             * Tried
+             * @description For an open or accepted finding fixed before (it was reopened, or repeats a done one): what those fixes were. The next one should be different.
+             */
+            readonly tried?: readonly components["schemas"]["BrainFixRef"][];
             /** @description For a done finding with an outcome signal (its `body.outcome_signal`, else its `fix_belongs.agent`'s failed runs): whether that number moved after the fix. */
             readonly outcome?: components["schemas"]["BrainOutcomeOut"] | null;
             /**
              * After
-             * @description For a done finding, what happened since: came_back (a later finding repeats it), watching (done less than two weeks ago) or quiet (not seen again).
+             * @description For a done finding, what happened since: came_back (seen again, or a later check found it still there), watching (done less than two weeks ago: a fix went out) or quiet (it stopped).
              * @default
              */
             readonly after: string;
@@ -69716,44 +69743,85 @@ export interface components {
             readonly cap: number;
             /** Findings */
             readonly findings: readonly components["schemas"]["BrainOutputOut"][];
-            /** Shadow */
-            readonly shadow: readonly components["schemas"]["BrainShadowAgreementOut"][];
         };
         /**
-         * BrainShadowAgreementOut
-         * @description How often people agreed with the shadow auto-decider, for one proposal and finding type (`autodecide.agreement`).
+         * BrainAutonomyLevel
+         * @description One step of what learning may fix by itself (`autonomy.Level`).
          */
-        readonly BrainShadowAgreementOut: {
+        readonly BrainAutonomyLevel: {
+            /** Name */
+            readonly name: string;
             /**
-             * Would
-             * @description The proposal: accept or dismiss.
+             * Now
+             * @description Whether this is the level today.
              */
-            readonly would: string;
+            readonly now: boolean;
             /**
-             * Type
-             * @description The finding type word; empty when the finding named none.
+             * Judged
+             * @description How many fixes must have been judged to be here.
              */
-            readonly type: string;
+            readonly judged: number;
             /**
-             * Decided
-             * @description Findings with this proposal that a person has since decided.
+             * Held
+             * @description The least share of them that must have held, allowing for how few there are (the lower end of a 95% interval).
              */
-            readonly decided: number;
+            readonly held: number;
             /**
-             * Agreed
-             * @description Of those, how many the person decided as proposed.
+             * Per Day
+             * @description How many fixes a day an operator may start with nobody asked.
              */
-            readonly agreed: number;
+            readonly per_day: number;
             /**
-             * Disagreement Upper
-             * @description The exact 95% upper bound on how often people disagree.
+             * Days
+             * @description Only findings that happened, or were checked, within this many days.
              */
-            readonly disagreement_upper: number;
+            readonly days: number;
             /**
-             * Gate Open
-             * @description Whether the bound is low enough, over enough decisions, to let the rule act.
+             * Sessions
+             * @description Only findings seen in at least this many sessions, or that came back after a fix.
              */
-            readonly gate_open: boolean;
+            readonly sessions: number;
+            /**
+             * Sure
+             * @description Only findings learning is at least this sure of today.
+             */
+            readonly sure: number;
+        };
+        /**
+         * BrainAutonomyOut
+         * @description What learning may fix with nobody asked, and the record that earned it (`apps/brain/autonomy.py`).
+         */
+        readonly BrainAutonomyOut: {
+            /**
+             * Judged
+             * @description Recent fixes old enough to tell whether the problem stopped.
+             */
+            readonly judged: number;
+            /**
+             * Held
+             * @description Of those, the ones whose problem has not come back.
+             */
+            readonly held: number;
+            /**
+             * Level
+             * @description The level that record earns.
+             */
+            readonly level: string;
+            /**
+             * Per Day
+             * @description How many fixes a day that allows.
+             */
+            readonly per_day: number;
+            /**
+             * Levels
+             * @description Every level, least first.
+             */
+            readonly levels: readonly components["schemas"]["BrainAutonomyLevel"][];
+            /**
+             * May Fix
+             * @description The open findings the level allows, best first, at most 50; `per_day` says how many of them to start in a day.
+             */
+            readonly may_fix: readonly components["schemas"]["BrainOutputOut"][];
         };
         /**
          * BrainAuditOut
@@ -71419,7 +71487,14 @@ export interface components {
              */
             readonly accepted: number;
             /**
+             * Fixed
+             * @description A fix went out: too soon to say the problem stopped, or it came back.
+             * @default 0
+             */
+            readonly fixed: number;
+            /**
              * Done
+             * @description Fixed, and the problem stopped.
              * @default 0
              */
             readonly done: number;
@@ -71471,7 +71546,14 @@ export interface components {
              */
             readonly accepted: number;
             /**
+             * Fixed
+             * @description A fix went out: too soon to say the problem stopped, or it came back.
+             * @default 0
+             */
+            readonly fixed: number;
+            /**
              * Done
+             * @description Fixed, and the problem stopped.
              * @default 0
              */
             readonly done: number;
@@ -71482,7 +71564,7 @@ export interface components {
             readonly dismissed: number;
             /**
              * Precision
-             * @description (accepted + done) / (accepted + done + dismissed) over these weeks; null while none was decided.
+             * @description The share accepted, fixed or done of those and the dismissed, over these weeks; null while none was decided.
              */
             readonly precision?: number | null;
             /**
@@ -106920,6 +107002,26 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainReviewOut"];
+                };
+            };
+        };
+    };
+    readonly get_autonomy: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainAutonomyOut"];
                 };
             };
         };
