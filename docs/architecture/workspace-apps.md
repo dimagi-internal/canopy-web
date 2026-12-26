@@ -72,7 +72,8 @@ the workspace's live overlay is carried onto it (refused if any op no longer fit
 scenarios must pass, and it goes live as a new `AppTemplateVersion` plus a new `AppVersion`
 (`origin` `release`), so rollback reaches every earlier one. This is how an app's
 `connections` and `browser` change after install: overlays never reach them. Refused while a
-draft is open, for a version string already used, and for canopy's own templates (theirs
+draft is open, for a version string already used, for release notes over
+`manifest.MAX_CHANGELOG`, and for canopy's own templates (theirs
 arrive as updates). Nothing is kept when it is refused.
 
 ## The manifest (`manifest.py`)
@@ -369,7 +370,8 @@ A template update is taken as a draft (`upgrade=true`), then the same steps.
 - **Agents**: changes go through canopy's own chat and MCP tools; canopy-web holds no
   model key.
 - **Email**: sent only when `WORKSPACE_APPS_SEND_EMAIL` is on (off by default); scheduled
-  and retention ticks are registered in `apps.py`.
+  and retention ticks are registered in `apps.py`. A retention run takes each rule's
+  `services.RETENTION_BATCH` oldest due records; the preview counts all of them.
 
 ## Security, said plainly
 

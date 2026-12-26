@@ -192,7 +192,8 @@ A WHOLE NEW VERSION: changes never reach an app's `connections`, `browser` or `h
 workspace installed from its own manifest, a maintainer (a person or an agent an admin named on
 …/maintainers) publishes the whole manifest, pages included, as a new version: POST
 /api/workspace-apps/{workspace}/{key}/versions (tool `publish_workspace_app_version`) with
-{manifest, note}. It is validated like an install, must pass its scenarios, and goes live at once
+{manifest, note}. The manifest's `changelog` says what THIS version changes (at most 5,000 characters;
+longer is refused). It is validated like an install, must pass its scenarios, and goes live at once
 (any earlier version can be restored). A maintainer at the `content` level gets a 403 naming each
 change to who can see or do what; that needs the `permissions` level or an admin. A NEW thing counts
 too, in a version or a draft: an action that deletes, emails people or writes records after itself
