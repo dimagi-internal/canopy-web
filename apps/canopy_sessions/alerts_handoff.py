@@ -12,7 +12,7 @@ Two ways that happens, both worth a person's eye:
 One kept only for git clones that did not come across is not raised at first: they go in at the
 chat's next turn and the task closes itself (`handoff.clones_on_their_way`). It is raised when that
 keeps failing, when nobody has written in the chat for `LATE_QUIET`, or when its machine is leaving
-and waits for it.
+and canopy could not fetch them itself (`handoff.fetching_late_clones`).
 
 A failed close otherwise sits in `close_error`, which nothing reads, and the
 person archives the ghosts by hand. "Close it anyway"
@@ -107,6 +107,8 @@ def reconcile(now) -> list[Raise]:
     for h in _left_open(now):
         leaving = h.source_runner_id and hasattr(h.source_runner, "leave")
         if not leaving and now - (h.restored_at or h.created_at) < LATE_QUIET and handoff.clones_on_their_way(h):
+            continue
+        if handoff.fetching_late_clones(h, now):
             continue
         # Named for the person who acts: the session's agent and who started it, and a fleet
         # machine as "fleet · machine 045459" (the task key and the runner's full name are

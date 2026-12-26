@@ -84,6 +84,8 @@ SCRATCH_DIR = ".canopy-scratch"
 
 #: How often the chat's turns try to put in clones its move could not, before a person is asked.
 LATE_CLONE_TRIES = 3
+#: A leaving machine's clones are fetched without telling anyone for this long (`fetching_late_clones`).
+FETCH_WITHIN = dt.timedelta(hours=1)
 #: The turn that brings them when nobody writes in the chat and the old machine is leaving.
 LATE_CLONES_PROMPT = (
     "<!-- canopy:moved -->\n"     # MOVE_MARK
@@ -1087,6 +1089,20 @@ def late_clones_for(turn) -> list[dict]:
             if clones_on_their_way(h)]
 
 
+def _fetch_key(h: SessionHandoff) -> str:
+    return f"late-clones:{h.id.hex}:{int((h.restore_report or {}).get('late_tries') or 0)}"
+
+
+def fetching_late_clones(h: SessionHandoff, now=None) -> bool:
+    """Is `fetch_late_clones` still at work on `h`? No person is asked meanwhile. Not once a turn it
+    sent has ended and said nothing, nor past `FETCH_WITHIN` of the machine starting to leave."""
+    leave = getattr(h.source_runner, "leave", None) if h.source_runner_id else None
+    return (leave is not None and (now or timezone.now()) - leave.started_at < FETCH_WITHIN
+            and clones_on_their_way(h)
+            and not Turn.objects.filter(idempotency_key=_fetch_key(h))
+            .exclude(status__in=list(Turn.NON_TERMINAL)).exists())
+
+
 def fetch_late_clones() -> int:
     """A machine that is leaving waits for clones that go in at their chat's next turn
     (`clones_on_their_way`), and a finished chat never has one: give it that turn. One for each
@@ -1103,7 +1119,7 @@ def fetch_late_clones() -> int:
         if (not clones_on_their_way(h)
                 or Turn.objects.filter(chat_session=session, status__in=list(Turn.NON_TERMINAL)).exists()):
             continue
-        key = f"late-clones:{h.id.hex}:{int((h.restore_report or {}).get('late_tries') or 0)}"
+        key = _fetch_key(h)
         if Turn.objects.filter(idempotency_key=key).exists():
             continue
         try:

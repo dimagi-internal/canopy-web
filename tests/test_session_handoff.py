@@ -1005,12 +1005,13 @@ def test_a_chat_nobody_writes_in_is_raised_before_it_is_history(ctx):
     assert "The next message you send in that chat brings it" in raised.body
 
 
-def test_a_machine_that_is_leaving_says_so_at_once(ctx):
+def test_a_machine_that_is_leaving_says_so_once_canopy_had_its_time(ctx):
     from apps.harness.models import RunnerLeave
 
     _missing_a_clone(ctx)
     RunnerLeave.objects.create(runner=ctx.source)
-    (raised,) = _alerts()
+    assert _alerts() == [], "canopy fetches it first"
+    (raised,) = _alerts(handoff.FETCH_WITHIN)
     assert "The next message you send in that chat brings it" in raised.body
 
 
@@ -1034,6 +1035,7 @@ def test_a_leaving_machine_fetches_a_finished_chats_clones_and_the_chat_is_close
     s, h = _leaving_with_a_clone(ctx)
     handoff.settle_overdue()
     handoff.settle_overdue()
+    assert _alerts() == [], "nobody is asked while it is being fetched"
     turn = _fetching(s).get()
     s.refresh_from_db()
     assert s.status == Session.ACTIVE and _offered(s) == [{"handoff": h.pk, "paths": [MISSED]}]
@@ -1051,9 +1053,10 @@ def test_fetching_clones_gives_up_after_its_tries_and_never_repeats_an_unanswere
     for n in range(1, handoff.LATE_CLONE_TRIES + 1):
         handoff.fetch_late_clones()
         assert _fetching(s).count() == n
+        assert _alerts() == []
         _fetching(s).update(status=Turn.DONE)
         handoff.fetch_late_clones()
-        assert _fetching(s).count() == n, "it said nothing: not sent again"
+        assert _fetching(s).count() == n and len(_alerts()) == 1, "it said nothing: a person is asked, not the chat again"
         h = _late_report(ctx, h, {"path": MISSED, "ok": False, "error": "no such commit"})
     handoff.fetch_late_clones()
     assert _fetching(s).count() == handoff.LATE_CLONE_TRIES and len(_alerts()) == 1
