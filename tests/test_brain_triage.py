@@ -123,6 +123,22 @@ def test_a_grown_session_is_scored_on_its_new_rows_only(w):
     assert v.signals["rows"] == reading.REREAD_ROWS
 
 
+def test_sessions_never_read_come_two_for_each_one_read_on_in(w):
+    """A long session scores high on every part of it: by score alone the same few took nearly every read."""
+    grown = [_chat(w["ws"], w["alice"], f"grown {i}", [("user", "go")], age={"days": 1}) for i in range(2)]
+    first = _start(w)
+    read_page(first)
+    runs.finish(first, ok=True)
+    for s in grown:
+        _add(s, w["alice"], [_err()] * reading.REREAD_ROWS)
+    for i in range(5):
+        _chat(w["ws"], w["alice"], f"new {i}", [("user", "go")])
+    run = _start(w)
+    order = [v.after >= 0 for v in reading.verdicts(run)]
+    assert order == [False, False, True, False, False, True, False]
+    assert reading.read_next(run, limit=1)["sources"][0]["title"].startswith("new")
+
+
 # ---- the cache -------------------------------------------------------------------------------------------------------
 
 def test_a_verdict_is_cached_per_session_view_and_range_and_recomputed_when_the_session_grows(w):
