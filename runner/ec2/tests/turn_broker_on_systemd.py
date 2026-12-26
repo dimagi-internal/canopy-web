@@ -130,7 +130,7 @@ def egress_for_real(cr) -> None:
     cr.egress_rules(runners, locked={RUNNER})
     say(chain() == first and jumps() == 1, f"loading them again changes nothing ({first})")
     try:
-        cr.egress_rules([{"id": RUNNER, "uid": "no-such-user"}], locked={RUNNER})
+        cr.egress_rules([{"id": RUNNER, "uid": 2**32 + uid}], locked={RUNNER})
         say(False, "rules iptables refuses are an error")
     except RuntimeError:
         say(chain() == first, "rules iptables refuses leave the ones there were")
