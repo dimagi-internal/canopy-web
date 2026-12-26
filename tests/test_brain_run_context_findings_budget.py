@@ -272,3 +272,11 @@ def test_a_target_switched_off_is_not_carried_on(w, behind):
     w["target"].schedule.save()
     end(run)
     assert _next(w, run) is None
+
+
+def test_a_target_paused_until_a_date_is_not_carried_on(w, behind):
+    run, end = behind
+    w["target"].schedule.paused_until = timezone.now() + timezone.timedelta(days=2)
+    w["target"].schedule.save()
+    end(run)
+    assert _next(w, run) is None

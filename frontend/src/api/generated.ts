@@ -10216,7 +10216,8 @@ export interface paths {
         readonly head?: never;
         /**
          * Update a recurring schedule
-         * @description The create's rules apply to the fields sent (422).
+         * @description The create's rules apply to the fields sent (422). `paused_until` pauses a
+         *     repeating schedule until a date, when it resumes by itself; null ends the pause.
          */
         readonly patch: operations["update_schedule"];
         readonly trace?: never;
@@ -10291,7 +10292,8 @@ export interface paths {
          * Update a trigger
          * @description Its kind and its creator are fixed; the rest may change, by anyone who may
          *     set up the trigger both as it is and as it will be. The create's shape rules
-         *     apply to what changes (422).
+         *     apply to what changes (422). `paused_until` pauses a repeating schedule until a
+         *     date, when it resumes by itself; null ends the pause.
          */
         readonly patch: operations["update_trigger"];
         readonly trace?: never;
@@ -45678,6 +45680,8 @@ export interface components {
             readonly timezone: string;
             /** Enabled */
             readonly enabled: boolean;
+            /** Paused Until */
+            readonly paused_until?: string | null;
             /** Routing */
             readonly routing: string;
             /** Grace Minutes */
@@ -45804,6 +45808,11 @@ export interface components {
              */
             readonly enabled: boolean;
             /**
+             * Paused Until
+             * @description A repeating schedule fires nothing before this instant, then carries on with its own timing; what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. Null ends the pause.
+             */
+            readonly paused_until?: string | null;
+            /**
              * Routing
              * @default prefer_local
              */
@@ -45877,6 +45886,11 @@ export interface components {
             readonly timezone?: string | null;
             /** Enabled */
             readonly enabled?: boolean | null;
+            /**
+             * Paused Until
+             * @description A repeating schedule fires nothing before this instant, then carries on with its own timing; what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. Null ends the pause.
+             */
+            readonly paused_until?: string | null;
             /** Routing */
             readonly routing?: string | null;
             /** Grace Minutes */
@@ -45945,6 +45959,8 @@ export interface components {
             readonly timezone: string;
             /** Enabled */
             readonly enabled: boolean;
+            /** Paused Until */
+            readonly paused_until?: string | null;
             /** Routing */
             readonly routing: string;
             /** Grace Minutes */
@@ -46095,6 +46111,11 @@ export interface components {
              */
             readonly enabled: boolean;
             /**
+             * Paused Until
+             * @description A repeating schedule fires nothing before this instant, then carries on with its own timing; what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. Null ends the pause.
+             */
+            readonly paused_until?: string | null;
+            /**
              * Routing
              * @default prefer_local
              */
@@ -46150,6 +46171,11 @@ export interface components {
             readonly timezone?: string | null;
             /** Enabled */
             readonly enabled?: boolean | null;
+            /**
+             * Paused Until
+             * @description A repeating schedule fires nothing before this instant, then carries on with its own timing; what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. Null ends the pause.
+             */
+            readonly paused_until?: string | null;
             /** Routing */
             readonly routing?: string | null;
             /** Grace Minutes */

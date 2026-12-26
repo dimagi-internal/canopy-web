@@ -11,6 +11,11 @@ from pydantic import Field, field_validator, model_validator
 from .. import clis as cli_vocab
 
 
+PAUSED_UNTIL = ("A repeating schedule fires nothing before this instant, then carries on with its own timing; "
+                "what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. "
+                "Null ends the pause.")
+
+
 class ScheduleIn(Schema):
     """Create payload. Cron + tz validate here so a bad expression 422s as
     problem+json at edit time — a typo that silently never fires is the worst
@@ -31,6 +36,7 @@ class ScheduleIn(Schema):
     run_once_at: dt.datetime | None = None
     timezone: str = "UTC"
     enabled: bool = True
+    paused_until: dt.datetime | None = Field(None, description=PAUSED_UNTIL)
     routing: str = "prefer_local"
     grace_minutes: int = 120
     always_run: bool = False
@@ -90,6 +96,7 @@ class SchedulePatch(Schema):
     run_once_at: dt.datetime | None = None
     timezone: str | None = None
     enabled: bool | None = None
+    paused_until: dt.datetime | None = Field(None, description=PAUSED_UNTIL)
     routing: str | None = None
     grace_minutes: int | None = None
     always_run: bool | None = None
@@ -122,6 +129,8 @@ class ScheduleOut(Schema):
     run_once_at: dt.datetime | None = None
     timezone: str
     enabled: bool
+    # Set only while it is paused: null once the instant has passed.
+    paused_until: dt.datetime | None = None
     routing: str
     grace_minutes: int
     always_run: bool = False
@@ -172,6 +181,7 @@ class TriggerIn(Schema):
     # mail starts another (that turn carries every message since). 0 = immediately.
     mail_quiet_minutes: int = Field(30, ge=0, le=1440)
     enabled: bool = True
+    paused_until: dt.datetime | None = Field(None, description=PAUSED_UNTIL)
     routing: str = "prefer_local"
     grace_minutes: int = 120
     always_run: bool = False
