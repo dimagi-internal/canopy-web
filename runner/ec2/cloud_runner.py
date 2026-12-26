@@ -4464,10 +4464,9 @@ def egress_rules(runners: list[dict], *, locked: bool | set = False, run=subproc
 
 
 #: Root's daemons, and how each starts a record of what it did (`broker_base.record`).
-BROKER_UNITS = {"canopy-kms-broker.service": re.compile(r"\S+ canopy-kms-broker: record (\{.*)"),
-                "canopy-aws-broker.service": re.compile(r"\[aws-broker\] record (\{.*)"),
-                "canopy-turn-broker.service": re.compile(r"\[turn-broker\] record (\{.*)"),
-                "canopy-job-broker.service": re.compile(r"\[job-broker\] record (\{.*)")}
+BROKER_UNITS = {f"canopy-{name}-broker.service": re.compile(starts + r" record (\{.*)")
+                for name, starts in (("kms", r"\S+ canopy-kms-broker:"), ("aws", r"\[aws-broker\]"),
+                                     ("turn", r"\[turn-broker\]"), ("job", r"\[job-broker\]"))}
 BROKER_RECORDS_FILE = "broker-records.json"      # in RUNNER_ETC: how far the journal was sent
 #: Different records in one send. More are counted by daemon, caller and outcome alone.
 BROKER_RECORDS_MAX = 200
