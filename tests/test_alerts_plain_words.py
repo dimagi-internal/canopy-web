@@ -74,6 +74,10 @@ def test_the_words_of_a_refused_request_are_plain_too():
     ("Approve dimagi-fleet-1 on https://canopy.dimagi.com/vault/runner", []),
     ("Set “CANOPY_VAULT_KEY” again.", []),
     ("Turn on the computer, or turn this learning off.", []),
+    ("Should canopy turn the recording into text, or turn transcription on for Echo?", []),
+    ("Do you want to turn five recordings into text? It turns out they are long.", []),
+    ("The turn failed, and its turn on that computer was lost.", ["turn"]),
+    ("Ask for a new turn, or read the last turns.", ["turn", "turns"]),
     ("DPoP proof refused by the runner", ["DPoP", "runner"]),
     ("ReadTimeoutError in fetch_user_data() at b30ccc100000", ["ReadTimeoutError", "fetch_user_data", "b30ccc100000"]),
 ])

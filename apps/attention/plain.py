@@ -29,13 +29,22 @@ _CODE = re.compile(r"`[^`]+`|\b[a-z0-9]+(?:_[a-z0-9]+)+\b|\b\w+\(\)|\b[A-Z][a-z]
 _NAMES = re.compile(r"https?://\S+|\S+@\S+|“[^”]*”|\"[^\"]*\"")
 
 
-#: "Turn it on" is English; a "turn" is not.
-_TURN_THE_VERB = re.compile(r"\bturn (?:on|off|it|this|them)\b", re.I)
+#: "Turn it on" is English; "a turn" is not. The verb follows a word only a verb follows, or comes before its object
+#: or particle, unless an article or the like in front of it makes it the noun ("the turn on that computer").
+_TURN_THE_VERB = re.compile(
+    r"\b(?:to|will|would|can|could|should|must|may|might|we|you|they|please|don't|not|never) turn\b|\bin turn\b"
+    r"|(?:\b(?P<noun>an?|the|this|that|its|his|her|their|your|our|my|each|every|one|last|next|first|\w+ed) )?"
+    r"\bturns? (?:(?:\w+ ){0,4}?(?:on|off)|out|into|up|down|over|around|back|away|it|this|that|them|the|an?|your|their|"
+    r"its|these|those)\b", re.I)
+
+
+def _without_the_verb(text: str) -> str:
+    return _TURN_THE_VERB.sub(lambda m: m.group(0) if m.group("noun") else " ", text)
 
 
 def jargon(text: str) -> list[str]:
     """The words of `text` a person should not have to know, in order, once each."""
-    said = _TURN_THE_VERB.sub(" ", _NAMES.sub(" ", text or ""))
+    said = _without_the_verb(_NAMES.sub(" ", text or ""))
     found = sorted([(m.start(), m.group(0)) for p in (_WORDS, _CODE) for m in p.finditer(said)])
     return list(dict.fromkeys(word for _, word in found))
 
