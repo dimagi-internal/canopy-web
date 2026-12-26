@@ -27,6 +27,7 @@ import json
 from typing import Any, Literal
 
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.http import HttpRequest, HttpResponse
 from ninja import Body, File, Form, Router, Status
 from ninja.errors import HttpError
@@ -38,7 +39,7 @@ from apps.agents.models import Agent, AgentGrant
 from apps.agents.route_refusals import zk_problem
 from apps.agents.schemas import ZkEnableIn, ZkRotateIn, ZkValuesIn, ZkWrapsIn
 from apps.api.auth import session_auth
-from apps.api.errors import TYPE_RATE_LIMIT, ProblemError
+from apps.api.errors import TYPE_CONFIRM_EMAIL, TYPE_RATE_LIMIT, ProblemError
 from apps.api.route_gates import gate
 from apps.connections import declarations
 from apps.embedding.audit import client_ip
@@ -51,6 +52,8 @@ from apps.workspaces.models import Workspace
 from . import access, bundles, encrypted_records, guide, services
 from . import ai as app_ai
 from . import tasks as app_tasks
+from .app_email import control as email_control
+from .app_email import outbox
 from .models import LIVE, AppInstallation, AppRoleGrant, AppVersion
 from .schemas import (
     ActionIn,
@@ -181,6 +184,22 @@ def _refusal(exc: services.Refused) -> HttpError:
     return HttpError(exc.status, str(exc))
 
 
+def _confirm_email(exc: outbox.NeedsConfirmation, inst: AppInstallation, user, action: str, ids: list,
+                   payload: ActionIn | BulkActionIn) -> ProblemError:
+    """409: nothing was done yet. canopy (never the app's page) shows the person who this emails and what it says;
+    running it again with `confirm_email` set to the token is their yes."""
+    live = [m for m in exc.messages if m["state"] != "refused"]
+    first = live[0]
+    return ProblemError(
+        409, "Confirm this email", type_=TYPE_CONFIRM_EMAIL,
+        detail=f"this writes {len(live)} email{'s' if len(live) != 1 else ''}: confirm who gets "
+               f"{'them' if len(live) != 1 else 'it'} and what it says",
+        extras={"token": outbox.confirm_token(inst, user, action, ids, payload.input, payload.params),
+                "count": len(live), "to": [m["to"] for m in live], "name": first["name"],
+                "sample": {"to": first["to"], "subject": first["subject"], "body": first["body"]},
+                "held": sum(m["state"] == "held" for m in live)})
+
+
 def _schema(m: dict) -> dict:
     """What a page needs to draw fields it was not written for."""
     return {name: {"label": c.get("label", name), "title_field": c["title_field"],
@@ -243,6 +262,7 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
                            manifest=m if maintain else None, agents=_offered_agents(inst, maintain),
                            host_events=m.get("host_events") or [],
                            app_member_roles=access.app_member_roles(m) if maintain else [],
+                           email_on=space == LIVE and email_control.off(inst) is None,
                            needs_key=space == LIVE and any(services.may_read(m["collections"][c], roles)
                                                            for c in encrypted_records.collections(m)))
 
@@ -781,9 +801,18 @@ def act_workspace_app(request: HttpRequest, workspace: str, key: str, action: st
         roles = {"public"} if as_public else _roles(request, inst, space, m)
         if as_public and space == LIVE:
             raise HttpError(422, "as_public is for previewing a draft; use the public page for the live app")
-        return services.act(inst, roles=roles, action=action, record_id=payload.record, input=payload.input,
-                            user=request.user, client_ip=client_ip(request), space=space, manifest=m,
-                            public=as_public, params=payload.params)
+        ids = [payload.record]
+        asks = outbox.Asks(outbox.confirmed(payload.confirm_email, inst, request.user, action, ids, payload.input,
+                                            payload.params))
+        try:
+            with transaction.atomic():
+                out = services.act(inst, roles=roles, action=action, record_id=payload.record, input=payload.input,
+                                   user=request.user, client_ip=client_ip(request), space=space, manifest=m,
+                                   public=as_public, params=payload.params, asks=asks)
+                asks.settle()
+                return out
+        except outbox.NeedsConfirmation as exc:
+            raise _confirm_email(exc, inst, request.user, action, ids, payload) from exc
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:
@@ -1115,9 +1144,14 @@ def bulk_act_workspace_app(request: HttpRequest, workspace: str, key: str, actio
     try:
         space = _space(request, inst, draft)
         m = services.manifest_for(inst, space)
+        ids = list(payload.records)
         return services.act_bulk(inst, roles=_roles(request, inst, space, m), action=action,
-                                 record_ids=payload.records, input=payload.input, params=payload.params,
-                                 user=request.user, space=space, manifest=m)
+                                 record_ids=ids, input=payload.input, params=payload.params,
+                                 user=request.user, space=space, manifest=m,
+                                 confirmed=outbox.confirmed(payload.confirm_email, inst, request.user, action, ids,
+                                                            payload.input, payload.params))
+    except outbox.NeedsConfirmation as exc:
+        raise _confirm_email(exc, inst, request.user, action, list(payload.records), payload) from exc
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:

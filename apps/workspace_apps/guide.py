@@ -188,6 +188,21 @@ WHAT THE TEMPLATE DECLARES (read it in the manifest; a workspace change cannot a
   whose team they are on, so a query can return fewer rows than exist — say "none you can see",
   never "none". An effect's `delay_param` holds its email back that many hours.
 
+EMAIL (an action's `effects`; docs/architecture/app-email.md). An action WRITES its emails; canopy sends them
+  at least 2 minutes later, or holds or refuses them, so a page never says "sent": show the action's `_effects[].status`,
+  or the same in the record's history, which follows what became of it. Email is off for every app until a workspace
+  admin, a person, reads its messages and turns it on (…/customize/email); a new or changed message is held until
+  an admin allows it. You cannot turn it on or allow a message: tell them to. Write messages that pass:
+  - every `{{placeholder}}` filled, or written `{{field?}}` when it may be blank (its whole line is then left out);
+  - a message a visitor or link holder sets off, to an address a visitor typed, has fixed wording: no name, no note;
+  - links only to your private `link`, to a `url` field a member fills, or to hosts in the manifest's
+    `email: {"hosts": [...]}`; no shorteners;
+  - an invite's `ics` names a `timezone_field` (Europe/London), or it is held each time; `ics.cancel` takes it back;
+  - an effect's `when` may look one ref away (`{"application.do_not_email": false}`); `why` finishes "You got this
+    because …"; `reminder: true` when the same words may rightly go twice.
+  Own words, a typed address or a bulk over 5 records make canopy ask the person first (409 `confirm-email`): its own
+  dialog does it; a page needs no change and an agent cannot answer.
+
 A WHOLE NEW VERSION: changes never reach an app's `connections`, `browser` or `host_events`. For an app the
 workspace installed from its own manifest, a maintainer (a person or an agent an admin named on
 …/maintainers) publishes the whole manifest, pages included, as a new version: POST

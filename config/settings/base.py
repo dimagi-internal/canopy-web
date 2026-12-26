@@ -1093,6 +1093,12 @@ MAIL_RESERVED_DOMAINS = env.list(
 # domain; dimagi.ai is the one canopy hosts their mailboxes on.
 AGENT_LOGIN_DOMAINS = env.list("AGENT_LOGIN_DOMAINS", default=["dimagi-ai.com", "dimagi.ai"])
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Canopy <noreply@localhost>")
+# Email that workspace apps send (apps/workspace_apps/app_email/): off unless this is on, and even then an app
+# sends nothing until its workspace's admin turns it on. Sent through canopy's own configuration set, whose
+# bounces and complaints reach /api/mail/ses/events/.
+WORKSPACE_APPS_SEND_EMAIL = env.bool("WORKSPACE_APPS_SEND_EMAIL", default=False)
+WORKSPACE_APPS_FROM_ADDRESS = env("WORKSPACE_APPS_FROM_ADDRESS", default="apps@canopy.dimagi.com")
+WORKSPACE_APPS_SES_CONFIGURATION_SET = env("WORKSPACE_APPS_SES_CONFIGURATION_SET", default=MAIL_CONFIGURATION_SET)
 # Who is emailed when someone sends suggested edits on a review (apps/reviews/notify.py).
 # ACE runs the DDD loops that post these reviews, so it reads them for now; the person
 # who sent the suggestions is cc'd. Comma-separated to widen it without a deploy of code.

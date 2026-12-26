@@ -510,6 +510,8 @@ from apps.listen.api import runner_router as listen_runner_router  # noqa: E402
 from apps.workspace_apps.api import public_router as public_apps_router  # noqa: E402
 from apps.workspace_apps.api import router as workspace_apps_router  # noqa: E402
 from apps.workspace_apps.api_browser import router as browser_apps_router  # noqa: E402
+from apps.workspace_apps.api_email import router as app_email_router  # noqa: E402
+from apps.workspace_apps.api_email import stop_router as app_email_stop_router  # noqa: E402
 from apps.workspace_apps.api_embed import router as embed_app_router  # noqa: E402
 from apps.workspace_apps.api_jobs import job_router as app_jobs_router  # noqa: E402
 from apps.workspace_apps.api_jobs import runner_router as app_jobs_runner_router  # noqa: E402
@@ -572,6 +574,8 @@ api.add_router("/ddd", runs_router)
 api.add_router("/shareouts", shareouts_router)
 api.add_router("/dynamic-views", dynamic_views_router)
 api.add_router("", workspace_apps_router)
+api.add_router("", app_email_router)
+api.add_router("/public-apps", app_email_stop_router)
 api.add_router("", public_apps_router)
 api.add_router("", app_jobs_router)
 api.add_router("", embed_app_router)  # /api/embed/app-token: an app page framed on a host site

@@ -349,7 +349,7 @@ async function callTasks(workspace: string, key: string, op: Extract<AppOp, { op
  */
 export async function callApp(workspace: string, key: string, op: AppOp,
                               surface: "member" | "preview" | "public" | "link", draft?: number | null,
-                              token?: string): Promise<unknown> {
+                              token?: string, confirmEmail?: string): Promise<unknown> {
   if (surface === "link") return callLink(workspace, key, token ?? "", op);
   if (op.op === "tasks_query" || op.op === "tasks_act") return callTasks(workspace, key, op, surface, draft);
   if (op.op === "ai") {
@@ -374,7 +374,7 @@ export async function callApp(workspace: string, key: string, op: AppOp,
     return unwrap(res, "The read failed");
   }
   if (op.op === "act") {
-    const body = { record: op.record ?? null, input: op.input ?? {}, params: op.params ?? {} };
+    const body = { record: op.record ?? null, input: op.input ?? {}, params: op.params ?? {}, confirm_email: confirmEmail ?? "" };
     const res = isPublic
       ? await apiV2.POST("/api/public-apps/{workspace}/{key}/actions/{action}", { params: { path: { ...path, action: op.action } }, body })
       : await apiV2.POST("/api/workspace-apps/{workspace}/{key}/actions/{action}", {
@@ -388,7 +388,7 @@ export async function callApp(workspace: string, key: string, op: AppOp,
   if (op.op === "bulk") {
     const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/actions/{action}/bulk", {
       params: { path: { ...path, action: op.action }, query: { draft: d } },
-      body: { records: op.records, input: op.input ?? {}, params: op.params ?? {} },
+      body: { records: op.records, input: op.input ?? {}, params: op.params ?? {}, confirm_email: confirmEmail ?? "" },
     });
     return unwrap(res, "The bulk action failed");
   }

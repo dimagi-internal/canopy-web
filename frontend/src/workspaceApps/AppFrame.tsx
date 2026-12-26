@@ -18,6 +18,8 @@ import type { DeclaredConnection } from '@/dynamicViews/connectionCalls'
 import type { AppHost } from '@/dynamicViews/hostEvents'
 import type { AppContext, AppOp, ViewScope } from '@/dynamicViews/protocol'
 import { trackAppView } from '@/lib/uiAnalytics'
+import type { EmailOutcome } from '@/api/appEmail'
+import { EmailNotice, outcomesOf, useEmailAsk } from './appEmail'
 import { sealedCalls, type AppKey } from './sealedCalls'
 
 export type Surface = 'member' | 'preview' | 'public' | 'link'
@@ -64,6 +66,9 @@ function isCollection(s: Record<string, unknown>): s is CollectionSource {
 
 export function AppFrame({ workspace, app, page, roles, params, surface, draft, link, dataModel, settings, connections, viewer, appKey, onGo, onParams, fill, pageHref, pages, browser, embed }: Props) {
   const [error, setError] = useState<string | null>(null)
+  // canopy's own words about the emails this app writes: the frame can neither draw nor hide them.
+  const [written, setWritten] = useState<EmailOutcome[]>([])
+  const { ask, confirmed } = useEmailAsk(app.name)
   // Read through a ref, so a new function from the host each render keeps the frame's `app` the same.
   const paramsTo = useRef(onParams)
   paramsTo.current = onParams
@@ -99,7 +104,13 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
       // On a host site the page's token reaches the app's own routes only (delegation.reaches_app).
       if (embed && op.op === 'ai') throw new Error('canopy\'s AI is not available on a page shown inside another site')
       if (embed && op.op === 'link') throw new Error('a private link is made on canopy, not on a page shown inside another site')
-      return callApp(workspace.slug, app.key, op, surface, draft, link?.token)
+      if (surface !== 'member' || draft || (op.op !== 'act' && op.op !== 'bulk')) {
+        return callApp(workspace.slug, app.key, op, surface, draft, link?.token)
+      }
+      const out = await confirmed((yes) => callApp(workspace.slug, app.key, op, surface, draft, undefined, yes))
+      const emails = outcomesOf(out)
+      if (emails.length) setWritten(emails)
+      return out
     }
     // A draft's test copy holds sample records only, stored as they are.
     const call = draft ? raw : sealedCalls(raw, dataModel, () => opened.current)
@@ -160,6 +171,12 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
 
   return (
     <>
+      {ask}
+      {written.length > 0 && (
+        <div className={fill ? 'absolute inset-x-0 top-0 z-10 m-2' : ''}>
+          <EmailNotice workspace={workspace.slug} app={app.key} rows={written} onClose={() => setWritten([])} />
+        </div>
+      )}
       {error && <div className={`${fill ? 'absolute inset-x-0 top-0 z-10 m-2' : 'mb-3'} rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive`}>{error}</div>}
       {/* A live member page is the page canopy's panel is on: it may describe itself to the agent bound
           to this app and offer it actions (its `page_*` tools), as a view does on its own page. Never

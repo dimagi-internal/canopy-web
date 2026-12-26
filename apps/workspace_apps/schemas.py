@@ -190,6 +190,9 @@ class InstallationOut(InstallationSummaryOut):
     #: This app has encrypted collections the caller's roles read (`encrypted_records.py`): its live pages open with
     #: the app's key, in the browser (`GET …/vault`).
     needs_key: bool = False
+    #: Whether what this app writes to people would go out now: every switch above it is on (its own included).
+    #: A page that promises an email reads this (`canopy.app.email_on`).
+    email_on: bool = False
 
 
 class AppVaultVersionOut(Schema):
@@ -284,6 +287,8 @@ class ActionIn(Schema):
     input: dict[str, Any] = {}
     #: Values the action uses but never stores (the wording of one email).
     params: dict[str, Any] = {}
+    #: From a 409 `confirm-email`: the person saw what this sends and said yes. Good once.
+    confirm_email: str = ""
 
 
 class TaskActionIn(Schema):
@@ -297,6 +302,7 @@ class BulkActionIn(Schema):
     records: list[int]
     input: dict[str, Any] = {}
     params: dict[str, Any] = {}
+    confirm_email: str = ""
 
 
 class LinkOut(Schema):

@@ -21,7 +21,7 @@ from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.workspace_apps import manifest as mf
 from apps.workspace_apps import encrypted_records, services, template_diff
 from apps.workspace_apps.agent_host import Host
-from apps.workspace_apps.models import AppInstallation, AppRecord, AppRecordEvent, AppRoleGrant, AppScheduledEmail
+from apps.workspace_apps.models import AppInstallation, AppRecord, AppRecordEvent, AppEmail, AppRoleGrant
 from apps.workspaces.models import WorkspaceMembership
 from cryptography.hazmat.primitives.asymmetric import ec
 from tests.fixtures.vault_zk import ref
@@ -513,8 +513,8 @@ def test_turning_it_on_empties_held_emails_and_the_history_of_deleted_records(le
     """`note` is encrypted later, when its only remaining trace is history and an email not sent yet."""
     c = _client(ledger.editor)
     kept, gone = (_act(c, "add_note", {"body": f"{MARK}{i}"}, base=S).json()["id"] for i in range(2))
-    AppScheduledEmail.objects.create(installation=ledger.inst, record_id=kept, action="add_note", to="a@dimagi.com",
-                                     subject=MARK, body=MARK, send_at=timezone.now())
+    held = AppEmail.objects.create(installation=ledger.inst, record_id=kept, action="add_note", to="a@dimagi.com",
+                                   to_hash="x", subject=MARK, body=MARK, send_at=timezone.now())
     AppRecordEvent.objects.create(installation=ledger.inst, record_ref=gone, collection="note", action="x", op="delete",
                                   changes={"body": MARK})
     AppRecord.objects.filter(pk=gone).delete()
@@ -527,7 +527,8 @@ def test_turning_it_on_empties_held_emails_and_the_history_of_deleted_records(le
     ledger.inst.refresh_from_db()
     _reseal_all(ledger.me, {1: ledger.dk}, 1)
     assert MARK not in str(list(AppRecordEvent.objects.filter(installation=ledger.inst).values()))
-    assert not AppScheduledEmail.objects.exists()
+    held.refresh_from_db()
+    assert (held.state, held.to, held.subject, held.body) == ("cancelled", "", "", "")
 
     # With no record left at all, going live is what empties it.
     more = _with(encrypt)

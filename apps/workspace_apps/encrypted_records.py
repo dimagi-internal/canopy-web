@@ -32,7 +32,8 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 
 from . import access, services
-from .models import LIVE, AppInstallation, AppRecord, AppRecordEvent, AppScheduledEmail
+from .app_email import outbox
+from .models import LIVE, AppEmail, AppInstallation, AppRecord, AppRecordEvent
 
 SEALED_KEYS = frozenset({"_sealed", "_uid", "_dk"})
 APPROVED_VERSION = "~approved-version"
@@ -218,7 +219,7 @@ def act(inst: AppInstallation, spec: dict, *, action: str, record_id: int | None
 def _scrub_history(inst: AppInstallation) -> None:
     """Empty what the history of these collections kept from before they were encrypted: the values an action wrote
     and the emails it sent, or was still to send. That each thing happened, when, and by whom stays."""
-    AppScheduledEmail.objects.filter(installation=inst, record__collection__in=collections(inst.manifest)).delete()
+    outbox.forget(AppEmail.objects.filter(installation=inst, record__collection__in=collections(inst.manifest)))
     (AppRecordEvent.objects.filter(installation=inst, space=LIVE, collection__in=collections(inst.manifest))
      .filter(~Q(changes={}) | ~Q(effects=[])).update(changes={}, effects=[]))
 
