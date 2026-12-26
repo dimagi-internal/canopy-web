@@ -170,3 +170,52 @@ def test_the_runs_page_and_the_line_people_get_say_why(w):
     assert said in health.what(health.of_run(run))
     [shown] = [r for r in state.run_page(w["carol"], [w["ws"].pk])["runs"] if r["id"] == run.pk]
     assert shown["unconfirmed"] == [{"reason": reading.WAITING, "count": 1, "text": said}]
+
+
+def _indexes(page):
+    return [(s["source"], [m["index"] for m in s["messages"]]) for s in page["sources"]]
+
+
+@pytest.mark.parametrize("cited", [False, True])
+def test_a_long_session_set_aside_is_read_on_by_name(w, cited):
+    other, long = _chat(w, "other", 1), _chat(w, "long", 5)
+    run = _run(w)
+    first = reading.read_next(run, source=long.pk)
+    between = reading.read_next(run, after=first["next_after"], index=first["next_index"], source=other.pk)
+    if cited:
+        reading.acknowledge(run, sources=[long.pk])                    # what an emit quoting it does
+    # The position is the other session's page; the server knows where this one stopped.
+    got = reading.read_next(run, after=between["next_after"], source=long.pk)
+    assert _indexes(got) == [(long.pk, [2, 3])] and _row(run, other).received is True
+    got = reading.read_next(run, after=got["next_after"], index=got["next_index"])
+    assert _indexes(got) == [(long.pk, [4])]
+    with pytest.raises(reading.NotDueError):                           # read to its end: nothing left to read on
+        reading.read_next(run, after=got["next_after"], source=long.pk)
+    assert _row(run, long).received_through == 4
+
+
+def test_a_set_aside_session_reads_on_when_the_budget_of_sessions_is_spent(w, monkeypatch):
+    long = _chat(w, "long", 5)
+    run = _run(w)
+    first = reading.read_next(run, source=long.pk)
+    reading.read_next(run, after=first["next_after"], limit=0)
+    monkeypatch.setattr(reading.budget, "run_left", lambda run: {"sources": 0, "outputs": 5})
+    assert _indexes(reading.read_next(run, source=long.pk)) == [(long.pk, [2, 3])]   # it was counted already
+
+
+def test_a_set_aside_session_reads_on_from_what_arrived(w):
+    long = _chat(w, "long", 5)
+    run = _run(w)
+    first = reading.read_next(run, source=long.pk)
+    assert _indexes(reading.read_next(run, source=long.pk)) == [(long.pk, [0, 1])]   # never shown to have arrived
+    reading.read_next(run, after=first["next_after"], index=first["next_index"])     # rows 2 and 3: the answer is lost
+    assert _indexes(reading.read_next(run, source=long.pk)) == [(long.pk, [2, 3])]
+
+
+def test_a_session_left_part_read_is_due_in_the_next_run_from_there(w):
+    long = _chat(w, "long", 80, chars=40)
+    run = _run(w)
+    first = reading.read_next(run, source=long.pk)
+    reading.read_next(run, after=first["next_after"], limit=0)
+    runs.finish(run, ok=True)
+    assert _indexes(reading.read_next(_run(w))) == [(long.pk, [2, 3])]
