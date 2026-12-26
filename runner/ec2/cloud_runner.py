@@ -5574,14 +5574,16 @@ def _shared_env_files(run, box: dict | None = None) -> dict[str, str] | None:
         if got.returncode != 0 or not got.stdout.strip() or pin is None:
             continue
         conf = {"adapter_version": pin.group(1)}
-        # A Claude Code hold (versions.json `claude_code.hold`): the rollback for a bad release.
+        # versions.json `claude_code`: a hold (the rollback for a bad release), and the oldest a
+        # turn accepts, which is taken without the usual wait (`shared_env.choose_claude`).
         pins = _git_root("show", f"{ref}:runner/packaging/versions.json", run=run)
         try:
-            hold = (json.loads(pins.stdout).get("claude_code") or {}).get("hold") if pins.returncode == 0 else ""
+            claude = (json.loads(pins.stdout).get("claude_code") or {}) if pins.returncode == 0 else {}
         except ValueError:
-            hold = ""
-        if hold:
-            conf["claude_code_hold"] = str(hold)
+            claude = {}
+        for key, name in (("claude_code_hold", "hold"), ("claude_code_min", "min_version")):
+            if claude.get(name):
+                conf[key] = str(claude[name])
         if _box_data_mode(box or {}):
             conf["browsers"] = False
         return {"shared_env.py": got.stdout, "shared_env.json": json.dumps(conf) + "\n"}

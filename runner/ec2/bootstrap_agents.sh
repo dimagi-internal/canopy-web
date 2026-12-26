@@ -436,30 +436,34 @@ ensure_claude_current() {
   fi
   command -v npm >/dev/null 2>&1 || {
     warn "npm not on PATH — cannot update Claude Code"; claude_not_updated "npm is not on PATH"; return 0; }
-  local latest have hold
-  # A hold (versions.json `claude_code.hold`) is how a bad Claude Code release is rolled
-  # back fleet-wide: every box installs exactly that one instead of the latest.
-  hold="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("claude_code", {}).get("hold") or "")' \
-    "$SCRIPT_DIR/../packaging/versions.json" 2>/dev/null || true)"
-  if [[ -n "$hold" ]]; then
-    latest="$hold"
-  else
-    latest="$(npm view @anthropic-ai/claude-code version 2>/dev/null || true)"
-  fi
+  local want have why
   have="$(claude --version 2>/dev/null | awk '{print $1}')"
-  if [[ -z "$latest" ]]; then
-    warn "could not read the latest Claude Code version (registry unreachable?) — keeping ${have:-none}"
-    claude_not_updated "the latest version could not be read from the npm registry"
-  elif [[ "$have" == "$latest" ]]; then
+  # The same rule the shared toolchain follows (`shared_env.choose_claude`): the newest release
+  # that has been out 48 hours, or versions.json's `claude_code.hold`.
+  want="$(python3 "$SCRIPT_DIR/shared_env.py" --claude-version "$have" 2>/dev/null || true)"
+  if [[ -z "$want" ]]; then
+    warn "could not read the Claude Code versions (registry unreachable?) — keeping ${have:-none}"
+    claude_not_updated "its versions could not be read from the npm registry"
+  elif [[ "$have" == "$want" ]]; then
     ok "Claude Code $have is current"
   else
     hold_claims tools
-    if npm i -g --prefix "$HOME/.local" "@anthropic-ai/claude-code@$latest" >/dev/null 2>&1; then
+    if npm i -g --prefix "$HOME/.local" "@anthropic-ai/claude-code@$want" >/dev/null 2>&1; then
       hash -r
-      ok "Claude Code ${have:-none} -> $(claude --version 2>/dev/null | awk '{print $1}')"
+      if why="$(python3 "$SCRIPT_DIR/shared_env.py" --start-check "$HOME/.local/bin" "$want" 2>&1)"; then
+        ok "Claude Code ${have:-none} -> $want"
+      else
+        warn "$why"
+        if [[ -n "$have" ]] && npm i -g --prefix "$HOME/.local" "@anthropic-ai/claude-code@$have" >/dev/null 2>&1; then
+          hash -r
+          claude_not_updated "$want did not pass its start check"
+        else
+          claude_not_updated "$want did not pass its start check, and ${have:-an earlier one} could not be put back"
+        fi
+      fi
     else
-      warn "Claude Code update ${have:-none} -> $latest failed — keeping ${have:-none}"
-      claude_not_updated "installing $latest failed"
+      warn "Claude Code update ${have:-none} -> $want failed — keeping ${have:-none}"
+      claude_not_updated "installing $want failed"
     fi
     release_claims
   fi

@@ -339,8 +339,8 @@ pins an Agent SDK that pins a Claude Code, so its bundled CLI is as old as the a
 `canopy_acp.AcpAgent` sets `CLAUDE_CODE_EXECUTABLE` to it when it is at `CLAUDE_MIN_VERSION` or newer
 (`runner/packaging/versions.json` `claude_code.min_version`); below that, the turn falls back to the bundled
 CLI and the runner's `claude_cli` health check fails with the reason. A cloud box keeps its `claude` current on
-every runner start (bootstrap's `ensure_claude_current`, or `shared_env.py` on a shared toolchain); a laptop's
-updates itself. Versions, bumps and rollback: `docs/runbooks/upgrading-the-runner-stack.md`.
+every runner start (bootstrap's `ensure_claude_current`, or `shared_env.py` on a shared toolchain), 48 hours
+behind Claude Code's releases and only onto one that passes a start check; a laptop's updates itself. Versions, bumps and rollback: `docs/runbooks/upgrading-the-runner-stack.md`.
 
 ### Claude artifacts in every turn
 

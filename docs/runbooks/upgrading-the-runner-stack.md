@@ -8,7 +8,7 @@ skill, which runs `canopy`'s and this repo's pin reports) links here and opens t
 
 | Component | Pinned in | Kept current by |
 |---|---|---|
-| **Claude Code** (`claude`) a turn runs on | not pinned: `runner/packaging/versions.json` `claude_code.min_version` is the oldest a turn accepts (mirrored as `canopy_acp.CLAUDE_MIN_VERSION` and `cloud_runner.CLAUDE_MIN_VERSION`); optional `claude_code.hold` freezes the fleet on one version | every runner start: bootstrap's `ensure_claude_current` (installs the latest, or the hold, into `~/.local`); on a shared-toolchain box `shared_env.py`; on a laptop, Claude Code's own updater |
+| **Claude Code** (`claude`) a turn runs on | not pinned: `runner/packaging/versions.json` `claude_code.min_version` is the oldest a turn accepts (mirrored as `canopy_acp.CLAUDE_MIN_VERSION` and `cloud_runner.CLAUDE_MIN_VERSION`); optional `claude_code.hold` freezes the fleet on one version | every runner start: bootstrap's `ensure_claude_current` (into `~/.local`); on a shared-toolchain box `shared_env.py`, hourly. Both take the newest release that has been **out 48 hours** (`shared_env.choose_claude`), or the hold, and keep the one they have when it fails its **start check** (`shared_env.check_starts`: the version it says, then a session opened through the ACP adapter; no sign-in, no prompt); on a laptop, Claude Code's own updater |
 | **ACP adapter** (`@agentclientprotocol/claude-agent-acp`, which pins the Agent SDK and the Claude Code it bundles) | `versions.json` `acp_adapter.version`, mirrored as `canopy_acp.ADAPTER_VERSION` | `canopy_acp.install_adapter` on every runner start replaces any other version under its prefix; the laptop bundle installs the pin |
 | **Node, Python** for the laptop bundle | `versions.json` `node`, `python` (with a sha256 per platform) | the next runner release (`runner-release.yml`) |
 | Cloud box Node / OS packages | `runner/ec2/runner.cfn.yaml` cloud-init | a new instance (`fleet.sh`) |
@@ -34,8 +34,9 @@ python3 runner/packaging/bump.py claude_code 2.1.360  # raise the minimum (only 
 Then the usual PR. Tests fail if the mirrored constants and `versions.json` disagree
 (`runner/canopy_acp/tests/test_claude_cli.py`, `runner/packaging/build_payload.py`).
 
-- **Claude Code itself needs no PR**: every box installs the latest on its next start. Raise
-  `min_version` only when canopy relies on something newer (as artifacts needed 2.1.353).
+- **Claude Code itself needs no PR**: every box takes a release 48 hours after it came out. Raise
+  `min_version` when canopy relies on something newer (as artifacts needed 2.1.353), or to take a release
+  at once, such as a security fix: the minimum is never waited for.
 - **An adapter bump is the risky one**: a new adapter can change the ACP shapes canopy reads
   (permission menus, `AskUserQuestion`, session `_meta`). `npm install` the new version in a scratch
   folder and, before merging, run the contract test against it (`ACP_ADAPTER_PATH=… pytest
