@@ -475,6 +475,10 @@ def _shard_plan(root) -> dict[str, float]:
             if _is_test_file(name):
                 rel = os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/")
                 files[rel] = measured.get(rel, default)
+    if os.environ.get("PYTEST_ONLY_OUTSIDE_READERS"):
+        from tests._outside import reads_outside
+
+        files = {rel: weight for rel, weight in files.items() if reads_outside(rel)}
     return files
 
 
@@ -490,12 +494,24 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip)
 
 
+def pytest_configure(config):
+    import os
+
+    if os.environ.get("PYTEST_CHECK_OUTSIDE_READERS"):
+        from tests._outside import Watch
+
+        config.pluginmanager.register(Watch(), "outside-readers")
+
+
 def pytest_ignore_collect(collection_path, config):
     """`PYTEST_SHARD=i/N` (CI's `Backend pytest` matrix) collects only shard i of N.
 
     The split is by file and decided BEFORE collection, so a shard imports only its own
     test modules. Unset (local runs), nothing changes. A file the plan does not know (one
-    outside its walk) is placed by a hash of its path, so no file can fall between shards."""
+    outside its walk) is placed by a hash of its path, so no file can fall between shards.
+
+    With `PYTEST_ONLY_OUTSIDE_READERS` too, only the files tests/_outside.py names: what a change
+    outside the backend can break."""
     import os
     import zlib
 
@@ -510,5 +526,7 @@ def pytest_ignore_collect(collection_path, config):
         rel = collection_path.relative_to(config.rootpath).as_posix()
     except ValueError:
         return None
+    if rel not in plan and os.environ.get("PYTEST_ONLY_OUTSIDE_READERS"):
+        return True
     shard = plan.get(rel, zlib.crc32(rel.encode()) % total)
     return True if shard != index - 1 else None

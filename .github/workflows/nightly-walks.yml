@@ -114,7 +114,7 @@ jobs:
             gh issue close "$issue" --comment "The walks passed: $RUN_URL"
           fi
 
-  # The wording, docs and bookkeeping checks (`advisory`) only warn on a PR. This keeps ONE
+  # The wording, docs and bookkeeping checks (`advisory`) block nothing, so no PR waits for them. This keeps ONE
   # issue (label `advisory-checks`) listing what is off on main, closed by the first clean night.
   advisory:
     name: Advisory checks on main
