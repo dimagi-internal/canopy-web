@@ -312,7 +312,7 @@ async function callLink(workspace: string, key: string, token: string, op: AppOp
   if (op.op !== "act") throw new Error("not available on this page");
   const res = await apiV2.POST("/api/public-apps/{workspace}/{key}/link/{token}/actions/{action}", {
     params: { path: { ...P(workspace, key), token, action: op.action } },
-    body: { input: op.input ?? {}, params: {} },
+    body: { input: op.input ?? {}, params: {}, confirm_email: "" },
   });
   return unwrap(res, "That did not work");
 }

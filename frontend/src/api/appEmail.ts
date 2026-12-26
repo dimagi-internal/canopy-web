@@ -37,14 +37,14 @@ const path = (workspace: string, key: string) => ({ workspace, key });
 
 export async function getAppEmail(workspace: string, key: string): Promise<AppEmailScreen> {
   const res = await apiV2.GET("/api/workspace-apps/{workspace}/{key}/email", { params: { path: path(workspace, key) } });
-  return unwrap(res, "Failed to load the app's email");
+  return unwrap(res, "Failed to load the app's email") as unknown as AppEmailScreen;
 }
 
 export async function updateAppEmail(workspace: string, key: string, body: Partial<S["AppEmailPatch"]>): Promise<AppEmailScreen> {
   const res = await apiV2.PATCH("/api/workspace-apps/{workspace}/{key}/email", {
     params: { path: path(workspace, key) }, body: { approve: [], ...body },
   });
-  return unwrap(res, "The change was not saved");
+  return unwrap(res, "The change was not saved") as unknown as AppEmailScreen;
 }
 
 export async function updateAppMessage(workspace: string, key: string, m: Pick<AppMessage, "action" | "effect">,
@@ -52,7 +52,7 @@ export async function updateAppMessage(workspace: string, key: string, m: Pick<A
   const res = await apiV2.PATCH("/api/workspace-apps/{workspace}/{key}/email/messages/{action}/{effect}", {
     params: { path: { ...path(workspace, key), action: m.action, effect: m.effect } }, body,
   });
-  return unwrap(res, "The change was not saved");
+  return unwrap(res, "The change was not saved") as unknown as AppEmailScreen;
 }
 
 export async function testAppMessage(workspace: string, key: string, m: Pick<AppMessage, "action" | "effect">): Promise<EmailActResult> {
@@ -66,14 +66,14 @@ export async function listAppEmails(workspace: string, key: string, state: strin
   const res = await apiV2.GET("/api/workspace-apps/{workspace}/{key}/email/outbox", {
     params: { path: path(workspace, key), query: { state, before, limit: 100 } },
   });
-  return Array.from(unwrap(res, "Failed to load the emails"));
+  return unwrap(res, "Failed to load the emails") as unknown as AppEmailRow[];
 }
 
 export async function actOnAppEmails(workspace: string, key: string, ids: number[], what: "release" | "discard"): Promise<EmailActResult[]> {
   const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/email/outbox", {
     params: { path: path(workspace, key) }, body: { ids, do: what },
   });
-  return Array.from(unwrap(res, "That did not work"));
+  return unwrap(res, "That did not work") as unknown as EmailActResult[];
 }
 
 export async function setWorkspaceAppEmail(workspace: string, on: boolean): Promise<void> {
