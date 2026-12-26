@@ -53,8 +53,10 @@ from fastmcp.tools.base import ToolResult
 from fastmcp.utilities.openapi.director import RequestDirector
 from mcp.types import ToolAnnotations
 
+from apps.common.request_context import mint_request_id
+
 from . import list_answers
-from .audit import write_audit
+from .audit import credential_of, write_audit
 from .rate_limit import BRAIN_RUN_BUCKET, RateLimitError, check_write_limit
 from .refusals import Refusal, as_tool_error
 
@@ -593,13 +595,7 @@ def _principal() -> dict:
     if user_id is None:
         raise Refusal("This tool acts as a canopy user; sign in with a personal access token.")
     method = claims.get("auth_method") or "pat"
-    credential = {
-        "type": claims.get("credential_type") or method,
-        "id": claims.get("token_id"),
-        "label": claims.get("token_label") or "",
-    }
-    if claims.get("turn_id"):
-        credential["turn_id"] = str(claims["turn_id"])
+    credential = credential_of(claims)
     if claims.get("act_as_grant"):
         # An act-as-you token: the person, and the agent acting as them under this grant
         # — re-checked by the in-process request (`_act_as_mcp_refusal`) and logged.
@@ -641,7 +637,7 @@ def _forwarded_headers() -> dict[str, str]:
         headers = get_http_headers(include_all=True)
     except Exception:  # noqa: BLE001 — provenance never fails a tool call
         return {}
-    return {k: v for k, v in headers.items() if k.lower() in FORWARDED_HEADERS and v}
+    return {k.lower(): v for k, v in headers.items() if k.lower() in FORWARDED_HEADERS and v}
 
 
 class CanopyAPITool(OpenAPITool):
@@ -669,6 +665,10 @@ class CanopyAPITool(OpenAPITool):
                               "nor be '.' or '..'")
         principal = _principal()
         principal["mcp_tool"] = self.name
+        # One id for the in-process request, its log lines and its audit row.
+        headers = _forwarded_headers()
+        headers["x-request-id"] = mint_request_id(headers.get("x-request-id", ""))
+        logged = {**acting(principal), "request_id": headers["x-request-id"]}
         method = self._route.method.upper()
         # The path with its ids filled in, so the audit row names WHICH agent or
         # schedule a write touched; body values stay out (they can hold secrets).
@@ -684,24 +684,24 @@ class CanopyAPITool(OpenAPITool):
                 await sync_to_async(check_write_limit, thread_sensitive=True)(principal["user_id"], bucket=bucket)
             except RateLimitError as exc:
                 await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,
-                                  args_summary=summary, ok=False, error=str(exc), **acting(principal))
+                                  args_summary=summary, ok=False, error=str(exc), **logged)
                 raise Refusal(str(exc)) from exc
         token = _current_call.set({
             "principal": principal, "workspace": workspace,
             "json_body": self._route.request_body is not None,
-            "headers": _forwarded_headers(),
+            "headers": headers,
             "file_path": str(args[file_arg]) if file_arg in args else None,
         })
         try:
             result = await super().run(args)
         except Exception as exc:
             await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,
-                              args_summary=summary, ok=False, error=str(exc), **acting(principal))
+                              args_summary=summary, ok=False, error=str(exc), **logged)
             raise as_tool_error(exc) from exc
         finally:
             _current_call.reset(token)
         await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,
-                          args_summary=summary, ok=True, **acting(principal))
+                          args_summary=summary, ok=True, **logged)
         if isinstance(result.structured_content, dict):
             short = None
             if self.name in list_answers.ONE_THING:

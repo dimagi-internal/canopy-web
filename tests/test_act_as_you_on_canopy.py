@@ -595,6 +595,7 @@ def test_mcp_refuses_writes_under_read_and_excluded_tools_under_write(w):
         async_to_sync(mcp.call_tool)("set_turn_mode", {"slug": "hal", "turn_mode": "auto"})
     row = MCPAuditLog.objects.filter(tool="set_turn_mode", ok=True).get()
     assert (row.user, row.acting_agent, row.act_as_grant) == (w["jj"], "eva", str(grant.pk))
+    assert row.turn_id == str(grant.turn_id)
 
 
 def test_the_in_process_request_refuses_an_excluded_route_even_past_the_mcp_filter(w, monkeypatch):
@@ -618,8 +619,9 @@ def test_mcp_refuses_the_token_once_the_turn_ends(w):
 
 def test_every_rest_request_is_a_call_log_row_naming_the_agent(w):
     token, grant, _ = _live_token(w, "write")
-    Client().get("/api/agents/hal/", **bearer_headers(token))
+    answer = Client().get("/api/agents/hal/", **bearer_headers(token))
     row = MCPAuditLog.objects.get(tool="get_agent")
+    assert (row.turn_id, row.request_id) == (str(grant.turn_id), answer["X-Request-Id"])
     assert (row.user, row.acting_agent, row.act_as_grant, row.ok) == (w["jj"], "hal", str(grant.pk), True)
     listed = _browser(w["jj"]).get("/api/events/mcp-calls").json()["items"]
     assert any(i["acting_agent"] == "hal" and i["user_email"] == JJ for i in listed)

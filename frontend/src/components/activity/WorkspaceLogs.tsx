@@ -103,6 +103,7 @@ export function McpCallsTable() {
                 <Th density="roomy">Who</Th>
                 <Th density="roomy">Tool</Th>
                 <Th density="roomy">Call</Th>
+                <Th density="roomy">Turn</Th>
                 <Th density="roomy">Result</Th>
               </Tr>
             </thead>
@@ -115,6 +116,10 @@ export function McpCallsTable() {
                   <Td density="roomy" tone="foreground">{c.user_email || "—"}</Td>
                   <Td density="roomy" tone="foreground" mono className="text-xs">{c.tool}</Td>
                   <Td density="roomy" tone="muted" mono className="text-xs">{c.args_summary}</Td>
+                  <Td density="roomy" tone="muted" mono className="text-xs"
+                      title={c.request_id ? `Request ${c.request_id}` : undefined}>
+                    {c.turn_id || "—"}
+                  </Td>
                   <Td density="roomy" className="text-xs">
                     {c.ok ? <span className="text-success">ok</span>
                       : <span className="text-destructive" title={c.error}>failed</span>}
