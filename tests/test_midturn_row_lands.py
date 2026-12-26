@@ -92,6 +92,16 @@ def test_two_taken_at_once_each_find_their_own_send(busy, delivered):
     assert send.queued_messages(session) == []
 
 
+def test_code_that_arrives_late_is_not_shown_as_the_persons_words(busy):
+    _owner, session, ride = busy
+    note = ("[canopy] Code from before this chat moved computers has arrived: /a is now at /b. "
+            "It was not here until now. Nothing else in your folder changed.")
+    turn = ride("carry on", "c9")
+    transcript_ingest.persist_transcript_rows(session, [{"index": 64, "role": "user", "text": f"carry on\n\n{note}"}])
+    row = Message.objects.get(session=session, turn_index=64)
+    assert (row.source_turn_id, row.plaintext) == (turn.pk, "carry on")
+
+
 def test_an_unmatched_row_keeps_the_line_that_names_its_sender(busy, delivered):
     _owner, session, _ride = busy
     text = delivered("from another agent", who="Hal", email="")

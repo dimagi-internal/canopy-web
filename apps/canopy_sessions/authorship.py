@@ -40,15 +40,22 @@ def without_attachment_note(text: str) -> str:
 
 
 #: What the cloud runner adds under a message when code from before the chat's move arrives with
-#: it (`cloud_runner._restore_late_clones`). Always last but for the attachment note.
-_LATE_CLONES_NOTE = re.compile(
-    r"\s*\[canopy\] Code from before this chat moved computers has arrived: .*"
-    r"Nothing else in your folder changed\.\s*\Z", re.S)
+#: it (`cloud_runner._restore_late_clones`). Last, but for the attachment note.
+_LATE_CLONES_OPENS = "[canopy] Code from before this chat moved computers has arrived: "
+_LATE_CLONES_ENDS = "Nothing else in your folder changed."
 
 
 def without_late_clones_note(text: str) -> str:
-    """`text` without the runner's trailing line about code that arrived late."""
-    return _LATE_CLONES_NOTE.sub("", text or "")
+    """`text` without the runner's line about code that arrived late."""
+    text = text or ""
+    at = text.rfind(_LATE_CLONES_OPENS)
+    end = text.find(_LATE_CLONES_ENDS, at) if at >= 0 else -1
+    if end < 0:
+        return text
+    rest = text[end + len(_LATE_CLONES_ENDS):]
+    if rest.strip() and not _ATTACHMENT_NOTE.match(rest.lstrip()):
+        return text     # words after it: someone is quoting it
+    return text[:at].rstrip() + rest
 
 
 #: The line the cloud runner opens a message with when it delivers it INTO a running
@@ -63,6 +70,12 @@ _RIDER_NOTE = re.compile(
 def without_rider_note(text: str) -> str:
     """`text` without the runner's opening line on a message delivered mid-turn."""
     return _RIDER_NOTE.sub("", text or "", count=1)
+
+
+def as_shown(text: str) -> str:
+    """A person's line as the chat shows it: without what the runner told the agent around it.
+    The attachment note stays, for the chat to draw the files from."""
+    return without_late_clones_note(without_rider_note(text))
 
 
 def as_sent(text: str) -> str:

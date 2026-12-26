@@ -38,8 +38,13 @@ const ATTACHMENT_NOTE = /The user attached the following files?\. Read (?:it|the
 
 /** What the cloud runner adds under a message when code from before the chat's move
  *  arrives with it. Server twin: `authorship.without_late_clones_note`. */
-const LATE_CLONES_NOTE =
-  /\[canopy\] Code from before this chat moved computers has arrived: [\s\S]*Nothing else in your folder changed\.\s*$/;
+const LATE_CLONES_OPENS = "[canopy] Code from before this chat moved computers has arrived: ";
+const LATE_CLONES_ENDS = "Nothing else in your folder changed.";
+
+function withoutLateClonesNote(text: string): string {
+  const at = text.lastIndexOf(LATE_CLONES_OPENS);
+  return at >= 0 && text.trimEnd().endsWith(LATE_CLONES_ENDS) ? text.slice(0, at) : text;
+}
 
 /** A user line as the transcript-echo match compares it: the runner's notes
  *  dropped and ALL whitespace ignored, because the laptop runner types a prompt
@@ -47,7 +52,7 @@ const LATE_CLONES_NOTE =
  *  this, a send with a file, or with a line break, never met its echo: the echo
  *  landed as a second row and the pending one stayed at the bottom. */
 export function comparableText(text: string): string {
-  return text.replace(ATTACHMENT_NOTE, "").replace(LATE_CLONES_NOTE, "").replace(/\s+/g, "");
+  return withoutLateClonesNote(text.replace(ATTACHMENT_NOTE, "")).replace(/\s+/g, "");
 }
 
 /**

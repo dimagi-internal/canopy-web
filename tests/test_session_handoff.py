@@ -1050,5 +1050,7 @@ def test_the_line_about_late_code_is_not_the_persons_words():
             "It was not here until now. Nothing else in your folder changed.")
     files = "The user attached the following file. Read it with the Read tool before replying:\n- /x.png"
     assert authorship.as_sent(f"hello\n\n{note}") == "hello"
-    assert authorship.as_sent(f"hello\n\n{note}\n\n{files}") == "hello"
+    assert authorship.as_sent(f"hello\n\n{note}\n\n{files}").strip() == "hello"
+    assert authorship.as_shown(f"hello\n\n{note}\n\n{files}") == f"hello\n\n{files}"
+    assert authorship.as_shown(f"what is this? {note} please") == f"what is this? {note} please"
     assert authorship.as_sent("hello\n\n[canopy] is a word") == "hello\n\n[canopy] is a word"
