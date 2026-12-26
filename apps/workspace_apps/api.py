@@ -289,6 +289,9 @@ def _email(u) -> str | None:
 # --- the store and installing -------------------------------------------------------------
 
 
+TOO_MANY_UPLOADS = f"At most {services.UPLOADS_PER_HOUR} uploads an hour. Try again later."
+
+
 @router.get("/workspace-app-store/{workspace}/", response=list[StoreAppOut],
             summary="The app store: apps this workspace can install")
 @gate("member")
@@ -662,7 +665,8 @@ def publish_workspace_app_version(request: HttpRequest, workspace: str, key: str
     _require_maintain(request, inst)
     try:
         files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files is not None else None
-        v = services.release(inst, manifest=payload.manifest, user=request.user, note=payload.note, files=files,
+        v = services.release(inst, manifest=payload.manifest, user=request.user,
+                             note=services.checked_note(payload.note), files=files,
                              may_widen=access.may_widen(request.user, inst),
                              authority=access.authority(request.user, inst))
     except services.Refused as exc:
@@ -911,7 +915,7 @@ def upload_workspace_app_file(request: HttpRequest, workspace: str, key: str, co
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except services.TooManyRequests as exc:
-        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT, detail="Too many uploads.") from exc
+        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT, detail=TOO_MANY_UPLOADS) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
     return Status(201, FileOut(id=f.pk, name=f.name, size=f.size, content_type=f.content_type))
@@ -1281,7 +1285,7 @@ def upload_public_app_file(request: HttpRequest, workspace: str, key: str, colle
         f = services.upload(inst, space=LIVE, name=file.name, content_type=file.content_type, body=file.read(),
                             label="", client_ip=client_ip(request), accept=spec["accept"], max_mb=spec["max_mb"])
     except services.TooManyRequests as exc:
-        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT, detail="Too many uploads.") from exc
+        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT, detail=TOO_MANY_UPLOADS) from exc
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:

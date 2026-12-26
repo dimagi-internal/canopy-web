@@ -368,6 +368,11 @@ A template update is taken as a draft (`upgrade=true`), then the same steps.
 ## Reused, not rebuilt
 
 - **Access**: every route declares `@gate`.
+- **A limit refuses; it never shortens** (`manifest._words`, `services.checked_note`, `overlay.new_op`): the message gives
+  the size, the limit and what to do. Every compose validates the stored definition again, so before lowering
+  a limit check that what is stored fits it. A member's uploads are counted per person (an office shares one
+  address), a visitor's per address. A delayed email over `MAX_DELAY_HOURS` is refused before anything is written.
+  A bundle file is sent as base64 in one request, so about 1.9 MB is the most one can be.
 - **Pages**: the dynamic-view sandbox (`apps/dynamic_views/frame.py`: opaque origin,
   `connect-src 'none'`, no `allow-forms`), compiler, kit and protocol. An app page gets an
   `app` prop; a plain view still refuses writes. A bundle page is the same protocol from

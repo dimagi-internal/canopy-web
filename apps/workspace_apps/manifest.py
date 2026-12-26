@@ -130,7 +130,7 @@ EFFECT_TYPES = ("email",)
 
 MAX_COLLECTIONS = 24
 MAX_FIELDS = 60
-MAX_ACTIONS = 80
+MAX_ACTIONS = 150
 MAX_PAGES = 30
 MAX_THEN = 5
 MAX_LINK_DAYS = 60
@@ -149,6 +149,14 @@ MAX_HOST_EVENT_SCHEMA_BYTES = 16 * 1024
 
 def _fail(where: str, why: str):
     raise ValueError(f"{where}: {why}")
+
+
+def _words(where: str, value, most: int) -> str:
+    """Text somebody wrote, refused when it is over `most` characters: cutting it would lose words unseen."""
+    text = str(value or "")
+    if len(text) > most:
+        _fail(where, f"is {len(text):,} characters; at most {most:,}. Shorten it")
+    return text
 
 
 def check_page_code(where: str, code: str, *, fill: bool = False) -> str:
@@ -189,7 +197,7 @@ def _validate_roles(raw) -> dict:
         if cap is not None and cap not in perms.MINIMUM_ROLE:
             _fail(f"roles.{name}.capability", f"must be one of: {', '.join(sorted(perms.MINIMUM_ROLE))}, "
                                                 "or omitted for a role given only by grant")
-        out[name] = {"capability": cap, "description": str(spec.get("description") or "")[:300],
+        out[name] = {"capability": cap, "description": _words(f"roles.{name}.description", spec.get("description"), 300),
                      "origin": spec.get("origin", "template")}
     return out
 
@@ -204,7 +212,7 @@ def _validate_field(where: str, spec, collections: set[str], roles: set[str] | N
                            "origin": spec.get("origin", "template")}
     for text in ("label", "help"):
         if spec.get(text):
-            out[text] = str(spec[text])[:300]
+            out[text] = _words(f"{where}.{text}", spec[text], 300)
     if spec.get("hidden"):
         out["hidden"] = True
     if spec.get("read") is not None:
@@ -247,7 +255,7 @@ def _validate_field(where: str, spec, collections: set[str], roles: set[str] | N
         if not isinstance(labels, dict) or any(k not in options for k in labels):
             _fail(f"{where}.option_labels", "must map options to labels")
         if labels:
-            out["option_labels"] = {k: str(v)[:120] for k, v in labels.items()}
+            out["option_labels"] = {k: _words(f"{where}.option_labels.{k}", v, 120) for k, v in labels.items()}
     if ftype == "ref":
         target = spec.get("collection")
         if target not in collections:
@@ -316,7 +324,7 @@ def _validate_collections(raw, roles: set[str]) -> dict:
         if read not in roles or read == "public":
             _fail(f"{where}.read", "must name a role of this app (not 'public' — use the public projection)")
         entry = {"fields": fields, "read": read, "title_field": spec.get("title_field") or next(iter(fields)),
-                 "label": str(spec.get("label") or name)[:120], "origin": spec.get("origin", "template")}
+                 "label": _words(f"{where}.label", spec.get("label") or name, 120), "origin": spec.get("origin", "template")}
         also = spec.get("read_also") or []
         if not isinstance(also, list) or any(r not in roles or r in BUILTIN_ROLES for r in also):
             _fail(f"{where}.read_also", "must list roles of this app that may also read it")
@@ -624,7 +632,7 @@ def _validate_actions(raw, roles: set[str], collections: dict, settings: dict, l
         if role in ("public", "link") and any("to_param" in e for e in effects):
             _fail(f"{where}.effects", "a public or link action emails only an address on the record")
         entry = {"role": role, "op": op, "collection": coll, "input": list(inputs), "set": dict(sets),
-                 "refs": norm_refs, "label": str(spec.get("label") or name)[:120], "effects": effects,
+                 "refs": norm_refs, "label": _words(f"{where}.label", spec.get("label") or name, 120), "effects": effects,
                  "enabled": bool(spec.get("enabled", True)), "origin": spec.get("origin", "template"),
                  "params": params, "then": _validate_then(f"{where}.then", spec.get("then"), coll, collections,
                                                           params),
@@ -721,7 +729,7 @@ def _validate_links(raw, collections: dict) -> dict:
         if not isinstance(page, str) or not SLUG.match(page):
             _fail(f"{where}.page", "must name the link page (audience 'link') the holder opens")
         out[name] = {"collection": coll, "fields": list(lfields), "actions": list(acts), "days": days, "page": page,
-                     "label": str(spec.get("label") or name)[:120]}
+                     "label": _words(f"{where}.label", spec.get("label") or name, 120)}
     return out
 
 
@@ -743,7 +751,8 @@ def _validate_retention(raw, collections: dict, settings: dict) -> list:
         if coll not in collections:
             _fail(f"{where}.collection", "must name a collection of this app")
         fields = collections[coll]["fields"]
-        entry: dict[str, Any] = {"name": r["name"], "collection": coll, "label": str(r.get("label") or r["name"])[:200],
+        entry: dict[str, Any] = {"name": r["name"], "collection": coll,
+                                 "label": _words(f"{where}.label", r.get("label") or r["name"], 200),
                                  "where": _validate_where(f"{where}.where", r.get("where"), fields, lists=True)}
         if r.get("after_setting") is not None:
             s = settings.get(r["after_setting"])
@@ -974,7 +983,7 @@ def _validate_pages(raw, roles: set[str], collections: dict, links: dict | None 
             _fail(f"{where}.fills", "may only fill declared slots")
         norm_fills = {s: [{"key": f["key"], "code": check_page_code(f"{where}.fills.{s}", f.get("code"), fill=True)}
                           for f in fl] for s, fl in fills.items()}
-        out.append({"slug": slug, "title": str(spec.get("title") or slug)[:120], "audience": audience,
+        out.append({"slug": slug, "title": _words(f"{where}.title", spec.get("title") or slug, 120), "audience": audience,
                     "role": role, "nav": bool(spec.get("nav", True)), "code": code, "sources": sources,
                     "slots": list(slots), "fills": norm_fills, "origin": spec.get("origin", "template"),
                     "forked": bool(spec.get("forked", False)), **_layout(where, spec, audience),
@@ -998,7 +1007,7 @@ def _bundle_page(where: str, spec: dict, slug: str, audience: str, role: str, bu
         if spec.get(k):
             _fail(f"{where}.{k}", "a bundle page is its files: it has no code, slots or sources "
                                   "(it reads through app.query)")
-    return {"slug": slug, "title": str(spec.get("title") or slug)[:120], "audience": audience, "role": role,
+    return {"slug": slug, "title": _words(f"{where}.title", spec.get("title") or slug, 120), "audience": audience, "role": role,
             "nav": bool(spec.get("nav", True)), "kind": "bundle", "entry": entry, "code": "", "sources": [],
             "slots": [], "fills": {}, "origin": spec.get("origin", "template"), "forked": False,
             **_layout(where, spec, audience), **_chrome(where, spec, audience)}
@@ -1018,7 +1027,7 @@ def _validate_settings(raw) -> dict:
         if t not in SETTING_TYPES:
             _fail(f"{where}.type", f"must be one of: {', '.join(SETTING_TYPES)}")
         value = spec.get("value", spec.get("default"))
-        out[key] = {"type": t, "label": str(spec.get("label") or key)[:120], "help": str(spec.get("help") or "")[:300],
+        out[key] = {"type": t, "label": _words(f"{where}.label", spec.get("label") or key, 120), "help": _words(f"{where}.help", spec.get("help"), 300),
                     "default": spec.get("default"), "value": coerce_setting(where, t, value)}
     return out
 
@@ -1086,7 +1095,7 @@ def _validate_scenarios(raw, roles: set[str], actions: dict, collections: dict) 
                     _fail(f"{sw}.expect", "must name a collection")
             else:
                 _fail(sw, "is an {act, as?, input, record?, save?} or an {expect: {collection, where?, count}}")
-        out.append({"name": str(sc["name"])[:200], "steps": steps, "origin": sc.get("origin", "template")})
+        out.append({"name": _words(f"{where}.name", sc["name"], 200), "steps": steps, "origin": sc.get("origin", "template")})
     return out
 
 
@@ -1107,14 +1116,15 @@ def _validate_listing(raw) -> dict:
     if not isinstance(highlights, list) or len(highlights) > 12 or any(
             not isinstance(h, dict) or not h.get("title") for h in highlights):
         _fail("listing.highlights", "must be a list of at most 12 {title, body}")
-    out["highlights"] = [{"title": str(h["title"])[:120], "body": str(h.get("body") or "")[:600]} for h in highlights]
+    out["highlights"] = [{"title": _words("listing.highlights.title", h["title"], 120),
+                          "body": _words("listing.highlights.body", h.get("body"), 600)} for h in highlights]
     shots = raw.get("screenshots") or []
     if not isinstance(shots, list) or len(shots) > 12:
         _fail("listing.screenshots", "must be a list of at most 12 {file, caption}")
     for i, sh in enumerate(shots):
         if not isinstance(sh, dict) or not _SHOT.match(str(sh.get("file") or "")):
             _fail(f"listing.screenshots[{i}].file", "must be screenshots/<name>.png|jpg|webp")
-    out["screenshots"] = [{"file": sh["file"], "caption": str(sh.get("caption") or "")[:300]} for sh in shots]
+    out["screenshots"] = [{"file": sh["file"], "caption": _words("listing.screenshots.caption", sh.get("caption"), 300)} for sh in shots]
     return out
 
 
@@ -1159,7 +1169,8 @@ def _validate_setup(raw, settings: dict, roles: set[str], collections: dict, pag
         go = s.get("go")
         if go is not None and go != "customize" and go not in slugs:
             _fail(f"{where}.go", "must be a member page of the app, or 'customize'")
-        out.append({"id": s["id"], "title": str(s["title"]).strip()[:120], "body": str(s.get("body") or "")[:600],
+        out.append({"id": s["id"], "title": _words(f"{where}.title", str(s["title"]).strip(), 120),
+                    "body": _words(f"{where}.body", s.get("body"), 600),
                     "check": {kind: arg}, "go": go})
     return out
 
@@ -1217,7 +1228,7 @@ def _validate_tasks(raw, roles: set[str], settings: dict) -> dict | None:
         if do == "create" and "title" not in fields:
             _fail(f"{where}.fields", "a create takes the task's title")
         out[name] = {"role": spec["role"], "do": do, "fields": list(fields),
-                     "label": str(spec.get("label") or name)[:120]}
+                     "label": _words(f"{where}.label", spec.get("label") or name, 120)}
     return {"project_setting": key, "read": raw["read"], "actions": out}
 
 
@@ -1361,7 +1372,8 @@ def _validate_host_events(raw) -> list | None:
             _fail(f"{where}.label", "say in a few words what the event does (shown to an admin)")
         if not description:
             _fail(f"{where}.description", "say what the page sends and when")
-        item = {"name": name, "label": label[:120], "description": description[:1000]}
+        item = {"name": name, "label": _words(f"{where}.label", label, 120),
+                "description": _words(f"{where}.description", description, 1000)}
         schema = e.get("payload_schema")
         if schema is not None:
             if not isinstance(schema, dict):
@@ -1504,8 +1516,8 @@ def validate(raw) -> dict:
         _fail("changelog", f"is {len(changelog):,} characters; at most {MAX_CHANGELOG:,}. Say only what this version "
                            "changes: every earlier version keeps its own notes")
     out = {
-        "key": key, "name": name[:120], "description": str(raw.get("description") or "")[:2000],
-        "version": str(raw.get("version") or "")[:40], "changelog": changelog,
+        "key": key, "name": _words("name", name, 120), "description": _words("description", raw.get("description"), 2000),
+        "version": _words("version", raw.get("version"), 40), "changelog": changelog,
         "roles": roles, "settings": settings, "collections": collections, "actions": actions, "pages": pages,
         "links": links, "connections": _validate_connections(raw.get("connections")),
         "retention": _validate_retention(raw.get("retention"), collections, settings),
