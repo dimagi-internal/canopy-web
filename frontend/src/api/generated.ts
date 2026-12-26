@@ -4760,7 +4760,8 @@ export interface paths {
          * @description `canopy.ai.complete` from a member page: the app's manifest must declare `ai`. `model` is
          *     an alias (`fast`, `smart`), never a model id. Answers `{text, content, stop_reason, model,
          *     usage}` (plus `json` when `json_schema` was asked). 403 without the declaration, 429 over
-         *     the per-viewer limit, 502/503 when the model fails or AI is off.
+         *     the per-viewer limit, 502/503 when the model fails or AI is off. In a draft's test copy the answer
+         *     is the app's own made-up one (its manifest's `samples.ai`), never the model's: 409 when none fits.
          */
         readonly post: operations["ai_complete_workspace_app"];
         readonly delete?: never;
@@ -35307,6 +35308,10 @@ export interface components {
             readonly host_events: readonly {
                 readonly [key: string]: unknown;
             }[];
+            /** Samples */
+            readonly samples?: {
+                readonly [key: string]: unknown;
+            } | null;
             /**
              * App Member Roles
              * @default []

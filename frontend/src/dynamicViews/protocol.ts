@@ -77,7 +77,7 @@ export type AppOp =
   | { op: 'history'; record: number }
   | { op: 'upload'; collection: string; field: string; name: string; type: string; bytes: ArrayBuffer }
   | { op: 'open_file'; id: number }
-  /** The tasks of the one project the app declares (`app.tasks.query`). Live work: refused in a draft. */
+  /** The tasks of the one project the app declares (`app.tasks.query`). A draft answers with made-up ones. */
   | { op: 'tasks_query'; filters?: AppTaskFilters }
   /** One of the app's declared task actions, as the viewer (`app.tasks.act`). Never starts a turn. */
   | { op: 'tasks_act'; name: string; key?: string | null; input?: Record<string, unknown> }

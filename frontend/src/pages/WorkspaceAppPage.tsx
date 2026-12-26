@@ -144,7 +144,7 @@ export default function WorkspaceAppPage() {
     <AppFrame
       key={`${draft}:${p.slug}?${search.toString()}${unsent ? hash : ''}`}
       workspace={{ slug: workspace, name: workspaceName }}
-      app={{ key: app.key, name: app.name }}
+      app={{ key: app.key, name: app.name, samples: app.samples }}
       page={p}
       roles={p.audience === 'public' ? ['public'] : [...app.my_roles]}
       params={params}
@@ -201,7 +201,7 @@ export default function WorkspaceAppPage() {
               <div>
                 <span className="font-semibold">TEST COPY</span> — draft v{app.draft?.number}
                 {app.draft?.origin === 'upgrade' ? ` (template ${app.draft?.template_version})` : app.draft?.origin === 'release' ? ` (the whole of version ${app.draft?.template_version})` : ''}. Made-up
-                data only; nothing you do here reaches the live app, a connected account or the AI model, or emails anyone.
+                data and made-up answers only; nothing you do here reaches the live app, a connected account or the AI model, or emails anyone.
               </div>
               <div className="flex gap-3">
                 <Link className="font-medium underline" to={scoped(`/apps/${app.key}/customize`)}>Back to the draft</Link>

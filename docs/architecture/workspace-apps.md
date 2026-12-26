@@ -292,8 +292,8 @@ allowlist (`TASK_FIELDS`: title, notes, due, priority, labels; a create also rec
   dynamic view's task actions), comment through `task_actions.act`; reopen and patch are field
   writes; create files with no agent assignee (a person assignee must hold the `read` role); spawn
   copies a template. Status moves only through done and reopen.
-- **Live work only.** A draft's test copy has no tasks: the routes refuse `?draft` (409), the page
-  host refuses there too, and a scenario names only the app's own actions.
+- **Live work only.** A draft's test copy has none of the project's tasks: the routes refuse `?draft` (409), its
+  pages get the manifest's made-up ones (`samples.tasks`), changed in the tab's memory only, and a scenario names only the app's own actions.
 - **An agent for a person.** `tasks.act_task(..., on_behalf_by_agent=)` runs as the asker's own app
   role and records "<agent> for <person>" (`TaskEvent.by_user` and `by_agent`). Its caller verifies
   the asker.
@@ -349,7 +349,11 @@ Template pages draw what the workspace adds without knowing it (`FieldInputs` /
 1. **Draft** starts as the live app with a **test copy** seeded from `fixtures`: never
    live data, nothing is emailed, the maintainer holds every app role. Its pages may be code nobody
    approved, so they reach nothing real: no connected account, AI model, task or live canopy read
-   (`AppFrame.tsx`, `connectionCalls.ts::usableSurface`, `api.py::_live_only`, `ai_complete_workspace_app`).
+   (`AppFrame.tsx`, `api.py::_live_only`). What they would ask is answered by the manifest's **`samples`**,
+   made-up answers the template declares (`apps/workspace_apps/samples.py`: shape, limits, matching): a connected account and the
+   tasks in the browser, behind the same declared-call and click rules as live
+   (`frontend/src/workspaceApps/sampleAnswers.ts`), AI on the server (`ai.test_copy_answer`). No sample fits: a
+   sentence naming the one to add.
 2. **Change** into the same draft by an agent the maintainer lets onto THIS draft
    (`AppVersion.helpers`: read the guide, add/remove ops, open the test copy, run checks;
    never publish, discard, roll back or start a draft; publishing or discarding ends

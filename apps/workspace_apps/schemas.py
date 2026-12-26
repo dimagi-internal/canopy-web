@@ -186,6 +186,9 @@ class InstallationOut(InstallationSummaryOut):
     agents: list[AppAgentOut] = []
     #: What a member page may send to a site that frames it (`canopy.host.emit`), as the manifest declares.
     host_events: list[dict[str, Any]] = []
+    #: On a test copy only: the made-up answers its pages get where the live app asks Salesforce, Google or the
+    #: project's tasks (the manifest's `samples`). None on the live app.
+    samples: dict[str, Any] | None = None
     #: The app roles an app member may be invited to or given here (`access.app_member_roles`), for
     #: someone who maintains the app; empty otherwise.
     app_member_roles: list[str] = []

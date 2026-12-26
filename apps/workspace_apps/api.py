@@ -242,6 +242,7 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
                            draft=draft, connections=m.get("connections") or [],
                            manifest=m if maintain else None, agents=_offered_agents(inst, maintain),
                            host_events=m.get("host_events") or [],
+                           samples=None if space == LIVE else m.get("samples") or {},
                            app_member_roles=access.app_member_roles(m) if maintain else [],
                            needs_key=space == LIVE and any(services.may_read(m["collections"][c], roles)
                                                            for c in encrypted_records.collections(m)))
@@ -885,13 +886,14 @@ def ai_complete_workspace_app(request: HttpRequest, workspace: str, key: str, pa
     """`canopy.ai.complete` from a member page: the app's manifest must declare `ai`. `model` is
     an alias (`fast`, `smart`), never a model id. Answers `{text, content, stop_reason, model,
     usage}` (plus `json` when `json_schema` was asked). 403 without the declaration, 429 over
-    the per-viewer limit, 502/503 when the model fails or AI is off."""
+    the per-viewer limit, 502/503 when the model fails or AI is off. In a draft's test copy the answer
+    is the app's own made-up one (its manifest's `samples.ai`), never the model's: 409 when none fits."""
     inst = _installation(request, workspace, key)
     try:
         space = _space(request, inst, draft)
         m = services.manifest_for(inst, space)
-        if space != LIVE and m.get("ai"):
-            raise app_ai.Refused(409, "a draft's test copy never asks the AI model: this works once it is published")
+        if space != LIVE:
+            return app_ai.test_copy_answer(payload.model_dump(by_alias=True), manifest=m)
         return app_ai.complete(inst, request.user, payload.model_dump(by_alias=True), space=space, manifest=m)
     except app_ai.Refused as exc:
         raise HttpError(exc.status, str(exc)) from exc

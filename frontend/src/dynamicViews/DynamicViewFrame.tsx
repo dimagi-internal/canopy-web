@@ -22,7 +22,7 @@ import { actOnDynamicViewTask, getDynamicViewGuide, type DynamicViewSource } fro
 import { ViewAgentTasks, type DeclaredTask } from './agentTasks'
 import { connectionClient } from '@/api/connectionCalls'
 import { myCredentials } from '@/connections/credentialSource'
-import { ConnectionCalls, NEEDS_CLICK, pageClickedFrame, refusalMembers, type DeclaredConnection } from './connectionCalls'
+import { ConnectionCalls, NEEDS_CLICK, pageClickedFrame, refusalMembers, type ConnectionClient, type DeclaredConnection } from './connectionCalls'
 import { checkConnect, connectOutcome, disconnectLent, lendStartPath, type LendRequest } from './connections'
 import { checkAsk, endGoogleAccess, GoogleAccessDialog, type GoogleAccessAsk, type GoogleAccessRequest } from './googleAccess'
 import { connectReturnTo, resolveNavigation, resolveRead, type CatalogModel, type ReadContext } from './bridge'
@@ -133,6 +133,8 @@ interface Props {
     canopyReads: boolean
     /** May the page use connections? Only a signed-in member's page. */
     canConnect?: boolean
+    /** A test copy's made-up answers, which stand in for every connected account (`sampleAnswers.ts`). */
+    samples?: ConnectionClient
     /** The app's declared connections, if known here; the server decides when not. */
     connections?: readonly DeclaredConnection[]
   }
@@ -245,6 +247,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           declared: a.connections,
           canConnect: a.canConnect === true,
           draft: a.context.draft,
+          samples: a.samples,
         }
       }
       const saved = !v.preview && sc.view.id > 0 && sc.view.version > 0
@@ -591,6 +594,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           const to = resolveNavigation(ctx.workspace, msg.path, { origin: window.location.origin, base })
           if (to.kind === 'app') navigate(to.to)
           else if (to.kind === 'connect') {
+            if (app?.context.draft) return // a test copy uses no account, so it connects none
             // Only on a click in this view; Google's own consent screen is the ask, and it comes back here.
             if (!pageClickedFrame(frame.current)) return
             to.url.searchParams.set('return_to', connectReturnTo(window.location.pathname, window.location.search, base))

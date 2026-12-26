@@ -1,0 +1,73 @@
+import { describe, expect, it, vi } from 'vitest'
+import { CallQueue, ConnectionCalls, NEEDS_CLICK, type ConnectionClient } from '@/dynamicViews/connectionCalls'
+import { SampleTasks, sampleConnections, type AppSamples } from './sampleAnswers'
+
+const DECLARED = [{
+  provider: 'salesforce', as: 'viewer', reads: [{ method: 'GET', path: 'query' }], writes: [{ method: 'PATCH', path: 'sobjects/Contact/*' }],
+}]
+const SAMPLES: AppSamples = {
+  connections: [
+    { provider: 'salesforce', method: 'GET', path: 'query', query: { q: '*FROM Contact*' }, answer: { status: 200, body: { records: [{ Name: 'Made Up' }] } } },
+    { provider: 'salesforce', method: 'GET', path: 'query', query: { q: '*FROM Lead (x)*' }, refuse: 'You can’t read leads.' },
+    { provider: 'salesforce', method: 'PATCH', path: 'sobjects/Contact/*', contains: 'Ann', answer: { status: 204 } },
+  ],
+}
+
+function screen(clicked: boolean) {
+  const real: ConnectionClient = { request: vi.fn(), openOperation: vi.fn() }
+  const credentialFor = vi.fn()
+  const calls = new ConnectionCalls(real, () => ({
+    surface: { kind: 'app', workspace: 'w', key: 'a' }, declared: DECLARED, canConnect: true, draft: true, samples: sampleConnections(SAMPLES),
+  }), { isActive: () => clicked, queue: new CallQueue(), credentials: { credentialFor } })
+  const untouched = () => {
+    expect(real.request).not.toHaveBeenCalled()
+    expect(real.openOperation).not.toHaveBeenCalled()
+    expect(credentialFor).not.toHaveBeenCalled()
+  }
+  return { calls, untouched }
+}
+const query = (q: string) => ({ provider: 'salesforce', method: 'GET', path: 'query', query: { q } })
+const patch = (body: unknown) => ({ provider: 'salesforce', method: 'PATCH', path: 'sobjects/Contact/003', body })
+
+describe("a test copy's connections", () => {
+  it('answers from the declared samples, and asks nothing real', async () => {
+    const { calls, untouched } = screen(true)
+    expect(await calls.handle(query('SELECT Name\nFROM Contact LIMIT 1'))).toEqual({ status: 200, body: { records: [{ Name: 'Made Up' }] } })
+    await expect(calls.handle(query('SELECT Id FROM Lead (x)'))).rejects.toThrow('You can’t read leads.')
+    await expect(calls.handle(query('SELECT Id FROM Account'))).rejects.toThrow('no made-up answer for GET query')
+    expect(await calls.handle(patch({ FirstName: 'Ann' }))).toEqual({ status: 204 })
+    await expect(calls.handle(patch({ FirstName: 'Bo' }))).rejects.toThrow('Add one to "samples"')
+    untouched()
+  })
+
+  it('keeps the live rules: a write needs a click, and an undeclared call is refused', async () => {
+    const { calls, untouched } = screen(false)
+    await expect(calls.handle(patch({ FirstName: 'Ann' }))).rejects.toThrow(NEEDS_CLICK)
+    await expect(calls.handle({ provider: 'salesforce', method: 'GET', path: 'limits' })).rejects.toThrow("didn't declare")
+    untouched()
+  })
+})
+
+describe("a test copy's tasks", () => {
+  const declared = { read: 'member', actions: {
+    add: { role: 'member', do: 'create', fields: ['title', 'due'] }, finish: { role: 'member', do: 'done', fields: [] },
+    say: { role: 'member', do: 'comment', fields: [] }, edit: { role: 'admin', do: 'patch', fields: ['due'] },
+  } }
+  const open = () => new SampleTasks([{ key: 'S-1', title: 'Late', status: 'todo', due: '2026-02-01' }, { key: 'S-2', title: 'Soon', status: 'done', due: '2026-01-01' }])
+  const keys = (rows: unknown) => (rows as { key: string }[]).map((r) => r.key)
+
+  it('are read and changed in memory, by the rules the app declares', async () => {
+    const t = open()
+    const run = (op: Parameters<SampleTasks['run']>[0], roles = ['member']) => t.run(op, declared, roles, 'Me')
+    expect(keys(await run({ op: 'tasks_query' }))).toEqual(['S-2', 'S-1'])
+    expect(keys(await run({ op: 'tasks_query', filters: { status: 'todo', due_after: '2026-01-15' } }))).toEqual(['S-1'])
+    expect(await run({ op: 'tasks_act', name: 'finish', key: 's-1' })).toMatchObject({ status: 'done', done_by: { name: 'Me' } })
+    expect(await run({ op: 'tasks_act', name: 'say', key: 'S-1', input: { body: 'ok' } })).toMatchObject({ comments: [{ body: 'ok', by: 'Me' }] })
+    expect(await run({ op: 'tasks_act', name: 'add', input: { title: 'New' } })).toMatchObject({ title: 'New', status: 'todo', labels: [] })
+    expect(keys(await run({ op: 'tasks_query' }))).toHaveLength(3)
+    await expect(run({ op: 'tasks_act', name: 'add', input: { title: 'x', status: 'done' } })).rejects.toThrow('does not take: status')
+    await expect(run({ op: 'tasks_act', name: 'edit', key: 'S-1', input: {} })).rejects.toThrow("needs the 'admin' role")
+    await expect(run({ op: 'tasks_act', name: 'finish', key: 'S-9' })).rejects.toThrow('no task S-9')
+    await expect(t.run({ op: 'tasks_query' }, null, ['member'], 'Me')).rejects.toThrow('acts on no tasks')
+  })
+})

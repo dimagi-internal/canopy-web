@@ -18,13 +18,15 @@ import type { DeclaredConnection } from '@/dynamicViews/connectionCalls'
 import type { AppHost } from '@/dynamicViews/hostEvents'
 import type { AppContext, AppOp, ViewScope } from '@/dynamicViews/protocol'
 import { trackAppView } from '@/lib/uiAnalytics'
+import { sampleConnections, sampleTasks, type AppSamples, type SampleTasks } from './sampleAnswers'
 import { sealedCalls, type AppKey } from './sealedCalls'
 
 export type Surface = 'member' | 'preview' | 'public' | 'link'
 
 interface Props {
   workspace: { slug: string; name: string }
-  app: { key: string; name: string }
+  /** `samples`: the made-up answers its manifest declares, for what a test copy's page would ask of the world. */
+  app: { key: string; name: string; samples?: unknown }
   page: AppPage
   roles: string[]
   params: Record<string, string>
@@ -64,6 +66,7 @@ function isCollection(s: Record<string, unknown>): s is CollectionSource {
 
 export function AppFrame({ workspace, app, page, roles, params, surface, draft, link, dataModel, settings, connections, viewer, appKey, onGo, onParams, fill, pageHref, pages, browser, embed }: Props) {
   const [error, setError] = useState<string | null>(null)
+  const samples = app.samples as AppSamples | null | undefined
   // Read through a ref, so a new function from the host each render keeps the frame's `app` the same.
   const paramsTo = useRef(onParams)
   paramsTo.current = onParams
@@ -99,6 +102,10 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
       // On a host site the page's token reaches the app's own routes only (delegation.reaches_app).
       if (embed && op.op === 'ai') throw new Error('canopy\'s AI is not available on a page shown inside another site')
       if (embed && op.op === 'link') throw new Error('a private link is made on canopy, not on a page shown inside another site')
+      if (draft && surface === 'member' && (op.op === 'tasks_query' || op.op === 'tasks_act')) {
+        return sampleTasks(`${workspace.slug}/${app.key}/${draft}`, samples)
+          .run(op, dataModel._tasks as Parameters<SampleTasks['run']>[1], roles, viewer.name || viewer.email)
+      }
       return callApp(workspace.slug, app.key, op, surface, draft, link?.token)
     }
     // A draft's test copy holds sample records only, stored as they are.
@@ -113,6 +120,7 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
       canopyReads: surface === 'member' && !embed && !draft,
       canConnect: surface === 'member' && !embed,
       connections: surface === 'member' && !embed ? connections : undefined,
+      samples: draft ? sampleConnections(samples) : undefined,
       async load() {
         if (surface === 'link') return { record: link?.record ?? {} }
         const sources = page.sources as Record<string, unknown>[]
@@ -138,7 +146,7 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
       },
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [context, page, workspace.slug, surface, draft, link?.token, connections, !!onParams, !!embed])
+  }, [context, page, workspace.slug, surface, draft, samples, link?.token, connections, !!onParams, !!embed])
 
   const scope: ViewScope = useMemo(
     () => ({ workspace, project: null, view: { id: 0, slug: page.slug, title: page.title, version: 0 }, viewer }),
