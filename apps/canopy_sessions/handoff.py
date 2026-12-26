@@ -352,7 +352,8 @@ RECAP_BUDGET = 24_000
 #: between these bounds, so every one of them is in the recap however long the thread.
 RECAP_USER_BUDGET = 16_000
 RECAP_USER_MAX, RECAP_USER_MIN = 2_000, 200
-#: The longest one agent reply is in the recap.
+#: The longest one agent reply is in the recap. The last one is kept whole instead, up to what the
+#: person's messages leave of the budget: it is where unfinished work is listed.
 RECAP_REPLY_MAX = 1_500
 #: How an earlier move's own prompt starts (`TRANSFER_PREAMBLE`, `CARRY_ON_PREAMBLE`,
 #: the resumed head, `restore_late`): a recap of a recap is noise.
@@ -396,14 +397,36 @@ def _speaker(m) -> str:
     return f"Person ({name})" if name else "Person"
 
 
-def conversation_recap(session: Session) -> str:
+def _may_read_on(session: Session, initiator) -> bool:
+    """Whether the agent of a turn in `session` that `initiator` asks for could open this conversation with
+    canopy's own tools: as its asker when its token is theirs (`caller_tokens.is_caller_scoped`), else as the
+    agent's own login, which does not read a person's chat with it."""
+    from apps.agents import turn_context  # noqa: PLC0415 — cycle: turn_context -> harness -> this
+    from apps.harness import caller_tokens  # noqa: PLC0415 — as above
+
+    from . import access  # noqa: PLC0415 — only a transfer's settle needs it
+
+    if initiator is None:
+        return False
+    turn = Turn(chat_session=session, origin=_origin(session), **initiator.fields())
+    agent = turn.acting_agent
+    if agent is not None and turn_context.for_turn(turn, agent).access != turn_context.FULL:
+        return False
+    reader = (turn.initiator_user if caller_tokens.is_caller_scoped(turn)
+              else agent.user if agent is not None else None)
+    return reader is not None and access.readable_sessions(reader).filter(pk=session.pk).exists()
+
+
+def conversation_recap(session: Session, *, initiator=None) -> str:
     """The conversation so far, for an agent that starts fresh on another box.
 
     The new box cannot resume the old one's Claude session, so without this the agent
     knows only the git state and the brief while the person, reading the history in
     canopy-web, assumes it knows the rest. Read from canopy-web's own copy (the
     session page's `conversation` view): every message the person sent, in order, and
-    the agent's replies newest first within `RECAP_BUDGET`, the oldest dropped first.
+    the agent's replies newest first within `RECAP_BUDGET`, the oldest dropped first and
+    the last one whole. When something was cut, it names the call that reads the rest, only
+    to a turn (`initiator`'s) that can make it (`_may_read_on`).
 
     A sensitive conversation's words reach only its own people: none are recapped,
     and the agent is told to ask. Nor are a deleted conversation's, a sealed row's (it
@@ -449,8 +472,8 @@ def conversation_recap(session: Session) -> str:
     replies = [i for i, (m, _t) in enumerate(rows) if m.role != Message.USER]
     omitted = 0
     for n, i in enumerate(reversed(replies)):
-        text = _cut(rows[i][1], RECAP_REPLY_MAX)
-        if len(text) > left:
+        text = _cut(rows[i][1], RECAP_REPLY_MAX if n else max(left, RECAP_BUDGET - RECAP_USER_BUDGET))
+        if n and len(text) > left:
             omitted = len(replies) - n
             break
         entries[i], left = text, left - len(text)
@@ -460,6 +483,10 @@ def conversation_recap(session: Session) -> str:
     if omitted:
         lines.append(f"[{omitted} earlier agent repl{'y' if omitted == 1 else 'ies'} omitted to "
                      "fit; every message from the person is below.]\n")
+    if (omitted or any(entries[i] != rows[i][1] for i in entries)) and _may_read_on(session, initiator):
+        lines.append("To read what was cut or left out: canopy-web's "
+                     f"`list_messages(session_id=\"{session.pk}\", before={rows[-1][0].turn_index + 1})`. For "
+                     "earlier ones, pass the lowest `turn_index` you got as `before`.\n")
     for i in sorted(entries):
         m = rows[i][0]
         when = timezone.localtime(m.created_at, dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -515,8 +542,8 @@ def move_notice(h: SessionHandoff) -> str:
     return f"Moved to {_where(target, same_fleet=same)}{why}. {work}"
 
 
-def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resumed: bool) -> str:
-    """What the agent is told on the target. A session that was idle reports and waits;
+def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resumed: bool, initiator=None) -> str:
+    """What the agent is told on the target, in a turn `initiator` asks for. A session that was idle reports and waits;
     one that was cut off to be moved (`h.carry_on`) does what its brief says."""
     from .placement import CARRY_ON_PREAMBLE, TRANSFER_PREAMBLE  # noqa: PLC0415 — cycle: placement imports this module
 
@@ -568,7 +595,7 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
                if h.carry_on else ", report what you find, and wait.\n"))
     prompt = head + work
     if not resumed:
-        prompt += conversation_recap(h.session)
+        prompt += conversation_recap(h.session, initiator=initiator)
     if h.brief.strip():
         prompt = f"{prompt}\n{h.brief.strip()}\n"
     return prompt
@@ -647,14 +674,15 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
         def enqueue(key: str, ref: dict, *, initiator, **asker) -> Turn:
             if resume:
                 ref = {**ref, "handoff": {**ref["handoff"], "cold_prompt": build_prompt(
-                    h, source_name=source_name, target_name=target.name, resumed=False)}}
+                    h, source_name=source_name, target_name=target.name, resumed=False,
+                    initiator=initiator)}}
             return harness_services.enqueue_turn(
                 session=session, origin=_origin(session),
                 # The handoff's own id: transferring back and forth (the normal shape
                 # of a failover) must never dedupe onto an earlier move's turn.
                 idempotency_key=f"transfer:{session.id.hex}:{h.id.hex}{key}{again}",
                 prompt=build_prompt(h, source_name=source_name, target_name=target.name,
-                                    resumed=resume),
+                                    resumed=resume, initiator=initiator),
                 origin_ref=ref, pinned_runner=target,
                 parent={"session": session}, provenance_extra={"transfer_from": source_name},
                 requested_cli=h.to_cli, initiator=initiator, **asker,
