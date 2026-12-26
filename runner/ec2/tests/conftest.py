@@ -72,6 +72,10 @@ for _name in list(os.environ):
         os.environ.pop(_name)
 os.environ["RUNNER_HOME"] = os.path.join(_BOX_DIR, "runner-home")
 os.environ["STATE_FILE"] = os.path.join(_BOX_DIR, "home", ".canopy-cloud-runner.json")
+# The runner keeps its own files under `~/.canopy` and `~/.canopy-runner`. An agent's real home holds
+# that agent's, which a test may neither meet nor change, and may not be able to.
+os.environ["HOME"] = os.path.join(_BOX_DIR, "home")
+os.makedirs(os.environ["HOME"], mode=0o700)
 CANOPY_STANDIN = os.path.join(_STANDIN_DIR, "canopy")
 with open(CANOPY_STANDIN, "w") as _fh:
     _fh.write('#!/bin/sh\necho "the real canopy CLI is not reachable from the runner tests" >&2\nexit 1\n')
