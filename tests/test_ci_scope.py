@@ -88,7 +88,7 @@ def test_the_readers_are_found_by_what_their_code_names(rel, reads):
 
 
 def test_a_path_in_a_docstring_is_not_a_read():
-    assert not _outside._NAMES_IT.search(_outside._code('def f():\n    """See docs/architecture/x.md."""\n    # runner/ec2/\n'))
+    assert not _outside._NAMES_IT.search(_outside._code('def f():\n    """See docs/architecture/testing.md."""\n    # runner/ec2/\n'))
     assert _outside._NAMES_IT.search(_outside._code('text = (HERE / "docs" / "x.md").read_text()'))
 
 

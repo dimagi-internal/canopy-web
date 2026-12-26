@@ -78,7 +78,7 @@ On a trip the workflow runs `aws ecs update-service --task-definition <the one r
 
 ### Rolling out plain jobs to the cloud boxes
 
-A plain job (a command from a repo's `.canopy/jobs.yaml`, run with no model) is sandboxed by a root broker on the box (`runner/ec2/job_broker.py`; the design is in `runner/ec2/README.md` § Plain jobs). The tests run it against stubs, so **do not rely on jobs on a box until `job_self_check.sh` has printed no FAIL on that box**, and treat turning jobs on like any deploy or fleet change: with the owner's approval.
+A plain job (a command from a repo's `.canopy/jobs.yaml`, run with no model) is sandboxed by a root broker on the box (`runner/ec2/job_broker.py`; the design is in [runner-jobs.md](runner-jobs.md)). The tests run it against stubs, so **do not rely on jobs on a box until `job_self_check.sh` has printed no FAIL on that box**, and treat turning jobs on like any deploy or fleet change: with the owner's approval.
 
 1. Deploy canopy-web as above. A box that doesn't report `jobs` is never offered one.
 2. Roll the runner bytes to the box (`update_runner.sh`, its timer, or the fleet flow in `runner-fleets.md`), then run `python3 /opt/canopy-runner/cloud_runner.py --setup-runners` as root once by hand: it makes the `canopy-job` user, `/var/lib/canopy-jobs`, the lock, the `CANOPY-JOB` iptables chain and the `canopy-job-broker` service. A sensitive-data box gets none of it and takes no jobs.

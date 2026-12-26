@@ -1,31 +1,27 @@
 # Canopy cloud runner on EC2 (CloudFormation)
 
-Infrastructure-as-code for an ephemeral EC2 box that runs a **`kind=cloud`** canopy
-runner: it pairs with canopy-web, claims harness `Turn`s whose target is in its
-capabilities, runs `claude -p` on the turn's prompt, streams the assistant/tool
-output into the `TurnEvent` ledger, and finishes the turn. As of the
-**cloud-agent-bootstrap** milestone it is agent-ready — a real third standby, not
-just a `canopy-web` repo runner. As of
-**run-convergence PR2** it also posts the raw transcript for every turn and CAN
-(opt-in, off by default — see below) become session-capable and `--resume` a
-claude CLI session across turns — see "Session-capable, transcript-posting,
-resumable" below.
+Infrastructure as code for the EC2 machines that run agent turns. A box pairs with canopy-web as a
+**`kind=cloud`** runner, claims queued `Turn`s it may take, runs each in an agent CLI (Claude Code over ACP by
+default, `claude -p` as the fallback: `RunnerExecutor`), streams the output into the turn's ledger and
+transcript, and finishes the turn. What happens to one turn from start to end is
+[`docs/architecture/turn-lifecycle.md`](../../docs/architecture/turn-lifecycle.md).
 
-Everything is declared in **`runner.cfn.yaml`** (CloudFormation, matching
-`deploy/aws/canopy-web.cfn.yaml`): the instance, security group, IAM role, and a
-CFN-managed key pair. The box configures itself via **cloud-init** (no imperative
-SSH provisioning), and reads its secrets from **Secrets Manager** using the
-instance role at boot — secrets are never baked into the template or copied over the
-wire.
+This file is for the person operating a box. How things work is in `docs/architecture/`: the control plane in
+`runners.md` and `runner-routing.md`, updates in `runner-updates.md`, plain jobs in `runner-jobs.md`, fleets in
+`runner-fleets.md`, sign-in in `runner-credentials.md`; each agent's own Unix user is `docs/runbooks/turn-users.md`.
+
+`runner.cfn.yaml` declares everything (instance, security group, IAM role, key pair). The box configures itself
+with **cloud-init** and holds no secret in its template: what it needs is opened from canopy vaults with its own
+key (§ Where secrets live).
 
 ## Files
 - `runner.cfn.yaml` — the whole stack (instance + SG + IAM role + key pair + cloud-init).
-- `cloud_runner.py` — the self-contained (stdlib-only) runner. `up.sh` publishes it to Secrets Manager as the first-boot seed (`seed.py`: a manifest + parts); after that the box updates itself from git (see "Updating the runner code" below).
-- `kms_broker.py` — the root-owned broker that derives with each runner's own KMS ECDH key, for that runner's uid only (stdlib-only; see "Several runners on one machine").
+- `cloud_runner.py` — the self-contained (stdlib-only) runner. `up.sh` publishes it to Secrets Manager as the first-boot seed (`seed.py`: a manifest + parts); after that the box updates itself from git (`docs/architecture/runner-updates.md`).
+- `kms_broker.py`, `aws_broker.py`, `job_broker.py`, `turn_broker.py` (on `broker_base.py`): the root services a runner asks for what its own user may not do: derive with its KMS key, get read-only AWS keys, start a plain job, start a turn as its agent's own user. Each module docstring is its spec.
 - `_lib.sh` — what the three lifecycle scripts must agree on: the runner-name → stack mapping and the seed's secret names.
 - `seed.py` — builds the first-boot seed (manifest + ≤60 KB parts, sha256-checked on the box).
 - `prune_caches.py` — bootstrap step 4b: drops plugin-cache versions nothing has installed, and npm/uv download caches.
-- `update_runner.sh` — the auto-updater: installs the DEPLOYED runner sha when this box is behind — at once, handing running turns to the new daemon (see "Turns survive an update"), or at the box's next idle moment for a daemon that cannot hand off. Run on a 30-minute systemd timer via a thin `/usr/local/bin/canopy-runner-update` shim, and read from the canopy-web clone so it ships by deploy like everything else. It installs a sha only when it is a commit on canopy-web's `main`, which the box fetches itself (`refs/heads/main` only); any other sha is refused, the running code stays, and the refusal shows as the runner's `update` check. The runner's package clone (`sync_runner_src`) and the brokers follow the same rule.
+- `update_runner.sh` — the auto-updater, on a 30-minute systemd timer; read from the canopy-web clone, so it ships by deploy like everything else (`docs/architecture/runner-updates.md`).
 - `bootstrap_agents.sh` — idempotent bootstrap of the BOX (tooling, gog's keyring, the canopy plugin + CLI, Claude Code itself, caches); each agent is prepared by canopy's `canopy agent prepare --runner`. Runs ON the box, from the runner's own `canopy-web` clone (`RUNNER_SRC_DIR`) — not baked into the template. See "Bootstrap" below.
 - `secrets.sh` — put/update this runner's secrets in Secrets Manager (values read from a file/stdin, never shell history).
 - `up.sh` — preflight every one-time prerequisite, publish the seed, `cloudformation deploy` (updates via a reviewed change set); pulls the private key from SSM for SSH; invites a new box to pair (prints the approve link) and waits for it.
@@ -73,7 +69,7 @@ re-run `up.sh` for a new one. An update of a stack whose runner exists needs no
 invitation: a replaced instance re-attaches by its role. Flow and rules:
 `docs/architecture/runner-credentials.md` § How a runner signs in.
 
-**A second box, proven without routing any work to it** (what was run on 2026-10-04):
+**A second box, proven without routing any work to it:**
 ```bash
 ./up.sh   --name cloud-ec2-test --workspace dimagi --standby # stack canopy-cloud-runner-test; claims no
                                                              # repo or chat turns (RunnerProjects='', RunnerSessions=0)
@@ -150,7 +146,7 @@ yet"); only no answer falls back to the registry.
 
 Watch it come up / work:
 ```bash
-ssh -i canopy-cloud-runner-test-key.pem ubuntu@<ip> 'journalctl -u canopy-runner -f'
+ssh -i canopy-cloud-runner-test-key.pem ubuntu@<ip> 'journalctl -u "canopy-runner*" -f'
 # cloud-init progress: ssh ... 'sudo cat /var/log/cloud-init-output.log'
 ```
 
@@ -161,12 +157,10 @@ every box. `up.sh`/`wire.sh` check each before writing anything and print the fi
 | prerequisite | checked by | fix |
 |---|---|---|
 | AWS SSO session for `labs` | `up.sh`, `down.sh` | `aws sso login --profile labs` |
-| operator token `~/.claude/canopy/workbench-token` authenticates (checked FIRST, before AWS) | `up.sh` | `/canopy:canopy-web-pat-mint` |
+| operator token `~/.claude/canopy/workbench-token` authenticates (checked first, before AWS) | `up.sh`, `wire.sh`, `down.sh` | `/canopy:canopy-web-pat-mint` |
 | a NEW box's workspace (`--workspace <slug>`, one you belong to) | `up.sh` (lists yours) | pass `--workspace`; an update keeps the stack's own `RunnerWorkspace` |
 | approving the new box's pairing invitation (one passkey touch) | `up.sh` (prints the link, waits `--approve-minutes`, default 30) | open the `approve:` link; it is also emailed to you |
 | a Claude credential in the new box's vault | `wire.sh` (waits for a probe) | the box's Credentials tab (`wire.sh` prints it): Make its key, then + Token / + API key |
-| `canopy/cloud-runner/gog-keyring-password` | `up.sh` | any strong password, `./secrets.sh gog <file>` |
-| operator token `~/.claude/canopy/workbench-token` | `wire.sh`, `down.sh` | `/canopy:canopy-web-pat-mint` |
 | per agent: GitHub delegation (owner's token) | `wire.sh` | agent Settings → External accounts → GitHub (the owner) |
 
 ## Where secrets live, and which key reads them
@@ -202,8 +196,8 @@ report of which features work, sent on every heartbeat; the list shows a red/amb
 | `claude.version` | `claude --version` does not run |
 | `canopy.cli` | the canopy CLI did not run (fail) or is behind the marketplace plugin (warn) — Refresh |
 | `plugins` | an installed plugin still lags the clone it is installed from `PLUGIN_REFRESH_GRACE_SECONDS` after that clone moved (the reason is in `~/.claude/canopy/fleet-update.log`), or the installed canopy plugin is older than canopy's release (warn). Ok or not, the detail names each installed version and which were compared with their clone, e.g. `canopy 0.2.920 · ace 0.13.2204 · nova 1.2.0 (the rest current with their clones; nova not compared: no clone)` |
-| `disk` | root volume ≥ 80% (warn) / ≥ 90% (fail) — the runner sweeps scratch and prunes caches on its own, beside running turns too; a fail that stays is not scratch: grow `VolumeSize` (see "Disk") |
-| `scratch` | the disk sweep kept an old dir in `/tmp` or `WORK_DIR` because it holds work that exists nowhere else (uncommitted, or commits on no remote) — push or discard it; nothing else needs doing (see "Disk") |
+| `disk` | root volume ≥ 80% (warn) / ≥ 90% (fail) — the runner sweeps scratch and prunes caches on its own, beside running turns too; a fail that stays is not scratch: grow `VolumeSize` (§ Disk) |
+| `scratch` | the disk sweep kept an old dir in `/tmp` or `WORK_DIR` because it holds work that exists nowhere else (uncommitted, or commits on no remote) — push or discard it; nothing else needs doing (§ Disk) |
 | `clones` | an agent's (or project's) clone cannot fetch its origin and is older than `CLONE_STALE_SECONDS` (30 min): new chat sessions are cut from it and run STALE skills/CLAUDE.md. A private repo needs the agent's GitHub delegation (the runner fetches with it in its own git process, never in a confined turn's env) |
 | `github.<slug>` | the agent's owner has lent no GitHub token, or it is expired / cannot open a PR on the agent's repo — the OWNER sets it at the agent's Settings → External accounts → GitHub; checked at boot, so Refresh (or wait for the next bootstrap) to re-check |
 | `env.<slug>` | the agent's `~/.<slug>/.env` could not be resolved from its Canopy vault when a turn was claimed (the CLI's reason in the detail) — turns run on the last good values, which may be stale. Fix the vault; the next claim after `AGENT_ENV_TTL_SECONDS` (300) retries |
@@ -227,18 +221,13 @@ updates Claude Code (into `~/.local`, which shadows cloud-init's frozen copy in
 never restarts itself twice within 30 minutes. The request stays pending until
 the box reports a newer bootstrap.
 
-**Why the runner has its own clone.** `/opt/canopy-web` is reachable by agent
-turns, and on 2026-09-22 one left it on a local branch: the next start's
-`git pull --ff-only` failed and the three packages above were never loaded, while
-the box read online + ready for six hours. `RUNNER_SRC_DIR` belongs to the runner
-alone and is RESET on every start (never merged into) to the commit in
-`build-info.json` — the deployed cloud sha, whose path list covers every package
-it loads, so the packages always match the `cloud_runner.py` running them and a
-rollback rolls them back too. Only a box with no stamp tracks origin/main (its
-`code_clone` check warns). A clone that cannot sync is still loaded as it was. `/opt/canopy-web` stays for the
-auto-updater, which only ever `git show`s from it, and its hooks refuse commits
-there (`pre-commit`) and worktrees made from it (`post-checkout`), naming the
-right command (#1131).
+**The runner has its own clone** (`RUNNER_SRC_DIR`), never `/opt/canopy-web`, which agent turns can reach: a turn
+that left that one on a local branch would stop the runner loading its packages. The runner's clone is RESET on
+every start (never merged into) to the commit in `build-info.json`, so the packages always match the
+`cloud_runner.py` running them and a rollback rolls them back too. A box with no stamp tracks origin/main (its
+`code_clone` check warns). A clone that cannot sync is still loaded as it was. `/opt/canopy-web` is the
+auto-updater's, which only `git show`s from it; its hooks refuse commits there (`pre-commit`) and worktrees made
+from it (`post-checkout`), naming the right command.
 
 **Where turns work on a repo.** Every checkout a turn works in is its own
 worktree of one shared bare clone per repo (`$WORK_DIR/repos/.clones/<repo>.git`),
@@ -254,14 +243,9 @@ use; one with local changes, or on a branch, is left alone.
 
 ## Bootstrap (agent-fleet provisioning)
 
-`cloud_runner.py`'s `main()` clones/pulls `canopy-web` to `/opt/canopy-web` and runs
-`runner/ec2/bootstrap_agents.sh` from that clone once per service start —
-**after** `fetch_and_stage_credential()` has staged this runner's credential bundle (the box holds
-no per-agent key and no GitHub token — those come per agent from canopy-web; see the docstring on
-`bootstrap_agent_fleet()` for exactly why the ordering has to be this way round, not
-a cloud-init `ExecStartPre`). The script is idempotent — each step is `OK`-skipped when
-already satisfied — and best-effort per agent: one agent's problems log loudly but do not
-stop the others, and do not block the runner from starting up and claiming turns.
+The runner runs `bootstrap_agents.sh` once per service start, after `fetch_and_stage_credential()` has opened its
+Claude credentials (the order matters: `bootstrap_agent_fleet()`'s docstring). The script is idempotent and
+best-effort per agent: one agent's problems log loudly but do not stop the others, nor the runner from claiming.
 
 **The script prepares the BOX; canopy prepares each AGENT** (canopy
 `docs/architecture/agent-setup-lifecycle.md`). Steps: (1) install/verify `uv`, the
@@ -271,13 +255,11 @@ from canopy-web (`AGENT_SLUGS` only offline); (4) the `canopy` Claude plugin, Cl
 and the CLI brought current — BEFORE (3), because the CLI is what prepares the agents;
 (3) per agent, `canopy agent prepare --runner --slug <s>` — the ONE implementation,
 shared with laptops: credentials from canopy-web (`/credentials/resolve`, with this box's
-token), clone/pull the repo canopy-web records into `/opt/agents/<slug>`, write
+token), clone/pull the repo canopy-web records into `$AGENT_ROOT/<slug>`, write
 its `.env` from the agent's Canopy vault (`env_ok`), its plugin and required plugins
 (node deps, key files), `bin/<slug>-setup`, the Gmail client and the NEWEST of the
 vault's and canopy-web's token, a real gmail call (`mailbox_ok`, `turn_ready`), then the
 readiness report (`GET /api/agents/<slug>/readiness`); (4b) prune caches; (5) summary.
-Drilled on a standby (cloud-ec2-prep, 2026-10-15) — readiness matched the old bash agent
-for agent before that bash was removed.
 
 Bootstrap is the FIRST writer of `~/.<slug>/.env`, not the only one: when a turn is
 claimed, the runner runs `canopy cred sync` for that agent (its own key, the vault
@@ -288,11 +270,11 @@ reports `env.<slug>` on the runner's health. An agent this box has never seen is
 prepared on its first claim, alone (`prepare_agent`).
 
 **Agent turns run in their own worktree of the agent's clone.** A turn whose target
-resolves to an agent with a clone under `/opt/agents/<slug>` runs `claude -p` in a
+resolves to an agent with a clone under `$AGENT_ROOT/<slug>` runs in a
 worktree of it at `WORK_DIR/agents/<slug>/<turn>` (the clone is freshly `git
 pull`ed at claim), not in a throwaway scratch dir — so it sees the agent's real
 config and skills, and two concurrent turns for one agent no longer share a
-working tree (#1141). The clone's git-ignored files (`.env`, `node_modules`, local
+working tree. The clone's git-ignored files (`.env`, `node_modules`, local
 settings) are symlinked in. A clean worktree is removed when the turn finishes;
 one with uncommitted work or an unpushed branch is kept and logged, and swept
 after a day once clean. Where each turn's CLI session ran is recorded, so a chat
@@ -301,153 +283,37 @@ keeps across turns that is neither tracked nor ignored belongs in `~/.<slug>/`.
 Project/session turns, and an agent bootstrap hasn't reached yet, keep their own
 `WORK_DIR` directories.
 
-**Updating bootstrap logic** is a `git push` to `canopy-web` main + a
-`systemctl restart canopy-runner` on the box (or just wait for the next restart) —
-unlike `cloud_runner.py` itself (baked into UserData; see "Updating the runner
-code" below), it is NOT tied to the stack's cloud-init generation.
+**Updating bootstrap logic** is a deploy, like the runner's own code: `bootstrap_agents.sh` is one of the paths the
+deployed sha covers, and the box runs it from its clone.
 
-## Session-capable, transcript-posting, resumable (run-convergence PR2)
+## Chats, transcripts and resume
 
-The runner CAN declare **`capabilities.sessions: true`**, opt-in via
-**`RUNNER_SESSIONS=1`** (default **OFF**) — this is what makes it eligible to claim
-chat/session-targeted `Turn`s at all (`claim_next_turn` gates those on
-`Runner.session_capable()`, apps/harness/models.py). **Do not turn this on yet.**
-This runner has no durable-record path for a chat session: on labs
-(`CHAT_STUB_EXECUTOR=False`), every session is stamped `transcript_sourced` at
-creation, which means the reduced `TurnEvent`s this runner posts to
-`/turns/{id}/events` never become durable `Message` rows and the user's own line is
-never durably written either — the only durable path is
-`POST /runners/{id}/session-stream` with per-line transcript ordinals, which today
-has exactly one caller, `runner/canopy_runner` (the laptop runner). Flipping
-`sessions` on today means a chat this runner claims streams a perfect-looking live
-reply and then loses the ENTIRE conversation the moment the user reloads the page.
-Flip the default only once that path (`session-stream` + `/streams` + `/backfills`)
-is built here too. It is **not yet a CloudFormation parameter**
-(`runner.cfn.yaml` only templates
-`RUNNER_PROJECTS`/`RUNNER_AGENTS`/`RUNNER_WORKSPACE`/`RUNNER_NAME` into
-`runner.env`); enabling it today means adding `RUNNER_SESSIONS=1` to
-`/opt/canopy-runner/runner.env` by hand and restarting the service — don't, until
-the durable-record work above ships. Capabilities are re-synced on every restart
-(`pair_or_load` `PATCH`es an already-paired runner's capabilities in place, via
-`PATCH /api/harness/runners/{id}`), so a later flip of the default takes effect on
-the next restart without re-pairing (which would otherwise orphan its
-`RunnerBinding`s).
+- **Chat turns are on by default** (`RunnerSessions=1`; `--standby` sets 0). It is what makes the box declare
+  `capabilities.sessions`, without which `claim_next_turn` gives it no chat turn. Capabilities are re-sent at every
+  start, so a change needs a restart, never a re-pair (which would orphan its `RunnerBinding`s).
+- **A chat's durable record is its rows**, posted with transcript ordinals to
+  `POST /runners/{id}/session-stream` (`_post_stream_rows`) while the turn runs and once more at its end. The
+  turn's `TurnEvent` ledger is a live, lossy stream, never the record.
+- **The raw transcript** goes to `POST /api/harness/turns/{id}/transcript` from the `claude -p` executor
+  (`run_claude`) only. Batches are cut by bytes, not lines, because the server refuses a request over
+  `TRANSCRIPT_APPEND_MAX_BYTES`; a background thread flushes a quiet stream (`TRANSCRIPT_FLUSH_SECONDS`); a line too
+  large to send becomes a `canopy_runner_line_dropped` marker; each batch's `batch_id` is scoped to the turn and
+  attempt, so a retry never collides with an earlier attempt. **A transcript failure never fails the turn.**
+- **Every turn of one chat runs in the same directory** (`WORK_DIR/sessions/<chat session id>`, never keyed on the
+  turn): Claude Code finds a session to resume by a directory name made from the cwd, so a session made under one cwd
+  is invisible under another. `_resume_target_exists` checks the transcript is there before resuming, and starts
+  fresh if it is not.
+- **A resume is retried fresh once, and only if it produced nothing.** After any output a failure is the task's own:
+  running it again under a new session would repeat its work.
+- A binding is reused only by the runner AND host that recorded it (`RunnerBinding.reusable_by`), so a new
+  instance never "resumes" a session it never ran.
 
-**Raw transcript, forwarded verbatim.** Every raw `claude -p --output-format
-stream-json` line — whether or not it parses as JSON — is ALSO forwarded to
-`POST /api/harness/turns/{id}/transcript`, in addition to the reduced
-`assistant`/`tool_start`/`tool_end` `TurnEvent`s already streamed for the live UI.
-This is the durable, re-derivable artifact cost/structure aggregators read from
-(apps/harness's `TurnTranscript` model); the ledger stays a live, lossy stream on
-purpose. Batching is **by bytes, not line count** — the server caps a single
-request at 1 MiB of line bytes (`TRANSCRIPT_APPEND_MAX_BYTES` in
-`apps/harness/api.py`) and 422s over it, since a single large tool result can
-exceed a naive per-N-lines batch — `cloud_runner.py` flushes at 512 KiB
-(`TRANSCRIPT_FLUSH_BYTES`) or **every 10s on a dedicated background thread**
-(`TRANSCRIPT_FLUSH_SECONDS`), whichever comes first, well under the server's cap.
-The background thread is what makes the time trigger actually periodic — the byte
-trigger alone only runs when a NEW line arrives, so a long-quiet stdout (a
-multi-minute tool call) would otherwise hold buffered lines in memory indefinitely.
-A single line too large to ever fit the server's cap is replaced with a synthetic
-`canopy_runner_line_dropped` marker (never silently dropped with no trace). Every
-batch carries a unique `batch_id` scoped to `(turn, attempt, seq)` so a
-resume-fallback retry (see below) can never collide with — and silently no-op-drop
-— an earlier attempt's batch, and a transient POST failure (5xx/timeout) retries a
-few times with that SAME id before giving up on just that slice; the server's
-`truncated` response flag is honored (further posting for that turn stops once the
-server has stopped storing it). A transcript failure is logged and swallowed:
-**it never fails the turn**, and buffered-but-unflushed content is still flushed
-in a `finally` even if the read loop itself raises (e.g. a dropped WS `emit`).
-
-**Real `--resume` continuity, with a stable per-session working directory.**
-A session turn's CLI session id is captured from the first stream-json line that
-carries one (normally `system`/`init`, which fires before any other output) and
-round-tripped through the EXISTING resolve-session/record-session RPCs
-(`POST /api/harness/runners/{id}/resolve-session` / `record-session`) so a later
-turn on the same canopy `Session` can pass it back as `--resume <id>` instead of
-cold-starting. Concretely: `_session_resume_plan` asks resolve-session for a
-reusable handle before running claude; `_record_session_resume` reports the fresh
-(or reused) session id back after the turn. This reuses `RunnerBinding.session_key`
-— documented as "engine-agnostic ... was emdash_task" — rather than a
-`Session.cli_session_id`-style column (no such field exists anywhere in the
-codebase despite the originating plan naming one — confirmed by grep; see
-`_session_resume_plan`'s docstring). `cloud_runner.py` also sends a `session_id`
-field on every record-session call (currently a documented no-op server-side), so
-wiring a real column for this later needs zero runner-side changes. Reuse is
-additionally gated on a stable `RUNNER_HOST` value (defaults to `RUNNER_NAME`) sent
-on every heartbeat/pairing call — `RunnerBinding.reusable_by` requires the runner id
-AND host to match the ones that recorded the binding, so a brand-new EC2 instance
-correctly cannot "resume" a session it never actually ran.
-
-Critically, **every turn on the same canopy Session runs in the SAME working
-directory** (`WORK_DIR/sessions/<chat_session_id>`, keyed on the canopy Session id,
-never the turn id) — Claude Code resolves a `--resume` target by a cwd-derived
-project directory (`~/.claude/projects/<cwd with '/','.' -> '-'>/<session-id>.jsonl`),
-so a session id captured under one cwd is invisible under a different one. Before
-ever invoking `--resume`, `_resume_target_exists` checks that file actually exists
-under the turn's cwd — the cheap local equivalent of
-`runner/canopy_runner/canopy_runner/execute.py`'s verify-before-reuse (it reads emdash's DB
-before driving a task; this reads the filesystem before resuming a transcript) — and
-drops straight to a fresh spawn if it doesn't, rather than ever invoking a doomed
-`--resume`. As a second-layer safety net, if the file existed but the CLI still
-yields NOTHING (exits non-zero having emitted no stream-json lines at all), `run_claude`
-retries **once** as a fresh spawn (no `--resume`). A failure that happens AFTER real
-output was produced under a resumed session is treated as a genuine task failure and
-is never retried (retrying would silently duplicate work under a new session).
-
-**What was and was not verified.** There is no live cloud runner instance running
-today (the EC2 stack is down), so none of this has been exercised against a real
-`claude` binary or a real canopy-web deployment. What IS covered, by unit tests
-under `runner/ec2/tests/` (mocking `subprocess.Popen` and the runner's own
-`_api` helper — see the test file for exactly what's stubbed): capability
-env-gating (default OFF) and the pair-time `PATCH`-in-place sync; byte-bounded
-transcript batching including the oversized-line marker and driving `run_claude`'s
-own byte-threshold flush (not just the pure helper); the periodic background flush
-actually firing during a simulated multi-second-quiet stdout; transcript POST retry
-+ truncation handling; `--resume` argv construction; the resume-target
-filesystem-existence gate (including the stable-per-session-cwd behavior itself —
-two different turn ids on the same chat_session_id resolve to the same directory);
-the resolve-session/record-session request shapes (including the
-agentless-and-projectless-session degrade-to-fresh-spawn case, with a
-non-vacuous-pass assertion that `_api` was actually called); `run_claude`'s
-session-id capture, transcript forwarding, the resume-fails-then-falls-back
-behavior (and that a genuine post-resume failure does NOT retry); and that a
-mid-loop exception (e.g. a broken `emit`) still flushes buffered transcript/events
-in the `finally` rather than dropping them. Not verified: the real
-`claude -p --output-format stream-json` event shape (the `system`/`init` event
-carrying `session_id`, and Claude Code's cwd-encoding convention for
-`~/.claude/projects/`, are both documented CLI behavior, not something captured
-from a live run here), real network behavior against `apps/harness`'s actual
-endpoints, and end-to-end resume against a real, previously-`--resume`d Claude
-session.
-
-## Per-agent canopy-web PAT (TODO — not yet provisioned)
-
-Every agent currently fails `canopy doctor`'s workbench-token check on this box.
-The check is being fixed to honor `CANOPY_WEB_PAT` (jjackson/canopy#400), because
-the file it wants can only be produced by `/canopy:canopy-web-pat-mint` — a
-browser loopback flow that cannot run on a headless host. But the box should also
-stop borrowing the runner's own `CANOPY_TOKEN` for agent work: agents are already
-their own canopy-web users, so a **per-agent PAT** gives per-agent attribution and
-per-agent revocation for free.
-
-This follows the normal fleet standard (the agent's Canopy vault) — no new auth
-primitive. `canopy agent prepare` does it: it mints the agent's own token
-(`POST /api/agents/<slug>/canopy-token`, which creates the agent's canopy login if it has
-none — never adopts an existing account) and stores it in the agent's vault as
-`CANOPY_WEB_PAT`, without printing it. The canopy CLI on the box then opens the vault and
-hands the value to each turn when the agent's next turn is claimed (and at every
-bootstrap).
-
-`canopy_web.resolve_pat()` already reads `CANOPY_WEB_PAT` ahead of the token file,
-so nothing else has to change once the value is there.
-
-## Device binding: the box's instance role (Canopy Vault, #1549)
+## Device binding: how a box proves itself
 
 An agent's credentials are resolved only for a request
-carrying a proof from an APPROVED device key of a runner it routes to. An EC2 box has no
-Secure Enclave or TPM, so its key is its **instance role** (`kind=aws-iam`, the HashiCorp
-Vault AWS-auth pattern):
+carrying a proof from an APPROVED device key of a runner it routes to. A runner
+on a box that runs several signs with a software key in its own home (§ Several runners on one machine). A box of
+one runner has no Secure Enclave or TPM, so its key is its **instance role** (`kind=aws-iam`):
 
 - **At start** `cloud_runner.py` reads the role's credentials from IMDSv2, sends ONE
   `sts:GetCallerIdentity` to learn the role ARN, and registers it:
@@ -466,7 +332,7 @@ Vault AWS-auth pattern):
 - The signer is stdlib (this file must stay stdlib-only); `tests/test_aws_device_proof.py`
   checks it byte-for-byte against botocore's `SigV4Auth`. Each stack has its own
   `RunnerRole`, so approving a role approves exactly that box.
-- **Zero-knowledge vault (#1550).** A role cannot do ECDH, so the box also holds a software
+- **Zero-knowledge vault.** A role cannot do ECDH, so the box also holds a software
   ECDH key (`~/.canopy/device-key/ecdh.pem`, 0600) that a ZK agent's vault key is wrapped
   to. `cloud_runner.py` stays stdlib-only: it asks the canopy CLI to make it
   (`canopy vault device --ecdh-jwk --kind aws-iam` → the PUBLIC JWK) and sends it as
@@ -477,8 +343,7 @@ Vault AWS-auth pattern):
 
 ## Vault standard
 
-See "Where secrets live" above for WHICH KEY reads which vault — this section is
-only about naming. An agent's values are named entries in its own Canopy vault
+Which key reads which vault is § Where secrets live; this is about names. An agent's values are named entries in its own Canopy vault
 (e.g. `gog-token`, `canopy-pat`), and fleet-wide ones (`gog-oauth-client`,
 `canopy-drive-folder`) live in the tenant's workspace vault. Which vault is whose is
 whatever canopy-web has recorded for that agent or workspace — it is never derived
@@ -513,26 +378,20 @@ the two by the token's `created_at`. So after re-minting, press **Refresh** on t
 runner (or wait for its next bootstrap) and read `GET /api/agents/<slug>/readiness`.
 The imported file is never left on disk (`shred -u`, falling back to `rm -f`).
 
-## Secrets (in Secrets Manager, under `canopy/cloud-runner/`)
-- `canopy/cloud-runner/canopy-pat` — **no longer needed by a new box.** A new stack sets `CanopyTokenSecret=''`, so the box holds no PAT and pairs by invitation (below); `up.sh` neither checks nor reads it. A stack made before that keeps its `CanopyTokenSecret` on update, and its box (already paired, keyless) does not need the PAT either; the boot script tolerates a named secret that is gone. So the secret can be deleted once no stack reads it — a **human AWS step after the deploy** (`aws --profile labs secretsmanager delete-secret --secret-id canopy/cloud-runner/canopy-pat`), not done by any script.
-- `canopy/cloud-runner/gog-keyring-password` — read only by a box built before it ran several runners. A box of several runners derives each agent's keyring password from its runner's own secret; `up.sh` no longer requires this one. **Do not copy ace-web's live OAuth blob** — its refresh tokens rotate on every use, so a second consumer gets invalidated (verified: it 401s / can't refresh).
+## Secrets Manager (`canopy/cloud-runner/`)
 
-`up.sh` publishes the first-boot seed itself (`seed.py`), not staged by hand:
-- `canopy/cloud-runner/runner-seed` — a JSON manifest: `{format, parts, sha256, sha, committed_at}`. The `sha`/`committed_at` are the seed's provenance, which the box stamps into `/opt/canopy-runner/build-info.json` so its first auto-update check can answer.
-- `canopy/cloud-runner/runner-seed-part-<i>` — `cloud_runner.py` as gzip+base64, in ≤60 000-char slices. Written before the manifest; the box concatenates, decodes, and refuses bytes whose sha256 does not match the manifest (a box booting mid-publish fails its start and systemd retries).
+It holds only the first-boot seed, which `up.sh` publishes (`seed.py`):
+- `runner-seed`: a JSON manifest `{format, parts, sha256, sha, committed_at}`. `sha`/`committed_at` say where the
+  bytes came from; the box stamps them into `/opt/canopy-runner/build-info.json`, so its first update check can
+  answer.
+- `runner-seed-part-<i>`: `cloud_runner.py` as gzip+base64 in slices, because Secrets Manager caps one value at
+  65,536 bytes. Written before the manifest; the box refuses bytes whose sha256 does not match it, and systemd
+  retries.
 
-Why parts: Secrets Manager caps a value at 65 536 bytes, and on 2026-10-04 the
-single-value seed (`runner-code`, 91 KB encoded) made every `up.sh` fail on
-`PutSecretValue`. **The legacy `canopy/cloud-runner/runner-code` + `runner-code-sha`
-are no longer written** but are left exactly as they were: stacks created before
-the change (the live `canopy-cloud-runner`, as of 2026-10-04) have the old
-`canopy-fetch-env` baked into their UserData and read them. See "Migrating the live
-stack" below. `--purge-secrets` removes both formats.
-
-Stage them with `./secrets.sh {canopy|gog} <file|->`. `wire.sh` copies a live
-runner's Claude credential bundle (or, with none, the Secrets Manager fallback) into the
-freshly-paired runner's bundle (`/api/harness/runners/{id}/credential`) — that's what unblocks
-`fetch_and_stage_credential()` and lets bootstrap actually run.
+`canopy-pat`, `gog-keyring-password`, `runner-code` and `runner-code-sha` are read only by a stack built from an
+older template: `runner.cfn.yaml` names none of them. `secrets.sh` writes the first two for such a stack, and
+`down.sh --purge-secrets` deletes them all. **Never copy ace-web's live OAuth blob to a box**: its refresh token
+rotates on every use, so a second consumer is locked out.
 
 ## Prove it end to end
 Enqueue a turn the runner can claim (target must be in its caps — default
@@ -565,15 +424,14 @@ decides where a box pairs), `--approve-minutes` (how long to wait for the invita
 `--standby` (→ `RunnerProjects=''`, `RunnerSessions=0`),
 `--test` (→ `RunnerSessions=1`, `RunnerAgents=''`, `RunnerProjects` from `--projects`, and an
 invitation that pairs it directed),
-`--volume-size` (→ `VolumeSize`, default **40** GiB — 20 filled up), `--instance-type`.
+`--volume-size` (→ `VolumeSize`, default **40** GiB), `--instance-type`.
 Anything else: `EXTRA_PARAMS='Key=Val Key=Val' ./up.sh`:
 `InstanceType` (t3.medium), `CanopyBaseUrl`, `RunnerProjects`, `RunnerAgents`,
-`AgentSlugs` (`ace,ada,echo,eva,hal` — which agents `bootstrap_agents.sh`
+`AgentSlugs` (which agents `bootstrap_agents.sh`
 provisions; distinct from `RunnerAgents`, which is which agents this runner may
 CLAIM turns for), `RunnerName`, `VolumeSize`, `Runners` (`--runners`; '' = one runner,
-see "Several runners on one machine"). The template reads no PAT, Claude token or gog password secret:
-a box holds none (`CanopyTokenSecret`, `ClaudeTokenSecret` and `GogKeyringSecret` are
-gone). `SshCidr` is
+§ Several runners on one machine). The template reads no PAT, Claude token or gog password secret:
+a box holds none. `SshCidr` is
 set to your IP automatically. Parameters not passed fall back to their defaults on
 EVERY update — that is why an update goes through a change set (next section).
 
@@ -586,9 +444,7 @@ edit since the stack was created changes UserData, so this is the normal state o
 the live stack, not an edge case.
 
 ## Disk
-The 20 GB root of `cloud-ec2-1` hit 100% on 2026-10-04 (every plugin version ever
-installed — 33 canopy, 24 ace, ~9 GB — plus npm/uv caches). Now:
-- `VolumeSize` defaults to 40 GiB;
+A box fills with plugin versions, package caches and checkouts, so it cleans up after itself:
 - bootstrap step 4b (`prune_caches.py`, every service start and daily self-refresh)
   keeps each plugin's installed version(s) plus the newest one other and deletes
   the rest (nothing at all if `installed_plugins.json` is unreadable), cleans npm's
@@ -623,15 +479,11 @@ installed — 33 canopy, 24 ace, ~9 GB — plus npm/uv caches). Now:
   measured outside them): a `node_modules` beside a `package.json`, a `.venv` beside a
   `pyproject.toml` / `uv.lock` / `requirements.txt` / `setup.py`; an install remakes them.
   The parent's mtime is put back, so this does not restart the checkout's idle clock.
-  cloud-ec2-live reached 92% on 2026-11-28 on exactly this: 53 GB of WORK_DIR outside
-  `sessions/`, 27 GB of it dependency dirs.
   It never removes hidden/system entries, the runner's own dirs, or anything holding
   work that exists nowhere else — uncommitted changes, or commits on no remote (a
   worktree judged by its HEAD) — which it keeps and names in the **`scratch`** check.
   A clone nested inside another repo's tree (`?? hub/` in a session worktree) is
-  judged on its own, not counted as the outer repo's uncommitted change.
-  cloud-ec2-2 reached 100% on 2026-10-19 on exactly this scratch (~3.4 GB of week-old
-  agent clones in `/tmp`, 2.1 GB of session worktrees). `DISK_SWEEP=0` turns it off.
+  judged on its own, not counted as the outer repo's uncommitted change. `DISK_SWEEP=0` turns it off.
 - an **agent with a user of its own** has a home the runner's sweep cannot reach, so the turn
   broker looks after it (`turn_upkeep.trim_caches`), at most hourly and at the first minute
   the agent runs nothing: its caches, then its work folders, by the runner's own sweep rules
@@ -655,26 +507,9 @@ installed — 33 canopy, 24 ace, ~9 GB — plus npm/uv caches). Now:
     sample (`MachineSample.disk_use`, kept 30 days; the machine's page draws it), and at ≥ 80% the
     `disk` check names the largest. How it went: `journalctl -u canopy-disk-usage`.
 
-  cloud-ec2-2 warned at 89% on 2026-10-26 while each runner's sweep freed 0 MB: 35 GB
-  sat in `/home/ubuntu` and 12 GB in `/tmp`, owned by users the runners cannot touch.
-
-## Migrating the live stack (`canopy-cloud-runner`, created 2026-09-05)
-The live box keeps working untouched: its baked-in `canopy-fetch-env` reads the
-legacy `runner-code` seed only when `cloud_runner.py` is missing (it never is — the
-auto-updater owns the file), and it picks up the new runner code, the `disk` check
-and the cache pruning through the normal deploy → auto-update → restart path.
-What it does NOT get without action: the 40 GB volume and the new seed format.
-Either, when convenient:
-- **Blue/green (recommended)** — `./up.sh --allow-instance-change && ./wire.sh --drill`.
-  The volume change makes CloudFormation REPLACE the instance: it boots the new one
-  (fresh cloud-init, new seed format, 40 GB), then terminates the old. `wire.sh`
-  finds the new, not-yet-staged `cloud-ec2-1`, retires the old row and swaps every
-  agent row, rule and workspace order onto it, then drills. Expect a few minutes in
-  which cloud work queues.
-- **Grow in place, no new runner row** — `aws ec2 modify-volume --volume-id <vol> --size 40`,
-  then on the box `sudo growpart /dev/nvme0n1 1 && sudo resize2fs /dev/nvme0n1p1`.
-  The stack's template stays the old one; the next `up.sh` will still show (and
-  refuse) the instance change until you take the blue/green path.
+**Growing a volume in place:** `aws ec2 modify-volume --volume-id <vol> --size <GiB>`, then on the box
+`sudo growpart /dev/nvme0n1 1 && sudo resize2fs /dev/nvme0n1p1`. Changing `VolumeSize` in the stack REPLACES the
+instance instead (§ Updates are reviewed).
 
 ## Sensitive-data mode (`RunnerDataMode=sensitive_data`): a box that may hold a host's sensitive data
 
@@ -797,151 +632,6 @@ all at boot, and the auto-updater re-runs it after an update. The runner page's 
 check says whether a locked runner's lock holds: its proxy answers, and a direct
 connection out is refused.
 
-## Plain jobs: a command from a repo's `main`, with no model
-
-A job is a command named in a repo's own `.canopy/jobs.yaml`. canopy-web says only the job's
-name, the agent and a repo name; the box fetches that repo's `main` and runs it (`_run_job` in
-`cloud_runner.py`).
-
-**A job runs as `canopy-job`, a separate Unix user, in a sandboxed unit**, because a runner's
-user can read its own login and every agent's token files. A runner can't start that itself:
-its unit has `NoNewPrivileges`, which protects every model turn it runs. So
-**`job_broker.py`**, a root service like the KMS and AWS brokers, does it: `/run/canopy-jobs/sock`,
-for a uid in `runners.json` only (`SO_PEERCRED`), and only `status`, `export`, `write_token`,
-`start`, `stop` and `cleanup`. No request can name a path, a user, a property or an environment,
-so a caller with a runner's uid gains nothing beyond running code as `canopy-job`, which has
-less than that runner has.
-
-**One slot per box, from `export` to `cleanup`, not just while the process runs.** Jobs share a
-uid, so one must never exist beside another's tokens. Only the slot's holder can use or clean it;
-another runner's `export` is refused, "Another job is running on this machine." The connection
-`export` came in on stays open and is the hold: if the runner dies, the kernel closes it, and the
-broker stops the job, clears its files and frees the slot. A slot ends at 121 minutes whatever
-happens. Files that can't be removed refuse the next `export` until they can.
-
-**No slot is freed while a process of that uid remains.** Before any slot ends, and at the broker's
-start, it stops the unit, runs `pkill -KILL -U canopy-job` and confirms with `pgrep`. If one remains,
-the slot stays held, the box stops reporting `jobs`, the log says why, and each later request tries
-again. Nothing runs as `canopy-job` outside a unit: the tar, each token write and each clear get
-the job's own confinement, because a job can open `/proc/<pid>/root` of any process of its uid and
-`ProtectProc` doesn't hide those. A helper that can't start fails closed. Python helpers run with
-`-I -S`. `canopy-job` has no home (`/nonexistent`); a job's `HOME` is its own folder. The jobs root
-is root's.
-
-`start` is one `systemd-run --wait --pipe --collect`, built by `systemd_run_argv`: its properties
-are the isolation (Ubuntu 24.04's systemd 255 has them all; the broker reports an older one as
-unsupported, and the box reports no jobs):
-
-| | |
-|---|---|
-| Files | `ProtectHome=yes` (every runner home, so `WORK_DIR`, `~/.canopy`, `~/.<slug>/.env`, `runner-token.json`), `ProtectSystem=strict`, `TemporaryFileSystem=/var/lib/canopy-jobs` with `BindPaths=<its folder>` (it sees only its own job), `PrivateTmp=yes`, `InaccessiblePaths=` `/etc/canopy-runner`, `/run/canopy`, each broker's `/run` folder, `/opt/agents`, `/opt/canopy-runner`, `/opt/canopy-web`, `/dev/shm`, `/dev/mqueue` |
-| Other processes | `ProtectProc=invisible`, `ProcSubset=pid`, `PrivateDevices=yes`, `PrivateIPC=yes`, `RemoveIPC=yes` |
-| Privilege | `--uid`/`--gid=canopy-job`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=`, `RestrictSUIDSGID=yes`, `RestrictNamespaces=yes`, `RestrictRealtime=yes`, `LockPersonality=yes`, `SystemCallArchitectures=native`, `ProtectKernelTunables=`, `ProtectKernelModules=`, `ProtectKernelLogs=`, `ProtectControlGroups=`, `ProtectClock=`, `ProtectHostname=yes` |
-| Network | `RestrictAddressFamilies=AF_INET AF_INET6` (so no Unix socket, a broker's included), `IPAddressDeny=` the metadata address, `localhost` and every private range (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fe80::/10`, `fc00::/7`), with the DNS stub `127.0.0.53` allowed back. The public internet stays open |
-| Limits | `RuntimeMaxSec=` its timeout, `MemoryMax=2G`, `MemorySwapMax=0`, `CPUQuota=100%`, `TasksMax=256`, `LimitFSIZE=5G` |
-| Ending | `KillMode=control-group`: no background process survives. `TimeoutStopSec=10s`: a stop is TERM, then KILL after 10 s |
-| Environment | `env -i` and exactly `PATH`, `HOME`, `LANG`, `CANOPY_AGENT_SLUG`, `CANOPY_TURN_ID`, `CANOPY_JOB_TOKENS` |
-
-`MemoryDenyWriteExecute` is left out on purpose: it breaks some runtimes. `RemoveIPC` acts at uid
-scope whenever a unit of this user stops, a token helper's ending among them; `PrivateIPC` and the
-closed `/dev/shm` and `/dev/mqueue` leave nothing of a running job's for it to take.
-
-Each run gets `/var/lib/canopy-jobs/<turn>/` (`repo/`, `home/`, `tokens/`) and its own 0600 copy
-of each of the agent's staged tokens, refreshed every minute by an atomic rename. A job has the
-run of its own folder, so that write refuses a link at each step down and replaces one rather
-than following it: a planted `tokens -> /run/lock` can't put a token outside the root. `run` stays an argv: separate
-arguments after `--`, no shell, `--expand-environment=no`. Output comes back to the runner in
-frames, so a job can't print its own exit. When a job ends, however it ends, the unit's cgroup
-is gone and the broker empties the jobs root. A non-zero exit, a timeout or a stop is never run
-again, and nor is a job a restart cut short: its runner going away stops it, and it finishes
-FAILED, "This machine restarted during the job."
-
-**An app's approved job** (`origin_ref.app_job`) also gets `canopy-run.json`: the runner asks
-canopy-web for it (`POST …/turns/<id>/app-job`), opens the job's locked vaults with its device
-key, and hands the file to the broker without writing it to its own disk. A first fetch that
-fails means the job doesn't start; later ones run every 15 minutes, and a 404 removes the file.
-
-**A stored agent's draft is tested as a job** (`job_repo` `canopy:<id>`, `_is_definition_check`): the
-files come from canopy-web instead of GitHub, the command is the draft's own `check` job or pytest
-over `tests/` with `uv`, and no token is staged or copied. The box reports `definition_checks`
-exactly while it reports `jobs`.
-
-**One job at a time per box**, by a flock on `/run/canopy/job.lock`: canopy-web checks per runner
-and not atomically, and a box of several runners has several runner processes. A second job
-finishes FAILED, "Another job is running on this machine.", and touches nothing.
-
-**What sets the box up.** `--setup-runners`, which `canopy-runners.service` runs every boot and
-the updater re-runs on a tick that finds the box idle. It makes the system user,
-`/var/lib/canopy-jobs` (0700, root's), the lock, the `CANOPY-JOB` iptables chain and the broker's
-service. The broker goes in only if the rest held. A sensitive-data box gets none of this.
-
-**The owner rule stays beside `IPAddressDeny`**, because that list can't say what it says:
-`CANOPY-JOB` closes all of loopback by uid, which also covers the stub's address on any other port
-(a service bound to `0.0.0.0` answers there) and the box's own addresses even if they're public,
-bar DNS to `127.0.0.53:53`. And `IPAddressDeny` needs cgroup BPF, and applies nothing without it. Everything
-public out is open.
-
-**A box with any egress-locked runner reports no jobs, from any of its runners**, so a job never
-fails on its first network call: a job can't use a runner's proxy, and the lock's own chain
-names runners' uids, so it wouldn't hold one in. The broker reads this at `status` and refuses
-`start` on it as well, since a runner only re-checks at its own start: a lock that arrives after a
-runner reported `jobs` fails its next job with a plain sentence. `CANOPY-JOB` also closes off
-that user entirely within a minute of a lock, so a job already running loses its network.
-
-**The rest of what keeps a job out** (modes per the code that makes them, should the unit
-ever not apply):
-
-| What | Mode and owner |
-|---|---|
-| A runner's home, `~/work`, `~/agents`, `~/.canopy-runner` | 0700, the runner's (`setup_runners`) |
-| `runner-token.json`, `/etc/canopy-runner/<id>.env` | 0600, the runner's |
-| `<id>.gog-secret` | 0400, the runner's |
-| `box.env`, `egress.state.json` | 0600, root's |
-| `/run/canopy/<uid>/` | 0700, the runner's |
-| `/run/canopy-kms/sock`, `/run/canopy-aws/sock`, `/run/canopy-jobs/sock` | 0666, root's; each answers only a uid in `runners.json`, which this one never is |
-
-**What this doesn't do:**
-
-- **Scrubbing is exact values only.** A token's exact value becomes `[token]` in the output before
-  it leaves the box, across chunk boundaries. Base64 or any other encoding can't be recognised, and
-  a job author can print anything the job can read. It's a guard against accidents, not against the
-  author.
-- A job can use the agent's connection for its whole run, as the agent can, and can send what it
-  reads anywhere on the internet.
-- A job that fails because of a signal, or because it hit `MemoryMax`, reads as exit code 1:
-  `systemd-run` says no more without mixing into the job's output. Only one failing at its time
-  limit reads as a timeout.
-- `LimitFSIZE` is per file. A job is stopped when the disk has 2 GB left, not before.
-- No Unix sockets and `ProcSubset=pid` are real limits on what a job can do: anything needing a
-  local socket, or `/proc/meminfo`, won't work.
-- **The same runner uid isn't a boundary.** Turns on one runner can already read every agent's
-  staged files on that runner, a running job's tokens among them. Agents that need isolation from
-  each other need their own runner.
-- Any process of a runner's user can call the broker, so a model turn could start code as
-  `canopy-job`, which has less than the turn has already. It could also take the box's slot and
-  sit on it, holding off jobs for up to 121 minutes: a nuisance, not a way in.
-
-**On real systemd in CI**: `.github/workflows/job-broker-systemd.yml` runs `tests/job_broker_on_systemd.py`
-as root when the broker changes: an export, a token, a job, a definition's tests and a clear, each in its
-real unit. A failed helper's exit code and the end of its error output are in `journalctl -u canopy-job-broker`.
-
-**Manual check on a real box** (none of this can be proved from `_job_can_run`; CI has no box's files or
-brokers to refuse). Run this once as root on a new box, and after any change to its setup:
-
-```bash
-sudo bash /opt/canopy-runner/job-broker/job_self_check.sh
-```
-
-It starts real units through the broker, as a runner's uid, and prints PASS or FAIL per line for
-what the job inside them is refused: `/home/*`, each token and secret path, a sibling's token file,
-a helper's `/proc/<pid>/root`, leaving a daemon behind, the metadata address, localhost, the box's own address, each proxy port, `/dev/shm`, each broker's
-socket, and the memory and task limits. It also checks the environment, a background process not
-outliving a job, the slot holding after a job exits, the broker refusing other uids, DNS and the
-rules. A refusal counts only once root has reached the same thing itself (a real listener, for
-loopback); one it can't establish is a FAIL. A path missing from the box is a SKIP with its name, and
-the summary counts them. A client that crashes, or fewer verdicts than expected, is a FAIL. It stops
-at once if a job is running.
-
 ## Several runners on one machine (`Runners`)
 
 The canopy-web half is `docs/architecture/runners.md` § "Several runners on one machine".
@@ -986,219 +676,54 @@ existing "Grant pending" flow on the agent's page).
 own vault (`--vault <id>` shares one, only inside the runner's isolation boundary);
 sign it in on that runner's Credentials tab. Nothing is copied between runners.
 
-**What separate runners do not protect against:** root on the box (trusted), and agents
-inside ONE runner (they share its user; the read rails are defence in depth, the runner
-is the boundary).
+**What separate runners do not protect against:** root on the box (trusted), and whatever
+runs as the runner's own user, which can read every agent's staged files on that runner. An agent's turns run as
+that agent's own user where turn users are on (`docs/runbooks/turn-users.md`); where they are off, the runner is
+the boundary and the read rails are defence in depth.
 
-## Moving a machine to several runners (operator steps — NOT automatic)
+## Moving a machine to several runners (operator steps, never automatic)
 
-A box built before it ran several runners keeps running as it is: one `canopy-runner.service` as
-`ubuntu`, its runner id, bindings, wraps and its agents' `~/.<slug>/.env` files. New
-runner code does NOT move its secrets off disk on its own: that is on by default only
-for a runner set up by `--install-runners`. To opt an older box in (canopy CLI >= 0.2.736), add a
-systemd drop-in — `systemctl edit canopy-runner` → `Environment=RUNNER_SECRET_FILES=0`
-(runner.env is rewritten on every start, so not there) — and restart; the `secrets`
-health check says which path it is on. Each agent's legacy files are removed only after
-one of its off-disk turns has succeeded. A box paired by invitation never falls back to
-a PAT.
-
-Moving it to several runners is a deliberate step, **only with Jonathan's approval**, and it
-keeps the runner: the runner of the box's own workspace is named as the box, so
-canopy-web re-attaches the SAME runner (by machine and name) and — only under the
-approved invitation `up.sh --in-place` makes, never on a role proof alone — replaces
-its aws-iam key row in place with the runner's software key — the runner id, its bindings
-and every zero-knowledge wrap survive, because its KMS ECDH key is the same key, now
-served by the broker (tests: `tests/test_machine_pairing.py::test_the_live_single_runner_box_is_adopted_keeping_its_id_bindings_and_wraps`,
-`runner/ec2/tests/test_runners_on_one_machine.py::test_the_live_box_adopts_as_its_default_runner`).
-
-In place, no instance change (recommended for the live box):
+A box of one runner (`canopy-runner.service` as `ubuntu`) keeps working as it is, and new runner code never moves it.
+Moving it is a deliberate step, **only with the owner's approval**, at an idle moment (in-flight turns stop). It keeps
+the runner: the runner of the box's own workspace is named as the box, so under the approved invitation `--in-place`
+makes, never on a role proof alone, canopy-web re-attaches the SAME runner and replaces its key row in place. Its
+id, bindings and vault wraps survive, because its KMS ECDH key is the same key served by the broker
+(`tests/test_machine_pairing.py::test_the_live_single_runner_box_is_adopted_keeping_its_id_bindings_and_wraps`).
 
 ```bash
-# 0. the deploy carrying this code is live, and the box has auto-updated to it
-#    (runner page: code current). Wait for an idle moment: in-flight turns are stopped.
-# 1. the runners' keys and ONE invitation listing every runner (the runner stack is not touched):
-./up.sh --name cloud-ec2-2 --runners tree:dimagi,tree:marshellis,agent:eva --in-place
-#    → approve the printed link with your passkey
-# 2. on the box (SSM, as root) — the command up.sh printed:
-sudo RUNNERS=tree:dimagi,tree:marshellis,agent:eva python3 /opt/canopy-runner/cloud_runner.py --install-runners
-#    stops canopy-runner.service, writes box.env from runner.env's NON-secret keys,
-#    replaces the old canopy-fetch-env (it re-wrote the PAT/Claude token/gog password),
-#    and starts canopy-runners, the broker, canopy-pair and one canopy-runner@<id> each.
-# 3. watch: journalctl -u canopy-pair -u 'canopy-runner@*' -f
-#    the box-named runner re-attaches (same runner id); the new runners pair. Set up
-#    this way, every runner is off disk by default (no RUNNER_SECRET_FILES=0 needed); a drop-in
-#    with RUNNER_SECRET_FILES=0 on the old canopy-runner.service no longer applies.
-# 4. ./wire.sh --name cloud-ec2-2 --instance marshellis --standby --agents <…>   (each new runner)
-# 5. grant each zero-knowledge agent's vault key to the runner that now runs it.
+# 1. the runners' keys and ONE invitation listing every runner (the stack is not touched); approve the link
+./up.sh --name <box> --runners tree:<ws>,tree:<other>,agent:<slug> --in-place
+# 2. on the box (SSM, as root), the command up.sh printed:
+sudo RUNNERS=tree:<ws>,tree:<other>,agent:<slug> python3 /opt/canopy-runner/cloud_runner.py --install-runners
+# 3. watch the box's runner re-attach and the new ones pair
+journalctl -u canopy-pair -u 'canopy-runner@*' -f
+# 4. wire each NEW runner, then grant each zero-knowledge agent's vault key to the runner that now runs it
+./wire.sh --name <box> --instance <id> --standby --agents <…>
 ```
 
-What does not carry over to the runner's new home: the `ubuntu` user's local Claude
-transcripts (canopy-web keeps every recorded turn; an old CLI session is not resumed
-locally), its full Claude login (tokens come from the runner page), and its agent
-clones (the runner re-clones). Later, `./up.sh --name cloud-ec2-2 --runners … --allow-instance-change`
-syncs the stack's `Runners` (a stop/start; cloud-init does not re-run).
+What does not carry over: the `ubuntu` user's local Claude transcripts (canopy-web keeps every recorded turn), its
+full Claude login, and its agent clones (the runner re-clones). A later
+`./up.sh --name <box> --runners … --allow-instance-change` syncs the stack's `Runners`.
 
 A new box runs several runners from its first boot: `./up.sh --name <box> --workspace <ws> --runners …`.
 
-## Updating the runner code — it updates itself
+## Updating the runner code: it updates itself
 
-**Ship a `cloud_runner.py` change by merging it and deploying canopy-web.** Within
-30 minutes the box installs it and restarts itself. Same rules as the laptop
-runner, and the same reasons
+Merge the change and deploy canopy-web; within 30 minutes each box installs the deployed commit and running turns
+carry on under the new code. How, what still stops a turn, and the overrides on the box:
+`docs/architecture/runner-updates.md`. `up.sh` never ships code to a running box.
 
-How it works: `canopy-runner-update.timer` runs `update_runner.sh` every 30
-minutes as the service user. It asks the control plane for **its own row's
-`expected_code_sha`** — the sha of `runner/ec2/{cloud_runner.py,bootstrap_agents.sh}`
-in the DEPLOYED image, so already through CI, the merge queue and a deploy — and
-compares it to `/opt/canopy-runner/build-info.json`, the stamp left by whoever
-installed the running bytes. If they differ it installs `git show <that
-sha>:runner/ec2/cloud_runner.py` from the `/opt/canopy-web` clone, re-stamps, and
-then either HANDS OFF (a busy daemon run by its supervisor: SIGHUP to the
-supervisor, the turns keep running — next section) or restarts the service (an
-idle box, or a daemon that cannot hand off — which the updater waits for, as it
-always has: `/opt/canopy-runner/in-flight`, rewritten by the daemon every heartbeat).
-
-Four things worth knowing:
-
-- **It never tracks `origin/main`.** Installing main would run code nothing has
-  deployed and leave `code_sha != expected_code_sha` permanently — the staleness
-  banner would fire forever on exactly the boxes updating correctly.
-- **A stale busy-marker is not "busy".** A marker older than 120s means the daemon
-  stopped writing it (stopped, wedged, crash-looping) — the case auto-update exists
-  to rescue, so it never blocks.
-- **It only ever GETs.** A heartbeat from the updater would stamp the runner ONLINE
-  and forge liveness for a daemon that may be dead.
-- **It is a separate systemd unit**, because a runner that crash-loops could never
-  update itself.
-
-Watch it: `journalctl -u canopy-runner-update -f` — every tick ends in one
-`decision: <verdict> — <detail>` line (current; installed `from -> to` and how each
-runner took it: restarted / handed off / owed; deferred and why; unknown; failed),
-also written to `/opt/canopy-runner/update-last.json`, which the daemon reports as
-the runner's `update` health check (the updater itself never calls canopy-web).
-Ask without changing anything: `canopy-runner-update --check` →
-`current|stale|busy|unknown`.
-
-### Turns survive an update (handoff and adoption)
-An update no longer waits for an idle box, and no longer costs the turns running on it.
-
-- **The unit's main process is a supervisor** (`cloud_runner.py` with no argument →
-  `supervise_main`). It runs the daemon as its child (`cloud_runner.py --daemon`) and
-  never restarts on an update. **Each turn's agent CLI runs under a relay**
-  (`cloud_runner.py --turn-host <dir>`, its own session, in the unit's cgroup): the
-  relay owns the CLI's stdio — stdout to `wire.log`, stdin from a 0600 unix socket,
-  stderr to `stderr.log` — and writes the exit status to `exit.json`. The CLI never
-  talks to the daemon's pipes, so the daemon can go away under it.
-- **Per-turn state** lives in `<state dir>/turns/<turn id>/` (0700; the state dir is
-  beside the in-flight marker: `/opt/canopy-runner` on a box of one runner,
-  `~cu-<id>/.canopy-runner` on a box of several): `turn.json` (the claimed turn minus
-  any credential, phase, cwd, agent, CLI session, which attempt is current) and one
-  `attempt-<n>/` per CLI process (`spawn.json` argv/cwd, `host.json` relay and CLI
-  pids, `wire.log`, `progress.json` — how far the stream was emitted and shipped —
-  and `exit.json`). The turn's environment (its secrets) is inherited, never written.
-- **Handoff:** the updater installs, then `kill -HUP <supervisor pid>`
-  (`supervisor.json`). The supervisor sends the daemon SIGUSR1: it stops claiming and
-  exits without waiting on its turns (a finish already being posted gets 20s). The
-  supervisor starts the new bytes at once.
-- **Adoption:** the new daemon's first act after pairing (`adopt_turns`, before any
-  sweep and before the bootstrap) is to take over every turn left in the state dir:
-  a live relay, or a CLI that exited while no daemon was there, is ADOPTED — its
-  lease rides this daemon's heartbeats again, its stream is re-read from the start
-  for its state but nothing already emitted or shipped is sent twice, and its finish
-  is reported exactly as the old daemon would have (`claude -p` and ACP alike: an
-  ACP adapter's `session/prompt` reply is awaited on the replayed log, and an agent
-  request the old daemon already answered is not answered again). A turn whose
-  process is gone with no exit status is reported **failed** with that reason (and its
-  session, so it is never re-run blind); one cut off during its setup is reported
-  failed without a session (canopy-web runs it again). The start sweeps
-  (`sweep_turn_envs`, agent worktrees) skip adopted turns. One journal line says what
-  was adopted, reported and swept.
-- **Pinned turns still wait.** A caller's confined turn and every turn on a
-  sensitive-data box are not adopted (their environment is built for one process and
-  is never written down); the in-flight marker counts them as `pinned`, and the
-  updater defers while any is in flight, saying so in its decision.
-- **What still stops turns, as before:** a stop of the UNIT — the box shutting down,
-  `systemctl stop|restart`, the idle restart — signals the supervisor SIGTERM; it
-  passes it on, the daemon drains for `STOP_DRAIN_SECONDS` as always, and systemd's
-  cgroup kill ends the relays. A daemon that crashes is restarted by the supervisor in
-  10 s with its turns adopted; five exits in five minutes and the supervisor exits,
-  leaving it to systemd. A daemon that exits 0 stops the unit, as before.
-- **Opt back into idle-only:** `touch /opt/canopy-runner/update-idle-only` (or
-  `UPDATE_IDLE_ONLY=1` in the updater's environment). `RUNNER_ADOPT_TURNS=0` in a
-  runner's environment runs turns as the daemon's children again (every turn pinned);
-  `RUNNER_SUPERVISOR=0` runs the daemon as the unit's main process (no handoff at all).
-- **Every turn transition is one structured line** in the journal
-  (`turn-lifecycle {"turn": …, "event": claimed|started|adopted|lease_renew_failed|
-  lease_renewed|exited|reported|lost|swept|handed_off|left_for_requeue, …}`) and,
-  except `swept`/`handed_off`, a `lifecycle` event on the turn itself. A turn whose
-  lease lapses anyway is closed LOST with a note naming the runner, its last
-  heartbeat and whether it was still beating (`claim.lease_lapse_note`).
-- **Moving a live box onto it needs nothing by hand.** No unit file changes. The
-  first install on a box still running a pre-supervisor daemon waits for idle and
-  restarts the unit as it always has (that daemon cannot hand off; its marker has no
-  `handoff`); from then on the unit's main process is the supervisor and every later
-  update hands off.
-
-### Secrets Manager is now a first-boot seed
-`canopy-fetch-env` installs the seed only when there is no
-`cloud_runner.py` on disk. Past that the updater owns the file — re-fetching the
-secret on every start would silently revert every update at the next restart. So
-**`./up.sh` no longer ships runner code to a running box.** Two deliberate
-overrides, both on the box:
-
-```bash
-sudo -u ubuntu canopy-runner-update --ref my-branch  # run a branch, deliberately
-sudo -u ubuntu canopy-runner-update --from-secret    # go back to the published bytes
-```
-
-`up.sh` still publishes the seed (it is what a FRESH instance boots from), stamped
-in its manifest with the same path-scoped sha the deploy computes (`cloud_runner.py`,
-`bootstrap_agents.sh`, `update_runner.sh` — a test pins the lists equal). It refuses
-to publish when it cannot resolve that sha, or when those files have uncommitted
-changes (`--allow-dirty` overrides): an unstamped box answers `unknown` forever,
-which looks exactly like a box that is up to date.
-
-### The cloud-init gap (still real for everything else)
-**CloudFormation applies a UserData change to an existing instance as a stop/start
-— it does NOT re-run cloud-init**, which only runs `write_files`/`runcmd` on an
-instance's *first* boot. So the units, `canopy-fetch-env`, and the
-`canopy-runner-update` shim are frozen on a running box. Changing any of them means
-a new instance — the blue/green path above, or a recycle:
+**cloud-init runs only on an instance's first boot.** CloudFormation applies a UserData change to a live instance as
+a stop/start, which does not re-run it, so what cloud-init alone writes (`canopy-fetch-env`, the updater's shim)
+changes only on a new instance:
 
 ```bash
 ./down.sh --keep-runner        # keep the row (and its routes) for wire.sh to copy
 ./up.sh && ./wire.sh --drill   # fresh instance, fresh cloud-init; re-wire it
 ```
-`bootstrap_agents.sh` and `update_runner.sh` itself don't have this gap — both are
-read from the canopy-web clone (see "Bootstrap" above; the shim in UserData is a
-dozen lines that just `git show`s the real updater out of `origin/main`).
 
-### Retrofitting a LIVE box instead of recycling it
-A recycle destroys the instance's EBS volume, and that volume is not empty: it holds
-the five agent clones, the gog keyring with all five gmail tokens, and every
-provisioned `~/.<slug>/.env`. `bootstrap_agents.sh` rebuilds all of it idempotently
-from the Canopy vaults, so a recycle is recoverable — but it also mints a NEW runner id,
-which is why `wire.sh` has to re-swap every agent's assignments afterwards.
-
-If you would rather keep that state, the only things missing from a running box are
-the cloud-init bits (the shim, the sudoers rule, the two units) and the stamp — the
-updater itself comes from git. Over SSM:
-
-```bash
-# 1. stamp what the box is currently running (from a canopy-web checkout):
-git log -1 --format='{"sha": "%H", "committed_at": %ct, "ref": "retrofit"}' \
-  -- runner/ec2/cloud_runner.py runner/ec2/bootstrap_agents.sh
-#    → write that JSON to /opt/canopy-runner/build-info.json (chown ubuntu:ubuntu)
-# 2. copy the four write_files blocks out of runner.cfn.yaml onto the box:
-#    /usr/local/bin/canopy-runner-update (0755), /etc/sudoers.d/canopy-runner-update
-#    (0440), and the canopy-runner-update .service + .timer
-# 3. systemctl daemon-reload && systemctl enable --now canopy-runner-update.timer
-# 4. canopy-runner-update --check   # expect: current (or stale, if a deploy is ahead)
-```
-
-Get step 1 right or skip it entirely — a WRONG sha is worse than none. An absent
-stamp reads `unknown` and does nothing; a stamp claiming a sha this box is not
-running would either suppress a real update or trigger a needless one.
+A recycle deletes the disk. Bootstrap rebuilds clones and logins from the vaults; work that exists nowhere else
+does not come back, so read the box's `scratch` check first.
 
 ## Runner fleets: capacity that scales itself
 
@@ -1268,12 +793,7 @@ runners on one machine"):
 - A member is reached through SSM (`aws ssm start-session --target <instance>`). Its security group has no ingress.
 
 ## Notes
-- **Ephemeral by design.** A box's Claude logins are its credential bundle on
-  canopy-web (the runner page), staged into the process at start and replacing the
-  Secrets Manager fallback that cloud-init writes to `/opt/canopy-runner/runner.env`
-  (chmod 600); `down.sh` removes the box. A login changed on the runner page is picked
-  up when the box next stages its bundle (its next start, or when its cascade runs out).
-- **Runner identity:** the runner pairs on first boot and caches its id in
-  `~/.canopy-cloud-runner.json`; a restart reuses the same runner row. A stack
-  recycle (`down.sh --keep-runner && up.sh`) is a fresh instance, so it pairs a NEW
-  row — `wire.sh` is what finds it and retires the old one.
+- **A box keeps nothing the fleet needs.** Its Claude credentials are in a vault its own key opens (the runner page);
+  a change there is picked up when the box next stages them (its next start, or when its cascade runs out).
+- **Runner identity:** a restart reuses the runner's row. A replaced instance with the same role and names
+  re-attaches (§ Lifecycle).

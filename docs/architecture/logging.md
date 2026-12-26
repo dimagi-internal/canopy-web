@@ -17,7 +17,8 @@ lines are plain text (`base.py`).
 | Why does this runner misbehave? | `scripts/logs.py runner <name>` |
 | Which logger writes the most? | `scripts/logs.py volume` |
 
-Every response carries `X-Request-Id`; a caller may send its own. Add `--query` to print the
+A response carries `X-Request-Id`, and a caller may send its own. A request refused for its token has none: it is
+answered before the id is made (`BearerTokenAuthMiddleware` runs before `RequestContextMiddleware`). Add `--query` to print the
 Logs Insights query and change it by hand. What happened to a *turn* or a *session* is not in
 these logs: it is on the turn's page (its ledger) and in `/api/events/`.
 
@@ -31,7 +32,7 @@ and canopy-web writes them here as `canopy.runner`: `runner`, `where` (file and 
 Only the runner's own fixed words are sent, with a plain name or id filled in; what an error said
 shows as `{exc}`. The whole text is in the machine's journal while it lives
 (`journalctl -u canopy-runner -p warning`). A person's computer and a machine for sensitive data
-send nothing. In `runner/ec2/cloud_runner.py`, `_log` decides that a line is a warning from its
+send nothing. The root brokers' own lines stay in the machine's journal. In `runner/ec2/cloud_runner.py`, `_log` decides that a line is a warning from its
 words; pass `level=` when they mislead.
 
 ## What a line holds
