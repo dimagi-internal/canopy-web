@@ -28,6 +28,7 @@ const alert = (over: Partial<Alert>): Alert => ({
   body: '',
   details: '',
   url: '',
+  page: '',
   workspace: 'dimagi',
   organisation: 'dimagi',
   scopes: ['runner:r1', 'workspace:dimagi'],
