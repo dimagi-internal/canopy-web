@@ -369,6 +369,14 @@ def _confirm(run: BrainRun, after: int, index: int | None) -> None:
     _passed_by(run, after, index, marked if fresh else 0, known)
 
 
+def unconfirmed(run: BrainRun, served=()) -> list[int]:
+    """The sources this run was served and has not shown to have arrived, leaving out those in the answer being built
+    (`served`). A call confirms one page, so of several sent at once only one is: the run is told of the rest while it
+    can still pass their positions back, or name them to be served again (`_set_aside`)."""
+    return list(BrainRunRead.objects.filter(run=run, received=False).exclude(source_id__in=list(served))
+                .order_by("source_id").values_list("source_id", flat=True))
+
+
 def read_whole(run: BrainRun, *, source: int, index: int | None = None, after: int = 0, turn_id: str = "") -> dict:
     """A closer look at a source this run already read: its rows after `index`, whole (`whole`), up to a call's
     worth (the source's own `next_index` reads on). It serves nothing new to the run (no source is added, the budget
@@ -392,7 +400,7 @@ def read_whole(run: BrainRun, *, source: int, index: int | None = None, after: i
     left = budget.run_left(run)
     return {"run": run.pk, "learner": run.capability.slug, "purpose": run.purpose, "subject_type": run.subject_type,
             "subject": run.subject, "view": view, "next_after": max(0, after), "next_index": None, "done": False,
-            "revoked": [], "budget": _budget(run, left, ""),
+            "revoked": [], "unconfirmed": unconfirmed(run), "budget": _budget(run, left, ""),
             "sources": [{"source": src.pk, "kind": src.kind, "workspace": src.workspace_id,
                          "title": redact.redact_text(src.session.title or "")[0], "started_at": src.session.created_at,
                          "messages": got.messages, "truncated": got.truncated, "next_index": got.next_after,
@@ -401,14 +409,12 @@ def read_whole(run: BrainRun, *, source: int, index: int | None = None, after: i
 
 
 def _set_aside(run: BrainRun, source: int) -> tuple[bool, int | None]:
-    """Whether this run left `source` part-read, and the row to read on after: the last one shown to have arrived, or,
+    """Whether this run may be served `source` again: it left it part-read, or never showed it arrived. And the row to read on after: the last one shown to have arrived, or,
     when none was, where this run's read of it began (None: the start). Being cited changes neither."""
     row = BrainRunRead.objects.filter(run=run, source_id=source).first()
     if row is None:
         return False, None
     if not row.received:
-        if row.page_index is None:
-            return False, None
         if _redo(run).filter(source_id=source).exists():
             return True, None
         return True, _clean_reads(run).filter(source_id=source).aggregate(
@@ -421,7 +427,8 @@ def _set_aside(run: BrainRun, source: int) -> tuple[bool, int | None]:
 def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_id: str = "",
               index: int | None = None, source: int | None = None) -> dict:
     """Serve the next sources due (best first: `ordered`), or the one due source named by `source` (`NotDueError`
-    when it is not due; one this run left part-read is read on from where it stopped, `_set_aside`), and record them, with how far each was read (`BrainRunRead.through`). `next_after` is what to pass back; `done` says nothing is left. A source larger than a whole call is served in parts: its last part's `next_index` (and the
+    when it is not due; one this run left part-read is read on from where it stopped, and one whose answer never
+    arrived is served again, `_set_aside`), and record them, with how far each was read (`BrainRunRead.through`). `next_after` is what to pass back; `done` says nothing is left. A source larger than a whole call is served in parts: its last part's `next_index` (and the
     response's) is what to pass as `index`, with `next_after`, to read on in it. With a `source` other than that one,
     the position only confirms the page and `source` is served. The caller carries the position:
     reading a source twice discloses nothing new."""
@@ -517,7 +524,7 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
            "subject_type": run.subject_type, "subject": run.subject, "sources": served, "view": view,
            "next_after": last, "next_index": next_index,
            "done": not served and (bool(stopped) or (next_index is None and not candidates(run).exists())),
-           "revoked": revoked,
+           "revoked": revoked, "unconfirmed": unconfirmed(run, [x["source"] for x in served]),
            "budget": _budget(run, left, stopped)}
     if run.purpose == JUDGE and run.subject_type == "project":
         out["project"] = _project_context(run)
@@ -538,7 +545,7 @@ def _stopped(run: BrainRun, after: int, left: dict, why: str = "sources") -> dic
         revoked = _deliver_revocations(run)
     return {"run": run.pk, "learner": run.capability.slug, "purpose": run.purpose, "subject_type": run.subject_type,
             "subject": run.subject, "sources": [], "view": view_of(run), "next_after": after, "next_index": None,
-            "done": True, "revoked": revoked, "budget": _budget(run, left, why)}
+            "done": True, "revoked": revoked, "unconfirmed": unconfirmed(run), "budget": _budget(run, left, why)}
 
 
 def _deliver_revocations(run: BrainRun) -> list[int]:

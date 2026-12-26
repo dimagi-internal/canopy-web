@@ -380,6 +380,10 @@ class BrainReadOut(StrictModel):
     project: dict | None = Field(None, description="For a project judge: its outcome and open tasks.")
     revoked: list[int] = Field(default_factory=list, description="Sources removed since this learner learned from "
                                "them: what came from them is withdrawn; do not rely on or rebuild it. Told once.")
+    unconfirmed: list[int] = Field(default_factory=list, description="Sources served earlier in this run that it has "
+                                   "not shown to have arrived: they do not count as read. For each, pass back the "
+                                   "`next_after` (and `next_index`) its answer gave, with `limit` 0, or name it as "
+                                   "`source` to be served it again.")
     budget: BrainRunBudgetLeft | None = Field(None, description="What this run may still read and write; when "
                                               "`stopped` is set the run's budget ended the reading.")
 
