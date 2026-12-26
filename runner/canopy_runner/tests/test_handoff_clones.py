@@ -292,3 +292,59 @@ def test_a_plain_folder_session_carries_its_clones_too(origin, tmp_path):  # noq
     report = handoff.restore(target, archive, clone_url=lambda repo: str(origin))
     assert report["ok"] is True, report
     assert (target / handoff.CLONES_DIR / "canopy" / "app.py").read_text() == "changed\n"
+
+
+def _missed(session, origin, tmp_path):  # noqa: F811
+    """A move whose clone could not be put in, and the chat's folder it carries on in, where an
+    older `canopy` clone already is."""
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    git(c, "checkout", "-q", "-b", "fix")
+    (c / "app.py").write_text("print('never pushed')\n")
+    git(c, "commit", "-q", "-am", "never pushed")
+    (c / "notes.txt").write_text("half done\n")
+    archive, m = handoff.capture(wt, session_log=log)
+    target = target_worktree(origin, tmp_path)
+    (target / handoff.CLONES_DIR).mkdir()
+    older = clone(origin, target / handoff.CLONES_DIR / "canopy")
+    (older / "notes.txt").write_text("other work\n")
+    (target / "app.py").write_text("the chat went on\n")
+    return c, archive, m["clones"][0]["path"], target, older
+
+
+def test_a_clone_put_in_late_goes_beside_what_is_there_and_touches_nothing_else(session, origin, tmp_path):  # noqa: F811
+    c, archive, path, target, older = _missed(session, origin, tmp_path)
+    before = git(target, "rev-parse", "HEAD"), handoff.status_entries(older)
+
+    def late():
+        return handoff.restore_late_clones(target, archive, [path], clone_url=lambda repo: str(origin))
+
+    report = late()
+    [got] = report["clones"]
+    assert report["ok"] is True and got["to"] == str(older) + "-2", report
+    back = older.with_name("canopy-2")
+    assert git(back, "rev-parse", "HEAD") == git(c, "rev-parse", "HEAD")
+    assert (back / "notes.txt").read_text() == "half done\n"
+    assert (older / "notes.txt").read_text() == "other work\n"
+    assert (target / "app.py").read_text() == "the chat went on\n"
+    assert (git(target, "rev-parse", "HEAD"), handoff.status_entries(older)) == before
+    assert not handoff.marker_path(target).exists(), "the move's own report is not rewritten"
+
+    again = late()                                        # its report was lost: found, not copied again
+    assert again["ok"] is True and again["clones"][0]["to"] == str(back)
+    assert sorted(p.name for p in older.parent.iterdir()) == ["canopy", "canopy-2"]
+
+
+def test_a_clone_that_fails_late_leaves_no_half_clone_and_is_not_ok(session, origin, tmp_path):  # noqa: F811
+    _, archive, path, target, older = _missed(session, origin, tmp_path)
+    report = handoff.restore_late_clones(target, archive, [path], clone_url=lambda repo: str(tmp_path / "gone"))
+    assert report["ok"] is False and report["clones"][0]["ok"] is False
+    assert [p.name for p in older.parent.iterdir()] == ["canopy"]
+    assert (older / "notes.txt").read_text() == "other work\n"
+
+
+def test_only_the_named_clones_go_in_late_and_an_unknown_one_is_not_ok(session, origin, tmp_path):  # noqa: F811
+    _, archive, path, target, older = _missed(session, origin, tmp_path)
+    report = handoff.restore_late_clones(target, archive, ["/not/in/it"], clone_url=lambda repo: str(origin))
+    assert report["ok"] is False and report["clones"] == []
+    assert [p.name for p in older.parent.iterdir()] == ["canopy"]

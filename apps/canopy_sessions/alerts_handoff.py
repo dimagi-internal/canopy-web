@@ -9,6 +9,11 @@ Two ways that happens, both worth a person's eye:
   could not restore it exactly, or the conversation is sensitive — so that task
   holds the only copy of the work and canopy will not delete it unasked.
 
+One kept only for git clones that did not come across is not raised at first: they go in at the
+chat's next turn and the task closes itself (`handoff.clones_on_their_way`). It is raised when that
+keeps failing, when nobody has written in the chat for `LATE_QUIET`, or when its machine is leaving
+and waits for it.
+
 A failed close otherwise sits in `close_error`, which nothing reads, and the
 person archives the ghosts by hand. "Close it anyway"
 forces the close; Dismiss is for a task someone already dealt with.
@@ -36,6 +41,8 @@ CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("close", "dismiss")
 #: Older than this, a left-open task is history, not a to-do.
 WINDOW = dt.timedelta(days=14)
+#: How long clones may wait for the chat's next turn before its person is told. Inside `WINDOW`.
+LATE_QUIET = dt.timedelta(days=10)
 
 
 def _left_open(now):
@@ -47,7 +54,8 @@ def _left_open(now):
                     | Q(close_status=SessionHandoff.KEPT, source_runner__leave__isnull=False))
             .filter(Q(close_status=SessionHandoff.KEPT)
                     | (Q(close_status=SessionHandoff.PENDING) & ~Q(close_error="")))
-            .select_related("session__agent", "session__created_by", "source_runner__fleet", "target_runner"))
+            .select_related("session__agent", "session__created_by", "source_runner__fleet", "source_runner__leave",
+                            "target_runner"))
 
 
 def _body(h, source: str) -> str:
@@ -58,6 +66,10 @@ def _body(h, source: str) -> str:
     if h.close_status == SessionHandoff.PENDING:
         return (f"{moved} Canopy tried to close the old copy on {source} and could not. It keeps trying, "
                 "so you can leave this.")
+    if handoff.clones_on_their_way(h):
+        return (f"{moved} Some code it had been working on is still to come across. The next message you send in "
+                f"that chat brings it, and the old copy on {source} then closes by itself. If you no longer need "
+                "that code, close the old copy.")
     code_only = _only_code(h)
     what = ("Some code it had been working on did not copy across" if code_only else
             "Some of its files may not have copied across" if h.capture_status == SessionHandoff.CAPTURED else
@@ -67,8 +79,19 @@ def _body(h, source: str) -> str:
     leave = ("If you are not sure, leave it: canopy keeps code that is saved nowhere else." if code_only else
              "Leaving it breaks nothing: canopy keeps code that is saved nowhere else, but a shared computer "
              "clears other files in time.")
-    return (f"{moved} {what}, so the old copy on {source} was kept. If you know that chat's earlier work "
+    return (f"{moved} {what}, so the old copy on {source} was kept.{_at_stake(h) if code_only else ''} If you know that chat's earlier work "
             f"is finished or saved elsewhere, close the old copy. {leave}")
+
+
+def _at_stake(h) -> str:
+    """How much the clones that did not come across held, in numbers: no names (`_body`)."""
+    missing = {c.get("path") for c in (h.restore_report or {}).get("clones") or [] if not c.get("ok")}
+    rows = [c for c in (h.manifest or {}).get("clones") or [] if c.get("path") in missing]
+    saves = sum(int(c.get("local_commits") or 0) for c in rows)
+    files = sum(len(c.get(k) or []) for c in rows for k in ("staged_files", "unstaged_files", "untracked_files"))
+    parts = [f"{n} {one if n == 1 else many}" for n, one, many in (
+        (saves, "saved change", "saved changes"), (files, "file still being edited", "files still being edited")) if n]
+    return f" When the chat moved, that code had {' and '.join(parts)} not yet on GitHub." if parts else ""
 
 
 def _only_code(h) -> bool:
@@ -82,6 +105,9 @@ def reconcile(now) -> list[Raise]:
     handoff.settle_superseded()
     out = []
     for h in _left_open(now):
+        leaving = h.source_runner_id and hasattr(h.source_runner, "leave")
+        if not leaving and now - (h.restored_at or h.created_at) < LATE_QUIET and handoff.clones_on_their_way(h):
+            continue
         # Named for the person who acts: the session's agent and who started it, and a fleet
         # machine as "fleet · machine 045459" (the task key and the runner's full name are
         # exact but say nothing; the key stays in the body).

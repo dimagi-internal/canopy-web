@@ -590,6 +590,19 @@ describe("sessionReducer — a web send arriving twice", () => {
     expect(next.messages[0].status).toBe("complete")
   })
 
+  it("meets its echo when code from before the chat's move arrived with it", () => {
+    const seeded = makeState({
+      messages: [makeMessage({ id: "501", turn_index: 37, role: "user", status: "pending", plaintext: "carry on" })],
+    })
+    const next = sessionReducer(seeded, {
+      event: "chat.user_message",
+      data: { message_id: "902", turn_index: 144448,
+              plaintext: "carry on\n\n[canopy] Code from before this chat moved computers has arrived: /a is now " +
+                "at /b. It was not here until now. Nothing else in your folder changed." },
+    } as WsEvent)
+    expect(next.messages.map((m) => m.id)).toEqual(["902"])
+  })
+
   it("a genuine repeat sent much later is still its own row", () => {
     // The dedupe must not swallow real repetition — only the tail is compared.
     const many = Array.from({ length: 9 }, (_, i) =>

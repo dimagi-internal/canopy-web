@@ -181,6 +181,13 @@ and ignored files never travel.
   it closes if that finds no work of its own, else the alert asks a person. A source with no
   worktree for the session at all says `nothing` (`HandoffCapturedIn`): no work
   can be lost, so the task closes at once (`SessionHandoff.NOTHING`) and holds no machine.
+- **Clones that could not be put in go in later, by themselves.** When git clones are ALL a restore
+  missed, the chat's next turn on a cloud box carries them (`handoff.late_clones_for`, `late_clones` on
+  the claim): the runner puts each beside whatever is there, before the agent starts, and never touches
+  the chat's own folder. canopy-web checks the answer against what was missing, not the report's `ok`
+  (`handoff.record_late_clones`), and only then lets the source close. The alert is raised when
+  `LATE_CLONE_TRIES` run out, when nobody writes in the chat for `alerts_handoff.LATE_QUIET`, or at once
+  when the source machine is leaving.
 - **What the person sees.** A move's prompt opens with `handoff.MOVE_MARK` and one plain
   line (`handoff.move_notice`: where to, by fleet and short machine id, and whether the
   work came); the chat draws that line and folds the rest under "What the agent was told"

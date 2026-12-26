@@ -797,8 +797,31 @@ def restore_into(out: str, folder: str, packed: str) -> None:
     (Path(out) / "restored.json").write_text(json.dumps(report))
 
 
-def _restore_clones(worktree: Path, archive: bytes, report: dict, env, clone_url) -> None:
-    """The session's clones, each into its own folder under CLONES_DIR."""
+def restore_late_clones(worktree: Path, archive: bytes, paths: list[str], *, env: dict | None = None,
+                        clone_url=None) -> dict:
+    """Put in only the clones `paths` (where they were on the old machine) that an earlier restore
+    could not, while the session carries on in `worktree`: its own folder, scratch files and restore
+    report are never touched, and nothing already under CLONES_DIR is written over. A clone that
+    fails again is taken out, so the next try starts clean. -> {late_clones, clones, mismatch}."""
+    report: dict = {"late_clones": True, "ok": True, "clones": [], "notes": [], "mismatch": []}
+    _restore_clones(Path(worktree), archive, report, env, clone_url or origin_url_for, only=set(paths))
+    found = {c.get("path") for c in report["clones"]}
+    report["mismatch"] += [{"what": f"the clone {p}", "why": "the snapshot does not hold it"}
+                           for p in paths if p not in found]
+    report["ok"] = not report["mismatch"]
+    return report
+
+
+def restore_late_clones_into(out: str, folder: str, packed: str, paths: list[str]) -> None:
+    """`restore_late_clones` for a caller that is another user, as `restore_into` is for `restore`."""
+    report = restore_late_clones(Path(folder), Path(packed).read_bytes(), paths, env=dict(os.environ))
+    (Path(out) / "restored.json").write_text(json.dumps(report))
+
+
+def _restore_clones(worktree: Path, archive: bytes, report: dict, env, clone_url,
+                    only: set[str] | None = None) -> None:
+    """The session's clones, each into its own folder under CLONES_DIR. `only`: just those paths,
+    put in late (`restore_late_clones`)."""
     members = _members(archive)
     manifest = json.loads(members["manifest.json"])
     rows, left = manifest.get("clones") or [], manifest.get("clones_left") or []
@@ -809,13 +832,16 @@ def _restore_clones(worktree: Path, archive: bytes, report: dict, env, clone_url
         except (SnapshotError, OSError) as exc:
             report["notes"].append(f"could not hide {CLONES_DIR} from git status: {redact(str(exc))[:200]}")
     for row in rows:
+        if only is not None and row.get("path") not in only:
+            continue
         name = str(row.get("name") or "")
         to = worktree / CLONES_DIR / name
         got = {"path": row.get("path"), "to": str(to), "repo": row.get("repo") or "", "ok": False}
         if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", name):
             got["error"] = "the snapshot gives it an unsafe name"
-        elif to.exists() and _holds(to, members.get(str(row.get("member"))) or b""):
-            got.update(ok=True, branch=row.get("branch") or "", head=row.get("head") or "",
+        elif here := next((p for p in ([to] if only is None else _numbered(to))
+                           if p.exists() and _holds(p, members.get(str(row.get("member"))) or b"")), None):
+            got.update(ok=True, to=str(here), branch=row.get("branch") or "", head=row.get("head") or "",
                        notes=["it was already here from an earlier move, unchanged"])
         else:
             beside = ""
@@ -832,15 +858,23 @@ def _restore_clones(worktree: Path, archive: bytes, report: dict, env, clone_url
                 got["notes"] = [*(got.get("notes") or []),
                                 f"{beside} was already here, from an earlier move, and was left alone; "
                                 "this one is newer"]
+            if only is not None and not got["ok"]:
+                # Made just above, at a path where nothing was: a half clone helps nobody.
+                shutil.rmtree(to, ignore_errors=True)
         if not got["ok"]:
             report["mismatch"].append({"what": f"the clone {row.get('path')}",
                                        "why": got.get("error") or got.get("mismatch")})
         report["clones"].append(got)
-    if left:
+    if left and only is None:
         report["clones_left"] = left
         report["mismatch"].append({"what": "clones whose work was left behind",
                                    "paths": [f"{x.get('path')} ({x.get('why')})" for x in left]})
     report["ok"] = report["ok"] and not report["mismatch"]
+
+
+def _numbered(path: Path) -> list[Path]:
+    """`path` and what `_free` put beside it: a late try whose report was lost left its clone there."""
+    return [path, *sorted(p for p in path.parent.glob("*") if re.fullmatch(re.escape(path.name) + r"-\d+", p.name))]
 
 
 def _free(path: Path, taken: set[str]) -> Path:

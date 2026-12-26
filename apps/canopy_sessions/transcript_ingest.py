@@ -638,9 +638,9 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
                                 # The author says who sent it, so the runner's own
                                 # line saying so is not shown as their words. Kept on
                                 # an unmatched row, where nothing else names a sender.
-                                text = authorship.without_rider_note(text)
+                                text = authorship.as_shown(text)
                                 if isinstance(content.get("text"), str):
-                                    content = {**content, "text": authorship.without_rider_note(content["text"])}
+                                    content = {**content, "text": authorship.as_shown(content["text"])}
             # Postgres rejects NUL in text/jsonb, and the batch is ONE
             # transaction — an unscrubbed byte from a binary tool result 500s
             # every other row with it. See transcript_noise.scrub_nul.

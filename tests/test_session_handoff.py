@@ -906,3 +906,151 @@ def test_a_late_pack_that_left_a_clone_behind_keeps_the_source_open(ctx):
                                                   capture_status=SessionHandoff.TIMED_OUT)
     h = _upload(ctx, h, manifest=_manifest(**CLEAN, clones_left=[LEFT]))
     assert h.close_status == SessionHandoff.KEPT and LEFT["path"] in h.close_error and _due(ctx) == []
+
+
+# --- clones a move could not put in go in at the chat's next turn ------------
+
+MISSED = "/home/x/secret-plan"
+
+
+def _missing_a_clone(ctx, runner=None, clones=(MISSED,), **manifest):
+    """A move whose target restored everything but its clones: the source is KEPT."""
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str((runner or ctx.cloud).id), user=ctx.user)
+    rows = [{"path": p, "name": p.rsplit("/", 1)[-1], "local_commits": 1, "unstaged_files": ["a.py", "b.py"]}
+            for p in clones]
+    h = _upload(ctx, s.handoffs.get(), manifest=_manifest(clones=rows, **manifest))
+    handoff.record_restore(h, {"ok": False, "restored": True, "branch": "feature/x",
+                               "clones": [{"path": p, "ok": False, "error": "something is already there"} for p in clones],
+                               "mismatch": [{"what": f"the clone {p}", "why": "something is already there"}
+                                            for p in clones]})
+    h.refresh_from_db()
+    assert h.close_status == SessionHandoff.KEPT
+    return s, h
+
+
+def _late_report(ctx, h, *rows, runner=None):
+    r = ctx.c.post(f"/api/harness/runners/{(runner or ctx.cloud).id}/handoffs/{h.id}/restored",
+                   data={"report": {"late_clones": True, "ok": True, "clones": list(rows)}},
+                   content_type="application/json")
+    assert r.status_code == 200, r.content
+    h.refresh_from_db()
+    return h
+
+
+def _offered(s, **turn):
+    return handoff.late_clones_for(SimpleNamespace(**{"chat_session_id": s.pk, "capability": "", **turn}))
+
+
+def _alerts(later=dt.timedelta()):
+    from apps.canopy_sessions import alerts_handoff
+
+    return alerts_handoff.reconcile(timezone.now() + later)
+
+
+def test_a_missing_clone_rides_the_chats_next_turn_and_nobody_is_asked(ctx):
+    s, h = _missing_a_clone(ctx)
+    assert _alerts() == [], "it settles itself"
+    Turn.objects.filter(chat_session=s).update(status=Turn.DONE)
+    Turn.objects.create(chat_session=s, workspace=ctx.ws, prompt="hi", idempotency_key="next", pinned_runner=ctx.cloud)
+    r = ctx.c.post(f"/api/harness/runners/{ctx.cloud.id}/claim")
+    assert r.status_code == 200, r.content
+    assert r.json()["late_clones"] == [{"handoff": str(h.id), "paths": [MISSED]}]
+
+    h = _late_report(ctx, h, {"path": MISSED, "ok": True, "to": "/w/.canopy-clones/secret-plan-2"})
+    assert (h.restore_status, h.close_status) == (SessionHandoff.RESTORED, SessionHandoff.PENDING)
+    (due,) = _due(ctx)
+    assert due["close"], "every clone is in: the source closes its copy"
+    assert _offered(s) == [] and _alerts() == []
+
+
+@pytest.mark.parametrize("rows", [
+    [],                                                             # says ok, names nothing
+    [{"path": "/some/other", "ok": True}],                          # another clone
+    [{"path": MISSED, "ok": True}],                                  # one of the two
+    [{"path": MISSED, "ok": True}, {"path": "/home/x/b", "ok": "yes"}],
+])
+def test_the_old_copy_never_closes_while_a_clone_is_unaccounted_for(ctx, rows):
+    """The report's own `ok` is true in every case: it is not what is believed."""
+    _, h = _missing_a_clone(ctx, clones=(MISSED, "/home/x/b"))
+    h = _late_report(ctx, h, *rows)
+    assert h.close_status == SessionHandoff.KEPT and h.restore_status == SessionHandoff.MISMATCH
+    assert _due(ctx) == []
+
+
+def test_only_what_is_still_missing_is_tried_again(ctx):
+    s, h = _missing_a_clone(ctx, clones=(MISSED, "/home/x/b"))
+    h = _late_report(ctx, h, {"path": MISSED, "ok": True})
+    assert _offered(s) == [{"handoff": h.pk, "paths": ["/home/x/b"]}]
+    h = _late_report(ctx, h, {"path": "/home/x/b", "ok": True})
+    assert h.close_status == SessionHandoff.PENDING
+
+
+def test_after_its_tries_a_person_is_asked_and_told_how_much_is_at_stake(ctx):
+    s, h = _missing_a_clone(ctx)
+    for _ in range(handoff.LATE_CLONE_TRIES):
+        assert _offered(s) and _alerts() == []
+        h = _late_report(ctx, h, {"path": MISSED, "ok": False, "error": "no such commit"})
+    assert _offered(s) == [] and h.close_status == SessionHandoff.KEPT
+    (raised,) = _alerts()
+    assert "1 saved change and 2 files still being edited not yet on GitHub" in raised.body
+    assert "secret-plan" not in raised.body
+    h = _late_report(ctx, h, {"path": MISSED, "ok": True})
+    assert h.close_status == SessionHandoff.KEPT, "a report nobody asked for closes nothing"
+
+
+def test_a_chat_nobody_writes_in_is_raised_before_it_is_history(ctx):
+    _, h = _missing_a_clone(ctx)
+    (raised,) = _alerts(dt.timedelta(days=11))
+    assert "The next message you send in that chat brings it" in raised.body
+
+
+def test_a_machine_that_is_leaving_says_so_at_once(ctx):
+    from apps.harness.models import RunnerLeave
+
+    _missing_a_clone(ctx)
+    RunnerLeave.objects.create(runner=ctx.source)
+    (raised,) = _alerts()
+    assert "The next message you send in that chat brings it" in raised.body
+
+
+def test_what_is_not_only_clones_in_the_snapshot_is_still_a_persons_call(ctx):
+    s, h = _missing_a_clone(ctx, clones_left=[{"path": "/home/x/big", "why": "too big"}])
+    assert _offered(s) == [] and len(_alerts()) == 1
+    SessionHandoff.objects.filter(pk=h.pk).update(manifest={**h.manifest, "clones_left": []})
+    assert _offered(s) and _offered(s, capability="visitor") == [] and _offered(s, chat_session_id=None) == []
+    for change in ({"restored": False}, {"error": "x"},
+                   {"mismatch": [*h.restore_report["mismatch"], {"what": "git status"}]}):
+        SessionHandoff.objects.filter(pk=h.pk).update(restore_report={**h.restore_report, **change})
+        assert _offered(s) == [], change
+    SessionHandoff.objects.filter(pk=h.pk).update(restore_report=h.restore_report)
+    HandoffArchive.objects.filter(handoff=h).delete()
+    assert _offered(s) == [] and len(_alerts()) == 1, "nothing left to put in"
+
+
+def test_a_chat_on_a_laptop_is_asked_about_at_once(ctx):
+    s, _ = _missing_a_clone(ctx, runner=ctx.laptop)
+    assert _offered(s) == [] and len(_alerts()) == 1
+
+
+def test_close_it_anyway_wins_over_a_late_report(ctx):
+    from apps.canopy_sessions import alerts_handoff
+
+    s, h = _missing_a_clone(ctx)
+    alerts_handoff.perform(SimpleNamespace(subject_key=f"handoff:{h.pk}"), ctx.user, "close")
+    assert _offered(s) == []
+    h = _late_report(ctx, h, {"path": MISSED, "ok": False})
+    assert h.close_forced and h.close_status == SessionHandoff.PENDING
+
+
+def test_the_line_about_late_code_is_not_the_persons_words():
+    from apps.canopy_sessions import authorship
+
+    note = ("[canopy] Code from before this chat moved computers has arrived: /a is now at /b. "
+            "It was not here until now. Nothing else in your folder changed.")
+    files = "The user attached the following file. Read it with the Read tool before replying:\n- /x.png"
+    assert authorship.as_sent(f"hello\n\n{note}") == "hello"
+    assert authorship.as_sent(f"hello\n\n{note}\n\n{files}").strip() == "hello"
+    assert authorship.as_shown(f"hello\n\n{note}\n\n{files}") == f"hello\n\n{files}"
+    assert authorship.as_shown(f"what is this? {note} please") == f"what is this? {note} please"
+    assert authorship.as_sent("hello\n\n[canopy] is a word") == "hello\n\n[canopy] is a word"

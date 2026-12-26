@@ -428,6 +428,14 @@ class ClaimDefinitionOut(Schema):
     repo: str = ""
 
 
+class LateClonesOut(Schema):
+    """Git clones a move packed and could not put into the chat (`canopy_sessions.handoff.late_clones`)."""
+
+    handoff: uuid.UUID
+    #: Where each was on the machine the chat left, as the snapshot names it.
+    paths: list[str]
+
+
 class ClaimedTurnOut(TurnOut):
     """A turn as its CLAIMING runner receives it: everything `TurnOut` has, plus
     the caller envelope, so the runner can hand it to the agent without a second
@@ -474,6 +482,10 @@ class ClaimedTurnOut(TurnOut):
     # repo. Null for a repo agent and for a turn with no agent.
     definition: ClaimDefinitionOut | None = None
 
+    # Clones an earlier move of this chat packed and could not restore: the runner puts them in
+    # before the agent starts, and says how it went on the handoff's `restored` route.
+    late_clones: list[LateClonesOut] = []
+
     # Nothing about a visitor's HOST credential is ever here (host grant
     # contract v1): the gateway (`site_call`) attaches it inside canopy-web, so
     # it cannot leak through a runner. No canopy-minted `on_behalf_of`
@@ -516,6 +528,12 @@ class ClaimedTurnOut(TurnOut):
         from ..stored_agents import definition_of  # noqa: PLC0415 — as the resolvers around it
 
         return definition_of(obj.acting_agent)
+
+    @staticmethod
+    def resolve_late_clones(obj) -> list[dict]:
+        from apps.canopy_sessions.handoff import late_clones_for  # noqa: PLC0415 — sessions import harness
+
+        return late_clones_for(obj)
 
     @staticmethod
     def resolve_page_site(obj) -> dict | None:
