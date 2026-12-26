@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+import os
+
+from .files import open_plain
 
 
 def read_records(path) -> list[dict]:
     """Every JSONL record in the transcript, best-effort (never raises)."""
     try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        with open_plain(path) as f:
+            text = f.read().decode("utf-8", errors="replace")
     except OSError:
         return []
     out: list[dict] = []
@@ -38,9 +41,8 @@ def read_tail_records(path, *, max_bytes: int = TAIL_BYTES) -> list[dict]:
     nothing at best and as something else at worst.
     """
     try:
-        p = Path(path)
-        size = p.stat().st_size
-        with p.open("rb") as f:
+        with open_plain(path) as f:
+            size = os.fstat(f.fileno()).st_size
             if size > max_bytes:
                 f.seek(size - max_bytes)
             blob = f.read()
