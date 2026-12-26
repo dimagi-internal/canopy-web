@@ -273,6 +273,14 @@ def test_the_fixers_one_line_is_kept_on_the_finding(brain):
     assert r.status_code == 422
 
 
+def test_the_fixers_line_is_corrected_on_a_finding_already_done(brain):
+    _fix(brain)
+    _done(brain, worth_knowing="Two chats still move at once.")
+    got = _done(brain, worth_knowing="Nothing is left.").json()
+    assert got["body"]["worth_knowing"] == "Nothing is left."
+    assert _done(brain).json()["body"]["worth_knowing"] == "Nothing is left."       # leaving it out keeps it
+
+
 # -- a readiness check -----------------------------------------------------------------
 
 def _drill(w, outcome, words="Reported."):
