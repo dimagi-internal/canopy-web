@@ -935,6 +935,18 @@ def test_after_a_closed_request_the_schedule_waits_before_asking_again(fleet, ag
     assert pat_rotation.DECLINED_RETRY_AFTER < dt.timedelta(days=pat_rotation.EXPIRY_MARGIN_DAYS)
 
 
+@pytest.mark.parametrize("switched, due", [(["eva"], []), (["*"], []), (["hal"], ["eva"])])
+def test_a_login_that_needs_a_machine_is_not_renewed_on_the_schedule(
+        fleet, agent_login, settings, switched, due):
+    settings.CANOPY_STORED_LOGIN_NEEDS_MACHINE = switched
+    agent = fleet["agent"]
+    Agent.objects.filter(pk=agent.pk).update(
+        pat_rotation_enabled=True, pat_rotated_at=timezone.now() - dt.timedelta(days=60))
+    assert [a.slug for a in pat_rotation.due_agents()] == due
+    agent.refresh_from_db()
+    assert (pat_rotation.status(agent)["next_due_at"] is None) == (due == [])
+
+
 def test_after_an_unanswered_request_the_schedule_asks_again_a_day_later(fleet, agent_login):
     from apps.agents.models import AgentCredentialChange
     from apps.approvals import services as approvals

@@ -60,6 +60,7 @@ from django.db import models, transaction
 from django.utils import timezone
 
 from apps.events import services as events
+from apps.tokens import stored_login
 from apps.tokens.models import PersonalToken
 from apps.workspaces import permissions as perms
 
@@ -125,10 +126,12 @@ def enable_refusal(agent, actor) -> RotationRefused | None:
 
 
 def due_at(agent):
-    """When the agent's canopy-pat is next due, or None when rotation is off.
+    """When the agent's canopy-pat is next due, or None when rotation is off, or when the
+    stored login needs a machine's signature (`stored_login.needs_machine`): the schedule
+    limits how long a copied login works, and a copy of that one opens nothing.
     Counted from the last rotation, else from when the value was last written."""
 
-    if not agent.pat_rotation_enabled:
+    if not agent.pat_rotation_enabled or stored_login.needs_machine(agent.slug):
         return None
     base = agent.pat_rotated_at
     if base is None:

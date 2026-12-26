@@ -71,20 +71,26 @@ def is_trade(request) -> bool:
     return request.method == "POST" and bool(_TRADE.match(request.path_info))
 
 
+def needs_machine(slug: str) -> bool:
+    """Whether agent `slug` is switched to needing a machine's signature. Its stored login is
+    then no good to whoever copies it, so it is not renewed on a schedule either
+    (`credentials/pat_rotation.due_at`) and its expiry stops nothing (`alerts_agent_token`)."""
+    slugs = settings.CANOPY_STORED_LOGIN_NEEDS_MACHINE
+    return "*" in slugs or slug in slugs
+
+
 def must_trade(token_id) -> bool:
     """Whether this token is the stored login of an agent switched to needing a machine's
     signature, and so opens nothing but the trade."""
-    slugs = settings.CANOPY_STORED_LOGIN_NEEDS_MACHINE
-    if not slugs:
+    if not settings.CANOPY_STORED_LOGIN_NEEDS_MACHINE:
         return False
     agent_id = agent_for_token(token_id)
     if agent_id is None:
         return False
-    if "*" in slugs:
-        return True
     from apps.agents.models import Agent  # noqa: PLC0415 — only a switched-on deployment pays for it
 
-    return Agent.objects.filter(pk=agent_id, slug__in=slugs).exists()
+    slug = Agent.objects.filter(pk=agent_id).values_list("slug", flat=True).first()
+    return slug is not None and needs_machine(slug)
 
 
 def agent_for_token(token_id) -> int | None:
