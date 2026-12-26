@@ -548,7 +548,7 @@ def _hung_up(conn: socket.socket) -> bool:
 
 
 class TurnRequest(RunnerRequest):
-    name, log = "turn broker", staticmethod(_log)
+    name, log, ops = "turn broker", staticmethod(_log), FIELDS
 
     def caller(self, uid: int) -> dict | None:
         return self.server.runners().get(uid)

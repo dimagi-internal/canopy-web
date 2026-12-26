@@ -4463,7 +4463,69 @@ def egress_rules(runners: list[dict], *, locked: bool | set = False, run=subproc
     return done
 
 
-def fetch_box_egress(base_url: str, *, post=None, proof=None) -> dict | None:
+#: Root's daemons, and how each starts a record of what it did (`broker_base.record`).
+BROKER_UNITS = {"canopy-kms-broker.service": re.compile(r"\S+ canopy-kms-broker: record (\{.*)"),
+                "canopy-aws-broker.service": re.compile(r"\[aws-broker\] record (\{.*)"),
+                "canopy-turn-broker.service": re.compile(r"\[turn-broker\] record (\{.*)"),
+                "canopy-job-broker.service": re.compile(r"\[job-broker\] record (\{.*)")}
+BROKER_RECORDS_FILE = "broker-records.json"      # in RUNNER_ETC: how far the journal was sent
+#: Different records in one send. More are counted by daemon, caller and outcome alone.
+BROKER_RECORDS_MAX = 200
+#: How far back to read when the last send is unknown or older.
+BROKER_RECORDS_SECONDS = 6 * 3600
+
+
+def _fixed_part(said) -> str:
+    """The words of a daemon's sentence before the first place it quotes a value: what the caller sent, and what
+    a tool or AWS said, stay on the box."""
+    return re.split(r"(?:^|\s)['\"]|[:(\[{]", str(said or ""), maxsplit=1)[0].strip()[:200]
+
+
+def broker_records(runners: list[dict], *, etc: pathlib.Path | None = None, now: float | None = None,
+                   popen=subprocess.Popen) -> tuple[list[dict], dict]:
+    """ROOT: (what this box's daemons recorded since the last send, the same things counted; the state to keep
+    once canopy-web has them). Read from the journal, which says itself which unit wrote a line."""
+    now = time.time() if now is None else now
+    state = _read_json((etc or RUNNER_ETC) / BROKER_RECORDS_FILE)
+    fresh = bool(state.get("cursor")) and now - float(state.get("at") or 0) < BROKER_RECORDS_SECONDS
+    where = f"--after-cursor={state['cursor']}" if fresh else f"--since=@{int(now - BROKER_RECORDS_SECONDS)}"
+    names = {r["uid"]: r["name"] for r in runners}
+    counted: dict[str, dict] = {}
+    argv = ["journalctl", "--quiet", "--no-pager", "--output=json", where, *(f"--unit={u}" for u in BROKER_UNITS)]
+    with popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
+        for raw in proc.stdout:
+            try:
+                line = json.loads(raw)
+                state = {"cursor": line["__CURSOR"], "at": now}
+                unit = line.get("_SYSTEMD_UNIT")
+                found = BROKER_UNITS[unit].fullmatch(line["MESSAGE"]) if unit in BROKER_UNITS else None
+                if not found:
+                    continue
+                doc, at = json.loads(found.group(1)), int(line["__REALTIME_TIMESTAMP"]) // 1_000_000
+                uid = int(doc["uid"])
+            except (ValueError, KeyError, TypeError):
+                continue
+            who = {"broker": unit.split("-")[1], "caller": names.get(uid) or _user_name(uid),
+                   "outcome": str(doc.get("outcome") or "")}
+            what = {**who, **{k: str(doc.get(k) or "") for k in ("op", "agent", "turn", "role")},
+                    "claimed": [str(k) for k in doc.get("claimed") or []], "why": _fixed_part(doc.get("said"))}
+            key = json.dumps(what, sort_keys=True)
+            if key not in counted and len(counted) >= BROKER_RECORDS_MAX:
+                what = {**who, "why": "more kinds of record than are sent"}
+                key = json.dumps(what, sort_keys=True)
+            row = counted.setdefault(key, {**what, "count": 0, "first_at": at})
+            row["count"], row["last_at"] = row["count"] + 1, at
+    return list(counted.values()), state
+
+
+def _user_name(uid: int) -> str:
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except (KeyError, OverflowError):
+        return f"uid {uid}"
+
+
+def fetch_box_egress(base_url: str, *, post=None, proof=None, records: list | tuple = ()) -> dict | None:
     """ROOT: canopy-web's egress settings for this box's runners, by name — read by
     the box's instance role (its runners cannot make that proof). None when it cannot be
     read (no role, unreachable, refused): the caller keeps what it had."""
@@ -4471,7 +4533,8 @@ def fetch_box_egress(base_url: str, *, post=None, proof=None) -> dict | None:
     signed = (proof or aws_proof)(url)
     if not signed:
         return None
-    status, body = (post or _post_unauthenticated)(url, {"proof": signed})
+    status, body = (post or _post_unauthenticated)(
+        url, {"proof": signed, **({"broker_records": list(records)} if records else {})})
     if status != 200 or not isinstance(body, dict):
         _log(f"egress-sync: canopy-web answered {status}; keeping the last settings")
         return None
@@ -4690,6 +4753,25 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
     return applied
 
 
+def _fetch_and_report(box: dict, runners: list[dict]) -> dict | None:
+    """The egress settings, and in the same call what root's daemons did (`broker_records`): the runners those
+    daemons answer have no part in it. A box for sensitive data sends none. A record never costs the settings."""
+    records, state = [], {}
+    if not str(box.get("RUNNER_DATA_MODE", "")).strip():
+        try:
+            records, state = broker_records(runners)
+        except Exception as exc:  # noqa: BLE001
+            _log(f"warn: could not read the brokers' records ({exc})")
+    said = fetch_box_egress(box.get("CANOPY_BASE_URL", ""), records=records)
+    if state and (said is not None or not records):
+        try:
+            _write_owned(RUNNER_ETC / BROKER_RECORDS_FILE, json.dumps(state).encode(), uid=0, gid=0, mode=0o600,
+                         chown=os.chown)
+        except OSError as exc:
+            _log(f"warn: could not keep how far the brokers' records were sent ({exc})")
+    return said
+
+
 def egress_sync_main() -> int:
     """`cloud_runner.py --egress-sync` (root, canopy-egress-sync.timer, every minute)."""
     box = read_env_file(BOX_ENV_FILE)
@@ -4697,7 +4779,7 @@ def egress_sync_main() -> int:
     if not runners:
         return 0
     try:
-        apply_egress(box, runners, boot=False)
+        apply_egress(box, runners, boot=False, fetch=lambda: _fetch_and_report(box, runners))
     finally:
         heal_box()
     return 0

@@ -108,7 +108,10 @@ from broker_base import (  # noqa: E402  (sibling files, installed beside this o
     bundle_code,
     install_daemon,
     listen,
+    named,
+    peer_turn,
     peer_uid,
+    record,
     runner_rows,
     send_line,
     turn_user,
@@ -636,6 +639,23 @@ def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, k
     return out
 
 
+def _record(line: bytes | None, uid: int, reply: dict, turn: str) -> None:
+    """The record of one answer (`broker_base.record`). `turn` is the kernel's word, so never the request's."""
+    try:
+        req = json.loads(line or b"")
+    except (ValueError, RecursionError):
+        req = None
+    what = named(req, ("open_session",))
+    role = req.get("role") if isinstance(req, dict) else ""
+    facts = {"op": what.get("op") or "session", "turn": turn, "agent": what.get("agent"),
+             "role": role if isinstance(role, str) and role in {**ROLES, **SEALED_ROLES} else ""}
+    if "error" in reply:
+        facts["claimed"] = [k for k in ("agent", "role") if facts[k]]
+        record(_log, "refused" if reply.get("refused") else "failed", uid, reply["error"], **facts)
+    elif not reply.get("ready"):   # answered: the agent and role it named are the ones checked
+        record(_log, "used", uid, **facts)
+
+
 class Broker(Server):
     def __init__(self, path: str, sts, kms, runners_loader=runner_rows, uid_of=peer_uid):
         self.sts, self.kms, self.runners_loader = sts, kms, runners_loader
@@ -651,6 +671,7 @@ class _Handler(socketserver.BaseRequestHandler):
             uid = server.uid_of(self.request)
         except OSError:
             uid = -1
+        turn = peer_turn(self.request, uid)
         try:
             line = read_request(self.request, deadline, MAX_REQUEST)
         except ConnectionDeadline:
@@ -658,8 +679,7 @@ class _Handler(socketserver.BaseRequestHandler):
         reply = ({"error": "request too long"} if line is None
                  else answer(line.strip(), uid, server.runners_loader(), server.sts, server.cache,
                              server.kms))
-        if "error" in reply:
-            _log(f"uid {uid}: {reply['error']}")
+        _record(line, uid, reply, turn)
         send_line(self.request, reply, max(0.5, deadline - time.monotonic()))
 
 
