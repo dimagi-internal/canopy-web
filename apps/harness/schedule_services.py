@@ -495,8 +495,14 @@ def update_schedule(
                       job=bool(fields.get("job", schedule.job)))
     _check_creator_may(schedule, fields)
     _check_cli(schedule.agent, fields)
+    new_times = any(key in fields and fields[key] != getattr(schedule, key) for key in ("cron", "timezone"))
+    switched_on = bool(fields.get("enabled")) and not schedule.enabled
     for key, value in fields.items():
         setattr(schedule, key, value)
+    if schedule.kind == AgentSchedule.CRON and not schedule.run_once_at and (new_times or switched_on):
+        # The new times count from now. A slot of theirs from earlier today was never owed, and firing it as a late one
+        # stops the turn the schedule still has running (`supersede_open_turns`).
+        schedule.last_slot = max(filter(None, (schedule.last_slot, timezone.now())))
     if fields:
         schedule.updated_by = user if getattr(user, "is_authenticated", False) else None
         try:
