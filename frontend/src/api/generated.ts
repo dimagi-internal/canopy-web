@@ -24763,6 +24763,29 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/run/link": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Link a finding of this run to the work on it
+         * @description For a turn in a learning run: put the pull request or task you made for a finding on it, by its id alone. Only a
+         *     finding this run emitted, or folded a repeat into, that no other run has seen since. Its words, sources and
+         *     judgment stay as they are and no sighting is counted. The ids are in this run's `open_findings`
+         *     (`who_is_asking`) if you no longer have them.
+         */
+        readonly post: operations["brain_link_fix"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/run/prediction": {
         readonly parameters: {
             readonly query?: never;
@@ -69674,6 +69697,26 @@ export interface components {
              */
             readonly check_by: string;
         };
+        /** BrainLinkOut */
+        readonly BrainLinkOut: {
+            /** Id */
+            readonly id: number;
+            /** Link */
+            readonly link: string;
+        };
+        /** BrainLinkIn */
+        readonly BrainLinkIn: {
+            /**
+             * Output
+             * @description The finding, by the id `brain_emit` answered (also in `open_findings`).
+             */
+            readonly output: number;
+            /**
+             * Link
+             * @description The PR or task on it: its full https:// address.
+             */
+            readonly link: string;
+        };
         /** BrainMarkOut */
         readonly BrainMarkOut: {
             /** Id */
@@ -106767,6 +106810,57 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainEmitOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly brain_link_fix: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainLinkIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainLinkOut"];
                 };
             };
             /** @description Forbidden */
