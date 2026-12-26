@@ -15,7 +15,6 @@ import json
 import os
 import statistics
 import subprocess
-from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 
@@ -30,11 +29,14 @@ def seconds(item: dict) -> float:
     return (end - start).total_seconds()
 
 
-def over_budget(jobs: Iterable[dict], budget: float = BUDGET_SECONDS) -> dict[str, tuple[float, list[str]]]:
-    """Each job over budget: its median seconds, and its slowest steps in the longest run."""
+def over_budget(runs: list[list[dict]], budget: float = BUDGET_SECONDS) -> dict[str, tuple[float, list[str]]]:
+    """Each job over budget: its median seconds, and its slowest steps in the longest run.
+
+    `runs` is each run's jobs, newest first; a job the newest run no longer has is gone from ci.yml."""
+    current = {job["name"] for job in runs[0]} if runs else set()
     by_name: dict[str, list[dict]] = collections.defaultdict(list)
-    for job in jobs:
-        if job["conclusion"] == "success" and seconds(job) > DID_NOTHING_SECONDS:
+    for job in (job for run in runs for job in run):
+        if job["name"] in current and job["conclusion"] == "success" and seconds(job) > DID_NOTHING_SECONDS:
             by_name[job["name"]].append(job)
     over = {}
     for name, ran in by_name.items():
@@ -65,7 +67,7 @@ def main() -> None:
     args = ap.parse_args()
     repo = f"repos/{os.environ.get('GH_REPO', 'dimagi-internal/canopy-web')}/actions"
     runs = _gh(f"{repo}/workflows/ci.yml/runs?event=merge_group&status=success&per_page={RUNS}")["workflow_runs"]
-    text = markdown(over_budget(job for run in runs for job in _gh(f"{repo}/runs/{run['id']}/jobs?per_page=100")["jobs"]))
+    text = markdown(over_budget([_gh(f"{repo}/runs/{run['id']}/jobs?per_page=100")["jobs"] for run in runs]))
     print(text or "Every merge queue job is inside its budget.")
     if args.markdown:
         args.markdown.write_text(text)
