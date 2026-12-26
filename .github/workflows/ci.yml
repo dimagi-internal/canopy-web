@@ -269,32 +269,7 @@ jobs:
 
       - name: Check generated frontend types are in sync
         if: github.event_name != 'push'
-        env:
-          DJANGO_SETTINGS_MODULE: config.settings.test
-        run: |
-          uv run python -c "
-          import django, json
-          django.setup()
-          from apps.api.api import api
-          with open('frontend/openapi.json', 'w') as f:
-              json.dump(api.get_openapi_schema(), f, indent=2)
-          "
-          # Pinned to the same major the frontend declares, so CI and a local
-          # `npm run gen:api:local` cannot disagree about formatting and report
-          # a phantom diff.
-          npx --yes 'openapi-typescript@^7.13.0' frontend/openapi.json \
-            --output frontend/src/api/generated.ts --immutable
-          if ! git diff --quiet frontend/src/api/generated.ts; then
-            echo "::error file=frontend/src/api/generated.ts::generated.ts is out of date with the OpenAPI schema."
-            echo "You changed a route, a schema, or a route DOCSTRING without regenerating the types."
-            echo "Fix it locally and commit the result:"
-            echo "    cd frontend && npm run gen:api        # backend running on :8000"
-            echo "    # or dump the schema first, then: npm run gen:api:local"
-            echo "--- diff ---"
-            git --no-pager diff frontend/src/api/generated.ts
-            exit 1
-          fi
-          echo "generated.ts is up to date."
+        run: uv run python scripts/gen_api_types.py --check
 
       # A pure function of the migrations, the settings and the pinned dependencies, so it is
       # built once per distinct set of them, on the push to main; a merge_group ref reads main's
@@ -591,24 +566,7 @@ jobs:
           node-version: "24"
 
       - name: Check generated frontend types are in sync
-        env:
-          DJANGO_SETTINGS_MODULE: config.settings.test
-        run: |
-          uv run python -c "
-          import django, json
-          django.setup()
-          from apps.api.api import api
-          with open('frontend/openapi.json', 'w') as f:
-              json.dump(api.get_openapi_schema(), f, indent=2)
-          "
-          npx --yes 'openapi-typescript@^7.13.0' frontend/openapi.json \
-            --output frontend/src/api/generated.ts --immutable
-          if ! git diff --quiet frontend/src/api/generated.ts; then
-            echo "::error file=frontend/src/api/generated.ts::generated.ts is out of date with the OpenAPI schema."
-            echo "Regenerate it locally and commit the result: cd frontend && npm run gen:api"
-            git --no-pager diff frontend/src/api/generated.ts
-            exit 1
-          fi
+        run: uv run python scripts/gen_api_types.py --check
 
       # The source-walking ratchets (seconds each), plus every Django-suite
       # test file this PR touched. A file deleted by the PR is skipped. The
