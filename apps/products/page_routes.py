@@ -38,6 +38,7 @@ PAGES: frozenset[str] = frozenset({
     "/listen/voice",
     "/ext/panel",
     "/ext/signed-in",
+    "/alerts/:alertId",
     "/approvals/:approvalId",
     "/confirm/page-permission/:grantId",
     "/w/:workspace/settings",
