@@ -184,6 +184,8 @@ def test_asked_approved_run_and_ended(w):
     got = r.json()
     assert set(got["aws"]) == {"start-role", "destroy-role"} and got["vaults"] == ["CI tokens"]
     assert {c["SourceIdentity"] for c in w.sts.calls} == {"canopy-app-dimagi-ci-app"}
+    # AWS refuses labels on a role whose trust asks for the source identity.
+    assert not any("Tags" in c for c in w.sts.calls)
     assert opened(w, run) == {"GITHUB_TOKEN": "zk1:x"}
 
     job = Client(HTTP_X_CANOPY_APP_JOB=got["token"])
@@ -280,6 +282,17 @@ def test_a_locked_vault_never_reaches_an_ordinary_turn_but_its_machine_may_hold_
                                claimed_by=w.box, prompt="read the vault")
     assert workspace_vaults.job_layers(str(turn.pk), w.device, None) == []
     assert workspace_vaults.job_layers("not-a-turn", w.device, None) == []
+
+
+def test_a_job_aws_refused_has_collected_nothing(w, monkeypatch):
+    run = claimed(w, approved(w))
+
+    def refused(**kw):
+        raise RuntimeError("AccessDenied")
+    monkeypatch.setattr(w.sts, "assume_role", refused)
+    assert access(w, run).status_code == 502
+    run.refresh_from_db()
+    assert run.opened_at is None
 
 
 def test_another_machine_and_an_older_turn_get_nothing(w):

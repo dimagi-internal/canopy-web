@@ -62,8 +62,9 @@ def _keys(run: AppJobRun, name: str, entry: dict, seconds: int) -> dict[str, str
     try:
         out = sts_client().assume_role(
             RoleArn=entry["arn"], RoleSessionName=sts_name(f"canopy-app-{app}-{run.pk}"), DurationSeconds=seconds,
-            SourceIdentity=sts_name(f"canopy-app-{app}"),
-            Tags=[{"Key": "app", "Value": sts_name(app)}, {"Key": "run", "Value": str(run.pk)}])
+            # No session tags: a role whose trust requires this source identity refuses them, since AWS
+            # checks sts:TagSession without that key. The session's name already says the app and run.
+            SourceIdentity=sts_name(f"canopy-app-{app}"))
     except Exception as exc:  # noqa: BLE001 — botocore's errors; the message is safe to show
         logger.warning("app job %s: assume_role %s failed: %s", run.pk, entry["arn"], exc)
         raise ProblemError(502, "AWS refused the role", detail=f"{name}: {str(exc)[:300]}") from exc
@@ -90,12 +91,13 @@ def turn_app_job(request: HttpRequest, runner_id: uuid.UUID, turn_id: uuid.UUID)
     if run is None or not runner_may_hold_agent(rtok.runner, run.turn.agent):
         raise HttpError(404, "turn not found")
     now, aws = timezone.now(), {}
-    AppJobRun.objects.filter(pk=run.pk, opened_at=None).update(opened_at=now)
     for name, entry in jobs.aws_for(run, now).items():
         until = run.hard_end if name in run.spec["aws"]["until_done"] else run.access_until
         # STS's shortest session is 15 minutes: the last keys of a role may outlast it by less than that.
         left = max(MIN_SESSION_SECONDS, int((until - now).total_seconds()))
         aws[name] = _keys(run, name, entry, min(SESSION_SECONDS, left))
+    # Only now: a job AWS refused has collected nothing, so `jobs.step` may say so and give it up.
+    AppJobRun.objects.filter(pk=run.pk, opened_at=None).update(opened_at=now)
     events.record(
         [{"source": "workspace_apps.jobs", "kind": "app.job.access", "level": "info", "key": f"app-job:{run.pk}",
           "summary": f"{run.installation.name}: access for its approved job on {rtok.runner.name}",
