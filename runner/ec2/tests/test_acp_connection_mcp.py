@@ -17,6 +17,10 @@ SERVERS = {
                      "headersHelper": "canopy cred mcp-headers --provider google"},
 }
 
+#: What every session leaves out: this runner's turns end for good, so nothing can wake them.
+WAITS = ["CronCreate", "Monitor", "ScheduleWakeup"]
+ONLY_WAITS = {"claudeCode": {"options": {"disallowedTools": WAITS}}}
+
 
 def _config(tmp_path, servers=SERVERS):
     path = tmp_path / "turn.json"
@@ -81,7 +85,7 @@ def test_an_acp_session_gets_the_turns_connection_servers_and_refusals(cloud_run
                 connection_mcp=(_config(tmp_path), ["mcp__google-gmail__send_message"]))
     options = meta["claudeCode"]["options"]
     assert options["mcpServers"] == SERVERS
-    assert options["disallowedTools"] == ["mcp__google-gmail__send_message"]
+    assert options["disallowedTools"] == [*WAITS, "mcp__google-gmail__send_message"]
     # Not a lean session: nothing else of the lean set comes with it.
     assert "settingSources" not in options and "strictMcpConfig" not in options
 
@@ -91,16 +95,17 @@ def test_a_lean_session_keeps_canopy_web_beside_the_connection_servers(cloud_run
     options = meta["claudeCode"]["options"]
     assert set(SERVERS) <= set(options["mcpServers"])
     assert options["settingSources"] == ["user"]
-    assert "disallowedTools" not in options
+    assert options["disallowedTools"] == WAITS
 
 
 def test_an_unreadable_config_starts_the_turn_without_them(cloud_runner, monkeypatch, tmp_path):
     meta = _run(cloud_runner, monkeypatch, tmp_path, connection_mcp=(str(tmp_path / "gone.json"), []))
-    assert meta is None
+    assert meta == ONLY_WAITS
 
 
-def test_no_connection_servers_leaves_the_session_as_it_was(cloud_runner, monkeypatch, tmp_path):
-    assert _run(cloud_runner, monkeypatch, tmp_path, connection_mcp=None) is None
+def test_a_one_shot_session_is_not_offered_the_tools_that_wait_for_later(cloud_runner, monkeypatch, tmp_path):
+    """canopy's hook refuses them every time, and turns went on loading Monitor and writing scripts for it."""
+    assert _run(cloud_runner, monkeypatch, tmp_path, connection_mcp=None) == ONLY_WAITS
 
 
 @pytest.mark.parametrize("servers", [{}, [], "x"])

@@ -2775,13 +2775,14 @@ def _claude_cmd(prompt: str, resume_session_id: str | None = None) -> list[str]:
     settings = getattr(_TURN_ENV, "settings", None)
     if settings:
         cmd += ["--settings", str(settings)]
+    refused = list(ONE_SHOT_REFUSED_TOOLS)
     connection_mcp = getattr(_TURN_ENV, "connection_mcp", None)
     if connection_mcp and not SENSITIVE_DATA_MODE:
         # The provider MCP servers this turn's agent is given with its connections
         # (`_connection_mcp`), beside the plugins' own; their refused tools by name.
         cmd += ["--mcp-config", connection_mcp[0]]
-        if connection_mcp[1]:
-            cmd += ["--disallowedTools", ",".join(connection_mcp[1])]
+        refused += connection_mcp[1]
+    cmd += ["--disallowedTools", ",".join(refused)]
     if SENSITIVE_DATA_MODE:
         # canopy-web's MCP and nothing else (`_sensitive_data_mcp_config`): no
         # plugin's, project's or user's server is loaded. With no config written,
@@ -3589,6 +3590,19 @@ def _connection_mcp(runner_id: str, turn_id: str, slug: str, staged) -> tuple[st
     return config, disallowed
 
 
+#: Tools whose whole job is to resume the session later. Every turn here is one-shot (`ONE_SHOT_TURN_ENV`), so canopy's
+#: one_shot_turn_guard hook refuses each call; left out, no turn loads one, writes for it and is refused. The hook stays.
+ONE_SHOT_REFUSED_TOOLS = ("CronCreate", "Monitor", "ScheduleWakeup")
+
+
+def _without_tools(meta: dict | None, tools) -> dict:
+    """`meta` (a session's `_meta`, or None) with `tools` beside those `claudeCode.options` already refuses."""
+    out = copy.deepcopy(meta) if meta else {}
+    options = out.setdefault("claudeCode", {}).setdefault("options", {})
+    options["disallowedTools"] = sorted({*(options.get("disallowedTools") or ()), *tools})
+    return out
+
+
 def _with_connection_mcp(meta: dict | None, connection_mcp) -> dict | None:
     """`meta` (a session's `_meta`, or None) with the connection MCP servers of
     `connection_mcp` ((config path, tools to refuse), from `_connection_mcp`) added to
@@ -3607,7 +3621,7 @@ def _with_connection_mcp(meta: dict | None, connection_mcp) -> dict | None:
     options = out.setdefault("claudeCode", {}).setdefault("options", {})
     options["mcpServers"] = {**(options.get("mcpServers") or {}), **servers}
     if refused:
-        options["disallowedTools"] = sorted({*(options.get("disallowedTools") or ()), *refused})
+        out = _without_tools(out, refused)
     return out
 
 
@@ -8238,6 +8252,8 @@ def run_acp(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
             meta = _with_connection_mcp(extra.get("session_meta"), connection_mcp)
             if meta is not None:
                 extra["session_meta"] = meta
+        if takes_meta:
+            extra["session_meta"] = _without_tools(extra.get("session_meta"), ONE_SHOT_REFUSED_TOOLS)
         live = getattr(_TURN_ENV, "live_text", None)
         live_kw = {"on_text": live} if live is not None and _takes_kwarg(drive_turn, "on_text") else {}
         def make_agent(**kwargs):
