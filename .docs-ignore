@@ -19,3 +19,4 @@ capability.yml  # the misspelled manifest name the publish CLI refuses: named as
 current_subject()  # a function sdk/python/README.md's example asks the reader's own site to define
 NewWindowRequested  # WebView2's CoreWebView2 event, for a Windows host of canopy's pages
 secrets.AWS_ROLE_ARN  # the GitHub Actions `secrets` context in runner-release.yml, not a Python module
+frontend/e2e/.shots/  # where the page-shot spec writes its pictures; git-ignored output
