@@ -759,6 +759,8 @@ def heartbeat(
     runner.save(update_fields=fields)
     if discharged:
         runner_refresh.finished(runner, now)
+    else:
+        runner_refresh.follow(runner, now)
     # The update nudge: this is the one moment both shas are in hand — the
     # deploy moved the expectation, the beat just reported what's installed.
     # Ring the box's control channel so its updater checks NOW instead of

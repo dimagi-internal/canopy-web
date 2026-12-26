@@ -419,7 +419,14 @@ step3_agents() {
 # the service user cannot write /usr, and $HOME/.local/bin is first on the
 # runner unit's PATH, so this copy shadows the frozen one. Only on drift: an
 # `npm view` is one registry call, an install is ~30s.
+# Why Claude Code was not updated ("" = it is current), for the runner's `claude.version` check
+# (cloud_runner.CLAUDE_UPDATE_FILE): the bootstrap itself carries on.
+claude_not_updated() {
+  [[ -n "${CANOPY_CLAUDE_UPDATE_FILE:-}" ]] && printf '%s' "$1" 2>/dev/null >"$CANOPY_CLAUDE_UPDATE_FILE"
+  return 0
+}
 ensure_claude_current() {
+  claude_not_updated ""
   # On a box with the shared toolchain (RUNNER_SHARED_ENV=1, `shared_env.py`), root keeps
   # Claude Code current in one read-only copy that is first on this runner's PATH: an
   # install into ~/.local here would only be a second copy that nothing runs.
@@ -427,7 +434,8 @@ ensure_claude_current() {
     ok "Claude Code $("${CANOPY_SHARED_TOOLS}/claude" --version 2>/dev/null | awk '{print $1}') from the box's shared toolchain"
     return 0
   fi
-  command -v npm >/dev/null 2>&1 || { warn "npm not on PATH — cannot update Claude Code"; return 0; }
+  command -v npm >/dev/null 2>&1 || {
+    warn "npm not on PATH — cannot update Claude Code"; claude_not_updated "npm is not on PATH"; return 0; }
   local latest have hold
   # A hold (versions.json `claude_code.hold`) is how a bad Claude Code release is rolled
   # back fleet-wide: every box installs exactly that one instead of the latest.
@@ -441,6 +449,7 @@ ensure_claude_current() {
   have="$(claude --version 2>/dev/null | awk '{print $1}')"
   if [[ -z "$latest" ]]; then
     warn "could not read the latest Claude Code version (registry unreachable?) — keeping ${have:-none}"
+    claude_not_updated "the latest version could not be read from the npm registry"
   elif [[ "$have" == "$latest" ]]; then
     ok "Claude Code $have is current"
   else
@@ -450,6 +459,7 @@ ensure_claude_current() {
       ok "Claude Code ${have:-none} -> $(claude --version 2>/dev/null | awk '{print $1}')"
     else
       warn "Claude Code update ${have:-none} -> $latest failed — keeping ${have:-none}"
+      claude_not_updated "installing $latest failed"
     fi
     release_claims
   fi

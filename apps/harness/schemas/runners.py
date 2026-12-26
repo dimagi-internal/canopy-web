@@ -291,6 +291,9 @@ class BoxEgressRunnerOut(Schema):
     # What the box does for this runner (`apps/harness/box_features.effective`): {} or
     # {shared_env, turn_users}. Never anything for a sensitive-data box.
     features: dict = {}
+    # When someone last asked this runner for a Refresh: root checks the box's shared toolchain
+    # for updates once per ask.
+    refresh_requested_at: dt.datetime | None = None
 
 
 class RunnerVaultDiagnosisOut(Schema):

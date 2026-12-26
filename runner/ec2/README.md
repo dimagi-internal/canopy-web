@@ -742,6 +742,9 @@ A box in sensitive-data mode is the only kind canopy routes a sensitive conversa
   the egress setting); canopy counts a person's `sensitive_data` declaration only while
   the box reports `sensitive_data`, and believes the report only from a cloud box signed
   in with its device key (never a person's token, never a laptop).
+- **Kept current by root.** The lock closes the npm registry to the runner, so its Claude Code comes from the box's
+  shared toolchain (`shared_env.py`), which root builds from outside the lock and the runner can only read. Always on
+  here, whatever canopy-web or box.env says; no browsers, and no turn users.
 - **Dedicated.** canopy-web lets a sensitive-data box hold only agents with a
   `data: sensitive` profile (`runner_requirements.is_sensitive_data_box`).
 - **Fails closed.** Any other non-empty `RUNNER_DATA_MODE` (a typo, the retired `zdr`)

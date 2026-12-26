@@ -5,7 +5,7 @@ that agent's folders and none of the runner's secrets, and take their tools from
 under `/opt/canopy-shared`. How they work: `docs/architecture/runners.md` § The turn broker, § The shared toolchain.
 
 Both are on for every cloud runner with nothing set for it, its fleet or its tree. A sensitive-data box takes neither
-from canopy-web. A turn that cannot run as its agent's own user does not run: it fails with the reason and canopy-web
+from canopy-web: it always has the shared toolchain, and its turns always run as the runner. A turn that cannot run as its agent's own user does not run: it fails with the reason and canopy-web
 queues it again.
 
 ## Is it working?
@@ -14,7 +14,8 @@ Read the runner's checks (`GET /api/harness/runners/{id}`). No shell is needed.
 
 - **`turn_users`** green: the box's self check passed, with how many of the last day's turns ran as their own user.
   Amber: some turn could not, and why the last one could not. Red: the self check failed, naming each line.
-- **`shared_env`**: the toolchain's last build.
+- **`shared_env`**: the toolchain's last build. Amber: the last one failed, or root has not looked for new versions
+  for six hours; the tools in use are the ones before it. Refresh the runner to try again now.
 
 The self check (`turn_self_check.py`) makes a throwaway agent, starts a real turn as its user, and asks it what it
 can and can't do: see the runner's config, the key broker, another agent's folders or another home (no); write its

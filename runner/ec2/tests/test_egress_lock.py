@@ -157,7 +157,7 @@ def test_the_box_reads_canopy_web_by_its_role(cloud_runner):
     assert seen["url"] == "https://canopy.dimagi.com/api/harness/runners/box-egress"
     assert seen["body"] == {"proof": "PROOF"}
     # An answer with no `features` (an older canopy-web) switches nothing on.
-    assert got == {"cloud-sensitive-1": {"locked": True, "allow": ["slack.com"], "features": {}}}
+    assert got == {"cloud-sensitive-1": {"locked": True, "allow": ["slack.com"], "features": {}, "refresh": ""}}
     assert cloud_runner.fetch_box_egress("https://x", post=lambda u, b: (401, {}), proof=lambda u: "P") is None
     assert cloud_runner.fetch_box_egress("https://x", post=post, proof=lambda u: "") is None
 

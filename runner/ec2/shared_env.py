@@ -599,8 +599,8 @@ def build(prefix: pathlib.Path = PREFIX, *, conf: dict | None = None, run=subpro
             status["errors"].append("another build is running")
             return status
         try:
-            versions = resolve_versions(conf if conf is not None else load_conf(_here()), run=brun, http=http,
-                                        env=env)
+            conf = conf if conf is not None else load_conf(_here())
+            versions = resolve_versions(conf, run=brun, http=http, env=env)
             cur = current_gen(prefix)
             if force or read_manifest(cur).get("versions") != versions:
                 gen = build_generation(prefix, versions, env, run=brun, http=http, chown=chown, now=now,
@@ -610,7 +610,9 @@ def build(prefix: pathlib.Path = PREFIX, *, conf: dict | None = None, run=subpro
                 cur = gen
                 _log(f"published {gen.name}: " + ", ".join(f"{k} {v}" for k, v in versions.items()))
             status["current"] = cur.name
-            pins = set(playwright if playwright is not None else pinned_playwright_versions())
+            # `browsers: false`: a sensitive-data box (`cloud_runner._shared_env_files`).
+            pins = (set() if conf.get("browsers") is False
+                    else set(playwright if playwright is not None else pinned_playwright_versions()))
             failed = install_browsers(prefix, cur, pins, env, run=brun, as_user=as_user) if pins else []
             _kill_build_user(run, as_user)
             if pins and as_user:

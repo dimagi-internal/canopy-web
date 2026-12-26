@@ -12,7 +12,8 @@ as its `shared_env` / `turn_users` checks. A runner's own setting counts first, 
 (`RunnerFleet.box_features`, `PUT …/runner-fleets/{id}/box-features`) or, for another tree's runner
 there, that tree's (`RunnerFleetTree.box_features`, `PUT …/runner-fleets/trees/{id}/box-features`),
 then DEFAULT. They only ever switch a piece on: what the box's own box.env says stands. A
-sensitive-data box is told none of them.
+sensitive-data box is told none of them: it always has the shared toolchain, by its own code, and
+never turn users (`cloud_runner.box_for_runner`).
 """
 from __future__ import annotations
 
@@ -20,7 +21,8 @@ from .runner_requirements import is_sensitive_data_box
 
 #: A runner nobody has said anything about.
 DEFAULT = {"shared_env": True, "turn_users": True}
-SENSITIVE = "a sensitive-data box takes no box features: it runs as its box.env says"
+SENSITIVE = ("a sensitive-data box takes no box features: it always has the shared toolchain, and its turns "
+             "always run as the runner")
 
 
 def stored(payload) -> dict:
