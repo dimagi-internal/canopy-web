@@ -92,8 +92,9 @@ runner identity it already has: `POST /api/harness/runners/{id}/errors` (`apps/p
 the commit the runner was built from. They are `installed` copies: many, on people's own machines, switched off at night. So
 their errors count and get an agent like any other, and their silence means nothing (canopy shows a runner that is away on
 its own page). A runner that is behind the release canopy expects of it is `outdated`: a fixed problem in it only counts,
-because the fix has not reached that machine. canopy does not record which runner an error came from. The CLI does not
-report.
+because the fix has not reached that machine. canopy does not record which runner an error came from. A Claude login that
+is out of usage or signed out (`canopy_acp.CredentialRefused`) is not counted: the runner moves to its next login, and the
+runner's page shows the refused one. The CLI does not report.
 
 ## Left out on purpose
 
