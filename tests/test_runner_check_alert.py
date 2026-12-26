@@ -1,0 +1,154 @@
+"""A check on a machine that stays red is told to someone, once per problem.
+
+A sensitive-data machine ran a Claude Code two months old and an agent's GitHub token had been
+expired for a fortnight: both were red on a page nobody was looking at.
+"""
+from __future__ import annotations
+
+import time
+from datetime import timedelta
+
+import pytest
+from django.test import Client
+from django.utils import timezone
+
+from apps.agents.models import Agent
+from apps.attention import alerts
+from apps.attention.models import Alert
+from apps.harness.alerts import runner_check as src
+from apps.harness.models import Runner, RunnerAssignment, RunnerDrill
+from apps.workspaces.models import Workspace, WorkspaceMembership
+
+pytestmark = pytest.mark.django_db
+DISK = {"name": "disk", "status": "fail", "detail": "/ 97% used"}
+
+
+@pytest.fixture
+def box(django_user_model, monkeypatch):
+    jj = django_user_model.objects.create_user(username="jj", email="jj@dimagi.com", password="x")
+    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)
+    WorkspaceMembership.objects.create(workspace=ws, user=jj, role=WorkspaceMembership.OWNER)
+    r = Runner.objects.create(name="cloud-1", kind=Runner.CLOUD, owner=jj, workspace=ws,
+                              status=Runner.ONLINE, last_heartbeat_at=timezone.now())
+    c = Client()
+    c.force_login(jj)
+    monkeypatch.setattr(alerts, "SOURCES", ["apps.harness.alerts.runner_check"])
+    monkeypatch.setattr(alerts, "send_to_user", lambda *a, **k: True)
+    return {"jj": jj, "ws": ws, "runner": r, "client": c}
+
+
+def _beat(box, *checks, runner=None):
+    runner = runner or box["runner"]
+    resp = box["client"].post(
+        f"/api/harness/runners/{runner.id}/heartbeat", content_type="application/json",
+        data={"active_turn_ids": [],
+              "health": {"checks": list(checks), "checked_at": time.time(), "bootstrapped_at": 1}})
+    assert resp.status_code == 200, resp.content
+    runner.refresh_from_db()
+
+
+def _age(runner, name, **ago):
+    """As if `name` had first been seen failing that long ago."""
+    row = runner.checks_failing[name]
+    runner.checks_failing = {**runner.checks_failing,
+                             name: {**row, "since": (timezone.now() - timedelta(**ago)).isoformat()}}
+    runner.save(update_fields=["checks_failing"])
+
+
+def _raised():
+    return src.reconcile(timezone.now())
+
+
+def test_a_check_red_for_a_day_is_told_and_one_red_since_this_morning_is_not(box):
+    _beat(box, DISK)
+    _age(box["runner"], "disk", hours=23)
+    assert _raised() == []
+    _age(box["runner"], "disk", hours=25)
+    (r,) = _raised()
+    assert r.title == "cloud-1: a problem with disk space for 1 day"
+    assert "/ 97% used" in r.details
+    alerts.tick(timezone.now())
+    a = Alert.objects.get(kind=src.KIND)
+    assert [x.id for x in src.actions(a, box["jj"])] == ["open", "dismiss"]
+    _beat(box, {**DISK, "status": "ok"})
+    alerts.tick(timezone.now())
+    a.refresh_from_db()
+    assert a.status != Alert.OPEN
+
+
+def test_a_restart_that_has_not_reported_a_check_yet_does_not_start_its_count_again(box):
+    _beat(box, DISK)
+    _age(box["runner"], "disk", days=3)
+    _beat(box, {"name": "bootstrap", "status": "ok", "detail": ""})
+    assert len(_raised()) == 1
+    _beat(box, DISK)
+    (r,) = _raised()
+    assert r.title.endswith("for 3 days")
+
+
+def test_everything_wrong_with_one_machine_is_one_alert(box):
+    _beat(box, DISK, {"name": "claude.version", "status": "warn", "detail": "Claude Code 2.1.309: not updated"},
+          {"name": "scratch", "status": "warn", "detail": "a note, not a fault"})
+    assert set(box["runner"].checks_failing) == {"disk", "claude.version"}
+    for name in ("disk", "claude.version"):
+        _age(box["runner"], name, days=2)
+    (r,) = _raised()
+    assert r.title == "cloud-1: a problem with Claude Code updates and disk space for 2 days"
+    assert r.fingerprint == "claude.version|disk"
+
+
+def test_what_another_alert_tells_is_left_to_it(box):
+    _beat(box, {"name": "refresh", "status": "fail", "detail": "x"},
+          {"name": "claude.probe.token:1", "status": "fail",
+           "detail": "not signed in — someone has to sign it in again"})
+    for name in ("refresh", "claude.probe.token:1"):
+        _age(box["runner"], name, days=2)
+    assert _raised() == []
+
+
+def test_a_laptop_gets_a_week_and_a_quiet_box_is_left_alone(box):
+    Runner.objects.filter(pk=box["runner"].pk).update(kind=Runner.EMDASH)
+    box["runner"].refresh_from_db()
+    _beat(box, DISK)
+    _age(box["runner"], "disk", days=3)
+    assert _raised() == []
+    _age(box["runner"], "disk", days=8)
+    assert len(_raised()) == 1
+    Runner.objects.filter(pk=box["runner"].pk).update(last_heartbeat_at=timezone.now() - timedelta(hours=3))
+    assert _raised() == []
+
+
+def test_an_agents_github_token_is_one_alert_for_the_agent_whatever_the_machines(box, django_user_model):
+    owner = django_user_model.objects.create_user(username="o", email="o@dimagi.com", password="x")
+    WorkspaceMembership.objects.create(workspace=box["ws"], user=owner, role=WorkspaceMembership.EDITOR)
+    agent = Agent.objects.create(slug="genie", name="Genie", workspace=box["ws"], owner=owner)
+    other = Runner.objects.create(name="cloud-2", kind=Runner.CLOUD, owner=box["jj"], workspace=box["ws"],
+                                  status=Runner.ONLINE, last_heartbeat_at=timezone.now())
+    for runner in (box["runner"], other):
+        _beat(box, {"name": "github.genie", "status": "fail", "detail": "GitHub says the token expired"}, runner=runner)
+        _age(runner, "github.genie", days=2)
+    (r,) = _raised()
+    assert r.title == "Genie has not been able to use GitHub for 2 days"
+    assert r.url == "/w/dimagi/agents/genie/settings#cred-github"
+    alerts.tick(timezone.now())
+    a = Alert.objects.get(kind=src.KIND)
+    assert src.actions(a, owner) and src.default_person(a) == owner
+    stranger = django_user_model.objects.create_user(username="s", password="x")
+    assert src.actions(a, stranger) == []
+    assert agent.pk
+
+
+def test_a_sensitive_machine_that_fails_its_check_after_an_update_is_told_at_once(box):
+    runner = box["runner"]
+    runner.capabilities = {"data_mode": "sensitive_data"}
+    runner.health = {"checks": [{"name": "claude.version", "status": "ok", "detail": "Claude Code 2.1.400"}]}
+    runner.save()
+    agent = Agent.objects.create(slug="data", name="Data", workspace=box["ws"], owner=box["jj"],
+                                 interface={"capabilities": {"data": {"sites": ["labs"], "data": "sensitive"}}})
+    RunnerAssignment.objects.create(agent=agent, runner=runner, rank=0, enabled=True)
+    drill = RunnerDrill.objects.create(runner=runner, agent=agent, outcome="fail", summary="it gave no answer",
+                                       claude_version="2.1.400", finished_at=timezone.now())
+    (r,) = _raised()
+    assert r.title == "Data may not be able to answer on cloud-1" and "it gave no answer" in r.details
+    RunnerDrill.objects.filter(pk=drill.pk).update(claude_version="2.1.399")   # an older version's: being checked again
+    assert _raised() == []

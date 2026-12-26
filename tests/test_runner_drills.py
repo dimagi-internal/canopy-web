@@ -7,9 +7,11 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.harness import services
-from apps.harness import drills as harness_drills, claim
+from apps.common import ticks
+from apps.harness import caller_context, claim, initiator, services
+from apps.harness import drills as harness_drills
 from apps.harness.models import Runner, RunnerAssignment, RunnerDrill, Turn
+from apps.mcp.tools import caller
 from apps.workspaces.testing import a_workspace
 
 pytestmark = pytest.mark.django_db
@@ -307,17 +309,99 @@ def test_a_person_who_writes_in_a_drills_session_gets_its_answer(django_user_mod
     assert row["attention"]["move"] == "yours" and row["feed_status"] == "waiting"
 
 
-def test_a_box_in_sensitive_data_mode_is_not_checked(django_user_model):
-    # It refuses every turn that is not confined, so a check there would only ever fail.
+SENSITIVE = {"capabilities": {"data": {
+    "sites": ["connect-labs"], "data": "sensitive", "entry": "/data:answer",
+    "tools": ["Read", "ToolSearch", "mcp__*canopy-web__who_is_asking"]}}}
+
+
+def _sensitive_box(django_user_model, *, interface=SENSITIVE, version="2.1.358"):
     u = django_user_model.objects.create_user(username="o", password="x")
-    r = Runner.objects.create(name="zdr", kind=Runner.CLOUD, capabilities={"data_mode": "sensitive_data"}, owner=u)
-    a = Agent.objects.create(slug="echo", name="Echo", workspace=a_workspace())
-    RunnerAssignment.objects.create(agent=a, runner=r, rank=0)
+    r = Runner.objects.create(name="zdr", kind=Runner.CLOUD, capabilities={"data_mode": "sensitive_data"}, owner=u,
+                              last_heartbeat_at=timezone.now(), status=Runner.ONLINE,
+                              health={"checks": [{"name": "claude.version", "status": "ok",
+                                                  "detail": f"Claude Code {version}"}]})
+    a = Agent.objects.create(slug="data", name="Data", workspace=a_workspace(), owner=u, interface=interface)
+    RunnerAssignment.objects.create(agent=a, runner=r, rank=0, enabled=True)
     c = Client()
     c.force_login(u)
+    return r, a, c
+
+
+def _answer(turn, note):
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING)
+    turn.refresh_from_db()
+    services.finish_turn(turn, status=Turn.DONE, result_note=note)
+    return RunnerDrill.objects.get(turn=turn)
+
+
+def test_a_sensitive_box_has_nothing_to_check_on_an_agent_with_no_sensitive_entry(django_user_model):
+    r, _a, c = _sensitive_box(django_user_model, interface={})
     got = c.post(f"/api/harness/runners/{r.pk}/drill", data={}, content_type="application/json")
     assert got.status_code == 422 and "sensitive data" in got.content.decode()
     assert not RunnerDrill.objects.exists() and not Turn.objects.exists()
+
+
+def test_a_sensitive_box_is_checked_locked_down_on_made_up_data(django_user_model):
+    r, _a, c = _sensitive_box(django_user_model)
+    got = c.post(f"/api/harness/runners/{r.pk}/drill", data={}, content_type="application/json")
+    assert got.status_code == 200, got.content
+    turn = Turn.objects.get()
+    assert turn.capability == "data" and turn.pinned_runner == r and str(turn.pk) in turn.prompt
+    # The box runs the prompt, not the profile's entry command; nothing else of the lock moves.
+    env = caller_context.build(turn)
+    assert env["profile"] == "confined" and env["capability"]["entry"] is None
+    assert set(SENSITIVE["capabilities"]["data"]["tools"]) <= set(env["capability"]["tools"])
+    assert "readiness_check" not in env             # so an answer proves the connection to canopy
+
+
+def test_its_figures_come_over_canopys_own_connection_and_only_to_a_check(django_user_model):
+    r, a, _c = _sensitive_box(django_user_model)
+    (drill,) = harness_drills.start_drill(r, [a])
+    env = caller._envelope_for_caller_token(str(drill.turn_id))
+    assert env["readiness_check"] == harness_drills.sample(drill.turn)
+    real, _ = services.enqueue_turn(agent=a, origin=Turn.ORIGIN_API, idempotency_key="drill:mine", prompt="q",
+                                    capability="data", initiator=initiator.system(via="schedule", accountable=r.owner))
+    assert real.capability == "data"
+    env = caller._envelope_for_caller_token(str(real.pk))
+    assert "readiness_check" not in env and env["capability"]["entry"] == "/data:answer"
+
+
+@pytest.mark.parametrize("answer, outcome, said", [
+    ("All read.\n\n**CHECK {total}**", "pass", "on Claude Code 2.1.358"),
+    ("CHECK 1", "fail", "wrong answer"),
+    ("who_is_asking is not available to me", "fail", "gave no answer to the made-up question — the agent said: who_is"),
+    ("", "fail", "gave no answer"),
+])
+def test_only_the_right_total_passes(django_user_model, answer, outcome, said):
+    r, a, _c = _sensitive_box(django_user_model)
+    (drill,) = harness_drills.start_drill(r, [a])
+    total = sum(v["minutes"] for v in harness_drills.sample(drill.turn)["visits"] if v["status"] == "done")
+    drill = _answer(drill.turn, answer.format(total=total))
+    assert drill.outcome == outcome and said in drill.summary and drill.finished_at
+
+
+def test_a_sensitive_box_is_checked_once_on_each_claude_code(django_user_model):
+    r, _a, _c = _sensitive_box(django_user_model)
+
+    def tick(version):
+        Runner.objects.filter(pk=r.pk).update(health={
+            "checks": [{"name": "claude.version", "status": "ok", "detail": f"Claude Code {version}"}]})
+        ticks.jobs()["harness.check_updated_runners"].fn()
+        return harness_drills.drill_turns().count()
+
+    assert [tick("2.1.358"), tick("2.1.358"), tick("2.1.360"), tick("2.1.360")] == [1, 1, 2, 2]
+    drill = _answer(RunnerDrill.objects.get().turn, "no")
+    assert drill.outcome == "fail" and tick("2.1.360") == 2
+    RunnerDrill.objects.update(finished_at=timezone.now() - harness_drills.SAMPLE_RETRY)   # tried again later
+    assert tick("2.1.360") == 3
+    Runner.objects.update(paused=True)
+    assert tick("2.1.361") == 3
+    Runner.objects.update(paused=False)
+    r.only_agents.set([Agent.objects.create(slug="other", name="Other", workspace=a_workspace())])
+    assert tick("2.1.361") == 3                              # dedicated to someone else
+    r.only_agents.clear()
+    Runner.objects.update(capabilities={})                   # an ordinary machine
+    assert tick("2.1.361") == 3
 
 
 def test_a_box_runs_a_few_checks_at_a_time_and_its_other_work_does_not_wait(django_user_model):

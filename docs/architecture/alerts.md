@@ -134,6 +134,7 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   for one of the agent's own running turns (`vault_alerts.own_turn_refused`; the login proves the turn, a turn id
   in a header does not). The alert says whether the machine is proven (`turn_asker.login_facts`).
 - **How far a runner is behind is one account** (`apps/harness/runner_behind.py::signal`: runner code in days, the canopy CLI in releases, since the beat that first showed it), read by the runner page, the runners table and `runner_behind`. That source raises only the canopy CLI, after a day on a cloud box and a week on a laptop; runner code behind stays `runner_code`'s.
+- **`runner_check` is the one alert for every health check that stays red** (`apps/harness/alerts/runner_check.py`): a day on a cloud box, a week on a laptop, counted by `apps/harness/runner_checks.py` in `Runner.checks_failing`. Everything wrong with one machine is one alert; an agent's GitHub access, the same answer on every machine, is one alert for the agent. What another source raises is left to it (`_told_elsewhere`), so a new health check needs no alert of its own. A sensitive-data machine that fails its check with made-up data (`drills.check_after_update`) is told at once.
 - **`unclaimable_turns`'s diagnosis is fleet-wide** and `actions()` runs per viewer
   per read, so it is memoised per process (`MEMO_TTL_S` in `unclaimable.py`);
   `perform` re-checks on a fresh read.

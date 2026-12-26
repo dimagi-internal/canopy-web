@@ -31,12 +31,17 @@ The rules it exists to keep:
   marked `.incomplete`, made current only when whole, and the previous one is kept, so a turn that
   started on it keeps working. Older ones are removed once no process runs from them.
 * **Nothing changes until something new is published.** Same versions as `current`: no build.
+* **A Claude Code release waits, then proves itself.** It is taken CLAUDE_WAIT_HOURS after it came
+  out (`choose_claude`), and only when it opens a session through the ACP adapter (`check_starts`,
+  no sign-in needed); one that does not is never published, and `current` stays as it was.
 
 Stdlib only; runs with the system python3. `--build` (the timer), `--check` (exit 1 if `current`
-is missing or fails the audit), `--install` (write and start the units).
+is missing or fails the audit), `--install` (write and start the units), `--claude-version [have]`
+(the Claude Code a machine without this toolchain should install: bootstrap_agents.sh).
 """
 from __future__ import annotations
 
+import calendar
 import contextlib
 import fcntl
 import hashlib
@@ -64,6 +69,9 @@ CANOPY_CLI_REPO = os.environ.get("CANOPY_CLI_REPO", "https://github.com/dimagi-i
 CLAUDE_PACKAGE = "@anthropic-ai/claude-code"
 ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp"
 TSX_PACKAGE = "tsx"
+#: How long a Claude Code release is out before a machine takes it: a bad one is usually pulled or
+#: replaced sooner. To take one at once, raise `claude_code.min_version` to it (versions.json).
+CLAUDE_WAIT_HOURS = 48
 #: The Python the canopy CLI runs on (uv-managed, inside the generation).
 CLI_PYTHON = os.environ.get("CANOPY_SHARED_CLI_PYTHON", "3.13")
 #: Where root reads which Playwright versions runners' plugins pin (version strings only).
@@ -73,6 +81,7 @@ UNIT_DIR = pathlib.Path("/etc/systemd/system")
 CONF_NAME = "shared_env.json"
 
 _VERSION = re.compile(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]{1,40})?")
+_STABLE = re.compile(r"\d+\.\d+\.\d+")
 _SHA = re.compile(r"[0-9a-f]{40}")
 _GEN_ID = re.compile(r"[0-9]{8}T[0-9]{6}-[0-9a-f]{12}")
 
@@ -118,6 +127,39 @@ def npm_version(package: str, *, run=subprocess.run, env=None) -> str:
     return v
 
 
+def _parts(version: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in version.split("."))
+
+
+def choose_claude(conf: dict, have: str = "", *, now: float | None = None, run=subprocess.run, env=None) -> str:
+    """The Claude Code this machine should be on. A hold (`claude_code_hold`) is exactly that one.
+    Otherwise the newest release that has been out CLAUDE_WAIT_HOURS, never one past npm's
+    `latest` (a tag moved back is a release withdrawn), never below `claude_code_min`, and `have`
+    when that is newer than the choice and still on offer: waiting is no reason to go back."""
+    hold = str(conf.get("claude_code_hold") or "")
+    if _VERSION.fullmatch(hold):
+        return hold
+    res = run(["npm", "view", CLAUDE_PACKAGE, "versions", "time", "dist-tags", "--json"],
+              capture_output=True, text=True, timeout=120, env=env)
+    try:
+        doc = json.loads(res.stdout or "")
+        latest = doc["dist-tags"]["latest"]
+        # `time` also names versions that were taken down; `versions` does not.
+        offered = {v for v in doc["versions"] if _STABLE.fullmatch(v) and _parts(v) <= _parts(latest)}
+        out_at = {v: calendar.timegm(time.strptime(doc["time"][v][:19], "%Y-%m-%dT%H:%M:%S"))
+                  for v in offered if v in doc["time"]}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise BuildError(f"npm view {CLAUDE_PACKAGE}: no versions "
+                         f"({(res.stderr or '').strip()[:200]})") from None
+    cutoff = (now or time.time()) - CLAUDE_WAIT_HOURS * 3600
+    ready = {v for v, at in out_at.items() if at <= cutoff}
+    floor = str(conf.get("claude_code_min") or "")
+    ready |= {v for v in (floor, have) if v in offered}
+    if not ready:
+        raise BuildError(f"no {CLAUDE_PACKAGE} release has been out {CLAUDE_WAIT_HOURS} hours")
+    return max(ready, key=_parts)
+
+
 def git_head(repo: str, *, run=subprocess.run, env=None) -> str:
     res = run(["git", "ls-remote", repo, "HEAD"], capture_output=True, text=True, timeout=120, env=env)
     sha = (res.stdout or "").split("\t", 1)[0].strip()
@@ -135,7 +177,17 @@ def load_conf(here: pathlib.Path) -> dict:
     return conf if isinstance(conf, dict) else {}
 
 
-def resolve_versions(conf: dict, *, run=subprocess.run, http=_http, env=None) -> dict:
+def packaged_claude_conf(here: pathlib.Path) -> dict:
+    """`choose_claude`'s conf, from the versions.json shipped with this file's checkout."""
+    try:
+        claude = json.loads((here.parent / "packaging" / "versions.json").read_text()).get("claude_code") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return {"claude_code_hold": claude.get("hold"), "claude_code_min": claude.get("min_version")}
+
+
+def resolve_versions(conf: dict, *, run=subprocess.run, http=_http, env=None, have: str = "",
+                     now: float | None = None) -> dict:
     """Every input of a generation. Same dict as `current`'s manifest = nothing to build."""
     adapter = str(conf.get("adapter_version") or "")
     if not _VERSION.fullmatch(adapter):
@@ -143,9 +195,7 @@ def resolve_versions(conf: dict, *, run=subprocess.run, http=_http, env=None) ->
     return {
         "uv": latest_release("astral-sh/uv", http=http),
         "gog": latest_release("steipete/gogcli", http=http),
-        # A hold (versions.json `claude_code.hold`, passed in shared_env.json) rolls a bad release back.
-        "claude_code": (str(conf["claude_code_hold"]) if _VERSION.fullmatch(str(conf.get("claude_code_hold") or ""))
-                        else npm_version(CLAUDE_PACKAGE, run=run, env=env)),
+        "claude_code": choose_claude(conf, have, now=now, run=run, env=env),
         "acp_adapter": adapter,
         "tsx": npm_version(TSX_PACKAGE, run=run, env=env),
         "canopy_cli": git_head(CANOPY_CLI_REPO, run=run, env=env),
@@ -307,6 +357,73 @@ def install_canopy_cli(gen: pathlib.Path, sha: str, env: dict, *, run=subprocess
          as_user=as_user)
     if not os.path.lexists(gen / "bin" / "canopy"):
         raise BuildError("uv tool install put no canopy on bin/")
+
+
+def check_starts(bins: pathlib.Path, version: str, env: dict, *, run=subprocess.run) -> None:
+    """Does this Claude Code work, before anyone's turn runs on it? BuildError when it does not.
+    As the build user, like every other step: it is somebody else's program."""
+    res = None
+    for _attempt in range(2):   # a busy box is not a bad release
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            # -c, not this file's path: the build user need not be able to read where it is installed.
+            res = run([sys.executable, "-I", "-c", START_CHECK, str(bins), version],
+                      env={**env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}, cwd="/",
+                      capture_output=True, text=True, timeout=90)
+            if res.returncode == 0:
+                return
+    said = ((res.stderr or res.stdout or "").strip().splitlines() or [""])[-1][:200] if res else "timed out"
+    raise BuildError(f"Claude Code {version} did not pass its start check, so the machine keeps the one it has: {said}")
+
+
+#: Run by `check_starts` as `python -c`: argv = the bin folder, the version it should be. Asks the CLI
+#: its version, then opens a session through the ACP adapter as a turn does, in an empty folder.
+#: That needs no sign-in and sends no prompt.
+START_CHECK = r"""
+import json, os, select, subprocess, sys, tempfile, time
+bins, want = sys.argv[1:3]
+claude = os.path.join(bins, "claude")
+said = subprocess.run([claude, "--version"], capture_output=True, text=True, timeout=30)
+if said.returncode or said.stdout.split()[:1] != [want]:
+    sys.exit("`claude --version` said %r (exit %s)" % (said.stdout.strip()[:80], said.returncode))
+if not os.path.exists(os.path.join(bins, "claude-agent-acp")):
+    sys.exit(0)   # a machine's first bootstrap installs its adapter later
+with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryFile() as log:
+    p = subprocess.Popen([os.path.join(bins, "claude-agent-acp")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=log, cwd=cwd, env={**os.environ, "CLAUDE_CODE_EXECUTABLE": claude})
+    deadline, buf = time.time() + 40, b""
+
+    def ask(n, method, params):
+        global buf
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}).encode() + b"\n")
+        p.stdin.flush()
+        while time.time() < deadline:
+            line, sep, rest = buf.partition(b"\n")
+            if sep:
+                buf = rest
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(msg, dict) and msg.get("id") == n and "method" not in msg:
+                    if "result" not in msg:
+                        sys.exit("%s failed: %s" % (method, json.dumps(msg.get("error"))[:160]))
+                    return msg["result"]
+                continue
+            if select.select([p.stdout], [], [], 1)[0]:
+                got = os.read(p.stdout.fileno(), 65536)
+                if not got:
+                    sys.exit("the ACP adapter stopped during %s" % method)
+                buf += got
+        sys.exit("no answer to %s" % method)
+
+    try:
+        ask(0, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        if not ask(1, "session/new", {"cwd": cwd, "mcpServers": []}).get("sessionId"):
+            sys.exit("session/new opened no session")
+    finally:
+        p.kill()
+        p.wait()
+"""
 
 
 #: What a RUNNER user takes from the generation (`tools/`, first on its PATH): everything but
@@ -600,9 +717,11 @@ def build(prefix: pathlib.Path = PREFIX, *, conf: dict | None = None, run=subpro
             return status
         try:
             conf = conf if conf is not None else load_conf(_here())
-            versions = resolve_versions(conf, run=brun, http=http, env=env)
             cur = current_gen(prefix)
-            if force or read_manifest(cur).get("versions") != versions:
+            held = read_manifest(cur).get("versions") or {}
+            versions = resolve_versions(conf, run=brun, http=http, env=env, now=now,
+                                        have=str(held.get("claude_code") or ""))
+            if force or held != versions:
                 gen = build_generation(prefix, versions, env, run=brun, http=http, chown=chown, now=now,
                                        as_user=as_user, kill=lambda: _kill_build_user(run, as_user))
                 publish(prefix, gen)
@@ -659,6 +778,7 @@ def build_generation(prefix: pathlib.Path, versions: dict, env: dict, *, run=sub
             install_node_packages(gen, versions, env, run=run, as_user=as_user)
             install_canopy_cli(gen, versions["canopy_cli"], env, run=run, as_user=as_user)
             link_runner_tools(gen)
+            check_starts(gen / "bin", versions["claude_code"], env, run=run)
         manifest = {"id": gen_id, "built_at": int(now or time.time()), "versions": versions,
                     "bin": sorted(p.name for p in (gen / "bin").iterdir())}
         (gen / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
@@ -781,6 +901,17 @@ def main(argv: list[str]) -> int:
         return 0 if ok else 1
     if op == "--env":
         print(json.dumps(turn_env(PREFIX), indent=1))
+        return 0
+    if op in ("--claude-version", "--start-check"):
+        # For bootstrap_agents.sh, on a machine that keeps its own Claude Code.
+        try:
+            if op == "--claude-version":
+                print(choose_claude(packaged_claude_conf(_here()), argv[1] if len(argv) > 1 else ""))
+            else:
+                check_starts(pathlib.Path(argv[1]), argv[2], dict(os.environ))
+        except (BuildError, OSError, subprocess.SubprocessError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
         return 0
     if os.geteuid() != 0 and "--unprivileged" not in argv:
         print("canopy-shared-env builds as root (use --unprivileged with CANOPY_SHARED_PREFIX to try it)",

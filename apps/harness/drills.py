@@ -2,19 +2,24 @@
 
 A drill is resolved by the drilled agent's own report callback (proving it can
 reach the control plane, not just run its checks locally) or by its turn failing
-outright. `enqueue_turn` stays in `services.py` and is imported where it is
+outright. A machine for sensitive data runs only turns locked to a profile for it, which can
+neither run a health check nor report, so it gets a check of its own kind (`SAMPLE_PROMPT`).
+`enqueue_turn` stays in `services.py` and is imported where it is
 used, because `services.py` imports this module. Split out of `services.py`; import these names from here.
 """
 from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import shlex
 import uuid
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from .models import (
     Runner,
@@ -189,10 +194,7 @@ def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[Runner
         # another box — whose run would then report into this box's drill row.
         raise ValueError(f"{runner.name} is leaving: a readiness check of it would never run there")
     if (runner.capabilities or {}).get(DATA_MODE_KEY):
-        # Such a box refuses every turn not confined to a profile that handles sensitive data,
-        # a check's included: it would report every agent as unable to run where it runs fine.
-        raise ValueError(f"{runner.name} runs only conversations set up for sensitive data, so a "
-                         "readiness check cannot run on it")
+        return _start_samples(runner, agents, started_by=started_by)
     drills: list[RunnerDrill] = []
     from apps.agents.facts import facts_of  # noqa: PLC0415
     from apps.canopy_sessions import close_policy  # noqa: PLC0415 — canopy_sessions imports harness
@@ -234,6 +236,164 @@ def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[Runner
         drill.save(update_fields=["turn"])
         drills.append(drill)
     return drills
+
+
+# ---------------------------------------------------------------------------
+# A machine for sensitive data. It refuses every turn not confined to a `data: sensitive`
+# profile, so its check IS such a turn: the same lock, network, Claude sign-in and canopy
+# connection a real one gets, on made-up figures. The turn has no shell to report with, so
+# canopy reads its answer. The figures are handed out only by `who_is_asking` over that
+# connection and differ per turn, so a right total cannot come from anywhere else.
+# ---------------------------------------------------------------------------
+
+SAMPLE_PROMPT = """READINESS CHECK, with made-up data. Nobody is waiting and no real data is involved.
+
+1. Call canopy's `who_is_asking` tool with turn_id "{turn_id}" (find it with tool search if it is
+   not loaded). Its answer holds `readiness_check`: made-up visits, each with a status and minutes.
+2. Add up `minutes` over the visits whose `status` is "done".
+3. End with exactly this line, and do nothing else: CHECK <the total>
+
+If a step does not work, say in one sentence which one and what it said, and stop. Do not guess a total."""
+
+_SAMPLE_ANSWER = re.compile(r"\bCHECK\W{0,4}(\d+)\b")
+_SAMPLE_SALT = "harness.drill-sample"
+#: A failed check of a sensitive-data machine is tried again after this long: one bad minute at the
+#: model's API is not a machine that cannot answer.
+SAMPLE_RETRY = dt.timedelta(hours=6)
+
+
+def is_sample(turn: Turn) -> bool:
+    """Whether `turn` is a sensitive-data machine's check: the only drill that runs confined."""
+    return bool(turn.capability) and _is_drill(turn)
+
+
+def sample(turn: Turn) -> dict:
+    """The made-up figures `turn` is checked on: from its id, so there is nothing to keep."""
+    raw = salted_hmac(_SAMPLE_SALT, str(turn.pk), algorithm="sha256").digest()
+    visits = [{"visit": f"made-up-{i + 1}", "status": "done" if i < 2 or raw[i] % 2 else "missed",
+               "minutes": 10 + raw[i + 8] % 90} for i in range(6)]
+    return {"note": "made-up data for a readiness check", "visits": visits}
+
+
+def _sample_total(turn: Turn) -> int:
+    return sum(v["minutes"] for v in sample(turn)["visits"] if v["status"] == "done")
+
+
+def settle(turn: Turn, note: str | None) -> str | None:
+    """A drill turn ran to its end: what is wrong when nothing reported, else None. A sample
+    check's answer is its report, so a right one passes the drill here."""
+    said = f" — the agent said: {note[:1500]}" if note else ""
+    if not is_sample(turn):
+        return "drill turn finished without reporting" + said
+    given = _SAMPLE_ANSWER.findall(note or "")
+    if not given:
+        return "it gave no answer to the made-up question" + said
+    if int(given[-1]) != _sample_total(turn):
+        return "it gave a wrong answer to the made-up question" + said
+    drill = RunnerDrill.objects.filter(turn=turn, outcome=RunnerDrill.OUTCOME_PENDING).first()
+    if drill is not None:
+        on = f" on Claude Code {drill.claude_version}" if drill.claude_version else ""
+        report_drill(drill, outcome=RunnerDrill.OUTCOME_PASS,
+                     summary=f"answered a made-up question correctly{on}, locked down as for real data")
+    return None
+
+
+def claude_version(runner: Runner) -> str:
+    """The Claude Code this machine reported (`claude.version`), or ""."""
+    for check in (runner.health or {}).get("checks") or []:
+        if check.get("name") == "claude.version":
+            found = re.search(r"\d+\.\d+\.\d+", str(check.get("detail") or ""))
+            return found.group(0) if found else ""
+    return ""
+
+
+def _start_samples(runner: Runner, agents: list, *, started_by=None) -> list[RunnerDrill]:
+    from apps.agents import sensitive_data  # noqa: PLC0415 — agents imports harness
+    from apps.canopy_sessions import close_policy  # noqa: PLC0415 — canopy_sessions imports harness
+
+    from .services import enqueue_turn  # services.py imports this module
+
+    ready = [(a, p[0]) for a in agents if (p := sensitive_data.sensitive_profiles(a.interface))]
+    if not ready:
+        raise ValueError(f"{runner.name} runs only work set up for sensitive data, and none of these "
+                         "agents has any, so there is nothing to check on it")
+    out: list[RunnerDrill] = []
+    for agent, profile in ready:
+        _supersede(runner, agent)
+        key = f"{DRILL_KEY_PREFIX}{runner.id}:{agent.slug}:{uuid.uuid4().hex[:8]}"
+        with transaction.atomic():      # claimed only with its own id in its prompt
+            turn, _created = enqueue_turn(
+                agent=agent, origin=Turn.ORIGIN_API, idempotency_key=key, capability=profile,
+                closing=close_policy.Setting(True, WORK, key), prompt=SAMPLE_PROMPT, pinned_runner=runner,
+                initiator=_drill_initiator(runner, started_by), ownership=own(agent))
+            turn.prompt = SAMPLE_PROMPT.format(turn_id=turn.pk)
+            turn.save(update_fields=["prompt"])
+            drill, _ = RunnerDrill.objects.update_or_create(
+                runner=runner, agent=agent,
+                defaults={"outcome": RunnerDrill.OUTCOME_PENDING, "summary": "", "checks": [], "turn": turn,
+                          "claude_version": claude_version(runner),
+                          "finished_at": None, "started_at": timezone.now()})
+        out.append(drill)
+    return out
+
+
+def checkable_agents(runner: Runner):
+    """The agents a check of `runner` can cover: assigned to it, a DISABLED assignment included (check
+    before enabling), dedicated to it, or following a workspace order that lists it."""
+    from apps.agents.models import Agent  # noqa: PLC0415 — agents imports harness
+
+    from .routing import agents_following_runner
+
+    return Agent.objects.filter(
+        Q(runner_assignments__runner=runner) | Q(id__in=runner.only_agents.values("id"))
+        | Q(id__in=agents_following_runner(runner))).distinct()
+
+
+def _sample_agents(runner: Runner) -> list:
+    from apps.agents import sensitive_data  # noqa: PLC0415 — agents imports harness
+
+    # A machine dedicated to some agents takes no other's work, so another's check would only expire.
+    dedicated = set(runner.only_agents.values_list("id", flat=True))
+    return [a for a in checkable_agents(runner)
+            if (not dedicated or a.pk in dedicated) and sensitive_data.sensitive_profiles(a.interface)]
+
+
+def check_after_update(runner: Runner) -> list[RunnerDrill]:
+    """Check a sensitive-data machine once on every Claude Code it reports, and again
+    `SAMPLE_RETRY` after a check that failed."""
+    version = claude_version(runner)
+    if not version or runner.paused or RunnerLeave.objects.filter(runner=runner).exists():
+        return []       # a paused machine runs nothing: its check would only expire
+    last = {d.agent_id: d for d in RunnerDrill.objects.filter(runner=runner)}
+    retry_before = timezone.now() - SAMPLE_RETRY
+
+    def owed(agent) -> bool:
+        d = last.get(agent.pk)
+        return d is None or d.claude_version != version or (
+            d.outcome == RunnerDrill.OUTCOME_FAIL and d.finished_at is not None and d.finished_at < retry_before)
+
+    agents = [a for a in _sample_agents(runner) if owed(a)]
+    return _start_samples(runner, agents) if agents else []
+
+
+def check_updated_runners() -> None:
+    """`check_after_update` for every sensitive-data machine that is up (`sweeps.register`)."""
+    from .models import HEARTBEAT_ONLINE_WINDOW
+
+    for runner in Runner.objects.exclude(status=Runner.RETIRED).filter(
+            last_heartbeat_at__gte=timezone.now() - HEARTBEAT_ONLINE_WINDOW, capabilities__has_key=DATA_MODE_KEY):
+        if runner.capabilities[DATA_MODE_KEY]:
+            check_after_update(runner)
+
+
+def failed_after_update(runner: Runner) -> list[RunnerDrill]:
+    """The checks of a sensitive-data machine that failed on the Claude Code it runs now."""
+    if not (runner.capabilities or {}).get(DATA_MODE_KEY):
+        return []
+    mine = {a.pk for a in _sample_agents(runner)}
+    return [d for d in RunnerDrill.objects.filter(runner=runner, outcome=RunnerDrill.OUTCOME_FAIL,
+                                                  finished_at__isnull=False).select_related("agent")
+            if d.agent_id in mine and d.claude_version and d.claude_version == claude_version(runner)]
 
 
 #: How long a drill may wait for its runner. A readiness check answers "can this

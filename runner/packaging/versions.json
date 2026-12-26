@@ -42,7 +42,7 @@
     "version": "0.119.2"
   },
   "claude_code": {
-    "_comment": "Not bundled: every machine keeps its own `claude` current (bootstrap's ensure_claude_current on a cloud box, shared_env.py on a shared toolchain, Claude Code's own updater on a laptop). Turns run on it, never on the adapter's bundled CLI. This is the oldest a turn accepts; canopy_acp.CLAUDE_MIN_VERSION mirrors it. See docs/runbooks/upgrading-the-runner-stack.md.",
+    "_comment": "Not bundled: every machine keeps its own `claude` current (bootstrap's ensure_claude_current on a cloud box, shared_env.py on a shared toolchain, Claude Code's own updater on a laptop). Turns run on it, never on the adapter's bundled CLI. A release is taken 48 hours after it came out, once it passes a start check (shared_env.choose_claude); an optional `hold` is installed instead. `min_version` is the oldest a turn accepts, and is taken without the wait; canopy_acp.CLAUDE_MIN_VERSION mirrors it. See docs/runbooks/upgrading-the-runner-stack.md.",
     "package": "@anthropic-ai/claude-code",
     "min_version": "2.1.353"
   }

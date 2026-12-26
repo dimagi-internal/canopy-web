@@ -25,7 +25,16 @@ from django.utils import timezone
 from apps.api.errors import TYPE_CONFLICT, ProblemError
 
 from . import clis as cli_vocab
-from . import mail_coalesce, runner_behind, runner_refresh, runner_sync, sensitivity, turn_snapshot
+from . import (
+    drills,
+    mail_coalesce,
+    runner_behind,
+    runner_checks,
+    runner_refresh,
+    runner_sync,
+    sensitivity,
+    turn_snapshot,
+)
 from .channels import email as email_channel
 from .claim import DEFAULT_LEASE_SECONDS
 from .dispatch_approval import KEY as DISPATCH_APPROVAL_KEY
@@ -664,6 +673,7 @@ def heartbeat(
         was_pending = runner.refresh_requested()
         runner.health = {**health, "bootstrapped_at": booted, "received_at": now.isoformat()}
         fields.append("health")
+        fields += runner_checks.stamp(runner, now)
         if was_pending and not runner.refresh_requested():
             discharged = True
     # How long the box has been behind what shipped (`runner_behind`): after its code
@@ -996,6 +1006,7 @@ def finish_turn(
     # * `stop_ignored`: such a turn USED to arrive here as CANCELLED, before the
     #   DONE -> CANCELLED coercion went away. The drill's resolution depends on
     #   "a stop was requested", not on which label the turn ended up with.
+    # * DONE on a machine for sensitive data: its answer is the report (`drills.settle`).
     # * DONE without a report: the report IS the drill's answer, and "the turn
     #   ran but the callback never arrived" is exactly the control-plane gap a
     #   drill exists to catch (drill 50 on cloud-ec2-1, whose report had 404'd).
@@ -1003,9 +1014,7 @@ def finish_turn(
     #
     # MISSED is the one status that leaves a drill alone.
     if status == Turn.DONE and not stop_ignored:
-        drill_summary = "drill turn finished without reporting"
-        if result_note:
-            drill_summary += f" — the agent said: {result_note[:1500]}"
+        drill_summary = drills.settle(turn, result_note)
     elif stop_ignored:
         drill_summary = "drill turn completed after a cancel that never landed"
     elif status == Turn.CANCELLED:

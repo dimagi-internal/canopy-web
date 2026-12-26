@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from . import sensitivity
 from .claim import sweep_expired_leases
-from .drills import expire_stale_drills
+from .drills import check_updated_runners, expire_stale_drills
 from .models import FleetHold, Turn
 from .schedule_turns import release_stale_occurrence_turns_all, skip_late_scheduled_turns
 from .services import wake_due_runners as _wake_due_runners
@@ -200,6 +200,7 @@ def register() -> None:
     ticks.register("harness.queue_sweeps", queue_sweeps, queue_sweeps_every_s)
     ticks.register("harness.wake_due_runners", wake_due_runners, queue_sweeps_every_s)
     ticks.register("harness.note_waiting_turns", note_waiting_turns, 60)
+    ticks.register("harness.check_updated_runners", check_updated_runners, 5 * 60)
     ticks.register("harness.sensitive_turn_deadline", expire_unrun_sensitive_turns, 60)
     ticks.register("harness.retire_mail_anchors", retire_mail_anchors, mail_anchor_sweep_every_s)
     ticks.register("harness.release_held_mail", release_held_mail, 60)

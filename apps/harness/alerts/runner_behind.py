@@ -39,14 +39,14 @@ CLOSING_ACTION_IDS = ("open", "dismiss")
 THRESHOLDS = {Runner.CLOUD: timedelta(hours=24)}
 LAPTOP_THRESHOLD = timedelta(days=7)
 
-_LIVE = (Runner.ONLINE, Runner.DEGRADED, Runner.PAUSED)
+LIVE = (Runner.ONLINE, Runner.DEGRADED, Runner.PAUSED)
 
 
 def threshold(runner) -> timedelta:
     return THRESHOLDS.get(runner.kind, LAPTOP_THRESHOLD)
 
 
-def _age(delta: timedelta) -> str:
+def age(delta: timedelta) -> str:
     days = delta.days
     if days >= 14:
         return f"{days // 7} weeks"
@@ -59,7 +59,7 @@ def _age(delta: timedelta) -> str:
 def _raise(runner, behind: runner_behind.Behind, now) -> Raise:
     cli = next(p for p in behind.parts if p.name == runner_behind.CANOPY)
     far = f" ({cli.how_far()} behind)" if cli.how_far() else ""
-    title = f"{runner.name} has not updated Canopy for {_age(now - cli.since)}"
+    title = f"{runner.name} has not updated Canopy for {age(now - cli.since)}"
     body = ("It still works, but it misses recent fixes. Press Refresh on its page. If it is still behind "
             "after that, ask your agent to look into it.")
     others = [p.line() for p in behind.parts if p.name != runner_behind.CANOPY]
@@ -90,7 +90,7 @@ def reconcile(now) -> list[Raise]:
                     canopy_behind_since__isnull=False))
     out: list[Raise] = []
     for runner in rows:
-        if runner.live_status not in _LIVE or now - runner.canopy_behind_since < threshold(runner):
+        if runner.live_status not in LIVE or now - runner.canopy_behind_since < threshold(runner):
             continue
         behind = runner_behind.signal(runner)
         if behind is None or not any(p.name == runner_behind.CANOPY and p.since for p in behind.parts):

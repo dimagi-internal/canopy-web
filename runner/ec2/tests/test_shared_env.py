@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import time
 
 import pytest
 import turn_farm
@@ -54,6 +55,15 @@ def _tarball(files: dict) -> bytes:
     return buf.getvalue()
 
 
+def _releases(hours_out: dict, *, latest: str = "", gone=(), now: float | None = None) -> str:
+    """What `npm view … versions time dist-tags --json` says of releases that came out so long ago."""
+    now = now or time.time()
+    out = {v: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now - h * 3600)) for v, h in hours_out.items()}
+    offered = [v for v in hours_out if v not in gone]
+    return json.dumps({"versions": offered, "time": {"created": "2025-01-01T00:00:00.000Z", **out},
+                       "dist-tags": {"latest": latest or offered[-1]}})
+
+
 class World:
     def __init__(self, se, *, gog_sum_ok=True):
         a = se.arch()
@@ -86,8 +96,8 @@ class World:
         if self.fail and self.fail in " ".join(argv):
             return subprocess.CompletedProcess(argv, 1, "", "boom")
         if argv[:2] == ["npm", "view"]:
-            return subprocess.CompletedProcess(argv, 0, {"@anthropic-ai/claude-code": VERSIONS["claude_code"],
-                                                         "tsx": VERSIONS["tsx"]}[argv[2]] + "\n", "")
+            out = VERSIONS["tsx"] if argv[2] == "tsx" else _releases({VERSIONS["claude_code"]: 72})
+            return subprocess.CompletedProcess(argv, 0, out + "\n", "")
         if argv[:2] == ["git", "ls-remote"]:
             return subprocess.CompletedProcess(argv, 0, f"{VERSIONS['canopy_cli']}\tHEAD\n", "")
         if argv[:2] == ["npm", "install"]:
@@ -440,9 +450,11 @@ def test_bootstrap_leaves_claude_to_the_shared_toolchain():
 
 
 @pytest.mark.parametrize("npm, said", [
-    ("exit 1", "the latest version could not be read from the npm registry"),
-    ('[ "$1" = view ] && echo 2.2.0 && exit 0; exit 1', "installing 2.2.0 failed"),
-    ('[ "$1" = view ] && echo 2.1.0 && exit 0; exit 1', ""),
+    ("exit 1", "its versions could not be read from the npm registry"),
+    (f"[ \"$1\" = view ] && echo '{_releases({'2.2.0': 72})}' && exit 0; exit 1", "installing 2.2.0 failed"),
+    (f"[ \"$1\" = view ] && echo '{_releases({'2.1.0': 72})}' && exit 0; exit 1", ""),
+    # Installed, but the `claude` that runs is not it: the start check fails and the old one goes back.
+    (f"[ \"$1\" = view ] && echo '{_releases({'2.2.0': 72})}'; exit 0", "2.2.0 did not pass its start check"),
 ])
 def test_a_claude_code_the_bootstrap_could_not_update_is_a_warning_on_the_runner(cloud_runner, monkeypatch,
                                                                                 tmp_path, npm, said):
@@ -458,7 +470,7 @@ def test_a_claude_code_the_bootstrap_could_not_update_is_a_warning_on_the_runner
     mark = tmp_path / "mark"
     mark.write_text("left from the last start")
     stubs = "ok() { :; }; warn() { :; }; hold_claims() { :; }; release_claims() { :; }\n"
-    subprocess.run(["bash", "-euc", f"SCRIPT_DIR={tmp_path}\n{stubs}{body}\nensure_claude_current"], check=True,
+    subprocess.run(["bash", "-euc", f"SCRIPT_DIR={EC2}\n{stubs}{body}\nensure_claude_current"], check=True,
                    env={"PATH": f"{bins}:/usr/bin:/bin", "HOME": str(tmp_path), "CANOPY_CLAUDE_UPDATE_FILE": str(mark)})
     assert mark.read_text() == said
     checks = {}
@@ -698,7 +710,8 @@ def test_a_claude_code_hold_is_installed_instead_of_the_latest(se):
 
     def run(argv, **_kw):
         calls.append(argv)
-        out = "deadbeef" * 5 + "\tHEAD\n" if argv[:2] == ["git", "ls-remote"] else "9.9.9\n"
+        out = ("deadbeef" * 5 + "\tHEAD\n" if argv[:2] == ["git", "ls-remote"]
+               else _releases({"9.9.9": 72}) if se.CLAUDE_PACKAGE in argv else "9.9.9\n")
         return subprocess.CompletedProcess(argv, 0, out, "")
 
     http = lambda _url: json.dumps({"tag_name": "v1.0.0"})  # noqa: E731
@@ -707,6 +720,76 @@ def test_a_claude_code_hold_is_installed_instead_of_the_latest(se):
     assert not any(se.CLAUDE_PACKAGE in a for a in calls)
     latest = se.resolve_versions({"adapter_version": "0.109.1"}, run=run, http=http)
     assert latest["claude_code"] == "9.9.9"
+
+
+@pytest.mark.parametrize("releases, conf, have, want", [
+    ({"2.1.1": 90, "2.1.2": 49, "2.1.3": 47}, {}, "", "2.1.2"),                  # 48 hours after it came out
+    ({"2.1.9": 90, "2.1.10": 60}, {}, "", "2.1.10"),                             # by number, not by text
+    ({"2.1.1": 90, "2.1.2": 20, "2.1.3": 5}, {}, "2.1.2", "2.1.2"),              # never back to an older one
+    ({"2.1.1": 90, "2.1.2": 20}, {"claude_code_min": "2.1.2"}, "2.1.1", "2.1.2"),  # the minimum does not wait
+    ({"2.1.1": 5}, {"claude_code_hold": "2.0.7"}, "2.1.1", "2.0.7"),             # a hold is a hold
+    ({"2.2.0-beta.1": 80, "2.1.1": 90}, {}, "", "2.1.1"),
+])
+def test_a_claude_code_release_is_taken_48_hours_after_it_came_out(se, releases, conf, have, want):
+    run = lambda argv, **_kw: subprocess.CompletedProcess(argv, 0, _releases(releases), "")  # noqa: E731
+    assert se.choose_claude(conf, have, run=run) == want
+
+
+def test_a_withdrawn_claude_code_release_is_left(se):
+    """Taken down from npm, or `latest` moved back past it: not chosen, and not kept."""
+    def choose(have, **kw):
+        out = _releases({"2.1.1": 90, "2.1.2": 60}, **kw)
+        return se.choose_claude({}, have, run=lambda argv, **_kw: subprocess.CompletedProcess(argv, 0, out, ""))
+    assert choose("2.1.2", gone=("2.1.2",)) == "2.1.1"
+    assert choose("2.1.2", latest="2.1.1") == "2.1.1"
+
+
+@pytest.mark.parametrize("out", ["", "not json", "[]", '{"versions": ["2.1.1"]}', _releases({"2.1.1": 3})])
+def test_no_claude_code_to_choose_is_an_error_not_a_guess(se, out):
+    with pytest.raises(se.BuildError):
+        se.choose_claude({}, run=lambda argv, **_kw: subprocess.CompletedProcess(argv, 0, out, ""))
+
+
+_ADAPTER = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    ok = m["method"] == "initialize" or subprocess.run([os.environ["CLAUDE_CODE_EXECUTABLE"], "session"]).returncode == 0
+    print("a log line")
+    print(json.dumps({"id": m["id"], **({"result": {"sessionId": "s"}} if ok else {"error": {"message": "exited 1"}})}),
+          flush=True)
+"""
+
+
+@pytest.mark.parametrize("claude, adapter, said", [
+    ("echo '2.1.2 (Claude Code)'", _ADAPTER, ""),
+    ("echo '2.1.2 (Claude Code)'", None, ""),
+    ("echo '2.1.1 (Claude Code)'", _ADAPTER, "`claude --version` said '2.1.1 (Claude Code)'"),
+    ("exit 1", _ADAPTER, "`claude --version` said ''"),
+    ("[ \"$1\" = --version ] && echo 2.1.2 && exit 0; exit 1", _ADAPTER, "session/new failed"),
+    ("echo 2.1.2", "#!/bin/sh\nexit 0\n", "the ACP adapter stopped"),
+])
+def test_a_claude_code_that_cannot_open_a_session_fails_its_start_check(se, tmp_path, claude, adapter, said):
+    for name, text in (("claude", f"#!/bin/sh\n{claude}\n"), ("claude-agent-acp", adapter)):
+        if text:
+            (tmp_path / name).write_text(text)
+            (tmp_path / name).chmod(0o755)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
+    if not said:
+        return se.check_starts(tmp_path, "2.1.2", env)
+    with pytest.raises(se.BuildError) as exc:
+        se.check_starts(tmp_path, "2.1.2", env)
+    assert said in str(exc.value) or ("Broken pipe" in str(exc.value) and "stopped" in said)
+
+
+def test_a_claude_code_that_fails_its_start_check_is_never_published(se, tmp_path):
+    world = World(se)
+    first = _build(se, tmp_path, world)
+    world.fail = "session/new"       # the start check's own program
+    status = _build(se, tmp_path, world, force=True)
+    assert not status["ok"] and "did not pass its start check" in status["errors"][0]
+    assert status["current"] is None or status["current"] == first["built"]
+    assert se.current_gen(tmp_path / "shared").name == first["built"]
 
 
 def test_a_turn_user_sees_every_plugin_marketplace_but_no_other_agents_clone(tb, tmp_path):

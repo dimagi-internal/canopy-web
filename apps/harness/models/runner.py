@@ -297,6 +297,9 @@ class Runner(models.Model):
     # and the only record was a journald line. Empty = the runner does not
     # report health (the laptops, an older box): UNKNOWN, never "healthy".
     health = models.JSONField(default=dict, blank=True)
+    # The checks in it that are wrong now, each with when it was first and last seen so and
+    # what it said (`runner_checks.stamp`); the `runner_check` alert reads it.
+    checks_failing = models.JSONField(default=dict, blank=True, db_default={})
     # The mailboxes this box can actually READ, lowercased — what its own probe
     # found (a gog token for the address that answered a one-message search),
     # REPORTED on the heartbeat. OBSERVED, never typed, like `projects`: it
@@ -1053,6 +1056,9 @@ class RunnerDrill(models.Model):
     turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     outcome = models.CharField(max_length=8, choices=OUTCOME_CHOICES, default=OUTCOME_PENDING)
     summary = models.TextField(blank=True, default="")
+    #: The Claude Code the machine reported when this check started, on a machine that is checked
+    #: after each update of it (`drills.check_after_update`); "" elsewhere.
+    claude_version = models.CharField(max_length=40, blank=True, default="", db_default="")
     #: What the check looked at, as reported (`schemas.DrillCheck`).
     checks = models.JSONField(blank=True, default=list, db_default=[])
     # default=timezone.now (not auto_now_add) so start_drill's update_or_create can

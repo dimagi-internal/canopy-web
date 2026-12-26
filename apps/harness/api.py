@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 import uuid
 
-from django.db.models import Q
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from ninja import Router, Status
@@ -15,7 +14,6 @@ from ninja.errors import HttpError
 
 from apps.agents import access as agent_access
 from apps.agents.gates import agent_for_read
-from apps.agents.models import Agent
 from apps.api.auth import session_auth
 from apps.api.pagination import Page, clamp_limit, paginate
 from apps.api.route_gates import gate
@@ -447,11 +445,7 @@ def start_runner_drill(request: HttpRequest, runner_id: uuid.UUID, payload: Dril
     live), so a disabled row must stay drillable even though it can never claim
     routed traffic."""
     runner = _checkable_runner_or_404(request, runner_id)
-    # No enabled=True filter here on purpose — see the docstring above.
-    # An agent following a workspace order that lists this runner counts too.
-    assigned = Agent.objects.filter(
-        Q(runner_assignments__runner=runner) | Q(id__in=routing.agents_following_runner(runner))
-    ).distinct()
+    assigned = drills.checkable_agents(runner)
     # `is not None` (not truthy) so an explicit [] narrows to "drill nothing" and
     # hits the 422 below, rather than being treated the same as "drill everyone".
     agents = list(assigned.filter(slug__in=payload.agents) if payload.agents is not None else assigned)
