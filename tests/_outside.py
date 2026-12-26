@@ -65,6 +65,8 @@ class Watch:
         path = args[0]
         if not isinstance(path, (str, os.PathLike)) or not os.path.abspath(path).startswith(self.places):
             return
+        if event != "open" and os.fspath(path) in sys.path:
+            return  # Python looking for a module, not the test
         reader, self.file = self.file, None  # so reporting it does not come back here
         raise AssertionError(
             f"{reader} opened {path}, and tests/_outside.py does not know it reads anything outside the "

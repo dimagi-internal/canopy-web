@@ -100,3 +100,19 @@ def test_a_step_is_left_out_only_when_the_script_said_so():
     assert asked
     # `fromJSON` of nothing fails the job.
     assert all(re.search(r"steps\.scope\.outputs\.\w+ != 'false'|fromJSON\(steps\.scope", c) for c in asked)
+
+
+def test_the_nightly_watch_names_a_test_that_reads_out_there_unknown(monkeypatch):
+    hooks = []
+    monkeypatch.setattr(_outside.sys, "addaudithook", hooks.append)
+    watch = _outside.Watch()
+    docs, runner = str(ROOT / "docs"), str(ROOT / "runner" / "canopy_acp")
+    monkeypatch.setattr(_outside.sys, "path", [runner])
+
+    watch._during("tests/test_ci_scope.py::test_x")  # a known reader
+    hooks[0]("open", (f"{docs}/a.md", "r", 0))
+    watch._during("tests/test_board_counts.py::test_x")
+    hooks[0]("open", (str(ROOT / "apps" / "a.py"), "r", 0))
+    hooks[0]("os.listdir", (runner,))  # the import system
+    with pytest.raises(AssertionError, match="tests/test_board_counts.py opened"):
+        hooks[0]("open", (f"{docs}/a.md", "r", 0))
