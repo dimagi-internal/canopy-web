@@ -258,6 +258,13 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When an agent in a run you started asks to use canopy as you.',
   },
   {
+    path: '/alerts/:alertId',
+    home: '/home',
+    flat: 'personal/global: one alert addressed to YOU, opened from an email or push; the alert itself names its workspace',
+    title: 'Alert',
+    use: 'When a push or email asks you to answer one alert.',
+  },
+  {
     path: '/confirm/page-permission/:grantId',
     group: 'Letting an agent act as you',
     flat: 'personal/global: a permission to act as YOU, on a page of any site you use',
