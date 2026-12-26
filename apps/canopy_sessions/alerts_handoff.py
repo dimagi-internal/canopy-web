@@ -58,18 +58,23 @@ def _body(h, source: str) -> str:
     if h.close_status == SessionHandoff.PENDING:
         return (f"{moved} Canopy tried to close the old copy on {source} and could not. It keeps trying, "
                 "so you can leave this.")
-    return (f"{moved} {_left_behind(h)}, so the old copy on {source} was kept. If you know that chat's earlier work "
-            "is finished or saved elsewhere, close the old copy. If you are not sure, leave it: "
-            "canopy does not delete it unless you close it.")
+    code_only = _only_code(h)
+    what = ("Some code it had been working on did not copy across" if code_only else
+            "Some of its files may not have copied across" if h.capture_status == SessionHandoff.CAPTURED else
+            "Its files were not copied across")
+    # What the box's disk sweep does (`runner/ec2/cloud_runner.py::_unsaved_git_work`): an idle
+    # chat's folder goes in time, unless it holds git work that is nowhere else.
+    leave = ("If you are not sure, leave it: canopy keeps code that is saved nowhere else." if code_only else
+             "Leaving it breaks nothing: canopy keeps code that is saved nowhere else, but a shared computer "
+             "clears other files in time.")
+    return (f"{moved} {what}, so the old copy on {source} was kept. If you know that chat's earlier work "
+            f"is finished or saved elsewhere, close the old copy. {leave}")
 
 
-def _left_behind(h) -> str:
-    if h.capture_status == SessionHandoff.CAPTURED:
-        whats = [str(m.get("what") or "") for m in (h.restore_report or {}).get("mismatch") or []]
-        if whats and all(w.startswith(("the clone ", "clones ")) for w in whats):
-            return "Some code it had been working on did not copy across"
-        return "Some of its files may not have copied across"
-    return "Its files were not copied across"
+def _only_code(h) -> bool:
+    """Is a git clone the session made the only thing that did not come across?"""
+    whats = [str(m.get("what") or "") for m in (h.restore_report or {}).get("mismatch") or []]
+    return bool(whats) and all(w.startswith(("the clone ", "clones ")) for w in whats)
 
 
 def reconcile(now) -> list[Raise]:
