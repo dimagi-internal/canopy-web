@@ -7,13 +7,12 @@ import copy
 import pytest
 from django.test import Client, override_settings
 
-from apps.workspace_apps import browser
+from apps.workspace_apps import browser, template_diff
 from apps.workspace_apps import manifest as mf
-from apps.workspace_apps import template_diff
 from apps.workspace_apps.models import AppInstallation
 from apps.workspaces.models import WorkspaceMembership
-from tests.fixtures.workspace_apps import J, _client
 from tests.fixtures.accounts import user_with_password as _user
+from tests.fixtures.workspace_apps import J, _client
 
 pytestmark = pytest.mark.django_db
 

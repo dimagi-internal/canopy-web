@@ -5179,6 +5179,45 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspace-apps/{workspace}/{key}/opened": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** Count one opening of an app's page, or one error in it (the page's own canopy screen sends this) */
+        readonly post: operations["report_workspace_app_page"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-apps/{workspace}/{key}/page-health": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * How an app's live pages are doing: openings and errors, as totals (maintainers)
+         * @description The last 30 days: how often each page was opened, and each error by type, line in the page's code and version,
+         *     with the number of openings it happened in. For maintainers and admins. Never who, what the error said, or any
+         *     record. An app with encrypted collections has no lines.
+         */
+        readonly get: operations["get_workspace_app_page_health"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspace-apps/{workspace}/{key}/links/{link}/{record_id}": {
         readonly parameters: {
             readonly query?: never;
@@ -5473,6 +5512,23 @@ export interface paths {
         readonly put?: never;
         /** Upload a file for a public form's file field (anonymous, rate-limited) */
         readonly post: operations["upload_public_app_file"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/public-apps/{workspace}/{key}/opened": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** Count one opening of a public page, or one error in it (anonymous, rate-limited) */
+        readonly post: operations["report_public_app_page"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -36992,6 +37048,76 @@ export interface components {
             readonly params: {
                 readonly [key: string]: unknown;
             };
+        };
+        /** PageReportOut */
+        readonly PageReportOut: {
+            /** Recorded */
+            readonly recorded: boolean;
+        };
+        /**
+         * PageReportIn
+         * @description One opening of a page, or one error in it. No message, stack or content: there is no field for one.
+         */
+        readonly PageReportIn: {
+            /** Page */
+            readonly page: string;
+            /** Version */
+            readonly version?: number | null;
+            /**
+             * Opened
+             * @default false
+             */
+            readonly opened: boolean;
+            /**
+             * Error
+             * @default
+             */
+            readonly error: string;
+            /**
+             * Line
+             * @default 0
+             */
+            readonly line: number;
+        };
+        /** PageErrorOut */
+        readonly PageErrorOut: {
+            /** Page */
+            readonly page: string;
+            /** Title */
+            readonly title: string;
+            /** Error */
+            readonly error: string;
+            /** Line */
+            readonly line: number;
+            /** Version */
+            readonly version: number;
+            /** Times */
+            readonly times: number;
+            /**
+             * Last Day
+             * Format: date
+             */
+            readonly last_day: string;
+        };
+        /** PageHealthOut */
+        readonly PageHealthOut: {
+            /** Days */
+            readonly days: number;
+            /** Pages */
+            readonly pages: readonly components["schemas"]["PageOpensOut"][];
+            /** Errors */
+            readonly errors: readonly components["schemas"]["PageErrorOut"][];
+        };
+        /** PageOpensOut */
+        readonly PageOpensOut: {
+            /** Page */
+            readonly page: string;
+            /** Title */
+            readonly title: string;
+            /** Opened */
+            readonly opened: number;
+            /** Errors */
+            readonly errors: number;
         };
         /** LinkOut */
         readonly LinkOut: {
@@ -82576,6 +82702,56 @@ export interface operations {
             };
         };
     };
+    readonly report_workspace_app_page: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PageReportIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PageReportOut"];
+                };
+            };
+        };
+    };
+    readonly get_workspace_app_page_health: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PageHealthOut"];
+                };
+            };
+        };
+    };
     readonly make_workspace_app_link: {
         readonly parameters: {
             readonly query?: {
@@ -83089,6 +83265,33 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["FileOut"];
+                };
+            };
+        };
+    };
+    readonly report_public_app_page: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PageReportIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PageReportOut"];
                 };
             };
         };

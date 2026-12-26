@@ -57,6 +57,16 @@ describe('bundle client error reporting', () => {
     expect(errors()).toEqual([])
   })
 
+  it('counts its own errors by type and line, with nothing of the message', () => {
+    const faults = () => post.mock.calls.map((c: unknown[]) => c[0] as { type: string }).filter((m) => m.type === 'fault')
+    fireError(`${location.origin}/app.js`, 'SECRET', new TypeError('SECRET'))
+    fireRejection(errorWithStack('SECRET', `    at x (${location.origin}/app-bundles/client.js:9:9)\n    at y (${location.origin}/app.js:42:7)`))
+    fireRejection('SECRET')
+    fireError('chrome-extension://abcdefghijklmnop/content.js')
+    expect(faults()).toMatchObject([{ error: 'TypeError', line: 3 }, { error: 'Error', line: 42 }, { error: 'Error', line: 0 }])
+    expect(JSON.stringify(faults())).not.toContain('SECRET')
+  })
+
   it("reports the page's own script error, with where it happened", () => {
     fireError(`${location.origin}/app.js`, 'boom', new Error('boom'))
     const [m] = errors() as unknown as { message: string; source: string; stack?: string }[]

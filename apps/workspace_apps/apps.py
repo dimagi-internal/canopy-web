@@ -51,6 +51,9 @@ class WorkspaceAppsConfig(AppConfig):
         from . import jobs_kind  # noqa: PLC0415 — needs the app registry ready
 
         jobs_kind.register_vaults()
+        from apps.attention import alerts  # noqa: PLC0415 — models: registry not ready at load
+
+        alerts.register("apps.workspace_apps.alerts_failing")
         ticks.register("workspace_apps.jobs", _jobs, 15)
 
 
@@ -91,9 +94,8 @@ def _jobs() -> None:
 
 
 def _retention() -> None:
-    from .services import retention_sweep  # noqa: PLC0415 — models: the app registry is not ready at module load
-
     from .bundles import sweep_unused_blobs  # noqa: PLC0415 — as above
+    from .services import retention_sweep  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     try:
         retention_sweep()
@@ -103,6 +105,12 @@ def _retention() -> None:
         sweep_unused_blobs()
     except Exception:  # noqa: BLE001 — likewise
         logging.getLogger(__name__).exception("workspace apps: bundle blob sweep failed")
+    from .page_health import forget  # noqa: PLC0415 — as above
+
+    try:
+        forget()
+    except Exception:  # noqa: BLE001 — likewise
+        logging.getLogger(__name__).exception("workspace apps: page totals sweep failed")
 
 
 def _practice() -> None:

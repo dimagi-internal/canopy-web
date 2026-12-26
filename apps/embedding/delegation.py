@@ -77,6 +77,7 @@ _APP_SURFACE: list[tuple[frozenset[str], re.Pattern]] = [
     (frozenset({"GET", "HEAD"}), re.compile(r"^$")),
     (frozenset({"GET", "HEAD"}), re.compile(r"^/query$")),
     (frozenset({"POST"}), re.compile(r"^/actions/[a-z][a-z0-9_]{0,39}(?:/(?:bulk|create-many))?$")),
+    (frozenset({"POST"}), re.compile(r"^/opened$")),
     (frozenset({"GET", "HEAD"}), re.compile(r"^/records/\d+/history$")),
     (frozenset({"POST"}), re.compile(r"^/files$")),
     (frozenset({"GET", "HEAD"}), re.compile(r"^/files/\d+$")),

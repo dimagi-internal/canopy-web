@@ -40,6 +40,7 @@ import {
   type InstalledApp,
 } from '@/api/workspaceApps'
 import { listMembers, listWorkspaces, type MemberOut, type WorkspaceOut } from '@/api/workspaces'
+import { PageHealthSection } from './WorkspaceAppPageHealth'
 import { AppMembers } from './WorkspaceAppMembers'
 import { AddPeoplePicker, type Candidate } from '@/components/people/AddPeoplePicker'
 import { SharedWithList, type SharedWithRow } from '@/components/sharing/SharedWithList'
@@ -218,6 +219,7 @@ export default function WorkspaceAppCustomizePage() {
             'The new version is open as a draft. Open its test copy, then publish it.')} />
         </Section>
       )}
+      {app.may_maintain && <PageHealthSection workspace={workspace} appKey={app.key} />}
 
       <Section title="Versions">
         <div className="overflow-x-auto">

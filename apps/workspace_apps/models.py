@@ -136,6 +136,8 @@ class AppVersion(models.Model):
     published_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                      related_name="+")
     published_at = models.DateTimeField(null=True, blank=True)
+    #: When its pages began to fail (`page_health.watch`): set once, and what its one alert stands on.
+    failing_at = models.DateTimeField(null=True, blank=True)
     #: The last scenario run on this version: {ok, ran_at, results: [...]}.
     checks = models.JSONField(default=dict, blank=True)
     #: Agents a maintainer asked to work on THIS draft: they may read it, change
@@ -512,6 +514,26 @@ class AppAiCall(models.Model):
     class Meta:
         indexes = [models.Index(fields=["user", "-created_at"]),
                    models.Index(fields=["installation", "-created_at"])]
+
+
+class AppPageTotal(models.Model):
+    """One page of one version on one day: how often it was opened (`error` empty), or in how many openings one error
+    happened. A total with nobody's name, no message and no content (`page_health.py`)."""
+
+    installation = models.ForeignKey(AppInstallation, on_delete=models.CASCADE, related_name="page_totals")
+    version = models.PositiveIntegerField()
+    page = models.CharField(max_length=60)
+    day = models.DateField()
+    #: The error's type, one of `page_health.TYPES`; "" counts openings.
+    error = models.CharField(max_length=40, blank=True, default="")
+    #: The line in the page's code; 0 when not known or not kept.
+    line = models.PositiveIntegerField(default=0)
+    count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["installation", "version", "page", "day", "error", "line"],
+                                               name="app_page_total_once")]
+        indexes = [models.Index(fields=["day"])]
 
 
 class AppJobRun(models.Model):
