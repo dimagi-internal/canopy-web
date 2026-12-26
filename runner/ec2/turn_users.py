@@ -104,6 +104,8 @@ _USERADD_LOCK = threading.Lock()   # useradd refuses while another holds /etc/pa
 
 
 def ensure_user(user: str, home: pathlib.Path, run=subprocess.run) -> tuple:
+    """The agent's user, made if it isn't there. Two agents never share one: a user of this name whose
+    home is not this agent's is another's (`x`'s agent `y-z` and `x-y`'s agent `z` read alike)."""
     try:
         pw = pwd.getpwnam(user)
     except KeyError:
@@ -114,6 +116,8 @@ def ensure_user(user: str, home: pathlib.Path, run=subprocess.run) -> tuple:
         if res.returncode not in (0, 9):
             raise Refused(f"Couldn't make the turn user ({res.stderr.strip()[:200]}).")
         pw = pwd.getpwnam(user)
+    if os.path.normpath(pw.pw_dir) != os.path.normpath(home):
+        raise Refused("Another agent on this machine has that user name: rename the runner or the agent.")
     return pw.pw_uid, pw.pw_gid
 
 

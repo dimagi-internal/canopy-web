@@ -181,22 +181,31 @@ def sts_name(text: str) -> str:
     return out if len(out) >= 2 else (out + "--")[:2]
 
 
-def user_name(uid: int) -> str:
+def turn_account(uid: int) -> tuple[str, str]:
+    """(name, home) of a user of this machine, both "" when there is none."""
     import pwd
 
     try:
-        return pwd.getpwuid(uid).pw_name
+        found = pwd.getpwuid(uid)
     except (KeyError, OverflowError):
-        return ""
+        return "", ""
+    return found.pw_name, found.pw_dir
 
 
-def turn_caller(uid: int, runners: dict[int, dict], user_of=user_name) -> tuple[dict, str] | None:
+def _is_turn_user(account: tuple[str, str], runner_id: str, agent: str) -> bool:
+    """Is this the user of `agent`'s turns on that runner? Its home says so with its name, which
+    another runner's agent can read alike (`x`'s `y-z`, `x-y`'s `z`). Both are root's to set."""
+    name, home = account
+    return name == turn_user(runner_id, agent) and home.endswith(f"/{runner_id}/home/{agent}")
+
+
+def turn_caller(uid: int, runners: dict[int, dict], user_of=turn_account) -> tuple[dict, str] | None:
     """(tree runner, agent) when `uid` is the turn user of an agent in `ROLES` on a tree runner
     here, else None. From the kernel's uid and root's files only."""
     if uid <= 0 or uid in runners:
         return None
-    name = user_of(uid)
-    if not name.startswith("ct-"):
+    account = user_of(uid)
+    if not account[0].startswith("ct-"):
         return None
     agents = set().union(*(a for _, a in ROLES.values()))
     for runner in runners.values():
@@ -204,7 +213,7 @@ def turn_caller(uid: int, runners: dict[int, dict], user_of=user_name) -> tuple[
         if runner.get("kind") != "tree" or not rid:
             continue
         for agent in sorted(agents):
-            if turn_user(rid, agent) == name:
+            if _is_turn_user(account, rid, agent):
                 return runner, agent
     return None
 
@@ -524,22 +533,22 @@ def open_session(value: str, binding: str, runner: dict, kms) -> dict:
     return {"Version": 1, **{k: doc[k] for k in _SESSION_KEYS}}
 
 
-def session_caller(uid: int, agent: str, runners: dict[int, dict], user_of=user_name) -> dict | None:
+def session_caller(uid: int, agent: str, runners: dict[int, dict], user_of=turn_account) -> dict | None:
     """The tree runner here whose turn user for `agent` is `uid`, else None. The request only says
-    which agent to check: the uid's name, which only root gives out, must be that agent's."""
+    which agent to check: the uid's name and home, which only root gives out, must be that agent's."""
     if uid <= 0 or uid in runners or not _SLUG.fullmatch(agent):
         return None
-    name = user_of(uid)
-    if not name.startswith("ct-"):
+    account = user_of(uid)
+    if not account[0].startswith("ct-"):
         return None
     for runner in runners.values():
         rid = str(runner.get("id") or "")
-        if rid and runner.get("kind") == "tree" and turn_user(rid, agent) == name:
+        if rid and runner.get("kind") == "tree" and _is_turn_user(account, rid, agent):
             return runner
     return None
 
 
-def answer_open_session(req: dict, uid: int, runners: dict[int, dict], sts, kms, user_of=user_name) -> dict:
+def answer_open_session(req: dict, uid: int, runners: dict[int, dict], sts, kms, user_of=turn_account) -> dict:
     """`open_session`: an approved session, only to the turn user of the agent AWS says it is for."""
     agent, role = str(req.get("agent") or ""), str(req.get("role") or "")
     runner = session_caller(uid, agent, runners, user_of)
@@ -573,7 +582,7 @@ def answer_open_session(req: dict, uid: int, runners: dict[int, dict], sts, kms,
 
 
 def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, kms,
-           now: float | None = None, user_of=user_name) -> dict:
+           now: float | None = None, user_of=turn_account) -> dict:
     """The reply to ONE request line from `uid`. Never raises."""
     try:
         first = json.loads(line.decode() or "{}")

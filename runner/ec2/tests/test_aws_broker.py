@@ -348,14 +348,19 @@ def test_only_the_read_only_role_is_vended(ab):
 
 # ── a turn user on a tree runner (the turn broker's `ct-<runner>-<agent>`) ─────────────────
 
-TURN_USERS = {2001: "ct-dimagi-ada", 2002: "ct-dimagi-hal", 2003: "ct-dimagi-eva",
-              2004: "ct-agent-hal-hal", 2005: "someone", 2006: "ct-gone-ada"}
+def _account(rid, agent):
+    return f"ct-{rid}-{agent}", f"/var/lib/canopy-turns/{rid}/home/{agent}"
+
+
+TURN_USERS = {2001: _account("dimagi", "ada"), 2002: _account("dimagi", "hal"), 2003: _account("dimagi", "eva"),
+              2004: _account("agent-hal", "hal"), 2005: ("someone", "/home/someone"), 2006: _account("gone", "ada"),
+              2007: ("ct-dimagi-ada", "/var/lib/canopy-turns/dimagi-x/home/ada")}
 CHARTER_TAIL = ("|f-1|{jkt}|858923557655|arn:aws:iam::858923557655:role/canopy-fleet-x|jj@example.org"
                 "|scope=tree|2026-12-10T12:19:27Z")
 
 
 def _users(uid):
-    return TURN_USERS.get(uid, "")
+    return TURN_USERS.get(uid, ("", ""))
 
 
 def charter(ab, tree="dimagi", key="k-tree", signer=VOUCHER, by=None, tail=CHARTER_TAIL):
@@ -391,6 +396,7 @@ def test_a_turn_user_gets_it_with_the_trees_fleet_charter(ab):
     (2005, {"role": "labs-read"}, "nor the turn user"),
     (2004, {"role": "labs-read"}, "nor the turn user"),          # an agent runner's name, not a tree's
     (2006, {"role": "labs-read"}, "nor the turn user"),          # a tree runner that is not here
+    (2007, {"role": "labs-read"}, "nor the turn user"),          # ada's name, with another agent's home
     (1001, {"role": "labs-read", "agent": "ada"}, "several agents"),   # the tree runner itself
     (2001, {"role": "labs-read", "agent": "hal"}, "another agent"),
     (2001, {"role": "labs-config"}, "does not vend"),
