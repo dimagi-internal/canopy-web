@@ -814,13 +814,24 @@ def _restore_clones(worktree: Path, archive: bytes, report: dict, env, clone_url
         got = {"path": row.get("path"), "to": str(to), "repo": row.get("repo") or "", "ok": False}
         if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", name):
             got["error"] = "the snapshot gives it an unsafe name"
-        elif to.exists():
-            got["error"] = "something is already there, so nothing was restored over it"
+        elif to.exists() and _holds(to, members.get(str(row.get("member"))) or b""):
+            got.update(ok=True, branch=row.get("branch") or "", head=row.get("head") or "",
+                       notes=["it was already here from an earlier move, unchanged"])
         else:
+            beside = ""
+            if to.exists() or to.is_symlink():
+                # The session was on this machine before and its clone is still here. It may
+                # hold work of its own, so it is left alone and this one goes beside it.
+                beside, to = str(to), _free(to, {str(r.get("name")) for r in rows})
+                got["to"] = str(to)
             one = _restore_one(to, members.get(str(row.get("member"))) or b"", env=env,
                                origin_url=clone_url(row.get("repo") or ""))
             got.update({k: one[k] for k in ("ok", "branch", "head", "notes", "mismatch", "error", "counts")
                         if k in one})
+            if beside:
+                got["notes"] = [*(got.get("notes") or []),
+                                f"{beside} was already here, from an earlier move, and was left alone; "
+                                "this one is newer"]
         if not got["ok"]:
             report["mismatch"].append({"what": f"the clone {row.get('path')}",
                                        "why": got.get("error") or got.get("mismatch")})
@@ -830,6 +841,49 @@ def _restore_clones(worktree: Path, archive: bytes, report: dict, env, clone_url
         report["mismatch"].append({"what": "clones whose work was left behind",
                                    "paths": [f"{x.get('path')} ({x.get('why')})" for x in left]})
     report["ok"] = report["ok"] and not report["mismatch"]
+
+
+def _free(path: Path, taken: set[str]) -> Path:
+    """`path` with the first number after its name that is neither on disk nor in `taken`."""
+    n = 2
+    while True:
+        p = path.with_name(f"{path.name}-{n}")
+        if p.name not in taken and not p.exists() and not p.is_symlink():
+            return p
+        n += 1
+
+
+def _holds(checkout: Path, archive: bytes) -> bool:
+    """Whether `checkout` already holds exactly the clone packed in `archive`: the same commit,
+    branches, changes and untracked files. Only reads; anything it cannot tell is False."""
+    try:
+        members = _members(archive)
+        m = json.loads(members["manifest.json"])
+        if m.get("kind") == "folder" or not (checkout / ".git").exists():
+            return False
+        if (normalize_remote(_out(checkout, "remote", "get-url", "origin", check=False)) != (m.get("repo") or "")
+                or _out(checkout, "rev-parse", "HEAD") != m["head"]
+                or _out(checkout, "branch", "--show-current") != (m.get("branch") or "")
+                or status_entries(checkout) != sorted(m.get("status") or [])
+                or _diff_sha(checkout) != m.get("diff_sha256")):
+            return False
+        for name, data in members.items():
+            if name.startswith("untracked/"):
+                p = checkout / name[len("untracked/"):]
+                if p.is_symlink() or not p.is_file() or p.read_bytes() != data:
+                    return False
+        if members.get("branches.bundle"):
+            with tempfile.TemporaryDirectory() as tmp:
+                bundle = Path(tmp) / "branches.bundle"
+                bundle.write_bytes(members["branches.bundle"])
+                heads = _out(checkout, "bundle", "list-heads", str(bundle)).splitlines()
+            for line in heads:
+                sha, ref = line.split(" ", 1)
+                if _out(checkout, "rev-parse", "-q", "--verify", ref, check=False) != sha:
+                    return False
+        return True
+    except (SnapshotError, OSError, KeyError, ValueError, tarfile.TarError, subprocess.SubprocessError):
+        return False
 
 
 def _restore_scratch(worktree: Path, archive: bytes, report: dict) -> None:

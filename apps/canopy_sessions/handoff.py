@@ -288,7 +288,8 @@ def _describe_clones(manifest: dict) -> list[str]:
         more = f", and its branches {_names(c['branches'])}" if c.get("branches") else ""
         lines.append(f"- A clone you made at `{c.get('path')}` ({c.get('repo') or 'no origin'}), on "
                      f"`{c.get('branch') or 'a detached HEAD'}` with {c.get('local_commits') or 0} unpushed commit(s) "
-                     f"and {files} changed file(s){more}. It is now at `{CLONES_DIR}/{c.get('name')}` in your folder.")
+                     f"and {files} changed file(s){more}. It is now at `{CLONES_DIR}/{c.get('name')}` in your "
+                     "folder; if an older copy already had that name, it is beside it, where the report's `to` for this clone says.")
         for s in c.get("skipped") or []:
             lines.append(f"  - Left behind on purpose: `{s.get('path')}` ({s.get('why')}).")
     for c in manifest.get("clones_left") or []:

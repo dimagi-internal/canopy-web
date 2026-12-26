@@ -151,7 +151,8 @@ and ignored files never travel.
   worktrees inside its folder, in the Claude CLI's scratch folder for it, or made by a command in its transcript
   after it began (one only mentioned, or older, is another session's). One holding commits, changes or untracked
   files that are on no remote is packed like the session's own checkout, its other unpushed branches included, and
-  restored under `.canopy-clones/` in the target's folder. One that cannot be carried (over the size cap, a stash)
+  restored under `.canopy-clones/` in the target's folder, beside (never over) a different copy an earlier
+  move left there. One that cannot be carried (over the size cap, a stash)
   is named in `clones_left`; the restore is then not `ok` and the source's task stays open. Remote URLs never
   travel, only the normalized repo name.
   On a box where an agent's turns run as its own user, the packing does too, through the turn broker
