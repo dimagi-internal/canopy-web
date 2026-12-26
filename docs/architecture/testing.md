@@ -104,13 +104,13 @@ Declared in `pyproject.toml`:
   registry or the route table is a guard: mark it (the function alone, in a file of DB tests).
 - `advisory`: a check on wording, docs or bookkeeping, whose failure hurts nobody using canopy
   (comment history, doc links and evidence, vocabulary, lazy-import counts; the frontend's are
-  named `*.advisory.test.ts`). It warns on the PR and never blocks: fix what it names when you
-  touch that text. `nightly-walks.yml` keeps one `advisory-checks` issue listing what is off on
+  named `*.advisory.test.ts`). It never blocks and does not run on a PR, which would only wait for
+  it: run it yourself when you touch such text. `nightly-walks.yml` keeps one `advisory-checks` issue listing what is off on
   main. A check on access, tenancy, secrets, a published contract or what breaks a page is a
   `guard`, never this.
 - `slow_guard`: a guard too slow for every PR (a tenancy sweep over every route). It runs in the
   merge queue only.
-- `needs_migrations`: walks the real migration history. CI runs these in `Migrations and packages`,
+- `needs_migrations`: walks the real migration history. CI runs these in `Migrations, packages and frontend`,
   outside the sharded job.
 - `nightly`: an exhaustive walk run by `nightly-walks.yml`, not the merge queue.
 - `explicit_opt_in`: the test sees the real `ProjectOptIn` default instead of the conftest's
@@ -165,6 +165,30 @@ test files the PR changed on the same database, up to 60 of them; a wider sweep 
 Each file weighs the median of its per-run seconds over the runs that ran it, so one slow run
 does not move the plan. The job's `--durations` lists what holds a shard up.
 
+**A queue run leaves out what its changes cannot break.** Each job first runs `scripts/ci_scope.py`,
+which compares the queue entry with main as it is at that moment and skips a suite only when every
+changed file is in a place listed there as unable to affect it. A place it does not know runs
+everything. A change that is all in `frontend/`, `runner/`, `docs/` or `site/` still runs the backend
+tests that read or import something there (`tests/_outside.py`), in two shards. `ci.yml` runs the
+whole suite on main every night and keeps a `nightly-suite` issue open while that is red; that run
+also fails any test that opens a file out there without `tests/_outside.py` knowing. To see what a
+change would run: `python3 -c "from scripts.ci_scope import needed; print(needed(['docs/a.md']))"`.
+
+### The time budget
+
+A queue run takes as long as its slowest job, so every job has six minutes, set-up included
+(`BUDGET_SECONDS` in `scripts/ci_time_budget.py`). The nightly run takes the median of the last 20
+green queue runs and keeps a `ci-over-budget` issue open while a job is over, naming its slowest
+steps. Whoever picks it up makes room, in this order:
+
+1. Make the slowest tests cheaper: the pytest step's `--durations` names them, and most of their
+   time is usually set-up that a module could share, or a real wait.
+2. Refresh the shard weights, when one shard is over and the others are not.
+3. Delete a test that another one already covers.
+4. Add a shard only with a measurement: each holds one of the organisation's 20 runners.
+
+Raising the number is not on the list.
+
 ### Flakes
 
 - A test that fails on unrelated PRs, or on main, is a flake until shown otherwise. Fix its
@@ -217,7 +241,7 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
 - Repo-wide scans of the source (`designTokens.advisory.test.ts`, `uiVocabulary.advisory.test.ts`,
   `turnContextWords.advisory.test.ts`, `scopedPathLiterals.test.ts`, `dataTableConvention.advisory.test.ts`,
   `typedApiMocks.test.ts`) live at the top of `frontend/src/`. `vitest related` never selects them; the PR job runs them
-  all, and an `.advisory.` one only warns.
+  all, except an `.advisory.` one, which runs at night.
 - A scan that parses source (`uiVocabulary.advisory.test.ts`, `turnContextWords.advisory.test.ts`) first asks a
   cheap question of the whole file, raw and with its escapes read: could any rule's word be in
   it? Only the files that say yes are parsed. The prefilter must stay a superset of the rules,

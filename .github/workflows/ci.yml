@@ -23,6 +23,10 @@ name: CI
 # every queue entry behind it, which is why anything a PR alone can fail is
 # caught here first. `Secret scan` still runs on the PR, where it is useful
 # before a secret spreads.
+#
+# A queue run leaves out what its changes cannot break: each job asks scripts/ci_scope.py first
+# and skips its own steps. The decision is inside the job, not a `needs:` in front of them, so it
+# costs no wait for one more runner and the gate still requires every job.
 
 on:
   push:
@@ -34,6 +38,11 @@ on:
   # until it times out, and NOTHING can merge. Must land before the queue is
   # switched on.
   merge_group:
+  # The whole suite on main, every night: what a queue run left out is run here, and
+  # `Nightly report` files an issue when it is red. By hand: `gh workflow run ci.yml`.
+  schedule:
+    - cron: "17 10 * * *"
+  workflow_dispatch:
 
 # Nothing here writes to the repo, comments, or assumes a cloud role — checkout
 # and the actions/setup-* caches need only read (the cache uses the runner's own
@@ -42,18 +51,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ── Backend ────────────────────────────────────────────────────────────
   #
   # ONE required check for everything: `Backend tests`, the name the `main protection`
-  # ruleset requires, is a gate that needs every suite (backend, PostgreSQL and the
-  # packages, frontend, browser). The name is historical; renaming a required check
+  # ruleset requires, is a gate that needs every suite (backend, migrations, packages
+  # and frontend, browser). The name is historical; renaming a required check
   # blocks every open PR whose branch predates the rename. A new job joins its
   # `needs:`, never the ruleset. The org runs at most 20 jobs at once and a queue run
-  # is ~7 jobs, so each job here must pay for its runner: no job of its own for a
+  # is 7 jobs and the gate, so each job here must pay for its runner: no job of its own for a
   # suite that fits in a sibling's setup.
   #
   # `Backend pytest` is a matrix of 4 shards (conftest.py's PYTEST_SHARD hook: whole
@@ -61,10 +70,10 @@ jobs:
   # production runs: SQLite ignores row locks, serializes every writer and is loose about
   # types. No shard replays the migrations: each restores main's migrated database and
   # clones a copy per xdist worker (.github/actions/postgres-test-db, ~20 s). The migrations
-  # themselves are proved by `Migrations and packages`, which also runs the repo-wide static gates.
+  # themselves are proved by `Migrations, packages and frontend`, which also runs the repo-wide static gates.
   test-backend:
     name: Backend pytest (${{ matrix.shard }}/4)
-    if: github.event_name == 'merge_group'
+    if: github.event_name != 'pull_request' && github.event_name != 'push'
     # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours.
     # Never for a fork's pull request.
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_HEAVY_RUNNER) || 'ubuntu-latest' }}
@@ -90,33 +99,50 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Two shards are enough when only the tests that read the changed places run.
+      - name: What this run needs
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_scope.py
+
       - name: Install uv
+        if: matrix.shard <= fromJSON(steps.scope.outputs.backend_shards)
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
 
       - name: Set up Python
+        if: matrix.shard <= fromJSON(steps.scope.outputs.backend_shards)
         run: uv python install 3.13
 
       - name: Sync dependencies
+        if: matrix.shard <= fromJSON(steps.scope.outputs.backend_shards)
         run: uv sync --extra dev
 
       - name: Restore saved bytecode
+        if: matrix.shard <= fromJSON(steps.scope.outputs.backend_shards)
         uses: ./.github/actions/python-bytecode
 
       - name: Build the test database
+        if: matrix.shard <= fromJSON(steps.scope.outputs.backend_shards)
         uses: ./.github/actions/postgres-test-db
         with:
           workers: "4"
 
       - name: Run pytest
+        if: matrix.shard <= fromJSON(steps.scope.outputs.backend_shards)
         # -n 4: one worker per core, each with its own copy of the database. `nightly` walks
         # run in nightly-walks.yml instead. --durations names whatever holds a shard up.
         # -p randomly: a fresh random order every run (the seed is printed at the top of the
         # log); a failure that passes alone reruns with the same PYTEST_SHARD and
         # `-p randomly --randomly-seed=<seed>`. The seed of `random` itself is left alone.
         env:
-          PYTEST_SHARD: ${{ matrix.shard }}/4
+          PYTEST_SHARD: ${{ matrix.shard }}/${{ steps.scope.outputs.backend_shards }}
+          # tests/_outside.py: the first leaves out what the change cannot break, the second
+          # (nightly) proves that list right.
+          PYTEST_ONLY_OUTSIDE_READERS: ${{ steps.scope.outputs.backend == 'false' && '1' || '' }}
+          PYTEST_CHECK_OUTSIDE_READERS: ${{ github.event_name != 'merge_group' && '1' || '' }}
           PYTHONPYCACHEPREFIX: /tmp/pycache
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
           PG_TEST_SOCKET: /tmp/pgsock
@@ -129,7 +155,7 @@ jobs:
       # Each shard's per-test times: the input to scripts/refresh_test_shard_weights.py,
       # which rebalances the shards when one runs well behind the others.
       - name: Keep the shard's test times
-        if: always()
+        if: always() && matrix.shard <= fromJSON(steps.scope.outputs.backend_shards)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-junit-${{ matrix.shard }}
@@ -140,7 +166,7 @@ jobs:
   # the migrated database every other job restores: replaying the whole graph on the production
   # engine is the proof that every migration applies (tests/test_migrations_apply.py).
   test-migrations-and-packages:
-    name: Migrations and packages
+    name: Migrations, packages and frontend
     if: github.event_name != 'pull_request'
     # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours.
     # Never for a fork's pull request.
@@ -159,6 +185,13 @@ jobs:
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: What this run needs
+        id: scope
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_scope.py
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -185,20 +218,20 @@ jobs:
       # F403/F405 are ignored: the settings modules use `from base import *` by design.
       # A new import inside a function (PLC0415) only warns (tests/test_lazy_import_baseline.py).
       - name: Lint (ruff — pyflakes)
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push'
         run: uv run ruff check . --select F --ignore F403,F405
 
       # A model change without its migration is a class of bug this fast-moving repo
       # hits often; catch it before it reaches a deploy. Test settings = SQLite, no
       # DB server needed.
       - name: Check migrations are in sync
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push'
         run: uv run python manage.py makemigrations --check --dry-run
         env:
           DJANGO_SETTINGS_MODULE: config.settings.test
 
       - name: Django system checks
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push'
         run: uv run python manage.py check
         env:
           DJANGO_SETTINGS_MODULE: config.settings.test
@@ -230,12 +263,12 @@ jobs:
       # job: the uv env above is reused, and only the codegen package is
       # fetched.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push'
         with:
           node-version: "24"
 
       - name: Check generated frontend types are in sync
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push'
         env:
           DJANGO_SETTINGS_MODULE: config.settings.test
         run: |
@@ -276,7 +309,7 @@ jobs:
       # its own copy (measured slower). Queue only: a push to main lands the very commit the
       # queue just passed.
       - name: Run the migration tests
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push'
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
           PYTHONPYCACHEPREFIX: /tmp/pycache
@@ -303,7 +336,7 @@ jobs:
       # "Fridays" while the runner fires Thursdays. Its DST cases are the reason
       # the extraction exists; they must actually execute somewhere.
       - name: Run canopy_cron tests
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push' && steps.scope.outputs.packages != 'false'
         working-directory: packages/canopy_cron
         run: uv run --with pytest pytest -q
 
@@ -313,7 +346,7 @@ jobs:
       # out its 10 s timeout. [prep] brings the curator toolkit's format readers, so their
       # tests run too.
       - name: Run canopy_kb tests
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push' && steps.scope.outputs.packages != 'false'
         working-directory: packages/canopy_kb
         run: uv run --extra prep --with pytest pytest -q
 
@@ -323,7 +356,7 @@ jobs:
       # session-reuse regressions.
       # -n logical: 1,392 tests, 85s serial → 33s on 4 workers (measured).
       - name: Run canopy_runner tests
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push' && steps.scope.outputs.packages != 'false'
         working-directory: runner/canopy_runner
         run: uv run --with pytest --with pytest-xdist --with psutil pytest -n logical
 
@@ -345,7 +378,7 @@ jobs:
       # local runs under xdist). canopy_runner's suite stays serial: under
       # xdist its pause-sentinel test failed 1 run in 10.
       - name: Run cloud_runner tests
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push' && steps.scope.outputs.packages != 'false'
         working-directory: runner/ec2
         run: uv run --with pytest --with pytest-timeout --with pytest-xdist pytest -q -n auto
 
@@ -356,7 +389,7 @@ jobs:
       # honest. The composite-ordinal cases in particular guard a collision that
       # would silently drop rows rather than fail.
       - name: Run canopy_transcript tests
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push' && steps.scope.outputs.packages != 'false'
         working-directory: packages/canopy_transcript
         run: uv run --with pytest pytest -q
 
@@ -364,7 +397,7 @@ jobs:
       # Apple Silicon, so CI runs the logic that decides when words are final, whose they
       # are, and what lands on disk, with a fake recogniser (numpy only).
       - name: Run canopy_listen tests
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push' && steps.scope.outputs.packages != 'false'
         working-directory: packages/canopy_listen
         run: uv run --with pytest pytest -q
 
@@ -375,7 +408,7 @@ jobs:
       # The live-adapter tests skip unless ACP_ADAPTER_PATH is set (they need
       # Node, Claude auth and tokens), so CI runs the protocol logic only.
       - name: Run canopy_acp tests
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push' && steps.scope.outputs.packages != 'false'
         working-directory: runner/canopy_acp
         run: uv run --with pytest pytest -q
 
@@ -385,7 +418,7 @@ jobs:
       # the Drive google_client tests import googleapiclient, which lives in the
       # package's optional `drive` group. Without it 10 tests fail on ImportError.
       - name: Run canopy_agent_runs tests
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push' && steps.scope.outputs.packages != 'false'
         working-directory: packages/canopy_agent_runs
         run: uv run --extra drive --with pytest pytest
 
@@ -393,7 +426,7 @@ jobs:
       # `publish-capabilities`, Django-free so an agent deploy can publish; its
       # guardrails (extra="forbid", a --dir that cannot miss a manifest) must execute.
       - name: Run canopy_runtime tests
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push' && steps.scope.outputs.packages != 'false'
         working-directory: packages/canopy_runtime
         run: uv run --with pytest pytest -q
 
@@ -407,9 +440,37 @@ jobs:
       # a host. The two halves are ALSO run against each other by the root
       # suite (tests/test_sdk_round_trip.py).
       - name: Run dimagi-canopy SDK tests
-        if: github.event_name == 'merge_group'
+        if: github.event_name != 'push' && steps.scope.outputs.packages != 'false'
         working-directory: sdk/python
         run: uv run --extra test pytest -q
+
+      # The frontend, on this job's runner and not one of its own: a queue run that changes both a
+      # package and the frontend is rare, and any other run has time for it here.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            frontend/package-lock.json
+            site/package-lock.json
+
+      - name: Build the frontend
+        if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
+        working-directory: frontend
+        run: npm ci --ignore-scripts && npm run build
+
+      - name: Run vitest
+        if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
+        working-directory: frontend
+        run: npm run test
+
+      # The public product site (site/, Astro) — static pages served at / to
+      # signed-out visitors. Built here so a broken page fails the PR, not the deploy.
+      - name: Build the public site
+        if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
+        working-directory: site
+        run: npm ci --ignore-scripts && npm run build
 
   # The checks that only make sense on a PR, because they compare against the
   # PR's BASE — which a merge-group run does not have. On a PR these are the
@@ -421,7 +482,7 @@ jobs:
   # min of PR time and saves a queue ejection.
   #
   # Why: with the suites only in the queue, a failure there is costly. An ejection
-  # is not one PR's ~5 min: with ALLGREEN and max_entries_to_build=5, every entry
+  # is not one PR's ~5 min: every entry
   # built on top of the failed one is thrown away and rebuilt. Many failed queue
   # runs fail only these static gates (lazy-import and layered-import ratchets,
   # generated.ts out of date, test-module imports); most of the rest fail a test in
@@ -532,7 +593,7 @@ jobs:
       - name: Restore saved bytecode
         uses: ./.github/actions/python-bytecode
 
-      # The same commands `Migrations and packages` runs; keep them in step.
+      # The same commands `Migrations, packages and frontend` runs; keep them in step.
       - name: Lint (ruff — pyflakes)
         run: uv run ruff check . --select F --ignore F403,F405
 
@@ -628,15 +689,6 @@ jobs:
           # deselected here (the contract suite needs a live server). Not a failure.
           uv run pytest --ds=config.settings.pgtest --reuse-db --migrations -n 4 -q \
             -m "not needs_migrations and not advisory" $CHANGED || [ $? -eq 5 ]
-
-      # Wording, docs and bookkeeping (the `advisory` marker): each failure is a warning on
-      # the PR, never a red check. nightly-walks.yml keeps one issue open while main has any.
-      - name: Advisory checks (warnings only)
-        env:
-          PYTHONPYCACHEPREFIX: /tmp/pycache
-        run: |
-          uv run pytest -n auto -q -m advisory --junitxml=advisory.xml || true
-          python3 scripts/ci_advisory_report.py advisory.xml
 
   # The frontend half of the PR's fast checks: type-check the SPA and run the
   # vitest files that import what this PR changed. Frontend failures were a
@@ -753,14 +805,6 @@ jobs:
           PY
           exit $status
 
-      # Wording and style scans (`*.advisory.test.ts`): warnings, never a red check.
-      - name: Advisory checks (warnings only)
-        if: steps.changed.outputs.mode != 'none'
-        working-directory: frontend
-        run: |
-          npm run test:advisory -- --reporter=default --reporter=junit --outputFile.junit=advisory.xml || true
-          python3 ../scripts/ci_advisory_report.py advisory.xml
-
       - name: Vitest (whole suite — the toolchain changed)
         if: steps.changed.outputs.mode == 'all'
         working-directory: frontend
@@ -768,7 +812,7 @@ jobs:
 
   test-backend-gate:
     name: Backend tests
-    needs: [test-backend, test-migrations-and-packages, test-frontend, test-e2e, pr-fast-checks, pr-frontend-checks]
+    needs: [test-backend, test-migrations-and-packages, test-e2e, pr-fast-checks, pr-frontend-checks]
     # always(): without it a failed `needs` SKIPS this job, and a skipped
     # required check counts as passing — the gate would wave failures through.
     # Not on push: there the suites do not run, and the commit already carries
@@ -847,9 +891,6 @@ jobs:
           "$RUNNER_TEMP/gitleaks" git . --no-banner --redact --config .gitleaks.toml \
             --log-opts="--no-merges ${BASE_SHA}..${HEAD_SHA}"
 
-  # Two shards; shard 1 also builds the SPA and the site. Node 22 as in the
-  # Dockerfile: vitest's vmForks pool (vite.config.ts) loads ESM-only deps
-  # through require(), which Node 20 cannot.
   # ── Browser suite ──────────────────────────────────────────────────────
   #
   # A real browser against the real API on Postgres (docs/architecture/testing.md
@@ -870,7 +911,7 @@ jobs:
   # The run step itself never fails: the verdict step does.
   test-e2e:
     name: Browser specs (${{ matrix.suite }})
-    if: github.event_name == 'merge_group'
+    if: github.event_name != 'pull_request' && github.event_name != 'push'
     # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours.
     # Never for a fork's pull request.
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_HEAVY_RUNNER) || 'ubuntu-latest' }}
@@ -903,18 +944,29 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A runner, docs or test change breaks nothing a browser sees.
+      - name: What this run needs
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_scope.py
+
       - name: Install uv
+        if: steps.scope.outputs.browser != 'false'
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
 
       - name: Set up Python
+        if: steps.scope.outputs.browser != 'false'
         run: uv python install 3.13
 
       - name: Sync dependencies
+        if: steps.scope.outputs.browser != 'false'
         run: uv sync --extra dev
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.scope.outputs.browser != 'false'
         with:
           node-version: '24'
           cache: 'npm'
@@ -923,6 +975,7 @@ jobs:
       # `--with-deps` installs Chromium's system packages with apt, whose mirror
       # sometimes drops a fetch: try three times before calling it a failure.
       - name: Install dependencies
+        if: steps.scope.outputs.browser != 'false'
         working-directory: frontend
         run: |
           npm ci --ignore-scripts
@@ -937,6 +990,7 @@ jobs:
       # migrated DB is built once per migration set by `E2E database cache` (on push to
       # main, in this job's own environment) and restored here.
       - name: Restore the migrated e2e DB
+        if: steps.scope.outputs.browser != 'false'
         id: e2edb
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -951,6 +1005,7 @@ jobs:
       # `migrate` is then a no-op. After a restore, `migrate` here applies nothing (or
       # whatever the dump lacks); a dump that will not restore falls back to the replay.
       - name: Migrate the e2e database
+        if: steps.scope.outputs.browser != 'false'
         env:
           DATABASE_URL: postgres://e2e:e2e@127.0.0.1:5432/canopy_e2e
           SECRET_KEY: e2e-secret-key
@@ -981,6 +1036,7 @@ jobs:
           fi
 
       - name: Run this shard's specs
+        if: steps.scope.outputs.browser != 'false'
         id: run
         working-directory: frontend
         env:
@@ -996,7 +1052,7 @@ jobs:
       # ones aside), an error outside any test, or nothing having run.
       - name: Verdict, summary and flaky-test issues
         id: verdict
-        if: steps.run.outcome == 'success'
+        if: steps.run.outcome == 'success' && steps.scope.outputs.browser != 'false'
         working-directory: frontend
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1004,7 +1060,7 @@ jobs:
         run: python3 e2e/ci_report.py e2e-report/results.json --exit-code "${{ steps.run.outputs.exit }}" --issues
 
       - name: Keep the report and traces of a failure or a flake
-        if: always() && (failure() || steps.verdict.outputs.flaky == 'true')
+        if: always() && (failure() || steps.verdict.outputs.flaky == 'true') && steps.scope.outputs.browser != 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-report-${{ matrix.suite }}
@@ -1073,42 +1129,37 @@ jobs:
           path: /tmp/e2edb.dump
           key: ${{ steps.e2edb.outputs.cache-primary-key }}
 
-  test-frontend:
-    name: Frontend tests
-    if: github.event_name == 'merge_group'
+  # Two issues, each kept open only while it is true: the nightly run is red, and a queue job
+  # runs longer than the budget (docs/architecture/testing.md § The time budget).
+  nightly-report:
+    name: Nightly report
+    needs: [test-backend-gate]
+    if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    # One job, not two shards: each shard was ~1-2 min of vitest behind ~1 min of setup,
-    # and on a 20-runner org the second runner cost more waiting than it saved.
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
+      - name: The whole suite on main
+        env:
+          RESULT: ${{ needs.test-backend-gate.result }}
+        run: |
+          if [ "$RESULT" != success ]; then
+            echo "The nightly run of the whole suite failed on \`$GITHUB_SHA\`: $RUN_URL" > red.md
+            echo "Main is broken, or a test is flaky. If a queue run should have caught it, fix scripts/ci_scope.py." >> red.md
+          fi
+          scripts/ci_keep_issue.sh nightly-suite "The whole suite fails on main" red.md
 
-      - name: Install dependencies
-        working-directory: frontend
-        run: npm ci --ignore-scripts
-
-      - name: Build
-        working-directory: frontend
-        run: npm run build
-
-      - name: Run vitest
-        working-directory: frontend
-        run: npm run test
-
-      # The public product site (site/, Astro) — static pages served at / to
-      # signed-out visitors. Built here so a broken page fails the PR, not the deploy.
-      # Astro needs Node 22; a second setup-node caches the site's own lockfile.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: site/package-lock.json
-
-      - name: Build the public site
-        working-directory: site
-        run: npm ci --ignore-scripts && npm run build
+      - name: The time budget
+        if: "!cancelled()"
+        run: |
+          python3 scripts/ci_time_budget.py --markdown slow.md
+          scripts/ci_keep_issue.sh ci-over-budget "A merge queue job is over its time budget" slow.md
