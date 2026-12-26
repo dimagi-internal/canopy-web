@@ -135,6 +135,26 @@ def list_events(
     return qs[: max(1, min(limit, 500))]
 
 
+#: The sources canopy-web itself records under, each with everything below it (`agents` covers
+#: `agents.credentials`): a client may not post one (`server_owned`), so a row under one is
+#: always the server's word. `tests/test_event_sources_are_reserved.py` fails a server source
+#: missing here.
+SERVER_SOURCES = frozenset({
+    "admission", "agents", "alert", "brain", "canopy_sessions", "capabilities", "connections", "harness",
+    "huddles", "inbound", "legacy_address", "retention", "reviews", "slack", "tokens", "workspace_apps",
+    "workspaces",
+})
+#: Sources below a server one that a client does post: the browser's report of a connect attempt
+#: (`frontend/src/vault/connectReport.ts`).
+CLIENT_SOURCES = frozenset({"connections.connect"})
+
+
+def server_owned(source: str) -> bool:
+    """Whether `source` is canopy-web's own to record under."""
+    name = (source or "").strip().lower()
+    return name not in CLIENT_SOURCES and name.split(".")[0].strip() in SERVER_SOURCES
+
+
 #: Event sources `prune` never drops: a record a person is owed for as long as it applies (registered by the app
 #: that writes it, `keep`), not a log.
 _KEPT: dict[str, str] = {}

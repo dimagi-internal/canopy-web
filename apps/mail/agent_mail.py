@@ -15,7 +15,8 @@ from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session
-from apps.harness import invocations, session_sync
+from apps.common import request_context
+from apps.harness import invocations, session_sync, turn_asker
 from apps.harness import services as harness
 from apps.harness.channels import email as email_channel
 from apps.harness.models import Turn
@@ -265,6 +266,9 @@ def send(route, *, to, cc=(), bcc=(), subject="", text="", html="", thread=None,
     from a catch-all, the `from_address` the mail was sent to (the caller proves it resolves
     to this route). `sender_name` is the display name of a person sending; `owner` makes a
     thread this starts private to that person."""
+    # Which turn and request sent it, worked out before anything is sent or locked.
+    origin = {"turn_id": turn_asker.turn_id_of(request_context.current().get("credential")),
+              "request_id": request_context.request_id()}
     # The domain row is locked (select_for_update) across the cap check, the SES call and
     # the insert, so concurrent sends from one domain are serialised and cannot overshoot
     # the daily cap. The lock is held during the SES call — acceptable at this volume.
@@ -274,7 +278,7 @@ def send(route, *, to, cc=(), bcc=(), subject="", text="", html="", thread=None,
             pk=route.domain_id)
         out = _send_locked(route, domain, to=to, cc=cc, bcc=bcc, subject=subject, text=text, html=html,
                            thread=thread, attachments=attachments, sender_name=sender_name,
-                           from_address=from_address, owner=owner)
+                           from_address=from_address, owner=owner, origin=origin)
     _enforce_cap(out)  # outside the domain lock: eviction is the mailbox's own business
     _admit_recipients(route, out)
     return out
@@ -313,7 +317,7 @@ def _admit_recipients(route, out) -> None:
 
 
 def _send_locked(route, domain, *, to, cc, bcc, subject, text, html, thread, attachments,
-                 sender_name="", from_address="", owner=None) -> MailMessage:
+                 sender_name="", from_address="", owner=None, origin) -> MailMessage:
     if domain.status == MailDomain.SUSPENDED:
         raise SendRefused(409, f"sending from {domain.name} is suspended: {domain.suspended_reason}")
     if domain.status != MailDomain.VERIFIED:
@@ -383,7 +387,7 @@ def _send_locked(route, domain, *, to, cc, bcc, subject, text, html, thread, att
         subject=subject[:998], text=text, html=html, ses_message_id=ses_id,
         delivery_status=MailMessage.SENT,
         # The text and html; `attach_uploads` adds the attachments the caller holds in S3.
-        size_bytes=storage.message_size(text=text, html=html))
+        size_bytes=storage.message_size(text=text, html=html), **origin)
     MailThread.objects.filter(pk=thread.pk).update(
         message_count=F("message_count") + 1, last_message_at=timezone.now(), unread=False)
     return out

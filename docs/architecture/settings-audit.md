@@ -65,7 +65,8 @@ The rows are append-only. No route edits or deletes them.
 ## Related logs
 
 - `MCPAuditLog` (`apps/mcp/models.py`): one row per MCP tool call, including failed and
-  rate-limited ones. A call log, not a change log.
+  rate-limited ones, with the turn and the request it was made in
+  ([logging.md](logging.md) § Reading them). A call log, not a change log.
 - `Event` (`GET /api/events/`): operational events and faults.
 
 ## Agent roles

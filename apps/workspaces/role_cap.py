@@ -29,6 +29,8 @@ can send a request as you can already do everything the uncapped request could.
 """
 from __future__ import annotations
 
+import uuid
+
 #: The attribute on a User instance that carries its cap for this request or turn.
 CAP_ATTR = "_canopy_acts_as"
 
@@ -37,6 +39,8 @@ EDITOR, VIEWER = "editor", "viewer"
 CAPS = (EDITOR, VIEWER)
 #: The header a client puts itself in a lower mode with, request by request.
 HEADER = "HTTP_X_CANOPY_ACTS_AS"
+#: The header a client names the turn it works in with.
+TURN_HEADER = "HTTP_X_CANOPY_TURN_ID"
 
 
 def cap_of(user) -> str:
@@ -95,21 +99,28 @@ def cap_from(value) -> str:
     return cap if cap in CAPS else ""
 
 
+def may_be_capped(request) -> bool:
+    """Whether the request says it acts lower, or names a turn, which may: known from the
+    request alone, for a caller that could not look the turn up."""
+    return bool(header_cap(request) or _turn_uuid(request.META.get(TURN_HEADER, "")))
+
+
 def _turn_cap(request, user) -> str:
-    return turn_cap(request.META.get("HTTP_X_CANOPY_TURN_ID", ""), user)
+    return turn_cap(request.META.get(TURN_HEADER, ""), user)
+
+
+def _turn_uuid(value) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value or "").strip())
+    except ValueError:
+        return None
 
 
 def turn_cap(turn_id, user) -> str:
     """The cap of turn `turn_id` when `user` started it as a lower role, else "".
     Only the turn's own initiator: anyone else is judged as themselves."""
-    import uuid
-
-    raw = str(turn_id or "").strip()
-    if not raw or user is None or not getattr(user, "is_authenticated", False):
-        return ""
-    try:
-        tid = uuid.UUID(raw)
-    except ValueError:
+    tid = _turn_uuid(turn_id)
+    if tid is None or user is None or not getattr(user, "is_authenticated", False):
         return ""
     if _turn_origin is None:
         return ""

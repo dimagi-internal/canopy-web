@@ -448,6 +448,24 @@ def test_the_project_page_lists_its_vaults_by_name_to_those_who_belong_to_the_va
 
 # ---- the vault's log -------------------------------------------------------------------------
 
+def test_taking_a_vaults_values_out_is_logged_one_row_a_value(w):
+    from apps.agents.models import WorkspaceVaultRead
+
+    for n in ("salesforce", "slack"):
+        VaultSecret.objects.create(vault=w.vault, name=n, value_zk="zk1:CIPHERTEXT", kv=1)
+    c, url = _client(w.jj), f"/api/vaults/{w.vault.pk}/zk"
+    assert c.get(url).json()["values"] is None
+    assert not WorkspaceVaultRead.objects.exists()       # the key's state alone is no read
+    names = sorted(c.get(f"{url}?values=true").json()["values"])
+    assert names and [r.name for r in w.vault.reads.order_by("name")] == names
+    assert {r.user for r in w.vault.reads.all()} == {w.jj}
+    log = c.get(f"/api/vaults/{w.vault.pk}/log")
+    read = [e for e in log.json() if e["kind"] == "read"]
+    assert sorted(e["what"] for e in read) == [f"read {n}" for n in names]
+    assert {e["who"] for e in read} == {"jj@dimagi.com"}
+    assert "CIPHERTEXT" not in log.content.decode()
+
+
 def test_a_vaults_log_shows_who_changed_it_and_who_read_what_never_a_value(w):
     """The vault page's Log: changes from the audit rows its write routes already leave, reads
     by machines and by agents' turns, newest first. Its managers only."""

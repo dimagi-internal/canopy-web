@@ -22,6 +22,12 @@ answered before the id is made (`BearerTokenAuthMiddleware` runs before `Request
 Logs Insights query and change it by hand. What happened to a *turn* or a *session* is not in
 these logs: it is on the turn's page (its ledger) and in `/api/events/`.
 
+**From a turn to its log lines.** A row of the MCP call log (`MCPAuditLog`, `GET /api/events/mcp-calls`) and a sent
+mail (`MailMessage`) hold a `turn_id` and a `request_id`; `scripts/logs.py request <request_id>` then prints that
+request's lines. The turn is the one the request's credential was issued for (`harness.turn_asker.turn_id_of`), never a
+header's claim, and blank for a credential that belongs to no turn. `parent_turn` on a line is what the caller said,
+unless its credential names a turn.
+
 ## What a machine's runner warned of
 
 A cloud machine is replaced about daily and its journal goes with it, so a runner also sends its

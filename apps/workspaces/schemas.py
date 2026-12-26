@@ -715,6 +715,16 @@ class HealthTotalsOut(StrictModel):
     runners_online: int
 
 
+class OpenStoredLoginOut(StrictModel):
+    """An agent whose stored canopy login works without a machine's signature."""
+
+    slug: str
+    name: str
+    workspace: str
+    #: How many times it was used in the last 30 days (`GET /api/agents/stored-login-uses` lists them).
+    uses_30d: int
+
+
 class WorkspaceHealthOut(StrictModel):
     root: str
     workspaces: list[WorkspaceHealthNodeOut]
@@ -722,6 +732,9 @@ class WorkspaceHealthOut(StrictModel):
     # The runners the tree's agents route to, or that live in it — the runner
     # topology's own rows, plus each box's usage report.
     runners: list[TopologyRunnerOut]
+    # The agents whose stored canopy login works without a machine's signature
+    # (`CANOPY_STORED_LOGIN_NEEDS_MACHINE` does not name them).
+    open_stored_logins: list[OpenStoredLoginOut]
     totals: HealthTotalsOut
 
 

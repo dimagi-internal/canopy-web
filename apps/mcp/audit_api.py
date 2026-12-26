@@ -58,4 +58,6 @@ def list_mcp_calls(
         "error": r.error,
         "acting_agent": r.acting_agent,
         "act_as_grant": r.act_as_grant,
+        "turn_id": r.turn_id,
+        "request_id": r.request_id,
     } for r in rows]}

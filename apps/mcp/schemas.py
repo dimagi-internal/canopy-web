@@ -17,6 +17,10 @@ class McpCallOut(StrictModel):
     #: the permission it held. "" otherwise.
     acting_agent: str = ""
     act_as_grant: str = ""
+    #: The turn the call was made in, from the credential it came with, and the request
+    #: that carried it (`X-Request-Id`, on its log lines). "" for none.
+    turn_id: str = ""
+    request_id: str = ""
 
 
 class McpCallListOut(StrictModel):
