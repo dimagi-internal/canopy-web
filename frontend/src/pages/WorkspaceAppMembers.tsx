@@ -12,19 +12,16 @@ import {
 } from '@/api/workspaces'
 import type { InstalledApp } from '@/api/workspaceApps'
 import { InviteAppMemberForm } from '@/components/people/InviteAppMemberForm'
-import { RoleSelect } from '@/components/people/RoleSelect'
-import { roleOptions } from '@/components/people/roles'
+import { AppRolesPicker } from '@/components/people/AppRolesPicker'
+import { appsOf, rolesIn } from '@/lib/appRoles'
 import { isAppMember } from '@/lib/workspaceRoles'
 import { Td, Tr } from '@/components/DataTable'
 import { appInvites, inviteExpiryLabel } from './workspaceInvites'
 
-type Apps = { apps?: Record<string, string> }
-const appsOf = (scope: unknown): Record<string, string> => (scope as Apps | undefined)?.apps ?? {}
-
 /**
  * The people who use ONE app without being in its workspace: app members
  * (docs/architecture/access.md § App members) — a household's assistant, a contractor. Each sees
- * this app, at their app role, and nothing else of the workspace. Shown to someone who manages
+ * this app, at their app roles, and nothing else of the workspace. Shown to someone who manages
  * members and maintains the app, the two rights inviting one needs.
  */
 export function AppMembers({ workspace, app }: { workspace: string; app: InstalledApp }): JSX.Element | null {
@@ -32,10 +29,11 @@ export function AppMembers({ workspace, app }: { workspace: string; app: Install
   const [members, setMembers] = useState<MemberOut[] | null>(null)
   const [invites, setInvites] = useState<InviteOut[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
 
   const load = useCallback(() => {
     listMembers(workspace).then(
-      (ms) => setMembers(ms.filter((m) => isAppMember(m.role) && appsOf(m.scope)[app.key] !== undefined)),
+      (ms) => setMembers(ms.filter((m) => isAppMember(m.role) && rolesIn(m.scope, app.key).length > 0)),
       () => setMembers([]),
     )
     listInvites(workspace).then((is) => setInvites(appInvites(is, app.key)), () => setInvites([]))
@@ -46,7 +44,8 @@ export function AppMembers({ workspace, app }: { workspace: string; app: Install
 
   const change = (fn: () => Promise<unknown>) => {
     setError(null)
-    fn().then(load, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+    setBusy(true)
+    fn().then(load, (e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false))
   }
   const removeFromApp = async (m: MemberOut) => {
     const others = Object.keys(appsOf(m.scope)).filter((k) => k !== app.key)
@@ -68,7 +67,8 @@ export function AppMembers({ workspace, app }: { workspace: string; app: Install
       <div className="space-y-3 p-4">
         <p className="text-sm text-muted-foreground">
           People who use {app.name} without being in the workspace. They see {app.name} and nothing else of it;
-          their app role says what they can do here. The agents this app offers reach them by that role.
+          their app roles say what they can do here, and unticking one takes it away at once. The agents this app offers
+          reach them by those roles.
         </p>
         {error && <div className="text-sm text-destructive">{error}</div>}
         <div className="overflow-x-auto">
@@ -84,9 +84,8 @@ export function AppMembers({ workspace, app }: { workspace: string; app: Install
                       {others.length > 0 && <div className="text-xs text-muted-foreground">{m.label.replace(/^App member: /, 'In ')}</div>}
                     </Td>
                     <Td density="cozy">
-                      <RoleSelect ariaLabel={`App role for ${m.email}`} value={appsOf(m.scope)[app.key]}
-                        options={roleOptions(roles)}
-                        onChange={(r) => change(() => setAppMemberApp(workspace, m.user_id, app.key, r))} />
+                      <AppRolesPicker label={`App roles for ${m.email}`} roles={roles} held={rolesIn(m.scope, app.key)} disabled={busy}
+                        onChange={(next) => change(() => setAppMemberApp(workspace, m.user_id, app.key, next))} />
                     </Td>
                     <Td density="cozy" align="right">
                       <Button variant="link-danger" size="inline" className="text-xs"
@@ -101,7 +100,7 @@ export function AppMembers({ workspace, app }: { workspace: string; app: Install
                     {i.email}
                     <div className="text-xs text-muted-foreground">Invited · {inviteExpiryLabel(i)}</div>
                   </Td>
-                  <Td density="cozy" className="capitalize">{appsOf(i.scope)[app.key]}</Td>
+                  <Td density="cozy" className="capitalize">{rolesIn(i.scope, app.key).join(', ')}</Td>
                   <Td density="cozy" align="right">
                     <Button variant="link-danger" size="inline" className="text-xs"
                       onClick={async () => (await confirmAction({ title: `Revoke the invite to ${i.email}?`, action: 'Revoke', destructive: true }))

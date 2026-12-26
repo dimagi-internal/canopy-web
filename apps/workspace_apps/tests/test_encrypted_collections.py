@@ -326,6 +326,30 @@ def _reseal_all(me, dks, n):
     return out
 
 
+def test_an_app_member_with_several_roles_may_hold_the_key_while_any_of_them_reads(world):
+    """Eligible while one role reads; the holders are asked to change the key only once none does."""
+    def two(m):
+        m["roles"].update(auditor={"description": "Reads"}, helper={"description": "Neither"})
+        m["collections"]["entry"]["read_also"] = ["auditor"]
+    inst = _install(world, _with(two))
+    _give(inst, world["editor"], world["admin"])
+    me = Holder(inst, world["editor"], _keyset(world["editor"]))
+    vk, _, r = me.set_up()
+    assert r.status_code == 200, r.content
+    row = WorkspaceMembership.objects.create(user=world["outsider"], workspace_id="dimagi", role=WorkspaceMembership.GUEST,
+                                             scope={"apps": {"ledger": ["auditor", "helper", "keeper"]}})
+    them = Holder(inst, world["outsider"], _keyset(world["outsider"]))
+    assert world["outsider"] in encrypted_records.people(inst.vault)
+    assert me.client.post(f"{V}/wraps", {"kv": 1, "wraps": [me.wrap(vk, 1, world["outsider"], them.priv.public_key())]},
+                          content_type=J).status_code == 200
+    for roles, opens in ((["helper", "keeper"], True), (["auditor"], True), ("auditor", True), (["helper"], False)):
+        row.scope = {"apps": {"ledger": roles}}
+        row.save(update_fields=["scope"])
+        assert (world["outsider"] in encrypted_records.people(inst.vault)) is opens, roles
+        assert them.client.get(V).status_code == (200 if opens else 403), roles
+        assert me.client.get(V).json()["zk"]["rotation_recommended"] is not opens, roles
+
+
 def test_someone_removed_keeps_a_key_that_opens_nothing_after_the_change(ledger):
     row = _add(ledger, {"title": "before"})
     _give(ledger.inst, ledger.admin, ledger.admin)

@@ -6,7 +6,7 @@ import type { components } from './generated'
 export type GuestWorkspaceOut = components['schemas']['GuestWorkspaceOut']
 
 /** Each workspace the caller is only an app member of, with the apps it opens to them
- *  (`scope.apps`: app key -> app role). The shell shows an app member those apps and nothing else. */
+ *  (`scope.apps`: app key -> app role or roles). The shell shows an app member those apps and nothing else. */
 export async function listGuestWorkspaces(): Promise<GuestWorkspaceOut[]> {
   const { data } = await apiV2.GET('/api/workspaces/guest-of')
   return (data as unknown as GuestWorkspaceOut[]) ?? []

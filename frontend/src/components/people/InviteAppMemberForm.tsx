@@ -5,8 +5,8 @@ import { Button, Input } from 'canopy-ui/ui'
 import { createInvite, type InviteOut } from '@/api/workspaces'
 import { errorText } from '@/api/problem'
 import { emailOutcomeText, inviteLink, type EmailStatus } from '@/pages/workspaceInvites'
-import { RoleSelect, ROLE_SELECT_CLASS, ROLE_TEXT_CLASS } from './RoleSelect'
-import { roleOptions } from './roles'
+import { AppRolesPicker } from './AppRolesPicker'
+import { ROLE_SELECT_CLASS } from './RoleSelect'
 
 /** An app someone can be invited to use, and the app roles an app member may hold in it. */
 export interface InvitableApp {
@@ -17,8 +17,8 @@ export interface InvitableApp {
 
 /**
  * Invite someone to use one app as an APP MEMBER (docs/architecture/access.md § App members):
- * email, app (fixed when there is one), app role, Send. Accepting puts them in that app at that
- * app role and in nothing else of the workspace. The link is shown after sending, since the email
+ * email, app (fixed when there is one), app roles, Send. Accepting puts them in that app at those
+ * app roles and in nothing else of the workspace. The link is shown after sending, since the email
  * can fail or be off.
  */
 export function InviteAppMemberForm({
@@ -33,7 +33,7 @@ export function InviteAppMemberForm({
   const uid = useId()
   const [email, setEmail] = useState('')
   const [appKey, setAppKey] = useState(apps[0]?.key ?? '')
-  const [role, setRole] = useState('')
+  const [chosen, setChosen] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sent, setSent] = useState<{ email: string; link: string; status: EmailStatus | null } | null>(null)
@@ -41,18 +41,19 @@ export function InviteAppMemberForm({
 
   const app = apps.find((a) => a.key === appKey) ?? apps[0]
   if (!app) return null
-  const appRole = app.roles.includes(role) ? role : (app.roles[0] ?? '')
+  const picked = chosen.filter((r) => app.roles.includes(r))
+  const appRoles = picked.length ? picked : app.roles.slice(0, 1)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     const value = email.trim()
-    if (!value || !appRole || busy) return
+    if (!value || !appRoles.length || busy) return
     setBusy(true)
     setError(null)
     setSent(null)
     setCopied(false)
     try {
-      const inv = await createInvite(workspace, value, 'app_member', { [app.key]: appRole })
+      const inv = await createInvite(workspace, value, 'app_member', { [app.key]: appRoles.length === 1 ? appRoles[0] : appRoles })
       setEmail('')
       setSent({ email: inv.email, link: inviteLink(inv), status: inv.email_status ?? null })
       onInvited?.(inv)
@@ -80,18 +81,10 @@ export function InviteAppMemberForm({
           </div>
         )}
         <div>
-          {app.roles.length > 1 ? (
-            <label htmlFor={`${uid}-role`} className="mb-1 block text-[11px] text-muted-foreground">App role</label>
-          ) : (
-            <span className="mb-1 block text-[11px] text-muted-foreground">App role</span>
-          )}
-          {app.roles.length > 1 ? (
-            <RoleSelect id={`${uid}-role`} value={appRole} options={roleOptions(app.roles)} onChange={setRole} />
-          ) : (
-            <span className={ROLE_TEXT_CLASS}>{appRole}</span>
-          )}
+          <span className="mb-1 block text-[11px] text-muted-foreground">App role{app.roles.length > 1 ? 's' : ''}</span>
+          <AppRolesPicker label="App roles" roles={app.roles} held={appRoles} onChange={setChosen} />
         </div>
-        <Button type="submit" disabled={busy || !email.trim() || !appRole}>
+        <Button type="submit" disabled={busy || !email.trim() || !appRoles.length}>
           {busy ? 'Sending…' : `Invite to ${app.name}`}
         </Button>
       </form>
