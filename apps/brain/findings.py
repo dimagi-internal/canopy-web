@@ -47,6 +47,7 @@ from django.utils import timezone
 from apps.agents.models import AgentProject
 from apps.agents.services.projects import may_read_project, project_read_q
 from apps.canopy_sessions import close_policy
+from apps.common import redact
 from apps.events import services as events
 from apps.workspaces import services as wsvc
 
@@ -277,6 +278,25 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
         locked.save(update_fields=["judgment", "seen", "last_seen_at", "sightings", "title", "body", "updated_at"])
         write_lineage(run, locked, cited=cited)
     return locked
+
+
+def add_link(run: BrainRun, output_id: int, link: str) -> BrainOutput | None:
+    """Put `link`, the work on it, on a finding `run` itself was the last to see: what `fold` does with a repeat that
+    brings only a link, by id alone, so a run whose client compacted its conversation needs neither its words nor its
+    sources. Nothing else of the finding changes. None when it is not one of those."""
+    from .emit import write_lineage  # noqa: PLC0415 — cycle: emit -> findings
+
+    with transaction.atomic():
+        found = match_id(run, output_id, kind=FINDING, workspace=run.scope or None)
+        out = BrainOutput.objects.select_for_update().get(pk=found.pk) if found is not None else None
+        last = out.sightings[-1] if out is not None and out.sightings else {}
+        if out is None or out.state != BrainOutput.ACTIVE or last.get("run") != run.pk:
+            return None
+        out.judgment = {**(out.judgment or {}), "link": redact.redact_text(link)[0]}
+        out.save(update_fields=["judgment", "updated_at"])
+        write_lineage(run, out, cited=())
+    knowledge.after_commit(output_ids=[out.pk])
+    return out
 
 
 def may_set(user, out: BrainOutput) -> bool:

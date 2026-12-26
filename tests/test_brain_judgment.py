@@ -297,3 +297,21 @@ def test_a_later_check_that_a_fix_did_not_hold_opens_the_finding_again(w):
         o.refresh_from_db()
     assert (old.status, fresh.status, held.status) == ("open", "done", "done")
     assert "two sessions hit it again" in old.status_why and old.fix_refs == pr       # what was tried stays on it
+
+
+def test_a_run_links_the_fix_of_a_finding_it_saw_last_by_id_alone(w):
+    """With neither its words nor its sources: a long run's client compacts them away."""
+    run, [src] = _run(w)
+    first = _emit(run, src)
+    out = findings.add_link(run, first.pk, "https://github.com/x/y/pull/2")
+    out.refresh_from_db()
+    assert out.judgment == {**first.judgment, "link": "https://github.com/x/y/pull/2"}
+    assert (out.title, out.body, out.seen, out.sightings) == (first.title, first.body, 1, first.sightings)
+    nxt = _later(w, run)
+    assert findings.add_link(nxt, first.pk, "https://github.com/x/y/pull/3") is None     # not seen by this run yet
+    src2 = reading.read_next(nxt, limit=5)["sources"][0]["source"]
+    _emit(nxt, src2)                                                                      # folds into it
+    assert findings.add_link(nxt, first.pk, "https://github.com/x/y/pull/3").seen == 2
+    assert findings.add_link(run, first.pk, "https://github.com/x/y/pull/4") is None      # another run saw it since
+    BrainOutput.objects.filter(pk=first.pk).update(state=BrainOutput.WITHDRAWN)
+    assert findings.add_link(nxt, first.pk, "https://github.com/x/y/pull/5") is None
