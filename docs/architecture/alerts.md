@@ -54,6 +54,15 @@ the `Alert` / `AlertEvent` docstrings in `models.py`.
   raising skips that source entirely, so a source we could not read resolves
   nothing as "gone" (`alerts.tick`).
 
+- **An alert has its own page, `/alerts/<id>`** (`AlertPage.tsx`, `alerts.page_path`): its words and its buttons. A
+  source whose alert is a question (`asks`) sends people there; the rest link to the screen where the fix is made.
+- **People ask their AI what an alert means, so every message has a line to paste to one** (`alerts.ai_line`).
+  The agent reads it with `get_alert`: in a turn a person asked for, on the login canopy-web issued for that turn, it
+  also reads the open alerts handed to that person (`alerts_api._handed_to_asker`), never others they could see.
+  `details` says how to help. It presses a button only signed in as them (`create_act_as_request`).
+- **An answer only the person may give takes their passkey** (`Action.passkey`): refused to every token, an
+  act-as-you one included, with the link to give them. The Runner app opens the page in their browser.
+
 ## Sources
 
 A source is a module in the app that owns the subject; the kinds are the `SOURCES`
@@ -133,6 +142,12 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   (`late_proof_refused`: it slept mid-request), and a request on the login canopy-web issued
   for one of the agent's own running turns (`vault_alerts.own_turn_refused`; the login proves the turn, a turn id
   in a header does not). The alert says whether the machine is proven (`turn_asker.login_facts`).
+- **A refused request on a person's own login is asked of that person** (`apps/agents/credentials/refused_login.py`
+  docstring: the two answers, when the agent's owner is told or asked, how long an answer holds). One alert per
+  (agent, person). They never get Dismiss, whatever they administer: a stolen login could clear its own warning.
+- **A rule for what is not worth an alert is asked again at every reconcile**, of facts kept on the record
+  (`refused_login.nothing_to_do`), so changing the rule closes the open alerts it would no longer raise. A new
+  source that raises from recorded events does the same.
 - **How far a runner is behind is one account** (`apps/harness/runner_behind.py::signal`: runner code in days, the canopy CLI in releases, since the beat that first showed it), read by the runner page, the runners table and `runner_behind`. That source raises only the canopy CLI, after a day on a cloud box and a week on a laptop; runner code behind stays `runner_code`'s.
 - **`runner_check` is the one alert for every health check that stays red** (`apps/harness/alerts/runner_check.py`): a day on a cloud box, a week on a laptop, counted by `apps/harness/runner_checks.py` in `Runner.checks_failing`. Everything wrong with one machine is one alert; an agent's GitHub access, the same answer on every machine, is one alert for the agent. What another source raises is left to it (`_told_elsewhere`), so a new health check needs no alert of its own. A sensitive-data machine that fails its check with made-up data (`drills.check_after_update`) is told at once.
 - **`unclaimable_turns`'s diagnosis is fleet-wide** and `actions()` runs per viewer

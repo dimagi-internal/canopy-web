@@ -15,10 +15,11 @@ from typing import Literal
 from django.contrib.auth import get_user_model
 from django.http import HttpRequest
 from django.utils import timezone
+from django.utils.module_loading import import_string
 from ninja import Router
 
 from apps.api.auth import session_auth
-from apps.api.errors import TYPE_CONFLICT, TYPE_NOT_FOUND, ProblemError
+from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_NOT_FOUND, ProblemError
 from apps.api.route_gates import gate
 from apps.workspaces import services as wsvc
 
@@ -33,6 +34,11 @@ router = Router(auth=session_auth, tags=["alerts"])
 
 #: How long a dismissed alert stays on the `status=dismissed` list.
 DISMISSED_WINDOW = dt.timedelta(days=7)
+#: Dotted paths, so this framework app imports neither: the person an agent's own login is working
+#: for now, and the passkey check of an answer only they may give.
+ASKER = "apps.harness.turn_asker.asked_by"
+IS_BROWSER = "apps.passkeys.stepup.is_browser"
+REQUIRE_PASSKEY = "apps.passkeys.stepup.require_recent_step_up"
 
 
 def _users(ids) -> dict:
@@ -75,11 +81,11 @@ def _dismiss_offered(alert: Alert, user) -> bool:
 def _out(alert: Alert, user, organisation: str, actions: list[alerts.Action]) -> AlertOut:
     return AlertOut(
         id=alert.pk, kind=alert.kind, severity=alert.severity, title=alert.title, body=alert.body,
-        details=alert.details, url=alert.url, workspace=alert.workspace_id, organisation=organisation, scopes=list(alert.scopes),
+        details=alert.details, url=alert.url, page=alerts.page_path(alert), workspace=alert.workspace_id, organisation=organisation, scopes=list(alert.scopes),
         status=alert.status, first_seen_at=alert.first_seen_at, last_seen_at=alert.last_seen_at,
         occurrences=alert.occurrences, closed_by_email=alert.closed_by.email if alert.closed_by else "",
         closed_at=alert.closed_at,
-        actions=[AlertActionOut(id=a.id, label=a.label, closes=a.closes, href=a.href) for a in actions],
+        actions=[AlertActionOut(id=a.id, label=a.label, closes=a.closes, href=a.href, passkey=a.passkey) for a in actions],
         last_notify=_last_notify(alert),
         handler_agent=alert.handler_agent.slug if alert.handler_agent_id and alert.handler_agent else "",
         handler_email=alert.handler_user.email if alert.handler_user_id and alert.handler_user else "",
@@ -122,6 +128,19 @@ def _history_visible(request: HttpRequest, alert_id: int) -> Alert:
     raise ProblemError(404, "Alert not found", type_=TYPE_NOT_FOUND)
 
 
+def _handed_to_asker(request: HttpRequest):
+    """`(person, their open alerts)` for an agent working for a person now (the login canopy-web
+    issued for their running turn proves it): only what was handed to that person. `(None, none)`
+    for anyone else."""
+    on_behalf = import_string(ASKER)(request.user)
+    person = on_behalf.user if on_behalf is not None else None
+    qs = Alert.objects.select_related("closed_by", "handler_agent__owner", "handler_user")
+    if person is None:
+        return None, qs.none()
+    return person, qs.filter(status=Alert.OPEN, handler_user=person,
+                             workspace_id__in=wsvc.user_workspace_slugs(person))
+
+
 def _organisation(alert: Alert) -> str:
     return wsvc.tree_roots({alert.workspace_id}).get(alert.workspace_id, alert.workspace_id)
 
@@ -130,7 +149,7 @@ def _organisation(alert: Alert) -> str:
 # the caller's own list; each alert's source decides what this viewer is offered, and no action means no row
 @gate("self")
 def list_alerts(request: HttpRequest, scope: str | None = None,
-                status: Literal["open", "dismissed"] = "open") -> list[AlertOut]:
+                status: Literal["open", "dismissed"] = "open", for_asker: bool = False) -> list[AlertOut]:
     """Open alerts you are offered an action on (an agent also gets the ones it has), in the workspaces you are in,
     most severe first (`blocking`, `action`, `setup`), then most recently raised
     (`first_seen_at`), then id — a stable order, since every reconciled alert
@@ -138,8 +157,14 @@ def list_alerts(request: HttpRequest, scope: str | None = None,
     those whose `scopes` include it. `status=dismissed` lists what was dismissed
     in the last 7 days that you could dismiss (so you can `undismiss` it). A
     `workspace:<slug>` scope also keeps alerts in any workspace below that one;
-    other scopes match exactly."""
+    other scopes match exactly. `for_asker=true` is for an agent in a turn a person asked for: the
+    open alerts that person has been handed, with the actions that are theirs, so you can explain one.
+    You can't act on those as yourself."""
     user = request.user
+    if for_asker:
+        person, theirs = _handed_to_asker(request)
+        return [_out(a, person, _organisation(a), _offered(a, person) or [])
+                for a in theirs.order_by("-first_seen_at", "pk")]
     # A parent's screen (Topology) shows its divisions' problems too.
     subtree: set[str] | None = None
     if scope is not None and scope.startswith("workspace:"):
@@ -174,6 +199,22 @@ def list_alerts(request: HttpRequest, scope: str | None = None,
     return ranked
 
 
+@router.get("/{id}", response=AlertOut, summary="One alert")
+# the same visibility as the list; an agent also reads one handed to the person whose turn it is running
+@gate("self")
+def get_alert(request: HttpRequest, id: int) -> AlertOut:
+    """One alert, open or closed: what happened, what to do (`body`), and in `details` what an
+    assistant needs to help. When a person sends you an alert's number or link, read it here: in a turn
+    they asked for, you can read an alert handed to them. Explain it in their words and give them `page`, where the
+    buttons are. To press one for them, get their permission with `create_act_as_request`; an action
+    with `passkey` is only ever theirs. 404 if it is neither yours nor theirs."""
+    person, theirs = _handed_to_asker(request)
+    alert = theirs.filter(pk=id).first()
+    if alert is None:
+        person, alert = request.user, _history_visible(request, id)
+    return _out(alert, person, _organisation(alert), _offered(alert, person) or [])
+
+
 @router.post("/{id}/act", response=AlertOut, summary="Do one of an alert's actions")
 @gate("self", kind="action")  # runs an action the alert's source offers THIS caller; re-checked on every call
 def act_on_alert(request: HttpRequest, id: int, payload: AlertActIn) -> AlertOut:
@@ -181,8 +222,11 @@ def act_on_alert(request: HttpRequest, id: int, payload: AlertActIn) -> AlertOut
     the browser; calling this for one only records that you followed it. 404 if you cannot see the alert; 409
     `action-not-offered` if the action is not (or no longer) yours to run; 409
     `action-failed` (with the reason) if its handler refused — nothing was
-    changed."""
+    changed. An action with `passkey` is the person's own answer: 403 for any token, and in a
+    browser 403 `step_up_required` until they confirm with their passkey."""
     alert = _visible(request, id)
+    if any(a.id == payload.action and a.passkey for a in _offered(alert, request.user) or []):
+        _confirm_person(request, alert)
     try:
         alerts.act(alert, request.user, payload.action)
     except alerts.ActionNotOffered as e:
@@ -243,6 +287,16 @@ def alert_history(request: HttpRequest, id: int) -> list[AlertEventOut]:
     return [AlertEventOut(at=e.at, kind=e.kind, actor_email=e.actor.email if e.actor else "",
                           action_id=e.action_id, payload=e.payload)
             for e in alert.events.select_related("actor").order_by("at", "pk")]
+
+
+def _confirm_person(request: HttpRequest, alert: Alert) -> None:
+    if not import_string(IS_BROWSER)(request):
+        raise ProblemError(
+            403, "Only they can answer this", type_=TYPE_FORBIDDEN,
+            detail="This answer needs the person's passkey, so an assistant can't give it. Give them this link and "
+                   f"tell them which button to press: {alerts.page_url(alert)}",
+            members={"error": "person_required"})
+    import_string(REQUIRE_PASSKEY)(request)
 
 
 def _not_offered(detail: str) -> ProblemError:

@@ -55,6 +55,8 @@ class AlertActionOut(Schema):
     closes: bool
     # Set → a link: the fix is done on that page, never acted on here.
     href: str = ""
+    # Only the person, at a browser, confirming with their passkey. An agent gives them `page`.
+    passkey: bool = False
 
 
 class AlertOut(Schema):
@@ -67,6 +69,8 @@ class AlertOut(Schema):
     # The technical side (versions, ids, error text, commands): for whoever fixes it.
     details: str = ""
     url: str = ""
+    # The alert's own page: its words and its buttons. The link to give a person.
+    page: str = ""
     workspace: str
     # The top of `workspace`'s tree, like an attention row's.
     organisation: str

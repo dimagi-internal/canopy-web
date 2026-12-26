@@ -24,6 +24,8 @@ framework app never imports a product app. A source module exposes:
 - `default_person(alert)` — optional, `agent` kinds: the person it is most likely for.
 - `PERSON_WITHOUT_STEWARD: bool` — optional, `agent` kinds: in a workspace with no steward, a new alert is handed to
   `default_person` (told once), not left with nobody told. For what keeps failing until somebody acts.
+- `asks(alert) -> bool` — optional; True for an alert that is a question answered on its own
+  page (`page_path`), so its messages open that page and not `Alert.url`.
 - `DECISION: bool` — optional; True when the alert asks the viewer for their own yes or no
   (`needs_you`).
 
@@ -123,6 +125,8 @@ class Inform:
     body: str
     url: str
     push: str = ""
+    #: Email only: something to know, with nothing to do, never lights up a phone.
+    quiet: bool = False
 
 
 @dataclass(frozen=True)
@@ -191,6 +195,9 @@ class Action:
     closes: bool
     href: str = ""
     notify: tuple[int, ...] = ()
+    #: Only the person at a browser may run it, confirming with their passkey: an answer that
+    #: must not come from whoever holds their login, or from an agent (`alerts_api` asks).
+    passkey: bool = False
 
     def __post_init__(self):
         # A notify never closes (the alert stays open and shows who asked whom),
@@ -438,6 +445,11 @@ def _upsert(kind: str, severity: str, r: Raise, now) -> None:
             _inform(alert, r.inform, now)
 
 
+def inform(alert: Alert, informs: tuple[Inform, ...]) -> None:
+    """Tell people about `alert` from inside a source's `perform`, which holds its row lock."""
+    _inform(alert, informs, timezone.now())
+
+
 def _informed_key(inform: Inform) -> str:
     return f"{inform.key}:{inform.user}"
 
@@ -472,7 +484,8 @@ def _send_inform(inform: Inform) -> None:
             opens = "" if link in inform.body else f"Open it: {link}\n\n"
             _send(f"Canopy: {inform.title}", f"{inform.title}\n\n{inform.body}\n\n{opens}"
                   "Canopy sent this automatically; no agent wrote it.\n", html, user.email)
-        send_to_user(user, inform.title, inform.push or inform.title, inform.url or "/")
+        if not inform.quiet:
+            send_to_user(user, inform.title, inform.push or inform.title, inform.url or "/")
     except Exception:  # noqa: BLE001 — the alert stands; a send must not undo it
         logger.exception("alerts: could not inform user %s (%s)", inform.user, inform.key)
 
@@ -671,6 +684,31 @@ def _absolute(url: str) -> str:
     return url if url.startswith(("http://", "https://")) else f"{base_url()}{url}"
 
 
+def page_path(alert: Alert) -> str:
+    """The alert's own page: what it says, and its buttons."""
+    return f"/alerts/{alert.pk}"
+
+
+def page_url(alert: Alert) -> str:
+    return _absolute(page_path(alert))
+
+
+def opens(alert: Alert) -> str:
+    """Where a message about `alert` takes the person: its own page when it is a question
+    (the source's `asks`), else the screen where the fix is made."""
+    try:
+        asks = getattr(source_for(alert.kind), "asks", None)
+    except LookupError:
+        asks = None
+    return page_path(alert) if asks is not None and asks(alert) else alert.url
+
+
+def ai_line(alert: Alert) -> str:
+    """What to paste to an AI assistant: most people ask theirs what an alert means. An agent
+    reads the rest with `get_alert`."""
+    return f"Help me with Canopy alert {alert.pk}: {page_url(alert)}"
+
+
 def notify_users(alert: Alert, users, *, by=None, ask: str = "") -> int:
     """Email + Web Push `alert` to each of `users`; log ONE `notified` row naming
     the people it reached. Returns how many it reached (an email handed to the
@@ -680,17 +718,21 @@ def notify_users(alert: Alert, users, *, by=None, ask: str = "") -> int:
     if ask and alert.body.startswith(ask):
         ask = ""
 
-    link = _absolute(alert.url) if alert.url else base_url()
+    path = opens(alert)
+    link = _absolute(path) if path else base_url()
+    ai = ai_line(alert)
     subject = f"Canopy: {alert.title}"
     paras = [f"{_who(by)} asked you to look at this."] if by is not None else []
-    paras += ([ask] if ask else []) + [alert.title] + ([alert.body] if alert.body else []) + [f"Open it: {link}"]
+    paras += ([ask] if ask else []) + [alert.title] + ([alert.body] if alert.body else []) + [
+        f"Open it: {link}", f"Prefer to ask your AI assistant? Send it this:\n{ai}"]
     text = "\n\n".join(paras) + "\n"
     html = ((f"<p>{escape(_who(by))} asked you to look at this.</p>" if by is not None else "")
             + (f"<p>{escape(ask)}</p>" if ask else "")
             + f"<p><strong>{escape(alert.title)}</strong></p>"
             # A body may be several lines (a list of sessions): keep its breaks.
             + (f"<p>{escape(alert.body).replace(chr(10), '<br>')}</p>" if alert.body else "")
-            + _button(link, "Open in Canopy"))
+            + _button(link, "Open in Canopy")
+            + f"<p>Prefer to ask your AI assistant? Send it this:<br>{escape(ai)}</p>")
 
     reached: list[int] = []
     seen: set[int] = set()
@@ -699,7 +741,7 @@ def notify_users(alert: Alert, users, *, by=None, ask: str = "") -> int:
             continue
         seen.add(user.pk)
         emailed = bool(user.email) and _send(subject, text, html, user.email) == "sent"
-        pushed = send_to_user(user, alert.title, alert.body or "Needs you in Canopy", alert.url or "/")
+        pushed = send_to_user(user, alert.title, alert.body or "Needs you in Canopy", path or "/")
         if emailed or pushed:
             reached.append(user.pk)
 

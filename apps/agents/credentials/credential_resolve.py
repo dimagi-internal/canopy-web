@@ -26,7 +26,7 @@ from apps.harness import aws_iam_proof, device_keys
 from apps.harness.models import Runner
 
 from .. import definition_store, mailbox, services
-from . import accounts, authority, licenses, vault_alerts, vault_members, workspace_vaults, zk
+from . import accounts, authority, licenses, refused_login, vault_alerts, vault_members, workspace_vaults, zk
 from .pat_rotation import CANOPY_PAT_REF
 
 logger = logging.getLogger(__name__)
@@ -208,8 +208,10 @@ def device_key_from_proof(request: HttpRequest, agent):
             setattr(request, vault_alerts.SIGNER_ATTR, signer.runner.name)
             reason += (f". {signer.runner.name}\u2019s approved key signed it, which usually means "
                        "that machine slept or stalled mid-request")
-            if (exc.late and signer.runner.owner_id == request.user.pk
-                    and device_keys.runner_serves_agent(signer.runner, agent)):
+            facts = {"late": exc.late, "own_login": signer.runner.owner_id == request.user.pk}
+            facts["serves"] = all(facts.values()) and device_keys.runner_serves_agent(signer.runner, agent)
+            setattr(request, vault_alerts.FACTS_ATTR, facts)
+            if refused_login.nothing_to_do(facts):
                 setattr(request, LATE_ATTR, signer.runner)
         return None, reason, None
     key = device_keys.active_key_for_agent(agent, jkt)

@@ -38,9 +38,9 @@ const alert = (over: Partial<Alert>): Alert => ({
   closed_by_email: '',
   closed_at: null,
   actions: [
-    { id: 'remint', label: 'Re-mint token', closes: true, href: '' },
-    { id: 'notify_owner', label: 'Ask the owner', closes: false, href: '' },
-    { id: 'dismiss', label: 'Dismiss', closes: true, href: '' },
+    { id: 'remint', label: 'Re-mint token', closes: true, href: '', passkey: false },
+    { id: 'notify_owner', label: 'Ask the owner', closes: false, href: '', passkey: false },
+    { id: 'dismiss', label: 'Dismiss', closes: true, href: '', passkey: false },
   ],
   last_notify: '',
   handler_agent: '',
@@ -62,9 +62,9 @@ describe('AlertList', () => {
       alert({}),
       alert({ id: 2, kind: 'approval_request', severity: 'action', title: 'Add Wouter to dimagi',
         actions: [
-          { id: 'approve', label: 'Approve', closes: true, href: '' },
-          { id: 'decline', label: 'Decline', closes: true, href: '' },
-          { id: 'open', label: 'Open the whole request', closes: false, href: '/w/dimagi/approvals/2' },
+          { id: 'approve', label: 'Approve', closes: true, href: '', passkey: false },
+          { id: 'decline', label: 'Decline', closes: true, href: '', passkey: false },
+          { id: 'open', label: 'Open the whole request', closes: false, href: '/w/dimagi/approvals/2', passkey: false },
         ] }),
     ])
     show(<AlertList />)
@@ -87,7 +87,7 @@ describe('AlertList', () => {
     loadAlerts.mockResolvedValue([
       alert({}),
       alert({ id: 2, kind: 'turn_failure', severity: 'action', title: '4 turns failed on cloud-ec2-2',
-        actions: [{ id: 'resend', label: 'Resend your chats', closes: true, href: '' }] }),
+        actions: [{ id: 'resend', label: 'Resend your chats', closes: true, href: '', passkey: false }] }),
     ])
     show(<AlertList scope="workspace:dimagi" />)
 
@@ -138,7 +138,7 @@ describe('AlertList', () => {
   it('href actions render as links', async () => {
     loadAlerts.mockResolvedValue([
       alert({ kind: 'agent_cant_run', severity: 'setup', title: 'muse has no runner it can use',
-        actions: [{ id: 'route', label: 'Set up routing', closes: false, href: '/w/dimagi/agents/muse/settings' }] }),
+        actions: [{ id: 'route', label: 'Set up routing', closes: false, href: '/w/dimagi/agents/muse/settings', passkey: false }] }),
     ])
     actOnAlert.mockResolvedValue(alert({}))
     show(<AlertList />)
