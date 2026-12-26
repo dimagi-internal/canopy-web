@@ -215,6 +215,10 @@
     connection: {
       request: function (req) { return ask(function (id) { return { type: 'connection-call', id: id, request: req } }) },
       begin: function () { return ask(function (id) { return { type: 'connection-begin', id: id } }) },
+      /** canopy's own "connect your account" box, drawn into `into` (an element or a selector, whose content it
+       *  replaces) for the error a call to a connected account rejected with: its reason and, when connecting would
+       *  fix it, the button. `prompt(null, into)` takes it away. Returns whether there is a button to press. */
+      prompt: connectPrompt,
       /** Feature checks (frontend/src/dynamicViews/connectionCalls.ts::CONNECTION_CAPABILITIES). */
       capabilities: ['allow_duplicates', 'gesture_leases'],
     },
@@ -241,6 +245,36 @@
         if (typeof text === 'string' && text.trim()) toHost({ type: 'page-ask', text: text })
       },
     },
+  }
+
+  function connectPrompt(error, into, options) {
+    var box = typeof into === 'string' ? document.querySelector(into) : into
+    if (!box || !box.appendChild) throw new Error('canopy.connection.prompt(error, into): into must be an element on the page')
+    box.textContent = ''
+    if (!error) return false
+    function add(parent, tag, text, css) {
+      var el = document.createElement(tag)
+      el.textContent = text
+      el.style.cssText = css
+      parent.appendChild(el)
+      return el
+    }
+    var message = error.message || String(error)
+    var url = error.connect_url
+    if (!url) {
+      add(box, 'div', message, 'color:var(--destructive,#b3261e);font-size:14px').setAttribute('role', 'alert')
+      return false
+    }
+    // The theme's variables where the page has them; colours that follow the page's own otherwise.
+    var card = add(box, 'section', '', 'box-sizing:border-box;padding:16px;border:1px solid var(--border,rgba(128,128,128,.4));' +
+      'border-radius:var(--radius,10px);background:var(--card,transparent);color:var(--card-foreground,inherit);font-size:14px;line-height:1.5')
+    add(card, 'h2', (options && options.title) || 'Connect your account', 'margin:0 0 4px;font-size:14px;font-weight:600')
+    add(card, 'p', message, 'margin:0 0 12px;color:var(--muted-foreground,inherit)')
+    var button = add(card, 'button', 'Connect', 'padding:6px 12px;border:0;border-radius:calc(var(--radius,10px) - 4px);cursor:pointer;' +
+      'background:var(--primary,#b45309);color:var(--primary-foreground,#fff);font:inherit;font-weight:500')
+    button.type = 'button'
+    button.addEventListener('click', function () { canopy.navigate(url) })
+    return true
   }
 
   function appApi(ctx) {

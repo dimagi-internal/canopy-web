@@ -36,6 +36,8 @@ interface Props {
   /** The live version being drawn, for the app's page totals. */
   version?: number
   page: AppPage
+  /** The app's shared code, which every JSX page of it may use by name. */
+  shared?: string
   roles: string[]
   params: Record<string, string>
   surface: Surface
@@ -72,7 +74,7 @@ function isCollection(s: Record<string, unknown>): s is CollectionSource {
   return typeof s.collection === 'string'
 }
 
-export function AppFrame({ workspace, app, version, page, roles, params, surface, draft, link, dataModel, settings, connections, viewer, appKey, onGo, onParams, fill, pageHref, pages, browser, embed }: Props) {
+export function AppFrame({ workspace, app, version, page, shared, roles, params, surface, draft, link, dataModel, settings, connections, viewer, appKey, onGo, onParams, fill, pageHref, pages, browser, embed }: Props) {
   const [error, setError] = useState<string | null>(null)
   // canopy's own words about the emails this app writes: the frame can neither draw nor hide them.
   const [written, setWritten] = useState<EmailOutcome[]>([])
@@ -193,12 +195,12 @@ export function AppFrame({ workspace, app, version, page, roles, params, surface
     [embed?.site, embed?.workspace],
   )
   const view = useMemo(() => {
-    if (page.kind !== 'bundle' || !page.bundle_url) return { code: page.code, sources: [] }
+    if (page.kind !== 'bundle' || !page.bundle_url) return { code: page.code, shared, sources: [] }
     // An encrypted app's params are not sent: its code reads them from `canopy.app`.
     const qs = new URLSearchParams({ ...(encrypted && !draft ? {} : params), ...frameQuery }).toString()
     return { code: '', sources: [], bundle: { src: `${page.bundle_url}${qs ? `?${qs}` : ''}`, pages: bundlePages } }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page.code, page.kind, page.bundle_url, paramsKey, bundleKey, frameQuery, encrypted, draft])
+  }, [page.code, shared, page.kind, page.bundle_url, paramsKey, bundleKey, frameQuery, encrypted, draft])
 
   return (
     <>

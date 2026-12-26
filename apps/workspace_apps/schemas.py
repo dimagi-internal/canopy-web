@@ -183,6 +183,8 @@ class InstallationOut(InstallationSummaryOut):
     may_maintain: bool
     may_manage: bool
     pages: list[PageOut]
+    #: Code the app's JSX pages use by name (the manifest's `shared`).
+    shared: str = ""
     #: The manifest's page menu, when it declares one; without it canopy fits what it can and folds the rest.
     menu: MenuOut | None = None
     #: The collections' fields (labels, types, options) and the settings' values —
@@ -274,6 +276,8 @@ class PublicAppOut(Schema):
     workspace: str
     workspace_name: str
     pages: list[PageOut]
+    #: Code the app's JSX pages use by name (the manifest's `shared`).
+    shared: str = ""
     data_model: dict[str, Any]
     settings: dict[str, Any]
 
@@ -392,6 +396,8 @@ class LinkPageOut(Schema):
     label: str
     record: dict[str, Any]
     page: PageOut
+    #: Code the app's JSX pages use by name (the manifest's `shared`).
+    shared: str = ""
     actions: dict[str, Any]
     data_model: dict[str, Any]
     settings: dict[str, Any]

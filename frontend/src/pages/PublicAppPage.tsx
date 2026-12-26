@@ -73,6 +73,7 @@ export default function PublicAppPage() {
         workspace={{ slug: app.workspace, name: app.workspace_name }}
         app={{ key: app.key, name: app.name }}
         page={page}
+        shared={app.shared}
         roles={['public']}
         params={Object.fromEntries(search.entries())}
         surface="public"

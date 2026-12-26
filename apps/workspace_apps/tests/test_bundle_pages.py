@@ -290,6 +290,24 @@ def test_the_policy_adds_only_the_pdf_readers_own_files(world, monkeypatch):
     assert "/assets/" not in other["Content-Security-Policy"]
 
 
+def test_canopys_theme_only_for_a_document_that_asks(world, monkeypatch):
+    monkeypatch.setattr(views_embed, "_manifest", lambda: {
+        bundles.THEME_ENTRY: {"file": "assets/theme-a.css", "assets": ["assets/font-b.woff2"]},
+        "index.html": {"file": "assets/index-d.js", "css": ["assets/index-d.css"]}})
+    html = '<!doctype html><html lang="en" data-canopy-theme><head><link rel="stylesheet" href="own.css"></head></html>'
+    themed = {"key": "themed", "name": "Themed", "collections": APP["collections"],
+              "pages": [{"slug": s, "title": s, "kind": "bundle", "entry": f"{s}.html"} for s in ("a", "b")]}
+    out = _install(world, themed, [{"path": "a.html", "text": html}, {"path": "own.css", "text": "p{}"},
+                                   {"path": "b.html", "text": "<html><p>data-canopy-theme</p></html>"}]).json()
+    r = Client().get(_page(out, "a")["bundle_url"])
+    d, body = _directives(r["Content-Security-Policy"]), r.content.decode()
+    assert [s for s in d["style-src"].split() if "/assets/" in s] == [f"{o}/assets/theme-a.css" for o in _origins()]
+    assert [s for s in d["font-src"].split() if "/assets/" in s] == [f"{o}/assets/font-b.woff2" for o in _origins()]
+    assert body.index('href="/assets/theme-a.css"') < body.index("own.css")  # so the page's own styles win
+    plain = Client().get(_page(out, "b")["bundle_url"])
+    assert "theme-a" not in plain.content.decode() + plain["Content-Security-Policy"]
+
+
 def test_a_nonce_is_fresh_each_time(world):
     url = _page(_installed(world), "kanban")["bundle_url"]
     nonces = {_directives(Client().get(url)["Content-Security-Policy"])["script-src"].split()[0] for _ in range(3)}

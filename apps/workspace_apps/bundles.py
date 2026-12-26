@@ -26,6 +26,9 @@ JSX file, so an existing web UI runs in canopy almost unchanged (docs/architectu
   client (`bundle_client.js`, a classic script, so it runs before the page's own) and the origins it
   may talk to, under a per-response nonce. It defines `window.canopy` with the same calls a JSX page
   has, over the same postMessage protocol (`frontend/src/dynamicViews/protocol.ts`).
+* **canopy's look is offered, never imposed.** A document whose `<html>` says `data-canopy-theme` also gets
+  canopy's stylesheet (`THEME_ENTRY`: colours in both themes, font, form controls), and its policy names
+  those files alone.
 """
 from __future__ import annotations
 
@@ -35,6 +38,7 @@ import hashlib
 import json
 import re
 import secrets
+from collections.abc import Sequence
 from datetime import timedelta
 from pathlib import Path
 
@@ -44,7 +48,7 @@ from django.urls import get_script_prefix
 from django.utils import timezone
 
 from apps.embedding.extension import extension_origins
-from apps.embedding.views_embed import embed_ancestors, entry_scripts
+from apps.embedding.views_embed import embed_ancestors, entry_scripts, style_files
 from apps.mcp_apps_host.views_mcp_apps import host_origins
 
 from .models import AppBundle, AppBundleBlob
@@ -54,6 +58,8 @@ CLIENT_PATH = "/app-bundles/client.js"
 CLIENT_FILE = Path(__file__).with_name("bundle_client.js")
 #: canopy's PDF reader for `canopy.pdf.text`, the one a JSX page uses. The client imports it on the first call.
 PDF_ENTRY = "src/dynamicViews/frame/bundlePdf.ts"
+#: canopy's colours, font and form controls, for a document that asks with `<html data-canopy-theme>`.
+THEME_ENTRY = "src/dynamicViews/frame/bundleTheme.css"
 
 MAX_BUNDLE_BYTES = 10 * 1024 * 1024
 #: A file arrives as base64 inside one request (`DATA_UPLOAD_MAX_MEMORY_SIZE`), so about 1.9 MB is the most one
@@ -79,6 +85,7 @@ _SEGMENT = re.compile(r"^[A-Za-z0-9_@+\-][A-Za-z0-9_.@+\-]*$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _HEAD = re.compile(rb"<head\b[^>]*>", re.I)
 _HTML_TAG = re.compile(rb"<html\b[^>]*>", re.I)
+_THEMED = re.compile(rb"<html\b[^>]*\sdata-canopy-theme\b", re.I)
 _DOCTYPE = re.compile(rb"<!doctype[^>]*>", re.I)
 
 
@@ -235,8 +242,9 @@ def _client_version() -> str:
     return hashlib.sha256(CLIENT_FILE.read_bytes()).hexdigest()[:16]
 
 
-def csp(request: HttpRequest, bundle_id: str, nonce: str | None = None) -> str:
-    """The policy every file of `bundle_id` is served with (module docstring)."""
+def csp(request: HttpRequest, bundle_id: str, nonce: str | None = None, theme: Sequence[str] = ()) -> str:
+    """The policy every file of `bundle_id` is served with (module docstring). `theme`: the files of canopy's
+    stylesheet, for a document that uses it."""
     prefix = get_script_prefix().rstrip("/")
     origins = host_origins(request)
     own = " ".join(f"{o}{prefix}{PREFIX}{bundle_id}/" for o in origins)
@@ -245,12 +253,14 @@ def csp(request: HttpRequest, bundle_id: str, nonce: str | None = None) -> str:
     inline = f"'nonce-{nonce}' " if nonce else ""
     # Only a document runs scripts, and of canopy's build it may run only the PDF reader's own files.
     reader = "".join(f" {o}{prefix}/{f}" for o in origins for f in entry_scripts(PDF_ENTRY)[1]) if nonce else ""
+    styles, fonts = (" ".join(f"{o}{prefix}/{f}" for o in origins for f in theme if f.endswith(".css") is css)
+                     for css in (True, False))
     return "; ".join([
         "sandbox allow-scripts allow-forms",
         "default-src 'none'",
         f"script-src {inline}{client} {own}{reader}",
-        f"style-src {own} 'unsafe-inline'",
-        f"font-src {own} data:",
+        f"style-src {own} {styles + ' ' if styles else ''}'unsafe-inline'",
+        f"font-src {own} {fonts + ' ' if fonts else ''}data:",
         f"img-src {own} data: blob:",
         f"media-src {own} data: blob:",
         f"connect-src {own}",
@@ -263,13 +273,16 @@ def csp(request: HttpRequest, bundle_id: str, nonce: str | None = None) -> str:
     ])
 
 
-def _inject(html: bytes, nonce: str, origins: list[str], client_src: str) -> bytes:
-    """canopy's client, first thing in the document, so it runs before the page's own scripts."""
+def _inject(html: bytes, nonce: str, origins: list[str], client_src: str, theme: Sequence[str] = ()) -> bytes:
+    """canopy's client, first thing in the document, so it runs before the page's own scripts, and its
+    stylesheet when asked for, so the page's own styles win."""
     pdf = entry_scripts(PDF_ENTRY)[0]
     config = json.dumps({"origins": origins, "pdf": f"{get_script_prefix().rstrip('/')}/{pdf}" if pdf else None}
                         ).replace("<", "\\u003c")
     tag = (f'<script nonce="{nonce}">window.CANOPY_DV = {config};</script>'
-           f'<script nonce="{nonce}" src="{client_src}"></script>').encode()
+           f'<script nonce="{nonce}" src="{client_src}"></script>'
+           + "".join(f'<link rel="stylesheet" href="{get_script_prefix().rstrip("/")}/{f}">'
+                     for f in theme if f.endswith(".css"))).encode()
     for pattern in (_HEAD, _HTML_TAG, _DOCTYPE):
         m = pattern.search(html)
         if m:
@@ -319,9 +332,10 @@ def serve(request: HttpRequest) -> HttpResponse:
     if ext(path) in HTML:
         nonce = secrets.token_urlsafe(16)
         prefix = get_script_prefix().rstrip("/")
-        data = _inject(data, nonce, host_origins(request), f"{prefix}{CLIENT_PATH}?v={_client_version()}")
+        theme = style_files(THEME_ENTRY) if _THEMED.search(data) else []
+        data = _inject(data, nonce, host_origins(request), f"{prefix}{CLIENT_PATH}?v={_client_version()}", theme)
         response = HttpResponse(data, content_type=TYPES[ext(path)])
-        response["Content-Security-Policy"] = csp(request, bundle_id, nonce)
+        response["Content-Security-Policy"] = csp(request, bundle_id, nonce, theme)
         # A fresh nonce and the request's own origins each time.
         response["Cache-Control"] = "no-store"
     else:

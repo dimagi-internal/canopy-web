@@ -114,3 +114,78 @@ test('a page makes many records, reads them a page at a time, and its error is c
     await api(page, 'DELETE', `/api/workspace-apps/dimagi/${key}`)
   }
 })
+
+// The app's shared code, the kit's dialog where a person can see it on a page far taller than the window,
+// and canopy's look in a bundle that asks for it.
+const SHARED = `
+const total = (rows) => money.sum(rows, (r) => r.amount)
+function Row({ children }) { return <p style={{ height: 1500 }}>{children}</p> }`
+
+const LEDGER = `
+function View({ app, data }) {
+  const [open, setOpen] = useState(false)
+  const [amount, setAmount] = useState(null)
+  return (
+    <Stack>
+      <p id="total"><Money value={total(data.rows)} currency="USD" /></p>
+      <Row>one</Row><Row>two</Row>
+      <Button onClick={() => setOpen(true)}>New amount</Button>
+      <Row>three</Row>
+      {open && (
+        <Dialog title="New amount" onClose={() => setOpen(false)}>
+          <Form onSubmit={() => app.act('add', { input: { amount } }).then(() => { setOpen(false); app.refresh() })}>
+            <MoneyInput label="Amount" value={amount} onChange={setAmount} required />
+            <Button type="submit" tone="primary">Save</Button>
+          </Form>
+        </Dialog>
+      )}
+    </Stack>
+  )
+}`
+
+test('shared code, the dialog and money on a JSX page, and the theme on a bundle page', async ({ page }) => {
+  const key = `shr-${Date.now().toString(36)}`
+  await api(page, 'POST', '/api/workspace-apps/dimagi/', {
+    manifest: {
+      key, name: 'Shared e2e', shared: SHARED,
+      collections: { row: { fields: { amount: { type: 'text' } } } },
+      actions: { add: { role: 'member', op: 'create', collection: 'row', input: ['amount'] } },
+      pages: [
+        { slug: 'ledger', title: 'Ledger', code: LEDGER, sources: [{ alias: 'rows', collection: 'row' }] },
+        { slug: 'themed', title: 'Themed', kind: 'bundle', entry: 'index.html' },
+      ],
+    },
+    files: [
+      { path: 'index.html', text: '<html data-canopy-theme><head></head><body><h1>Hi</h1><div id="ask"></div><script src="a.js"></script></body></html>' },
+      { path: 'a.js', text: "canopy.connection.prompt(Object.assign(new Error('Not connected.'), { connect_url: 'https://example.org/' }), '#ask')" },
+    ],
+  })
+  try {
+    await page.goto(`/w/dimagi/apps/${key}/ledger`)
+    const ledger = page.frameLocator('iframe[title="Dynamic view"]')
+    for (const [typed, total] of [['0.10', '$0.10'], ['1,000.20', '$1,000.30']]) {
+      await ledger.getByRole('button', { name: 'New amount' }).click()
+      const dialog = ledger.getByRole('dialog', { name: 'New amount' })
+      await expect(dialog).toBeInViewport({ ratio: 1 })
+      await expect(dialog.getByLabel('Amount')).toBeFocused()
+      await dialog.getByLabel('Amount').fill(typed)
+      await dialog.getByRole('button', { name: 'Save' }).click()
+      await expect(dialog).toBeHidden()
+      await expect(ledger.locator('#total')).toHaveText(total)
+    }
+
+    await page.goto(`/w/dimagi/apps/${key}/themed`)
+    const themed = page.frameLocator('iframe[title="Themed"]')
+    await expect(themed.getByRole('button', { name: 'Connect' })).toBeVisible()
+    const look = await themed.locator('body').evaluate(async (body) => {
+      await document.fonts.load('16px "Geist Variable"')
+      return { font: getComputedStyle(body).fontFamily, loaded: [...document.fonts].some((f) => f.status === 'loaded'),
+        card: getComputedStyle(document.documentElement).getPropertyValue('--card').trim() }
+    })
+    expect(look.font).toContain('Geist Variable')
+    expect(look.loaded).toBe(true)
+    expect(look.card).not.toBe('')
+  } finally {
+    await api(page, 'DELETE', `/api/workspace-apps/dimagi/${key}`)
+  }
+})

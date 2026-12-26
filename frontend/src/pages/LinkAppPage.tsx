@@ -48,6 +48,7 @@ export default function LinkAppPage() {
         workspace={{ slug: link.workspace, name: link.workspace_name }}
         app={{ key: link.key, name: link.name }}
         page={link.page}
+        shared={link.shared}
         roles={['link']}
         params={{}}
         surface="link"

@@ -122,6 +122,12 @@ def entry_scripts(entry_key: str) -> tuple[str | None, list[str]]:
     return manifest[entry_key]["file"], files
 
 
+def style_files(entry_key: str) -> list[str]:
+    """A stylesheet entry's own file, then the fonts and images it names, from the build manifest."""
+    entry = _manifest().get(entry_key)
+    return [entry["file"], *entry.get("assets", [])] if entry else []
+
+
 #: The shell is a LOADER, not the app: it carries the server-known facts the
 #: frame cannot safely learn any other way (which app, and which origins may
 #: talk to it) and then hands over to the bundle. The `ready` handshake lives

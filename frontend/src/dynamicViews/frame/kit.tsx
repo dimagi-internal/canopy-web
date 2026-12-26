@@ -65,6 +65,8 @@ export interface Column<Row> {
   label: ReactNode
   render?: (row: Row) => ReactNode
   align?: 'left' | 'right'
+  /** The order of two rows when sorted by this column (`money.compare` for amounts kept as text). */
+  compare?: (a: Row, b: Row) => number
 }
 
 function cell(row: Record<string, unknown>, key: string): unknown {
@@ -86,6 +88,8 @@ export function Table<Row extends Record<string, unknown>>({ rows, columns, empt
   const list = useMemo(() => (Array.isArray(rows) ? rows : []), [rows])
   const sorted = useMemo(() => {
     if (!sort) return list
+    const compare = columns.find((c) => c.key === sort.key)?.compare
+    if (compare) return [...list].sort((a, b) => compare(a, b) * sort.dir)
     return [...list].sort((a, b) => {
       const x = cell(a, sort.key)
       const y = cell(b, sort.key)
@@ -93,7 +97,7 @@ export function Table<Row extends Record<string, unknown>>({ rows, columns, empt
       if (y == null) return -1
       return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))) * sort.dir
     })
-  }, [list, sort])
+  }, [list, sort, columns])
   if (list.length === 0) return <Empty>{empty}</Empty>
   return (
     <div className="overflow-x-auto">
@@ -194,7 +198,7 @@ const CONTROL = 'w-full'
 
 /** `hideLabel`: the label is for screen readers only (a control in a table row
  * whose column already says what it is) — it must still have one. */
-function Labelled({ label, hideLabel, children }: { label?: ReactNode; hideLabel?: boolean; children: ReactNode }) {
+export function Labelled({ label, hideLabel, children }: { label?: ReactNode; hideLabel?: boolean; children: ReactNode }) {
   if (!label) return <>{children}</>
   return (
     <label className="block text-sm">
@@ -599,9 +603,4 @@ export function Slot({ name, ...props }: { name: string } & Record<string, unkno
       ))}
     </div>
   )
-}
-
-export const KIT = {
-  Card, Stat, Badge, Table, BarChart, Link, Empty, Loading, Grid, Stack, Form, Button, Input, TextArea, Select,
-  FileInput, FieldInput, FieldInputs, FieldValues, Slot,
 }

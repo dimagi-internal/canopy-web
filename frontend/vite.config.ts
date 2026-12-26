@@ -260,6 +260,8 @@ export default defineConfig({
         dynamicView: path.resolve(__dirname, 'src/dynamicViews/frame/main.tsx'),
         // `canopy.pdf` for a workspace app's bundle page (apps/workspace_apps/bundles.py::PDF_ENTRY).
         bundlePdf: path.resolve(__dirname, 'src/dynamicViews/frame/bundlePdf.ts'),
+        // canopy's look for a bundle page that asks for it (bundles.py::THEME_ENTRY).
+        bundleTheme: path.resolve(__dirname, 'src/dynamicViews/frame/bundleTheme.css'),
       },
     },
   },

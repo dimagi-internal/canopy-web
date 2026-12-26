@@ -129,6 +129,7 @@ export function EmbedAppPage({ link, site, workspace, appKey, page: firstPage }:
           app={{ key: app.key, name: app.name, email_on: app.email_on }}
           version={app.live_version}
           page={current}
+          shared={app.shared}
           roles={[...app.my_roles]}
           params={params}
           surface="member"

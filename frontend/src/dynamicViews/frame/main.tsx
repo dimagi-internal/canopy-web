@@ -30,7 +30,9 @@ import { pdfText } from './pdf'
 import { faultOf, isPages, isPagesRejection } from './faults'
 import { AppKitContext, NavigateContext, setFillCompiler, type AppApi, type FieldSpec } from './kit'
 
-setFillCompiler(compileFill as Parameters<typeof setFillCompiler>[0])
+/** The drawn app's shared code, which a slot fill uses as its page does. */
+let sharedCode = ''
+setFillCompiler(((code: string) => compileFill(code, sharedCode)) as Parameters<typeof setFillCompiler>[0])
 
 /**
  * Entry point of the frame a dynamic view runs in (`/dynamic-views/frame/`,
@@ -454,7 +456,8 @@ function App() {
         modeNow = msg.mode ?? { current: 'server', available: ['server'] }
         catalogue = msg.google ?? {}
         try {
-          const View = compile(msg.code)
+          sharedCode = msg.shared ?? ''
+          const View = compile(msg.code, 'View', sharedCode)
           const api = msg.app ? appApi(msg.app) : null
           currentApp = api
           setState({ kind: 'ready', View, data: quietData(msg.data), scope: msg.scope, code: msg.code, api })
@@ -507,7 +510,7 @@ function App() {
   const { View, data, scope, code, api } = state
   return (
     <NavigateContext.Provider value={canopy.navigate}>
-      <Boundary resetKey={code}>
+      <Boundary resetKey={`${sharedCode}\n${code}`}>
         <AppKitContext.Provider value={api}>
           <View data={data} scope={scope} canopy={canopy} app={api ?? undefined} />
         </AppKitContext.Provider>
