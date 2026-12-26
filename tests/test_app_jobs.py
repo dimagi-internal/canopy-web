@@ -442,6 +442,34 @@ def test_a_job_that_keeps_failing_waits_longer_each_time(w, monkeypatch):
     assert AppJobRun.objects.get().next_start_at - timezone.now() > first
 
 
+def test_a_job_that_never_got_its_access_says_why_and_is_given_up(w, monkeypatch):
+    AppInstallation.objects.filter(pk=w.inst.pk).update(manifest=_with(note_field="note"))
+    run = claimed(w, approved(w))
+    Turn.objects.filter(pk=run.turn_id).update(result_note="Couldn't get the repo.")
+    _turn_ends(run, 0)
+    jobs.tick()
+    rec = AppRecord.objects.get(pk=run.record_id)
+    assert (rec.data["status"], rec.data["note"]) == ("starting", "Couldn't get the repo.")
+    later(monkeypatch, minutes=21)
+    jobs.tick()  # one more try, which ends the same way
+    run = claimed(w, AppJobRun.objects.get())
+    Turn.objects.filter(pk=run.turn_id).update(result_note="Still not.")
+    _turn_ends(run, 0)
+    jobs.tick()
+    run.refresh_from_db()
+    rec.refresh_from_db()
+    assert run.status == AppJobRun.ENDED and (rec.data["status"], rec.data["note"]) == ("lost", "Still not.")
+
+
+def test_a_job_that_got_its_access_is_never_given_up_early(w, monkeypatch):
+    run = claimed(w, approved(w))
+    assert access(w, run).status_code == 200
+    _turn_ends(run, 0)
+    later(monkeypatch, minutes=21)
+    jobs.tick()
+    assert AppJobRun.objects.get().status == AppJobRun.LIVE and status(run) == "starting"
+
+
 def test_work_that_never_says_it_is_over_is_given_up_in_the_end(w, monkeypatch):
     run = claimed(w, approved(w))
     _turn_ends(run, 60)
@@ -469,7 +497,7 @@ def test_the_manifest_keeps_jobs_only_when_declared():
 
 @pytest.mark.parametrize("bad", [
     {"job": "../x"}, {"repo": "a/b"}, {"agent": "Not A Slug"}, {"role": "member"}, {"role": "nobody"},
-    {"hours_field": "status"}, {"approval_field": "note"}, {"max_hours": 9}, {"max_hours": True}, {"summary": ""},
+    {"hours_field": "status"}, {"approval_field": "note"}, {"note_field": "hours"}, {"max_hours": 9}, {"max_hours": True}, {"summary": ""},
     {"aws": {"always": ["x"]}}, {"aws": {"while_approved": ["a", "b", "c", "d", "e"]}}, {"running": {}},
     {"approved": {"status": "done"}}, {"declined": {"status": "on"}}, {"lost": {"status": "on"}}, {"shell": "true"},
     {"collection": "nothing"},

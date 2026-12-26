@@ -1,0 +1,98 @@
+{
+  "key": "github-ci",
+  "name": "GitHub CI",
+  "version": "2.1.0",
+  "description": "Add our own GitHub Actions machines for a few busy hours, then wind them down. Admins, and people named as operators, can ask for a burst and stop one; a workspace owner approves each with a passkey. Everyone in the workspace can see it.",
+  "roles": {
+    "operator": {"capability": "integrations", "description": "Asks for a burst, which spends AWS money once an owner approves it, and winds one down. Workspace admins hold it; give it to others by name."},
+    "controller": {"description": "The burst's own job, while it runs. It reports what the machines are doing. Give it to nobody."}
+  },
+  "settings": {
+    "repos": {"type": "text", "label": "Repos that opted in", "default": "connect-labs, canopy-web",
+      "help": "Repos in dimagi-internal whose ci.yml sends heavy jobs to these machines. Each needs a GitHub token in the locked vault."},
+    "vault_url": {"type": "text", "label": "Address of the locked vault", "help": "Where the repos' admins save their GitHub tokens."}
+  },
+  "jobs": {
+    "burst": {
+      "agent": "github-ci", "repo": "canopy-web", "job": "ci-burst", "collection": "burst", "role": "controller",
+      "hours_field": "hours", "max_hours": 8, "vault_project": "github-ci",
+      "aws": {"while_approved": ["ci-burst"], "until_done": ["ci-burst-destroy"]},
+      "running": {"status": ["asked", "requested", "running", "winding_down"]},
+      "approved": {"status": "requested"}, "declined": {"status": "cancelled", "message": "Not approved."},
+      "lost": {"status": "failed", "message": "It never said it had finished. Check that the machines and the CI_HEAVY_RUNNER variable are gone."},
+      "approval_field": "approval_url", "note_field": "message", "summary": "{{machines}} test machines for {{repos}}"
+    }
+  },
+  "collections": {
+    "burst": {
+      "label": "Burst", "read": "member", "title_field": "requested_by",
+      "fields": {
+        "status": {"type": "enum", "label": "Status", "required": true, "options": ["asked", "requested", "running", "winding_down", "done", "failed", "cancelled"],
+          "option_labels": {"asked": "Waiting for approval", "requested": "Starting", "running": "On", "winding_down": "Winding down", "done": "Finished", "failed": "Didn't work", "cancelled": "Cancelled"}},
+        "hours": {"type": "number", "label": "Hours", "required": true, "min": 0.5, "max": 8},
+        "machines": {"type": "number", "label": "Machines", "required": true, "min": 1, "max": 28},
+        "repos": {"type": "text", "label": "Repos", "required": true},
+        "approval_url": {"type": "url", "label": "Approval"},
+        "requested_by": {"type": "email", "label": "Started by"},
+        "requested_at": {"type": "text", "label": "Asked at"},
+        "started_at": {"type": "text", "label": "On since"},
+        "ends_at": {"type": "text", "label": "Ends at"},
+        "ending_at": {"type": "text", "label": "Wind-down began"},
+        "stopped_by": {"type": "text", "label": "Wound down by"},
+        "finished_at": {"type": "text", "label": "Finished at"},
+        "message": {"type": "text", "label": "Note"},
+        "machines_up": {"type": "number", "label": "Machines up"},
+        "online": {"type": "number", "label": "Ready"},
+        "busy": {"type": "number", "label": "Running a job"},
+        "waiting": {"type": "number", "label": "Jobs waiting"},
+        "machine_minutes": {"type": "number", "label": "Machine minutes"},
+        "seen_at": {"type": "text", "label": "Last update"},
+        "stuck_since": {"type": "text", "label": "Stuck since"},
+        "quiet": {"type": "number", "label": "Quiet checks"}
+      }
+    }
+  },
+  "actions": {
+    "start": {"label": "Start a burst", "role": "operator", "op": "create", "collection": "burst", "input": ["hours", "machines", "repos"], "job": "burst",
+      "set": {"status": "asked", "requested_by": "$actor.email", "requested_at": "$now"}},
+    "cancel": {"label": "Cancel the request", "role": "operator", "op": "update", "collection": "burst", "input": [],
+      "when": {"status": "asked"}, "set": {"status": "cancelled", "stopped_by": "$actor.email"}},
+    "wind_down": {"label": "Wind down", "role": "operator", "op": "update", "collection": "burst", "input": [],
+      "when": {"status": ["requested", "running"]}, "set": {"status": "winding_down", "stopped_by": "$actor.email", "ending_at": "$now"}},
+    "mark_running": {"label": "Machines are on", "role": "controller", "op": "update", "collection": "burst", "input": ["started_at", "ends_at"],
+      "when": {"status": "requested"}, "set": {"status": "running", "message": ""}},
+    "mark_ending": {"label": "Time is up", "role": "controller", "op": "update", "collection": "burst", "input": [],
+      "when": {"status": "running"}, "set": {"status": "winding_down", "stopped_by": "its time limit", "ending_at": "$now"}},
+    "report": {"label": "Report numbers", "role": "controller", "op": "update", "collection": "burst",
+      "when": {"status": ["requested", "running", "winding_down"]},
+      "input": ["machines_up", "online", "busy", "waiting", "machine_minutes", "seen_at", "stuck_since", "quiet", "message"]},
+    "finish": {"label": "Everything is down", "role": "controller", "op": "update", "collection": "burst",
+      "when": {"status": ["requested", "running", "winding_down"]}, "input": ["status", "message", "finished_at"]}
+  },
+  "pages": [
+    {"slug": "bursts", "title": "Bursts", "audience": "member", "role": "member",
+      "sources": [{"alias": "bursts", "collection": "burst", "order": "-created_at", "limit": 50}]}
+  ],
+  "fixtures": {
+    "burst": [
+      {"_as": "on", "status": "running", "hours": 3, "machines": 28, "repos": "connect-labs, canopy-web", "requested_by": "ada@example.org", "requested_at": "2026-12-01T14:00:00Z", "started_at": "2026-12-01T14:03:00Z", "ends_at": "2026-12-01T17:03:00Z", "machines_up": 28, "online": 26, "busy": 19, "waiting": 0, "machine_minutes": 840, "seen_at": "2026-12-01T14:33:00Z"},
+      {"_as": "old", "status": "done", "hours": 2, "machines": 16, "repos": "connect-labs, canopy-web", "requested_by": "ada@example.org", "requested_at": "2026-11-20T14:00:00Z", "started_at": "2026-11-20T14:03:00Z", "finished_at": "2026-11-20T16:12:00Z", "stopped_by": "its time limit", "message": "Everything is shut down.", "machine_minutes": 2064}
+    ]
+  },
+  "scenarios": [
+    {"name": "An operator asks for a burst and cancels it before it is approved", "steps": [
+      {"act": "start", "as": "operator", "input": {"hours": 2, "machines": 10, "repos": "connect-labs"}, "save": "b"},
+      {"act": "wind_down", "as": "operator", "record": "@b", "expect_error": true},
+      {"act": "cancel", "as": "operator", "record": "@b"},
+      {"expect": {"collection": "burst", "where": {"id": "@b", "status": "cancelled"}, "count": 1}}]},
+    {"name": "A member who is not an operator cannot ask for or stop one", "steps": [
+      {"act": "start", "as": "member", "input": {"hours": 2, "machines": 10, "repos": "connect-labs"}, "expect_error": true},
+      {"act": "wind_down", "as": "member", "record": "@on", "expect_error": true}]},
+    {"name": "Winding down wins over a late report that machines are on", "steps": [
+      {"act": "wind_down", "as": "operator", "record": "@on"},
+      {"act": "mark_running", "as": "controller", "record": "@on", "input": {"started_at": "x", "ends_at": "y"}, "expect_error": true}]},
+    {"name": "Only the job can say a burst is finished", "steps": [
+      {"act": "finish", "as": "operator", "record": "@on", "input": {"status": "done"}, "expect_error": true},
+      {"act": "finish", "as": "controller", "record": "@on", "input": {"status": "done"}}]}
+  ]
+}
