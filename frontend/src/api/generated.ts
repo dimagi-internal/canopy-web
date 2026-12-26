@@ -21507,7 +21507,8 @@ export interface paths {
          *     is `progress` and anything else `final`.
          *
          *     409 for a session that was not started from another conversation, or whose
-         *     parent is closed; 403 for someone who may not write in the parent.
+         *     parent is closed, or for your own turn while canopy does not know its session yet (try
+         *     again shortly); 403 for someone who may not write in the parent.
          *     Naming no session (`turn_id` or `session_id`) is a 422.
          */
         readonly post: operations["report_back_to_parent"];
@@ -21540,7 +21541,8 @@ export interface paths {
          *
          *     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
          *     may do that for a turn it is running — or with `session_id` if you may write in it.
-         *     `kind: ""` clears it.
+         *     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
+         *     shortly.
          */
         readonly post: operations["set_handback"];
         readonly delete?: never;
