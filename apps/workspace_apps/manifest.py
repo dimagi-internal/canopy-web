@@ -1212,8 +1212,8 @@ def _validate_listing(raw) -> dict:
 
 #: What marks a setup step done: a setting changed from its default, an app
 #: role given to someone by name, at least `min` live records, the public pages
-#: switched on, or the person ticking it.
-SETUP_CHECKS = ("setting", "role_granted", "records", "public", "manual")
+#: switched on, the app's email switched on, or the person ticking it.
+SETUP_CHECKS = ("setting", "role_granted", "records", "public", "email", "manual")
 
 
 def _validate_setup(raw, settings: dict, roles: set[str], collections: dict, pages: list[dict]) -> list[dict]:
@@ -1246,7 +1246,7 @@ def _validate_setup(raw, settings: dict, roles: set[str], collections: dict, pag
             if not isinstance(arg.get("min", 1), int):
                 _fail(f"{where}.check.records.min", "must be a whole number")
             arg = {"collection": arg["collection"], "min": max(1, arg.get("min") or 1)}
-        if kind in ("public", "manual"):
+        if kind in ("public", "email", "manual"):
             arg = True
         go = s.get("go")
         if go is not None and go != "customize" and go not in slugs:

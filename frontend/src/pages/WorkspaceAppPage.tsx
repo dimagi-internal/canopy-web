@@ -193,7 +193,7 @@ export default function WorkspaceAppPage() {
     <AppFrame
       key={`${copyParams}:${vault?.scenario ?? ''}:${p.slug}?${search.toString()}${unsent ? hash : ''}`}
       workspace={{ slug: workspace, name: workspaceName }}
-      app={{ key: app.key, name: app.name, samples: app.samples, practice: app.practice, vault: p.audience === 'member' ? vault : null }}
+      app={{ key: app.key, name: app.name, email_on: app.email_on, samples: app.samples, practice: app.practice, vault: p.audience === 'member' ? vault : null }}
       version={app.live_version}
       page={p}
       roles={p.audience === 'public' ? ['public'] : [...app.my_roles]}

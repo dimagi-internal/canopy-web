@@ -74,7 +74,7 @@ function View({ data, app }) {
           {first ? `${first}, your` : 'Your'} {kind} about {jobTitle} is on <strong>{dayLabel(booked.date)}</strong>
           {booked.time && <> at <strong>{timeLabel(booked.time)}</strong></>} ({tz}){r.duration ? `, for about ${r.duration} minutes` : ''}.
         </p>
-        <p className="mt-3 text-muted-foreground">You'll get a calendar invite by email with how to join. If you need to change the time, reply to that email.</p>
+        <p className="mt-3 text-muted-foreground">The hiring team will confirm how to join. If you need to change the time, reply to the email this link came in.</p>
       </Shell>
     )
   }

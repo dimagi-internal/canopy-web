@@ -249,6 +249,8 @@ EMAIL (an action's `effects`; docs/architecture/app-email.md). An action WRITES 
     because …"; `reminder: true` when the same words may rightly go twice.
   Own words, a typed address or a bulk over 5 records make canopy ask the person first (409 `confirm-email`): its own
   dialog does it; a page needs no change and an agent cannot answer.
+  A page that offers an email reads `app.emailOn` (useApp()) and says so when it is false; a setup step may check
+  `{"email": true}`, done once an admin turned the app's email on.
 
 LIMITS: canopy refuses what is over one and says so; it never shortens it. Up to 24 collections, 60 fields in
 one, 150 actions, 30 pages. A label or title 120 characters, a help text 300, the app's description 2,000, a

@@ -11,7 +11,6 @@ from django.test import Client, override_settings
 from django.utils import timezone
 
 from apps.workspace_apps import services
-from apps.workspace_apps.app_email import outbox
 from apps.workspace_apps.models import AppEmail, AppFile, AppRecord
 from tests.fixtures.workspace_apps import BASE, PUB, J, _act, _client, _job
 
@@ -105,17 +104,13 @@ def test_an_interview_invite_carries_a_calendar_file(world, hiring, emailing):
                                             "time": "14:00", "duration": 60, "interviewers": "ivan@dimagi.com",
                                             "meeting_link": "https://meet.dimagi.com/abc"})
     assert r.status_code == 200, r.content
-    rows = AppEmail.objects.filter(state="held")
-    assert {r.reasons[0]["code"] for r in rows} == {"invite_zone"}  # no zone: a person says yes first
-    for row in rows:
-        outbox.release(row.pk, hiring, world["editor"])
     emailing.go()
     assert emailing.to == ["ada@applicants.dev", "ivan@dimagi.com"]
     (ics,) = [p for p in emailing.sent[0]["msg"].iter_attachments()]
     body = ics.get_content()
     assert ics.get_filename() == "invite.ics" and ics.get_content_type() == "text/calendar"
     assert ics["Content-Type"].params["method"] == "REQUEST"
-    assert "DTSTART:20361103T140000\n" in body.replace("\r", "") and "DTEND:20361103T150000" in body
+    assert "DTSTART:20361103T190000Z" in body and "DTEND:20361103T200000Z" in body  # New York, the default
 
 
 def test_a_private_link_opens_one_record_and_runs_only_its_actions(world, hiring, emailing):

@@ -105,7 +105,7 @@ function View({ data, app, scope }) {
       {canCancel && pickedIds.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted px-3 py-2 text-sm">
           <span>{pickedIds.length} selected</span>
-          <Button size="sm" tone="destructive" confirm={`Cancel ${pickedIds.length} interview${pickedIds.length === 1 ? '' : 's'}? Candidates are emailed if interview emails are on.`} onClick={cancelPicked}>Cancel selected</Button>
+          <Button size="sm" tone="destructive" confirm={`Cancel ${pickedIds.length} interview${pickedIds.length === 1 ? '' : 's'}? ${app.emailOn === false ? 'Email is off for this app: tell the candidates and interviewers yourself.' : 'Candidates and interviewers are emailed if interview emails are on.'}`} onClick={cancelPicked}>Cancel selected</Button>
           <Button size="sm" onClick={() => setPicked({})}>Clear</Button>
         </div>
       )}

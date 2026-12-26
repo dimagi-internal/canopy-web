@@ -144,7 +144,8 @@ All optional, so an earlier manifest stays valid. On an effect: `why` (the foote
 `reminder: true`, `ics.timezone_field`, `ics.cancel: true` (takes the event off the calendar), and a `when` that may
 look one ref away (`{"application.do_not_email": false}`). At the top: `email: {"hosts": ["example.org"]}`, the sites
 its emails may link to. canopy's private links, links a member typed into a link field, and links in wording an admin
-approved need no declaring.
+approved need no declaring. A setup step may check `{"email": true}`: done once an admin turned the email on. A member page
+reads `app.emailOn` and says so when it is false, so it never promises an email that will not go.
 
 ## Tested with
 

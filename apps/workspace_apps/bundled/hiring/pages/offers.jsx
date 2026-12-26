@@ -86,6 +86,7 @@ function OfferPanel({ app, offer, candidate, job, onChanged, onClose }) {
   const [answer, setAnswer] = useState(null)
   const [signed, setSigned] = useState(null)
   const [link, setLink] = useState(null)
+  const [told, setTold] = useState(null)
   const [err, setErr] = useState(null)
   const loadApprovals = () => app.query('approval', { where: { offer: offer.id, kind: 'Offer' }, limit: 100 }).then(setApprovals, () => setApprovals([]))
   useEffect(() => {
@@ -134,8 +135,11 @@ function OfferPanel({ app, offer, candidate, job, onChanged, onClose }) {
           })}>Ask for approval ({approvals.length})</Button>}
           {s === 'draft' && approvals.length === 0 && <Button confirm="Approve this offer yourself, without approvers? Use this only where your process needs no sign-off."
             onClick={() => run(() => app.act('approve_offer_directly', { record: offer.id }))}>Approve without approvers</Button>}
-          {s === 'approved' && <Button tone="primary" confirm={`Send the offer to ${candidate ? candidate.name : 'the candidate'}? They get an email with a private link to read it and accept or decline.`}
-            onClick={() => run(() => app.act('send_offer', { record: offer.id }))}>Send the offer</Button>}
+          {s === 'approved' && <Button tone="primary" confirm={`Send the offer to ${candidate ? candidate.name : 'the candidate'}? ${app.emailOn === false ? 'Email is off for this app: copy the private link and send it to them yourself.' : 'They get an email with a private link to read it and accept or decline.'}`}
+            onClick={() => run(async () => {
+              const mail = ((await app.act('send_offer', { record: offer.id }))._effects || [])[0]
+              setTold(mail ? `Email to ${mail.to}: ${mail.status}.` : 'No email was written: this candidate is marked do-not-email. Copy their link to send it yourself.')
+            })}>Send the offer</Button>}
           {s === 'sent' && <Button onClick={getLink}>Copy the candidate's link</Button>}
           {s === 'sent' && answer === null && <Button onClick={() => setAnswer({ status: 'accepted', candidate_note: '' })}>Record an answer from email…</Button>}
           {EDITABLE.includes(s) && !editing && <Button onClick={() => setEditing(true)}>Change the offer</Button>}
@@ -143,7 +147,8 @@ function OfferPanel({ app, offer, candidate, job, onChanged, onClose }) {
         </div>
         {s === 'draft' && approvals.length === 0 && <div className="text-xs text-muted-foreground">Add approvers below and ask for approval — the offer can be sent once every approver has approved — or approve it yourself if your process needs no sign-off.</div>}
         {s === 'pending_approval' && <div className="text-sm text-muted-foreground">Waiting on {pending.length} of {approvals.length} approver{approvals.length === 1 ? '' : 's'}. It becomes sendable when the last one approves.</div>}
-        {s === 'approved' && <div className="text-xs text-muted-foreground">Sending emails the candidate a private link (valid 30 days) to read the offer and accept or decline it.</div>}
+        {told && <div className="text-sm" role="status">{told}</div>}
+        {s === 'approved' && <div className="text-xs text-muted-foreground">{app.emailOn === false ? 'Email is off for this app. Sending makes the candidate’s private link (valid 30 days) for you to pass on.' : 'Sending emails the candidate a private link (valid 30 days) to read the offer and accept or decline it.'}</div>}
         {link && <div className="rounded-md border border-border bg-muted p-2 text-xs">
           <div className="mb-1">The candidate's link (works for {link.days} days) — copied if your browser allowed it:</div>
           <code className="break-all">{link.url}</code></div>}

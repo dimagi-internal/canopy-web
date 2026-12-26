@@ -68,7 +68,10 @@ function View({ data, app }) {
     setErr(null)
     try {
       const out = await app.bulk(action, { records: ids, ...opts })
-      setResult({ label, done: arr(out && out.done).length, failed: arr(out && out.failed) })
+      const mails = arr(out && out._effects)
+      const count = (s) => mails.filter((x) => (s === 'not sent' ? !['queued', 'held'].includes(x.state) : x.state === s)).length
+      const mail = ['queued', 'held', 'not sent'].map((s) => [count(s), s]).filter(([n]) => n).map(([n, s]) => `${n} email${n === 1 ? '' : 's'} ${s}`).join(', ')
+      setResult({ label: mail ? `${label} (${mail})` : label, done: arr(out && out.done).length, failed: arr(out && out.failed) })
       clear()
       app.refresh()
     } catch (e) {
@@ -87,7 +90,7 @@ function View({ data, app }) {
       if (rej.subject) params.subject = rej.subject
       if (rej.body) params.body = rej.body
       if (Number(rej.delay) > 0) params.delay_hours = Number(rej.delay)
-      return runBulk('reject_and_email', { input, params }, 'Rejected and emailed')
+      return runBulk('reject_and_email', { input, params }, 'Rejected')
     }
     return runBulk('reject', { input }, 'Rejected')
   }
@@ -181,7 +184,7 @@ function View({ data, app }) {
                 {canRejectEmail && (
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={rej.email} onChange={(e) => setRej((r) => ({ ...r, email: e.target.checked }))} />
-                    Email each candidate (skipped for anyone marked do-not-email)
+                    {app.emailOn === false ? 'Email each candidate: email is off for this app, so none goes' : 'Email each candidate (skipped for anyone marked do-not-email)'}
                   </label>
                 )}
                 {canRejectEmail && rej.email && (
@@ -194,7 +197,7 @@ function View({ data, app }) {
                     <div className="text-xs text-muted-foreground">{'{{name}}'}, {'{{job.title}}'} and other fields are filled in for each candidate when the email is sent.</div>
                   </Stack>
                 )}
-                <div><Button tone="destructive" disabled={busy} onClick={bulkReject}>{rej.email && canRejectEmail ? `Reject ${ids.length} and send email` : `Reject ${ids.length}`}</Button></div>
+                <div><Button tone="destructive" disabled={busy} onClick={bulkReject}>{rej.email && canRejectEmail && app.emailOn !== false ? `Reject ${ids.length} and email` : `Reject ${ids.length}`}</Button></div>
               </Stack>
             )}
             {confirming && (

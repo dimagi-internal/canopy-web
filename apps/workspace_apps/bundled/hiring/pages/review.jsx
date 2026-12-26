@@ -92,7 +92,7 @@ function View({ data, app, scope }) {
     try {
       const out = await fn()
       const sent = ((out && out._effects) || [])[0]
-      setNotice(`${cur.name}: ${kind}${sent ? ` · email to ${sent.to} ${sent.status}` : ''}.`)
+      setNotice(`${cur.name}: ${kind}${sent ? ` · email to ${sent.to}: ${sent.status}` : ''}.`)
       setDecided((d) => ({ ...d, [cur.id]: kind }))
       app.refresh()
     } catch (e) {
@@ -103,7 +103,7 @@ function View({ data, app, scope }) {
   }
   const advance = () => moveTo && decide(`moved to ${app.optionLabel('application', 'stage', moveTo)}`,
     () => app.act('move_stage', { record: cur.id, input: { stage: moveTo } }))
-  const reject = (withEmail) => decide(withEmail ? 'rejected and emailed' : 'rejected', () => {
+  const reject = (withEmail) => decide('rejected', () => {
     const input = { rejection_reason: rej.reason || null, rejection_note: rej.note || null }
     if (!withEmail) return app.act('reject', { record: cur.id, input })
     const params = {}
@@ -248,7 +248,7 @@ function View({ data, app, scope }) {
                     </>
                   )}
                   <div className="flex flex-wrap gap-2">
-                    {canRejectEmail && <Button tone="destructive" disabled={busy} onClick={() => reject(true)}>Reject and send email</Button>}
+                    {canRejectEmail && <Button tone="destructive" disabled={busy} onClick={() => reject(true)}>{app.emailOn === false ? 'Reject (email is off)' : 'Reject and email'}</Button>}
                     {canReject && <Button disabled={busy} onClick={() => reject(false)}>Reject, no email</Button>}
                     <Button onClick={() => setRejecting(false)}>Cancel (Esc)</Button>
                   </div>
