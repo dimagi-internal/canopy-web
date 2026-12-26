@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
 
 vi.mock(import('@/auth/AuthProvider'), async (orig) => ({ ...(await orig()), useAuth: () => partial({ user: partial({ email: 'admin@dimagi.com' }) }) }))
@@ -32,6 +32,8 @@ const held = partial<Api.AppEmailRow>({
   reasons: [{ code: 'address_typo', text: 'gmial.com is one letter from gmail.com', hard: false }],
 })
 const open = () => renderWithRouter(<WorkspaceAppEmailPage />, { at: '/w/dimagi/apps/hiring/customize/email', path: '/w/:workspace/apps/:appKey/customize/email' })
+
+afterEach(cleanup)
 
 describe("an app's email", () => {
   beforeEach(() => {

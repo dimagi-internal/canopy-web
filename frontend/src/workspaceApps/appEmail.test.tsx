@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 vi.mock(import('@/api/appEmail'), async (orig) => ({ ...(await orig()), actOnAppEmails: vi.fn<typeof Api.actOnAppEmails>() }))
 
@@ -13,6 +13,8 @@ const asked = () => ApiError.from(409, {
   extras: { token: 'T', count: 2, to: ['a@b.dev', 'c@d.dev'], name: 'Not moving forward', held: 1,
     sample: { to: 'a@b.dev', subject: 'Your application', body: 'Hi Ada' } },
 }, 'x')
+
+afterEach(cleanup)
 
 function Press({ call, said }: { call: (t?: string) => Promise<unknown>; said: (x: unknown) => void }) {
   const { ask, confirmed } = useEmailAsk('Hiring')
@@ -64,10 +66,14 @@ describe('what became of the emails', () => {
   })
 
   it('stops only what has not gone', async () => {
-    vi.mocked(Api.actOnAppEmails).mockResolvedValue([{ id: 1, ok: true, status: 'not sent' }])
+    const calls: unknown[] = []
+    vi.mocked(Api.actOnAppEmails).mockImplementation((...args) => {
+      calls.push(args)
+      return Promise.resolve([{ id: 1, ok: true, status: 'not sent' }])
+    })
     render(<EmailNotice workspace="w" app="hiring" rows={rows} onClose={() => {}} />)
     fireEvent.click(screen.getByText("Don't send"))
     expect(await screen.findByText(/Stopped: 1 email will not be sent/)).toBeTruthy()
-    expect(Api.actOnAppEmails).toHaveBeenCalledWith('w', 'hiring', [1], 'discard')
+    expect(calls).toEqual([['w', 'hiring', [1], 'discard']])
   })
 })
