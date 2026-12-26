@@ -1,54 +1,104 @@
-import type { JSX } from 'react'
+import { useState, type JSX } from 'react'
+import { Button } from 'canopy-ui/ui'
 
-import { getBrainAutonomy, type BrainAutonomy } from '@/api/brain'
+import { getBrainAutonomy, setBrainLevel, type BrainAutonomy, type BrainLevelName } from '@/api/brain'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
 import { messageOf, Section, Table } from './parts'
 
 // WHAT LEARNING MAY FIX BY ITSELF, on the Setup and audit tab: how many of its recent fixes stopped their problem, the level
-// that earns, and what each level allows (`apps/brain/autonomy.py`, where the rule and every number of it live).
+// that earns or its owners chose until a date, and what each level works (`apps/brain/autonomy.py` and `pace.py`, where the
+// rule and every number of it live).
 
 type Level = BrainAutonomy['levels'][number]
 const percent = (n: number) => `${Math.round(n * 100)}%`
 
-/** What a level lets an agent start with nobody asked. */
-function allows(l: Level): string {
-  if (!l.per_day) return 'Nothing'
-  const seen = l.sessions > 1 ? `seen in ${l.sessions} or more sessions` : `at least ${percent(l.sure)} sure`
-  return `Up to ${l.per_day} a day, from the last ${l.days} days, ${seen}`
+/** Which findings an agent works at a level with nobody asked: all of them, never a number a day. */
+function works(l: Level): string {
+  if (l.name === 'Stopped') return 'Nothing'
+  const when = l.days ? `From the last ${l.days} days` : 'Any that has not faded'
+  const once = l.sure_once == null ? 'never one seen in a single session'
+    : l.sure_once === l.sure ? 'even if seen in a single session'
+      : `or ${percent(l.sure_once)} if seen in a single session`
+  return `${when}, at least ${percent(l.sure)} sure, ${once}`
 }
 
 function earnedBy(l: Level): string {
-  if (!l.per_day) return `More fail than hold, over ${l.judged} or more fixes`
+  if (l.name === 'Stopped') return `More fail than hold, over ${l.judged} or more fixes`
+  if (!l.earned) return 'Only when chosen. Also reads sessions without a daily limit'
   return l.judged ? `${percent(l.held)} or more hold, over ${l.judged} or more fixes` : 'Where it starts'
 }
 
+const day = (at: string) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+
 export function Autonomy({ ws }: { ws: string }): JSX.Element {
-  const { data, error } = useLoad(() => getBrainAutonomy(ws), [ws])
+  const [saved, setSaved] = useState<{ ws: string; data: BrainAutonomy } | null>(null)
+  const loaded = useLoad(() => getBrainAutonomy(ws), [ws])
+  const data = saved?.ws === ws ? saved.data : loaded.data
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [days, setDays] = useState(7)
+  const choose = async (level: BrainLevelName) => {
+    setBusy(true)
+    setError('')
+    try {
+      setSaved({ ws, data: await setBrainLevel(ws, level, days) })
+    } catch (e) {
+      setError(messageOf(e, 'Could not change it'))
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <Section
       title="What learning may fix by itself"
       note={<>A fix held if its problem has not come back two weeks later. The more that hold, the more an agent may fix without
-        being asked, and the fewer, the less. The share is read cautiously while there are few. Anything high stakes, or that
-        needs a choice, always waits for a person.</>}
+        being asked, and the fewer, the less. The share is read cautiously while there are few. A level says which findings are
+        worked, not how many. Its owners can choose one for a while. Anything high stakes, or that needs a choice, always waits
+        for a person, and learning stops fixing when more fixes fail than hold.</>}
     >
-      {error && <p className="text-xs text-destructive">{messageOf(error, 'Could not load')}</p>}
+      {(error || loaded.error) && <p className="text-xs text-destructive">{error || messageOf(loaded.error, 'Could not load')}</p>}
       {data && (
         <>
           <p className="text-[13px] text-foreground">
             {data.judged ? `${data.held} of the last ${data.judged} fixes held. ` : 'No fix is old enough to judge yet. '}
             {data.early_judged > data.judged &&
               `Counting every fix at least ${data.early_days} days old, ${data.early_held} of ${data.early_judged} have held so far. `}
-            {(data.may_fix ?? []).length} open {(data.may_fix ?? []).length === 1 ? 'finding qualifies' : 'findings qualify'} now, and {data.left_today} more may start today.
+            {(data.may_fix ?? []).length} open {(data.may_fix ?? []).length === 1 ? 'finding qualifies' : 'findings qualify'} now, and {data.started_today} {data.started_today === 1 ? 'was' : 'were'} started today.
           </p>
+          {data.chosen && data.chosen_until && (
+            <p className="text-[13px] text-foreground">
+              {data.chosen} was chosen{data.chosen_by ? ` by ${data.chosen_by}` : ''} until {day(data.chosen_until)}. After that it is
+              back to {data.earned}, which its fixes earn.
+              {data.level !== data.chosen && ' It is stopped all the same, because more fixes fail than hold.'}
+            </p>
+          )}
+          {data.can_choose && (
+            <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <label className="flex items-center gap-1.5">Level
+                <select aria-label="Level" value={data.chosen} disabled={busy}
+                  onChange={(e) => void choose(e.target.value as BrainLevelName)}>
+                  <option value="">What its fixes earn ({data.earned})</option>
+                  {data.levels.filter((l) => l.name !== 'Stopped').map((l) => <option key={l.name}>{l.name}</option>)}
+                </select>
+              </label>
+              <label className="flex items-center gap-1.5">for
+                <select aria-label="For how long" value={days} disabled={busy} onChange={(e) => setDays(Number(e.target.value))}>
+                  {[1, 7, 14, 31].map((n) => <option key={n} value={n}>{n === 1 ? '1 day' : `${n} days`}</option>)}
+                </select>
+              </label>
+              {data.chosen && <Button size="sm" variant="ghost" disabled={busy}
+                onClick={() => void choose(data.chosen as BrainLevelName)}>Start it again from today</Button>}
+            </div>
+          )}
           <Table>
-            <thead><Tr head="label"><Th>Level</Th><Th>Earned when</Th><Th>May fix, low stakes only</Th></Tr></thead>
+            <thead><Tr head="label"><Th>Level</Th><Th>Earned when</Th><Th>Works, low stakes only</Th></Tr></thead>
             <tbody>
               {data.levels.map((l) => (
                 <Tr key={l.name} rule="bottom-last">
                   <Td>{l.name}{l.now && <span className="text-muted-foreground"> (now)</span>}</Td>
                   <Td>{earnedBy(l)}</Td>
-                  <Td>{allows(l)}</Td>
+                  <Td>{works(l)}</Td>
                 </Tr>
               ))}
             </tbody>

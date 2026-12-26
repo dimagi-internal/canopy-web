@@ -130,6 +130,10 @@ class AgentSchedule(models.Model):
         "within LATE_SLOT_WINDOW_MINUTES of its time is skipped as MISSED, so a "
         "laptop reopened after a day away does not fire every schedule at once.",
     )
+    # A slot that comes due while the last run is still executing starts nothing: that run is
+    # let finish (up to `grace_minutes`) instead of being superseded. For work that a run picks
+    # up from where the last one left it, where cutting one off loses what it was doing.
+    finish_first = models.BooleanField(default=False, db_default=False)
     notify = models.JSONField(
         default=_default_notify, blank=True,
         help_text='Channel ids resolved through the notify registry, e.g. ["inbox"].',

@@ -190,13 +190,20 @@ accountable person's after two in a row. A run that read what it was served and 
 ## What learning may fix by itself (`apps/brain/autonomy.py`, `GET /api/brain/autonomy`)
 
 Earned by fixes that hold, never by agreement with people, who decide too few findings to earn anything with. The module
-docstring says which fixes are judged and how; `LEVELS` says what each level allows. The share that held is read as the
-lower end of its Wilson interval (`bounds.wilson_lower`), so few fixes earn little, and the level falls as it rises, down to
-nothing when more fixes fail than hold (`STOPPED`). The read returns the record, the level, how many fixes a day it allows,
-how many of those are left today (`started_today` counts what every run took up, so several runs a day share one number), the
-same record after `EARLY_DAYS` (a first look at the newest fixes, which earns nothing) and the open findings that qualify (`may_fix`); an operator agent works from that list and never from a rule of its own. High
-stakes, and anything that needs a person's choice, are on it at no level. The Setup and audit tab shows it
-(`frontend/src/pages/brain/Autonomy.tsx`).
+docstring says which fixes are judged and how; `LEVELS` says what each level works. A level is how readily a finding is worked
+(how lately it happened, in how many sessions, how sure learning still is), never a number of fixes: an operator works
+everything it offers. The share that held is read as the lower end of its Wilson interval (`bounds.wilson_lower`), so few
+fixes earn little, and the level falls as it rises, down to nothing when more fixes fail than hold (`STOPPED`).
+
+A workspace's owners and admins may choose a level instead, for at most `pace.MOST_DAYS`, for it and what is below it
+(`PUT /api/brain/autonomy/level`, `apps/brain/pace.py`); when that ends the earned level is back by itself. `Maximum` is only
+ever chosen. It also has learners read until they have caught up, whatever their targets' runs and outputs a day (`budget`).
+`STOPPED` stands whatever was chosen.
+
+The read returns the record, the level in force, the one earned and the one chosen, what was started today, the same record
+after `EARLY_DAYS` (a first look at the newest fixes, which earns nothing) and the open findings the level offers
+(`may_fix`); an operator agent works from that list and never from a rule of its own. High stakes, and anything that needs a
+person's choice, are on it at no level. The Setup and audit tab shows it (`frontend/src/pages/brain/Autonomy.tsx`).
 
 ## The shadow auto-decider (`apps/brain/autodecide.py`)
 

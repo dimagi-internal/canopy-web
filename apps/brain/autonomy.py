@@ -6,13 +6,18 @@ findings seen in two or more sessions count (a one-off that never repeats proves
 only the last `RECENT_DAYS`, so the record is of how learning works now. Pressing Undo is not a fix that failed.
 
 The share that held is read as the lower end of its Wilson interval (`bounds`), never bare: nine of ten is not 90%. That
-decides the level (`level`), in both directions. Each says how many fixes a day an operator may start by itself, and of
-what. Whatever the level, only a finding that is low stakes, needs nobody's choice, and is still likely true (`needs.START`)
-is ever offered (`may_fix`). High stakes (who may see or do what, consent, money, messages to people) is a person's at every
-level. This starts nothing: an operator reads it and works what it lists.
+decides the level (`level`), in both directions, unless a workspace's owners chose one until a date (`pace`, `in_force`).
+A level says how readily a finding is worked with nobody asked: how lately it happened, in how many sessions, how sure
+learning still is. It is never a number of fixes: an operator works everything its level offers. The bolder levels offer
+findings learning is no longer sure of, so an operator checks that the problem is still there before fixing it. Whatever the
+level, only a finding that is low stakes, needs nobody's choice, was not held back by its run and has not faded is offered
+(`may_fix`). High stakes (who
+may see or do what, consent, money, messages to people) is a person's at every level, and `STOPPED` stands whatever was
+chosen: when more fixes fail than hold, more of them is not the answer. This starts nothing: an operator reads it and works
+what it lists.
 
-The number a day is one number however many runs share it: `started_today` counts the findings an agent already took up with
-nobody asked. The same record after only `EARLY_DAYS` says sooner how the newest fixes are doing; it earns nothing."""
+`started_today` counts the findings an agent already took up with nobody asked. The same record after only `EARLY_DAYS` says
+sooner how the newest fixes are doing; it earns nothing."""
 from __future__ import annotations
 
 import datetime as dt
@@ -24,7 +29,7 @@ from django.utils import timezone
 from apps.events import activity
 from apps.events.models import Activity, Event
 
-from . import bounds, budget, facts, findings, happened, judgment, needs, opinions, review
+from . import bounds, budget, facts, findings, happened, judgment, needs, opinions, pace, review
 from .knowledge.consolidate import GRACE
 from .models import SYSTEM, BrainOutput
 
@@ -43,21 +48,23 @@ class Level:
     #: Fixes judged, and the lower bound on the share that held, to be here.
     judged: int
     held: float
-    #: Fixes started a day, by itself.
-    per_day: int
-    #: Of findings that last happened, or were last checked, within this many days,
-    days: int
-    #: in at least this many sessions,
-    sessions: int
-    #: at least this sure today.
+    #: Works findings that last happened, or were last checked, within this many days (None: any still fresh)
+    days: int | None
+    #: and are this likely when seen in two or more sessions, or back after a fix,
     sure: float
+    #: or this likely when seen in one (None: never on one session).
+    sure_once: float | None
+    #: Whether a record can earn it; one that cannot is only ever chosen (`pace`).
+    earned: bool = True
 
 
-STOPPED = Level("Stopped", 20, 0.0, 0, 0, 0, 1.0)
+STOPPED = Level("Stopped", 20, 0.0, 0, 1.0, None)
+#: Least aggressive first.
 LEVELS = (
-    Level("Starting", 0, 0.0, 5, 7, 2, needs.SURE),
-    Level("Proven", 20, 0.6, 10, 14, 2, needs.SURE),
-    Level("Trusted", 40, 0.75, 20, 14, 1, 0.7),
+    Level("Careful", 0, 0.0, 7, needs.SURE, None),
+    Level("Steady", 20, 0.6, 14, needs.SURE, None),
+    Level("Bold", 40, 0.75, 30, 0.4, 0.7),
+    Level(pace.MAXIMUM, 0, 0.0, None, 0.25, 0.25, earned=False),
 )
 
 
@@ -103,7 +110,14 @@ def level(held: int, judged: int) -> Level:
     if judged >= STOPPED.judged and 1 - bounds.wilson_lower(judged - held, judged) < STOP_UNDER:
         return STOPPED
     least = bounds.wilson_lower(held, judged)
-    return next(lv for lv in reversed(LEVELS) if judged >= lv.judged and least >= lv.held)
+    return next(lv for lv in reversed(LEVELS) if lv.earned and judged >= lv.judged and least >= lv.held)
+
+
+def in_force(earned: Level, setting) -> Level:
+    """The level that holds: the one chosen (`pace.chosen`), else the one earned. `STOPPED` stands whatever was chosen."""
+    if setting is None or earned is STOPPED:
+        return earned
+    return next((lv for lv in LEVELS if lv.name == setting.level), earned)
 
 
 def may_fix(rows, at: Level, now=None) -> list[BrainOutput]:
@@ -112,20 +126,23 @@ def may_fix(rows, at: Level, now=None) -> list[BrainOutput]:
     rows = [o for o in rows if o.kind == findings.FINDING and o.status == findings.OPEN
             and o.state == BrainOutput.ACTIVE and o.capability.purpose_class == SYSTEM
             and (o.judgment or {}).get("stakes") == LOW_STAKES]
-    if not rows or not at.per_day:
+    if not rows or at is STOPPED:
         return []
     happened_at, reach, memo = happened.times(rows), findings.breadth(rows), {}
     # one that came back was seen before and after its fix, however few sessions the new finding cites
     roots = {o.recurs_of_id for o in rows if o.recurs_of_id}
     came_back = opinions.returned(list(BrainOutput.objects.filter(pk__in=roots))) if roots else set()
     again = {o.pk for o in rows if o.fix_refs or o.recurs_of_id in came_back}
-    since = now - dt.timedelta(days=at.days)
+    since = now - dt.timedelta(days=at.days) if at.days is not None else None
 
     def ok(o: BrainOutput) -> bool:
         sure = judgment.sure_now(o, happened_at.get(o.pk), now)
         last = max(t for t in (happened_at.get(o.pk) or o.last_seen_at or o.created_at, o.checked_at) if t)
-        return (needs.of(o, faded=findings.faded(o, findings.fade_days_of(o, memo), now), sure=sure) == needs.START
-                and sure >= at.sure and last >= since and (reach[o.pk]["sessions"] >= at.sessions or o.pk in again))
+        least = at.sure if reach[o.pk]["sessions"] >= 2 or o.pk in again else at.sure_once
+        if sure is None or least is None or sure < least or (since is not None and last < since):
+            return False
+        # how sure is the level's to ask (above); everything else that makes a finding wait still does
+        return needs.of(o, faded=findings.faded(o, findings.fade_days_of(o, memo), now), sure=1.0) == needs.START
 
     return sorted((o for o in rows if ok(o)), reverse=True,
                   key=lambda o: (review.score(o, reach[o.pk], happened_at.get(o.pk), now), o.pk))

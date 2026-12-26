@@ -1235,10 +1235,12 @@ class BrainAutonomyLevel(StrictModel):
     judged: int = Field(description="How many fixes must have been judged to be here.")
     held: float = Field(description="The least share of them that must have held, allowing for how few there are (the "
                         "lower end of a 95% interval).")
-    per_day: int = Field(description="How many fixes a day an operator may start with nobody asked.")
-    days: int = Field(description="Only findings that happened, or were checked, within this many days.")
-    sessions: int = Field(description="Only findings seen in at least this many sessions, or that came back after a fix.")
-    sure: float = Field(description="Only findings learning is at least this sure of today.")
+    earned: bool = Field(description="Whether a record earns it. If not, only the workspace's owners choose it.")
+    days: int | None = Field(description="Only findings that happened, or were checked, within this many days; null: any "
+                             "still fresh.")
+    sure: float = Field(description="How sure learning must be today of one seen in two or more sessions, or back after a "
+                        "fix.")
+    sure_once: float | None = Field(description="How sure it must be of one seen in a single session; null: never those.")
 
 
 class BrainReviewOut(StrictModel):
@@ -1254,16 +1256,28 @@ class BrainAutonomyOut(StrictModel):
 
     judged: int = Field(description="Recent fixes old enough to tell whether the problem stopped.")
     held: int = Field(description="Of those, the ones whose problem has not come back.")
-    level: str = Field(description="The level that record earns.")
-    per_day: int = Field(description="How many fixes a day that allows, in all runs together.")
+    level: str = Field(description="The level in force: the one chosen, else the one the record earns. Stopped stands "
+                       "whatever was chosen.")
+    earned: str = Field(description="The level the record earns.")
+    chosen: str = Field(description="The level the workspace's owners (or an ancestor's) chose, or empty.")
+    chosen_until: dt.datetime | None = Field(description="When that choice ends and the earned level is back.")
+    chosen_by: str = Field(description="Who chose it, when they are still here.")
+    can_choose: bool = Field(description="Whether you may choose this workspace's level.")
     started_today: int = Field(description="Findings an agent took up since midnight UTC with nobody asking.")
-    left_today: int = Field(description="How many more may be started today.")
     early_days: int = Field(description="A first look at the newest fixes is taken after this many days. It earns nothing.")
     early_judged: int = Field(description="Recent fixes that have had `early_days` to fail.")
     early_held: int = Field(description="Of those, the ones whose problem has not come back.")
     levels: list[BrainAutonomyLevel] = Field(description="Every level, least first.")
-    may_fix: list[BrainOutputOut] = Field(description="The open findings the level allows, best first, at most 50; "
-                                          "`left_today` says how many of them to start.")
+    may_fix: list[BrainOutputOut] = Field(description="The open findings the level offers, best first, at most 200. "
+                                          "No number of them a day: all of them are to be worked.")
+
+
+class BrainPaceIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    level: Literal["", "Careful", "Steady", "Bold", "Maximum"] = Field(
+        description="How hard learning works here, least first; empty to go back to the level its fixes earn.")
+    days: int = Field(default=7, ge=1, le=31, description="For how many days from now.")
 
 
 class BrainAuditOut(StrictModel):

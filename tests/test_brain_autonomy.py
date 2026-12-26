@@ -7,8 +7,9 @@ import datetime as dt
 import pytest
 from django.utils import timezone
 
-from apps.brain import autonomy, facts, findings, sources
-from apps.brain.models import BrainOutput, OutputLineage
+from apps.brain import autonomy, facts, findings, pace, sources
+from apps.brain.models import BrainOutput, BrainPace, OutputLineage
+from apps.events.models import SettingChange
 from apps.canopy_sessions.models import Session
 from tests.fixtures.accounts import logged_in
 from tests.fixtures.brain_world import brain_world
@@ -17,7 +18,7 @@ pytestmark = pytest.mark.django_db
 
 w = pytest.fixture(brain_world)
 PR = [{"kind": "pr", "url": "https://github.com/acme/relay/pull/9"}]
-STARTING = autonomy.LEVELS[0]
+CAREFUL, STEADY, BOLD, MAXIMUM = autonomy.LEVELS
 
 
 def _days(n):
@@ -61,15 +62,15 @@ def test_a_fix_is_judged_after_two_weeks_and_held_only_if_the_problem_stayed_awa
 
 
 @pytest.mark.parametrize(("held", "judged", "name"), [
-    (0, 0, "Starting"), (19, 19, "Starting"), (9, 13, "Starting"), (0, 19, "Starting"),
-    (18, 20, "Proven"), (12, 20, "Starting"), (39, 40, "Trusted"), (32, 40, "Proven"),
-    (3, 20, "Stopped"), (30, 100, "Stopped"), (50, 100, "Starting"),
+    (0, 0, "Careful"), (19, 19, "Careful"), (9, 13, "Careful"), (0, 19, "Careful"),
+    (18, 20, "Steady"), (12, 20, "Careful"), (39, 40, "Bold"), (32, 40, "Steady"), (400, 400, "Bold"),
+    (3, 20, "Stopped"), (30, 100, "Stopped"), (50, 100, "Careful"),
 ])
 def test_the_level_rises_and_falls_with_the_fixes_that_hold(held, judged, name):
     assert autonomy.level(held, judged).name == name
 
 
-def test_every_run_of_a_day_shares_one_number(w):
+def test_what_was_taken_up_today_counts_each_finding_once(w):
     def take_up(initiative, status="accepted"):
         out = finding(w)
         findings.set_status(out, status, by=w["owner"], initiative=initiative)
@@ -85,8 +86,7 @@ def test_every_run_of_a_day_shares_one_number(w):
     assert autonomy.started_today(["acme"]) == 2
     assert autonomy.started_today(["other"]) == 0
     assert autonomy.started_today(["acme"], timezone.now() + dt.timedelta(days=1)) == 0     # a new day
-    body = logged_in(w["owner"]).get("/api/w/acme/brain/autonomy").json()
-    assert (body["per_day"], body["started_today"], body["left_today"]) == (5, 2, 3)
+    assert logged_in(w["owner"]).get("/api/w/acme/brain/autonomy").json()["started_today"] == 2
 
 
 def test_only_the_safe_the_recent_and_the_repeated_are_offered(w):
@@ -101,7 +101,7 @@ def test_only_the_safe_the_recent_and_the_repeated_are_offered(w):
     root = finding(w, status="done", status_at=_days(5), fix_refs=PR)
     back = finding(w, sessions=1, recurs_of=root, confidence=0.7)
     rows = list(BrainOutput.objects.select_related("capability"))
-    assert autonomy.may_fix(rows, STARTING) == [good, back, worse]
+    assert autonomy.may_fix(rows, CAREFUL) == [good, back, worse]
     assert autonomy.may_fix(rows, autonomy.STOPPED) == []
     assert all(o.judgment["stakes"] == "low" and o.judgment["route"] in ("act", "digest")
                for o in autonomy.may_fix(rows, autonomy.LEVELS[-1]))
@@ -113,9 +113,56 @@ def test_the_read_says_the_level_and_lists_only_what_the_reader_may_decide(w):
     got = logged_in(w["owner"]).get("/api/w/acme/brain/autonomy")
     assert got.status_code == 200, got.content
     body = got.json()
-    assert (body["held"], body["judged"], body["level"], body["per_day"]) == (1, 1, "Starting", 5)
-    assert [lv["name"] for lv in body["levels"] if lv["now"]] == ["Starting"]
+    assert (body["held"], body["judged"], body["level"], body["earned"]) == (1, 1, "Careful", "Careful")
+    assert [lv["name"] for lv in body["levels"] if lv["now"]] == ["Careful"]
     assert [o["id"] for o in body["may_fix"]] == [out.pk]
     assert logged_in(w["alice"]).get("/api/w/acme/brain/autonomy").json()["may_fix"] == []      # not hers to decide
     findings.set_status(out, "accepted", by=w["owner"])
     assert logged_in(w["owner"]).get("/api/w/acme/brain/autonomy").json()["may_fix"] == []
+
+
+def test_each_level_offers_all_the_one_before_it_did_and_more(w):
+    for _ in range(12):
+        finding(w)                                      # a level is never a number of fixes
+    older = finding(w, seen=8, confidence=0.95)
+    less_sure, once = finding(w, confidence=0.45), finding(w, sessions=1)
+    doubtful, once_less_sure = finding(w, confidence=0.3), finding(w, sessions=1, confidence=0.6)
+    finding(w, stakes="high", route="digest")           # and these are at none
+    finding(w, route="owner")
+    finding(w, route="hold")
+    finding(w, confidence=0.2)
+    finding(w, seen=25, confidence=1.0)
+    rows = list(BrainOutput.objects.select_related("capability"))
+    careful, steady, bold, maximum = ({o.pk for o in autonomy.may_fix(rows, lv)} for lv in autonomy.LEVELS)
+    assert len(careful) == 12
+    assert steady == careful | {older.pk}
+    assert bold == steady | {less_sure.pk, once.pk}
+    assert maximum == bold | {doubtful.pk, once_less_sure.pk}
+
+
+def test_the_owners_choose_a_level_until_a_date_and_then_the_earned_one_is_back(w):
+    once = finding(w, sessions=1, confidence=0.6)
+    owner, url = logged_in(w["owner"]), "/api/w/acme/brain/autonomy"
+    assert owner.get(url).json()["may_fix"] == [] and owner.get(url).json()["can_choose"]
+    got = owner.put(f"{url}/level", {"level": "Maximum", "days": 7}, content_type="application/json")
+    assert got.status_code == 200, got.content
+    body = got.json()
+    assert (body["level"], body["earned"], body["chosen"]) == ("Maximum", "Careful", "Maximum")
+    assert [o["id"] for o in body["may_fix"]] == [once.pk]
+    assert [lv["name"] for lv in body["levels"] if lv["now"]] == ["Maximum"]
+    assert SettingChange.objects.filter(operation="set_autonomy").count() == 1
+    BrainPace.objects.update(until=timezone.now())                                          # the week is over
+    assert (owner.get(url).json()["level"], owner.get(url).json()["chosen"]) == ("Careful", "")
+    owner.put(f"{url}/level", {"level": "Bold", "days": 7}, content_type="application/json")
+    assert owner.put(f"{url}/level", {"level": ""}, content_type="application/json").json()["level"] == "Careful"      # or taken back
+    assert owner.put(f"{url}/level", {"level": "Maximum", "days": 90}, content_type="application/json").status_code == 422
+    alice = logged_in(w["alice"])
+    assert not alice.get(url).json()["can_choose"]
+    assert alice.put(f"{url}/level", {"level": "Maximum"}, content_type="application/json").status_code == 403
+
+
+def test_more_fixes_failing_than_holding_stops_it_whatever_was_chosen(w):
+    setting = pace.choose(w["ws"], "Maximum", days=7, by=w["owner"])
+    assert autonomy.in_force(CAREFUL, setting) is MAXIMUM
+    assert autonomy.in_force(autonomy.STOPPED, setting) is autonomy.STOPPED
+    assert autonomy.in_force(STEADY, None) is STEADY

@@ -73,6 +73,24 @@ def test_fire_supersedes_the_prior_unfinished_turn(schedule):
     assert Turn.objects.filter(status=Turn.QUEUED).count() == 1  # only the newest is owed
 
 
+def test_a_run_let_finish_is_not_cut_off_by_the_next_slot(schedule):
+    schedule.finish_first = True
+    schedule.save()
+    first, _ = schedule_turns.fire_schedule(schedule, SLOT_A)
+    Turn.objects.filter(pk=first.pk).update(status=Turn.RUNNING)
+
+    busy, created = schedule_turns.fire_schedule(schedule, SLOT_B)
+
+    first.refresh_from_db()
+    schedule.refresh_from_db()
+    assert (busy.pk, created, first.status) == (first.pk, False, Turn.RUNNING)
+    assert schedule.last_slot == SLOT_B  # consumed: no firer reports it again
+    assert Turn.objects.filter(origin=Turn.ORIGIN_CANOPY_SCHEDULER).count() == 1
+    services.finish_turn(first, status=Turn.DONE)
+    _, created = schedule_turns.fire_schedule(schedule, SLOT_B + dt.timedelta(hours=1))
+    assert created is True
+
+
 def test_fire_does_not_touch_a_finished_turn(schedule):
     done, _ = schedule_turns.fire_schedule(schedule, SLOT_A)
     # A queued turn is not finishable (only the scheduler may retire one, as

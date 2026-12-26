@@ -34,7 +34,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
 from . import budget, groups, readers, reading, registry, runs
-from .models import ABOUT_A_PERSON, CANOPY_WIDE, PROJECT, BrainCapability, BrainRun, BrainTarget, LearningGroup
+from .models import ABOUT_A_PERSON, CANOPY_WIDE, PROJECT, BrainCapability, BrainRun, BrainRunRead, BrainTarget, LearningGroup
 
 logger = logging.getLogger(__name__)
 
@@ -252,12 +252,16 @@ def why_not(target: BrainTarget, *, accountable=None) -> str:
 def has_new(target: BrainTarget) -> bool:
     """Is there a source of this target due to be read: eligible, active in its window, and not yet learned (or grown
     since) — the same `reading.candidates` its run reads, so a target with only old unread sessions does not fire."""
+    return reading.candidates(_probe(target)).exists()
+
+
+def _probe(target: BrainTarget) -> BrainRun:
+    """The run `target` would start now, unsaved: what `reading.candidates` needs to say what is due."""
     cap = target.capability
     subject, scope = subject_of(target)
     subject_type, subject_id = runs.subject_of(cap, subject, scope)
-    probe = BrainRun(capability=cap, subject_type=subject_type, subject=subject_id, purpose=(cap.purposes or [""])[0],
-                     scope=scope, target=target)
-    return reading.candidates(probe).exists()
+    return BrainRun(capability=cap, subject_type=subject_type, subject=subject_id, purpose=(cap.purposes or [""])[0],
+                    scope=scope, target=target)
 
 
 def start(target: BrainTarget, *, slot=None, accountable=None) -> tuple[BrainRun | None, str]:
@@ -298,6 +302,34 @@ def announce(schedule: AgentSchedule, slot, *, manual: bool = False) -> tuple[Br
     _record(target, "target.run", f"{target.capability.slug} for {label(target)}: run {run.pk} started",
             run=run.pk, manual=manual)
     return run, True
+
+
+#: How many sessions must still be due for a run to be followed at once: fewer wait for the target's next time, so a busy
+#: workspace does not get a run for every session that ends.
+CARRY_ON_LEAST = 5
+
+
+def carry_on(run: BrainRun) -> BrainRun | None:
+    """`run` ended cleanly: when sessions are still due, start its target's next run now instead of at its next time. One
+    conversation holds about thirty pages, ten or so long sessions, so a run ends itself with the rest still due however large
+    its budget; waiting for the clock between two such runs is what let hundreds go unread. Only after a run that got
+    something read (one that could not would only fail again), and only while the target's schedule is on and its day's
+    budget lasts (`why_not`)."""
+    target = (BrainTarget.objects.select_related("capability", "project", "group", "person", "agent", "workspace",
+                                                 "schedule__agent", "schedule__created_by")
+              .filter(pk=run.target_id, schedule__enabled=True).first())
+    if target is None or not BrainRunRead.objects.filter(run=run, received=True).exists():
+        return None
+    due = reading.candidates(_probe(target))[:CARRY_ON_LEAST].count()
+    if due < CARRY_ON_LEAST:
+        return None
+    following, why = start(target)
+    if following is None:
+        _record(target, "target.skipped", f"{target.capability.slug} for {label(target)} did not carry on: {why}", after=run.pk)
+        return None
+    _record(target, "target.run", f"{target.capability.slug} for {label(target)}: run {following.pk} carries on from run "
+            f"{run.pk}, with sessions still due", run=following.pk, after=run.pk)
+    return following
 
 
 def run_now(target: BrainTarget, *, by) -> BrainRun | None:

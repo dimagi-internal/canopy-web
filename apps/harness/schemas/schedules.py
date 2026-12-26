@@ -34,6 +34,8 @@ class ScheduleIn(Schema):
     routing: str = "prefer_local"
     grace_minutes: int = 120
     always_run: bool = False
+    # A slot due while the last run is still going starts nothing, instead of stopping it.
+    finish_first: bool = False
     notify: list[str] = ["inbox"]
     # The agent CLI its turns run on (one the agent is set up for); "" = the
     # agent's default.
@@ -91,6 +93,7 @@ class SchedulePatch(Schema):
     routing: str | None = None
     grace_minutes: int | None = None
     always_run: bool | None = None
+    finish_first: bool | None = None
     notify: list[str] | None = None
     cli: cli_vocab.CliOrDefault | None = None
 
@@ -122,6 +125,8 @@ class ScheduleOut(Schema):
     routing: str
     grace_minutes: int
     always_run: bool = False
+    # A slot due while the last run is still going starts nothing, instead of stopping it.
+    finish_first: bool = False
     notify: list[str]
     # The agent CLI its turns run on; "" = the agent's default.
     cli: str = ""
@@ -170,6 +175,8 @@ class TriggerIn(Schema):
     routing: str = "prefer_local"
     grace_minutes: int = 120
     always_run: bool = False
+    # A slot due while the last run is still going starts nothing, instead of stopping it.
+    finish_first: bool = False
     notify: list[str] = ["inbox"]
     cli: cli_vocab.CliOrDefault = ""
 
