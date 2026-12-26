@@ -34,8 +34,8 @@ const STATUS_TONE: Record<string, StatusTone> = { done: 'success', dismissed: 'n
 /** What has happened since one was done (the server's `after`): a fix that went out is not yet a problem that stopped. */
 const AFTER: Record<string, { word: string; tone: StatusTone; says: string }> = {
   watching: { word: 'Fixed, watching', tone: 'info', says: 'Done less than two weeks ago: too soon to say it held.' },
-  quiet: { word: 'Not seen since', tone: 'success', says: 'Learning has not seen it again since it was done.' },
-  came_back: { word: 'Came back', tone: 'warning', says: 'Learning saw it again after it was done: the fix did not hold.' },
+  quiet: { word: 'Stopped', tone: 'success', says: 'It has not come back in the two weeks or more since the fix.' },
+  came_back: { word: 'Came back', tone: 'warning', says: 'It was still happening after the fix: the fix did not hold.' },
 }
 /** How many quotes show before "Show N more". */
 const QUOTES_SHOWN = 2
@@ -228,6 +228,8 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
   const uncounted = uncountedWhy(body.uncounted)
   const where = whereOf(o)
   const j = judgmentOf(o)
+  const live = status === 'open' || status === 'accepted'
+  const refs = (live ? o.tried : o.fix_refs) ?? []
   return (
     <div className="min-w-0 space-y-4">
       {!questionOf(o) && str(j.question) && <Field label="The question it asked">{str(j.question)}</Field>}
@@ -267,10 +269,10 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
       {str(j.link) && (
         <p><a className="underline" href={str(j.link)} target="_blank" rel="noreferrer">The work on it</a></p>
       )}
-      {(o.fix_refs ?? []).length > 0 && (
-        <Field label="What fixed it">
+      {refs.length > 0 && (
+        <Field label={live ? 'Fixed before by' : 'What fixed it'}>
           <ul className="space-y-0.5">
-            {(o.fix_refs ?? []).map((r) => (
+            {refs.map((r) => (
               <li key={r.url}>
                 {r.url.startsWith('/')
                   ? <Link className="underline" to={r.url}>{fixRefText(r)}</Link>

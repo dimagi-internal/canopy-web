@@ -1,11 +1,10 @@
-"""The shadow auto-decider: what Brain WOULD decide for an open finding, recorded and never acted on — yet.
+"""The shadow auto-decider: what a rule WOULD decide for an open finding, recorded to be compared with what people
+decide, and never acted on.
 
-Human attention is the loop's bottleneck, so some findings should decide themselves. But a rule earns that right only
-by agreeing with people, measured: this module proposes, stores the proposal on the finding (`BrainOutput.shadow`) and
-records it (`facts.shadowed`); when a person later decides, the decision fact says whether they agreed
-(`facts.decided`). `agreement` turns those into a rate and an exact upper bound on disagreement per rule and type. A
-rule may act only once that bound is at most `GATE_DISAGREEMENT` over at least `GATE_MIN_DECISIONS` decisions, and that
-switch is a separate, deliberate change; nothing here changes a finding's status.
+This module proposes, stores the proposal on the finding (`BrainOutput.shadow`) and records it (`facts.shadowed`); when a
+person later decides, the decision fact says whether they agreed (`facts.decided`), which Pulse counts. It opens nothing:
+people decide too few findings for their agreement to earn anything, so what learning may do by itself rests on how many
+of its fixes hold (`autonomy`).
 
 The rules (`propose`), deterministic, in order:
   accept   `calibrated-low-stakes`: low stakes, a next step that is reversible (an agent's fix or a digest line),
@@ -18,9 +17,6 @@ from __future__ import annotations
 
 from django.utils import timezone
 
-from apps.events import activity
-from apps.events.models import Activity
-
 from . import bounds, facts, findings, judgment
 from .models import BrainOutput
 
@@ -31,10 +27,7 @@ MIN_BAND_PRECISION = 0.85
 #: 22, not 20: the Wilson lower bound of a perfect 20 of 20 is 0.839, under `MIN_BAND_PRECISION`, so a smaller
 #: floor could never pass; 22 of 22 is the first that can.
 MIN_BAND_DECIDED = 22
-#: The gate for letting a rule act: the exact upper bound on disagreement, over at least this many decisions.
-GATE_DISAGREEMENT = 0.10
-GATE_MIN_DECISIONS = 100
-#: Stakes and next steps an automatic decision may touch: low, and undoable.
+#: The next steps a proposal may touch: undoable ones.
 REVERSIBLE_ROUTES = (judgment.ACT, judgment.DIGEST)
 
 
@@ -99,24 +92,3 @@ def sweep(now=None) -> int:
             facts.shadowed(out, would, rule)
         changed += 1
     return changed
-
-
-def agreement(workspace_slugs=None) -> list[dict]:
-    """Per shadow proposal and finding type: how many people decided, how many agreed, and the exact upper bound on
-    disagreement — with whether the gate to act would open. From the decision facts alone."""
-    facts_ = Activity.objects.filter(kind=activity.BRAIN_FINDING_DECIDED, meta__has_key="shadow")
-    if workspace_slugs is not None:
-        facts_ = facts_.filter(workspace_id__in=list(workspace_slugs))
-    tally: dict[tuple[str, str], list[int]] = {}
-    for meta in facts_.values_list("meta", flat=True):
-        key = (meta.get("shadow", ""), meta.get("type", ""))
-        t = tally.setdefault(key, [0, 0])
-        t[0] += 1
-        t[1] += bool(meta.get("agreed"))
-    out = []
-    for (would, kind), (n, agreed) in sorted(tally.items()):
-        upper = bounds.clopper_pearson_upper(n - agreed, n)
-        out.append({"would": would, "type": kind, "decided": n, "agreed": agreed,
-                    "disagreement_upper": round(upper, 3),
-                    "gate_open": n >= GATE_MIN_DECISIONS and upper <= GATE_DISAGREEMENT})
-    return out

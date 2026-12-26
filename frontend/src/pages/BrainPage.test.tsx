@@ -12,7 +12,7 @@ const getBrainLinks = vi.fn<typeof BrainApi.getBrainLinks>()
 const getBrainRuns = vi.fn<typeof BrainApi.getBrainRuns>()
 const listBrainOutputs = vi.fn<typeof BrainApi.listBrainOutputs>()
 const getBrainOutput = vi.fn<typeof BrainApi.getBrainOutput>()
-const getBrainReview = vi.fn<typeof BrainApi.getBrainReview>()
+const getBrainAutonomy = vi.fn<typeof BrainApi.getBrainAutonomy>()
 const getBrainAudits = vi.fn<typeof BrainApi.getBrainAudits>()
 const labelBrainAudit = vi.fn<typeof BrainApi.labelBrainAudit>()
 const runTargetNow = vi.fn<typeof BrainApi.runTargetNow>()
@@ -31,7 +31,7 @@ const listLearningGroups = vi.fn<typeof BrainApi.listLearningGroups>()
 const createLearningGroup = vi.fn<typeof BrainApi.createLearningGroup>()
 const deleteLearningGroup = vi.fn<typeof BrainApi.deleteLearningGroup>()
 vi.mock(import('@/api/brain'), () => ({
-  getBrainScorecard, getFixPlan, askFix, getBrainReview, getBrainAudits, labelBrainAudit,
+  getBrainScorecard, getFixPlan, askFix, getBrainAutonomy, getBrainAudits, labelBrainAudit,
   getBrainState, getBrainLinks, getBrainRuns, listBrainOutputs, getBrainOutput, runTargetNow, addTarget, removeTarget, setLearningReads,
   listLearningGroups, createLearningGroup, deleteLearningGroup,
   configureLearner, acknowledgeFlag, setOutputStatus, setTargetBudget, whyNotRead, OUTPUTS_READ: 500 as const,
@@ -110,9 +110,9 @@ const WEEKS = Array.from({ length: 8 }, (_, i) => `2026-0${(i % 9) + 1}-0${(i % 
 const SCORECARD = {
   weeks: WEEKS,
   targets: [{ target: 7, learner: 'system-learning', label: 'dimagi', workspace: 'dimagi', project: '',
-    weeks: WEEKS.map((week, i) => ({ week, open: i === 7 ? 2 : 0, accepted: i === 6 ? 1 : 0, done: i === 5 ? 1 : 0,
+    weeks: WEEKS.map((week, i) => ({ week, open: i === 7 ? 2 : 0, accepted: i === 6 ? 1 : 0, fixed: 0, done: i === 5 ? 1 : 0,
       dismissed: i === 4 ? 2 : 0 })),
-    open: 2, accepted: 1, done: 1, dismissed: 2, precision: 0.5, open_now: 2, faded_now: 1, came_back: 1,
+    open: 2, accepted: 1, fixed: 0, done: 1, dismissed: 2, precision: 0.5, open_now: 2, faded_now: 1, came_back: 1,
     by_people: 0, quiet: '' }],
 }
 const OUTPUTS = [
@@ -157,7 +157,10 @@ function setup(owner = false, url = '/w/dimagi/brain?tab=setup') {
   if (!listBrainOutputs.getMockImplementation()) serve(OUTPUTS)
   if (!getBrainOutput.getMockImplementation()) getBrainOutput.mockRejectedValue(new Error('No such output'))
   getBrainScorecard.mockResolvedValue(SCORECARD)
-  getBrainReview.mockResolvedValue({ open: 3, cap: 10, findings: [OUTPUTS[0]], shadow: [] })
+  getBrainAutonomy.mockResolvedValue({ held: 9, judged: 13, level: 'Starting', per_day: 5, may_fix: [OUTPUTS[0]], levels: [
+    { name: 'Stopped', now: false, judged: 20, held: 0, per_day: 0, days: 0, sessions: 0, sure: 1 },
+    { name: 'Starting', now: true, judged: 0, held: 0, per_day: 5, days: 7, sessions: 2, sure: 0.5 },
+    { name: 'Trusted', now: false, judged: 40, held: 0.75, per_day: 20, days: 14, sessions: 1, sure: 0.7 }] })
   getBrainAudits.mockResolvedValue({ pending: [], types: ['friction', 'wrong_fact'] })
   labelBrainAudit.mockImplementation(async (_ws: string, id: number) => partial({ id }))
   listLearningGroups.mockResolvedValue([{ workspace: 'dimagi', handle: 'kc-and-mbw', name: 'KC and MBW', about: 'Photos',
@@ -348,7 +351,7 @@ describe('BrainPage', () => {
     expect(within(findings).getByRole('tab', { name: /Ready to hand off/ }).getAttribute('aria-selected')).toBe('true')
     expect(within(findings).getByText('The runner idles without a delegation')).toBeTruthy()
     expect(listBrainOutputs).toHaveBeenCalledWith('dimagi', 'live')
-    expect(getBrainReview).not.toHaveBeenCalled()
+    expect(getBrainAutonomy).not.toHaveBeenCalled()
     expect(getBrainState).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('link', { name: 'Setup and audit' }))
     expect(await screen.findByRole('region', { name: 'Consent' })).toBeTruthy()
@@ -376,17 +379,35 @@ describe('BrainPage', () => {
     await waitFor(() => expect(labelBrainAudit).toHaveBeenCalledWith('dimagi', 8, { verdict: 'issues', issue_types: ['wrong_fact'] }))
   })
 
-  it('shows how often people agreed with the auto-decider, and that it only shadows until its gate opens', async () => {
-    getBrainReview.mockResolvedValueOnce({ open: 0, cap: 10, findings: [], shadow: [
-      { would: 'dismiss', type: 'friction', decided: 12, agreed: 11, disagreement_upper: 0.339, gate_open: false }] })
+  it('says what learning may fix by itself, and the share of fixes that held that earned it', async () => {
     setup(false, '/w/dimagi/brain?tab=setup')
-    const table = await screen.findByTestId('brain-shadow')
-    expect(within(table).getByText('33.9%')).toBeTruthy()
-    expect(within(table).getByText('shadow only')).toBeTruthy()
+    expect(await screen.findByText(/9 of the last 13 fixes held\. 1 open finding qualifies now\./)).toBeTruthy()
+    const row = (name: string) => screen.getByText(name).closest('tr')?.textContent
+    expect(row('Starting')).toContain('Up to 5 a day, from the last 7 days, seen in 2 or more sessions')
+    expect(row('Trusted')).toContain('75% or more hold, over 40 or more fixes')
+    expect(row('Stopped')).toContain('Nothing')
+  })
+
+  it('keeps a shipped fix apart as watching until its problem has stayed away', async () => {
+    serve([finding(9, { title: 'It idles', needs: 'watch', status: 'done', after: 'watching', status_at: ago(3) }),
+      finding(10, { title: 'It stopped', needs: 'closed', status: 'done', after: 'quiet', status_at: ago(20) })])
+    setup(false, '/w/dimagi/brain?tab=findings&group=watch')
+    expect(await screen.findByText('It idles')).toBeTruthy()
+    expect(screen.queryByText('It stopped')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: /Closed/ }))
+    expect(await screen.findByText('Stopped')).toBeTruthy()
+  })
+
+  it('shows on an open finding what was tried before', async () => {
+    serve([{ ...OUTPUTS[0], tried: [{ kind: 'pr', url: 'https://github.com/acme/relay/pull/9' }] }, ...OUTPUTS.slice(1)])
+    setup(false, '/w/dimagi/brain?tab=findings&group=start')
+    const card = await openFinding('The runner idles without a delegation')
+    expect(within(card).getByText('Fixed before by')).toBeTruthy()
+    expect(within(card).getByRole('link', { name: 'Pull request acme/relay#9' })).toBeTruthy()
   })
 
   it('reads an opened finding as what is wrong, the fix, how to tell, and quoted evidence linked to its session', async () => {
-    serve([{ ...OUTPUTS[0], may_set_status: false, fix_refs: [
+    serve([{ ...OUTPUTS[0], may_set_status: false, tried: [
       { kind: 'pr', url: 'https://github.com/acme/relay/pull/12' }, { kind: 'task', url: '/w/dimagi/tasks/DIM-4' }] },
     ...OUTPUTS.slice(1)])
     setup(false, '/w/dimagi/brain?tab=findings&group=start')

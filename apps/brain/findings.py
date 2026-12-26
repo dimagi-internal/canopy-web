@@ -17,7 +17,8 @@ removal of any session either run read still reaches it. A DISMISSED one takes a
 its target's cooldown (`budget.dismiss_cooldown_days`, from when it was dismissed) and stays dismissed: the people said
 it is not worth acting on, so seeing it again is a sighting, not news; after the cooldown a repeat is a new output. A
 DONE one never takes a repeat: a repeat of it is a new output that names it (`recurs_of`, `came_back_of`), the finding
-came back after it was acted on, which is how a learner's fixes are measured (`scorecard`). A run is shown the open
+came back after it was acted on, which is how a learner's fixes are measured (`scorecard`). Done says a fix went out, not
+that the problem stopped (`opinions.after`); a later check that finds it still happening opens it again (`reopen`). A run is shown the open
 findings of its learner, subject and workspace (`open_for`, in its context) so it reuses their keys, and the ones
 dismissed within the cooldown (`dismissed_for`) so it does not raise them again unless something changed; it may name
 the one a finding repeats outright (`brain_emit`'s `same_as`, `match_id`).
@@ -421,6 +422,19 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
     if status == DONE:
         close_policy.work_changed(FIX_WORK, str(out.pk))
     return out
+
+
+def reopen(out: BrainOutput, run: BrainRun, *, why: str) -> BrainOutput:
+    """Open `out` again when a check by `run` found its problem still there after its fix was in place; `out` as it is
+    when it is not done or was done too recently to tell (`opinions.missed_since`). What fixed it stays on it, so the
+    next fix is a different one (`opinions.tried`)."""
+    from . import opinions  # noqa: PLC0415 — cycle: opinions -> findings
+
+    if out.status != DONE or not opinions.missed_since(out, out.status_at or out.created_at):
+        return out
+    agent = run.session.agent if run.session_id else None
+    return set_status(out, OPEN, by=getattr(agent, "user", None), acting={"run": run.pk}, initiative=facts.UNPROMPTED,
+                      why=f"A later check found it still happening: {why}")
 
 
 def add_refs(out: BrainOutput, refs: list[dict], *, by, acting: dict | None = None,

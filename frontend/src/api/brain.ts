@@ -54,13 +54,12 @@ export async function getBrainOutput(ws: string, id: number): Promise<BrainOutpu
   return unwrap(res, 'Could not load that finding') as BrainOutput
 }
 
-export type BrainReview = components['schemas']['BrainReviewOut']
+export type BrainAutonomy = components['schemas']['BrainAutonomyOut']
 
-/** The findings you should decide this week, ranked and capped, and how often people agreed with the shadow
- *  auto-decider so far (`GET /api/brain/review`). */
-export async function getBrainReview(ws: string): Promise<BrainReview> {
-  const res = await apiV2.GET('/api/brain/review', { headers: pin(ws) })
-  return unwrap(res, 'Failed to load this week’s review') as BrainReview
+/** What learning may fix with nobody asked, and how many of its fixes held (`GET /api/brain/autonomy`). */
+export async function getBrainAutonomy(ws: string): Promise<BrainAutonomy> {
+  const res = await apiV2.GET('/api/brain/autonomy', { headers: pin(ws) })
+  return unwrap(res, 'Could not load what learning may fix by itself') as BrainAutonomy
 }
 
 export type BrainAudits = components['schemas']['BrainAuditsOut']

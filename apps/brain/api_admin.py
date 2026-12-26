@@ -2,6 +2,8 @@
 workspace owner), and what was produced (read by the audience its class allows)."""
 from __future__ import annotations
 
+from dataclasses import asdict
+
 from django.contrib.auth import get_user_model
 from django.http import HttpRequest
 from django.utils import timezone
@@ -25,7 +27,7 @@ from apps.workspaces.links import scoped_url
 from . import actor as actor_mod
 from . import (
     audits,
-    autodecide,
+    autonomy,
     cascade,
     evidence,
     findings,
@@ -50,6 +52,7 @@ from .schemas import (
     BrainAuditLabelIn,
     BrainAuditOut,
     BrainAuditsOut,
+    BrainAutonomyOut,
     BrainOutputFixIn,
     BrainOutputFixOut,
     BrainOutputFixPlanOut,
@@ -307,16 +310,37 @@ def get_output(request: HttpRequest, output_id: int) -> dict:
 @gate("authenticated")  # visible_to as yourself, then only the ones you may decide (findings.acts_for)
 def review_queue(request: HttpRequest, cap: int = review.CAP) -> dict:
     """At most `cap` (1-50) open findings that need your answer or can be started now, best first: how much each
-    matters times how sure learning is. `open` is how many there are in all. `shadow` says, per proposal and
-    type, how often people have agreed with the auto-decider so far and whether its gate to act would open. As yourself
+    matters times how sure learning is. `open` is how many there are in all. As yourself
     only: a turn's or agent's token reads nothing here. Pinned to a workspace, only that workspace's and the ones below
     it."""
     if not manager_leg_open(request):
-        return {"open": 0, "cap": cap, "findings": [], "shadow": []}
+        return {"open": 0, "cap": cap, "findings": []}
     slugs = scope.of_request(request)
     rows, total = review.queue(request.user, slugs, cap=max(1, min(cap, 50)))
-    return {"open": total, "cap": cap, "findings": outputs_out(request.user, rows, as_person=True),
-            "shadow": autodecide.agreement(slugs)}
+    return {"open": total, "cap": cap, "findings": outputs_out(request.user, rows, as_person=True)}
+
+
+@router.get("/brain/autonomy", response=BrainAutonomyOut, summary="What learning may fix with nobody asked")
+@gate("authenticated")  # visible_to, then only the ones you may decide; the counts carry no words
+def get_autonomy(request: HttpRequest) -> dict:
+    """How many of learning's recent fixes stopped their problem, the level that has earned, and what the level lets an
+    operator agent fix with nobody asked: how many a day, and the open findings that qualify now (`may_fix`, best first,
+    only the ones you may decide), more than one day's worth when there are. High stakes and anything that needs a
+    person's choice are never among them. Pinned to a workspace, that workspace's and the ones below it."""
+    as_person = manager_leg_open(request)
+    acting = None if as_person else actor_mod.resolve(request)[0]
+    acting = acting if acting is not None and acting.is_agent else None
+    slugs, memo = scope.of_request(request), {}
+    held, judged = autonomy.fixes_judged(slugs)
+    at = autonomy.level(held, judged)
+    rows = [o for o in outputs.visible_to(request.user, as_person=as_person, acting=acting)
+            .select_related("capability", "status_by", "run__session__agent")
+            .filter(workspace_id__in=slugs, status=findings.OPEN)
+            if (findings.actor_may_set(acting, o) if acting is not None
+                else as_person and findings.acts_for(request.user, o, memo))]
+    return {"held": held, "judged": judged, "level": at.name, "per_day": at.per_day,
+            "levels": [{**asdict(lv), "now": lv is at} for lv in (autonomy.STOPPED, *autonomy.LEVELS)],
+            "may_fix": outputs_out(request.user, autonomy.may_fix(rows, at)[:50], as_person=as_person, acting=acting)}
 
 
 def _audit_out(a) -> dict:
@@ -381,7 +405,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     now = timezone.now()
     faded = {o.pk: findings.faded(o, findings.fade_days_of(o, fades)) for o in rows}
     sure = {o.pk: judgment.sure_now(o, happened_at.get(o.pk), now) for o in rows}
-    after = opinions.after(rows, now)
+    after, tried = opinions.after(rows, now), opinions.tried(rows)
     record = opinions.records(user, rows, as_person=as_person, acting=acting)
     memo_fixer: dict = {}
     fixer = {}
@@ -409,13 +433,14 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "sightings": findings.sighting_times(o),
              "judgment": o.judgment or {},
              "sure_now": round(sure[o.pk], 3) if sure[o.pk] is not None and o.status in findings.FOLDS_INTO else None,
-             "needs": needs.of(o, faded=faded[o.pk], sure=sure[o.pk]), "impact": review.impact(o),
+             "needs": needs.of(o, faded=faded[o.pk], sure=sure[o.pk], after=after.get(o.pk, "")), "impact": review.impact(o),
              "rank": round(review.score(o, reach[o.pk], happened_at.get(o.pk), now), 3),
              "about": about[o.pk],
              "may_set_status": may_set(o),
              "fixer": ({"slug": f.slug, "name": f.display_name} if (f := fixer[o.pk]) is not None else None),
              "fix_session": asked.get(o.pk, {}).get("url"), "fix_agent": asked.get(o.pk, {}).get("agent"),
              "fix_refs": [r for r in (o.fix_refs or []) if isinstance(r, dict)],
+             "tried": tried.get(o.pk, []),
              "outcome": moved.get(o.pk),
              "after": after.get(o.pk, ""), "record": record.get(o.pk),
              "may_request_fix": as_person and acting is None and may_set(o),

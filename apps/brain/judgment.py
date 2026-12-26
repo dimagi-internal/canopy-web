@@ -145,7 +145,9 @@ def due_for(run: BrainRun, *, limit: int = MAX_DUE_IN_CONTEXT, now=None) -> list
 
 
 def mark(run: BrainRun, output_id: int, *, held: bool, why: str) -> BrainOutput:
-    """Mark the pending prediction of one of this run's own findings as having held or not, and say what showed it."""
+    """Mark the pending prediction of one of this run's own findings as having held or not, and say what showed it. One
+    that did not hold reopens a finding whose fix was in place: the problem did not stop (`findings.reopen`)."""
+    from . import findings  # noqa: PLC0415 — cycle: findings -> judgment
     from .emit import _scrub  # noqa: PLC0415 — cycle: emit -> findings -> judgment
 
     with transaction.atomic():
@@ -158,7 +160,7 @@ def mark(run: BrainRun, output_id: int, *, held: bool, why: str) -> BrainOutput:
         o.judgment = {**o.judgment, "prediction": None, "scored": [*(o.judgment.get("scored") or []), marked][-SCORED_KEPT:]}
         o.save(update_fields=["judgment", "updated_at"])
     facts.prediction_checked(o, held=held, confidence=marked.get("confidence"), at=now)
-    return o
+    return o if held else findings.reopen(o, run, why=marked["why"])
 
 
 def bands(rows) -> list[dict]:

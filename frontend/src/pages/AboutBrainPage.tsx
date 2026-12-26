@@ -48,10 +48,11 @@ export const STEPS: Item[] = [
     body:
       'A person, or an operator agent within its rails, accepts or dismisses a finding. Accepted findings go to ' +
       'the agent that owns the fix, which ships it ' +
-      'and records the change that fixed it: an agent can mark a finding done only by linking that change. Anything ' +
+      'and records the change that fixed it. It counts as done only when the problem stays away; if it comes back it is ' +
+      'opened again for a different fix. Anything ' +
       'touching access, ' +
-      'consent, money or messages to people always waits for a person. Automatic decisions run in shadow first and ' +
-      'are switched on only once they agree with people\u2019s decisions.',
+      'consent, money or messages to people always waits for a person. What an agent may fix without being asked ' +
+      'grows only as more of its fixes hold, and shrinks when they do not.',
   },
 ]
 

@@ -37,6 +37,12 @@ def test_each_finding_needs_one_thing(fields, faded, want):
     assert needs.of(out, faded=faded, sure=(out.judgment or {}).get("confidence")) == want
 
 
+def test_a_fix_that_went_out_is_watched_until_its_problem_has_stopped():
+    done = BrainOutput(kind="finding", status="done")
+    assert [needs.of(done, faded=False, sure=None, after=a) for a in ("watching", "quiet", "came_back")] == [
+        needs.WATCH, needs.CLOSED, needs.CLOSED]
+
+
 @pytest.fixture()
 def w(db):
     out = brain_world()
@@ -99,5 +105,5 @@ def test_live_and_closed_split_the_list_and_one_is_read_by_its_id(w):
     assert set(_list(w, "?status=live")) == {is_open.pk, fixing.pk}
     assert set(_list(w, "?status=closed")) == {done.pk, no.pk}
     one = _as(w["owner"]).get(f"/api/w/acme/brain/outputs/{done.pk}")
-    assert one.status_code == 200 and one.json()["id"] == done.pk and one.json()["needs"] == "closed"
+    assert one.status_code == 200 and one.json()["id"] == done.pk and one.json()["needs"] == "watch"
     assert _as(w["alice"]).get(f"/api/w/acme/brain/outputs/{done.pk}").status_code == 404   # not hers to see
