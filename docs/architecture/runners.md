@@ -233,7 +233,8 @@ What a turn leaves in its own attempt is that turn's word. The runner opens only
 a link (`cloud_runner._Attempt`), takes whose attempt it is from where it is, stops it only through the broker, and
 keeps its own notes elsewhere. The broker's parts are the `turn_*.py` files beside it, and what it shares with the job and
 AWS brokers (the socket, one request, the unit) is `broker_base.py`. Together they are one bundle (`turn_broker.BUNDLE`): the unit names all of
-its code, and a box replaces it when any file differs (`cloud_runner.turn_broker_stale`).
+its code, and a box replaces it when any file differs (`cloud_runner.turn_broker_stale`). Every broker, the KMS one too,
+records each use and refusal, and root sends those to canopy-web's log: [logging.md](logging.md) § What a machine's root brokers did.
 
 A turn user sees a **mirror** of its runner's home (`turn_folders.mirror_binds`): its own writable home mounted at
 the runner's home path, and in it only what is that agent's or that turn's, at the runner's own paths, so a

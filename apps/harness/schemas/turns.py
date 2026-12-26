@@ -648,6 +648,10 @@ class TurnFinishIn(Schema):
     # queue, once (`services.requeue_capped`). The value is the runner's id for this
     # delivery of the turn, so a finish re-sent after a lost answer is the same report.
     capped_attempt: str = Field(default="", max_length=64)
+    # The `claimed_at` of the claim this finish is for, as the claim returned it. A turn can be
+    # queued again and claimed again, by the same runner too: a finish ends only the claim it
+    # names (409 for any other). A runner that sends none ends whichever claim holds.
+    claimed_at: dt.datetime | None = None
 
     _legacy_key = model_validator(mode="after")(adopt_legacy_session_key)
 

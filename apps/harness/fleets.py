@@ -1673,6 +1673,7 @@ def requeue_lost(turn: Turn) -> bool:
     in the chat. As `services.finish_turn`'s sessionless requeue does; capped at
     MAX_REQUEUES so a turn that kills its box is not retried forever."""
     from .ledger import append_events  # noqa: PLC0415 — ledger imports the services stack
+    from .requeue import back_in_queue  # noqa: PLC0415 — as the two beside it
     from .services import _finish_riders  # noqa: PLC0415 — services imports this stack
 
     if turn.attempts >= MAX_REQUEUES or turn.job:
@@ -1680,8 +1681,7 @@ def requeue_lost(turn: Turn) -> bool:
         # already have done half of what it does. It ends lost, and the next slot runs.
         return False
     moved = Turn.objects.filter(pk=turn.pk, status__in=list(EXECUTING)).update(
-        status=Turn.QUEUED, attempts=F("attempts") + 1, claimed_by=None, claimed_at=None,
-        lease_expires_at=None, started_at=None, cli="")
+        **back_in_queue(attempts=F("attempts") + 1))
     if not moved:
         return False
     turn.refresh_from_db()

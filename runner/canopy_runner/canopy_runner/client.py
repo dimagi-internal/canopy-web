@@ -57,9 +57,16 @@ class ClientError(Exception):
 
 #: How long `Client.runner_mailboxes` reuses its last answer.
 MAILBOXES_TTL_SECONDS = 600.0
+#: Turns whose claim a `Client` remembers: many more than a box runs at once.
+CLAIMS_KEPT = 200
 
 
 class Client:
+    # Where a finish canopy-web could not take waits (finish_outbox.py); None = it raises.
+    finish_box = None
+    # {turn: the claim this box took it by}, which its finish names; the latest CLAIMS_KEPT.
+    _claims: dict[str, str] = {}
+
     def __init__(self, base_url: str, token):
         """`token`: the owner's PAT, or a `runner_token.RunnerCredential` — this
         runner signing in with its device key, the PAT only as its fallback."""
@@ -73,6 +80,7 @@ class Client:
         # The (project, emdash task) set of the last session report: a change is
         # a binding the server adds without moving the sync version.
         self._reported: frozenset | None = None
+        self._claims = {}
 
     @property
     def token(self) -> str:
@@ -614,7 +622,14 @@ class Client:
         # second claim. Losing a claim is free (the next tick, ~5s away, claims
         # it again); double-claiming is not.
         status, payload = self._call("POST", path, retry=False)
-        return payload if status == 200 else None
+        if status != 200:
+            return None
+        if isinstance(payload, dict) and payload.get("claimed_at"):
+            self._claims.pop(str(payload.get("id")), None)
+            self._claims[str(payload.get("id"))] = payload["claimed_at"]
+            while len(self._claims) > CLAIMS_KEPT:
+                del self._claims[next(iter(self._claims))]
+        return payload
 
     def post_events(self, turn_id: str, events: list[dict]) -> None:
         self._call("POST", f"/turns/{turn_id}/events", {"events": events})
@@ -718,7 +733,31 @@ class Client:
             body["latency"] = latency
         if capped_attempt:
             body["capped_attempt"] = capped_attempt
-        self._call("POST", f"/turns/{turn_id}/finish", body)
+        self._finish(turn_id, body)
+
+    def _finish(self, turn_id: str, body: dict) -> None:
+        """Every way a turn ends here. It names the claim it ends, so canopy-web leaves a later
+        run of the same turn alone. One that cannot be delivered now is kept and sent again, and
+        then counts as sent: a caller that saw it fail would report the turn a second way."""
+        from .finish_outbox import can_pass
+
+        if claimed_at := self._claims.get(str(turn_id)):
+            body = {**body, "claimed_at": claimed_at}
+        try:
+            self._call("POST", f"/turns/{turn_id}/finish", body)
+        except ClientError as exc:
+            if self.finish_box is None or not can_pass(exc) or not self.finish_box.keep(str(turn_id), body):
+                raise
+            logger.warning("finish of turn=%s not delivered, kept and sent again: %s", turn_id, exc)
+
+    def retry_finishes(self) -> None:
+        if self.finish_box is not None:
+            self.finish_box.retry(
+                lambda turn_id, body: self._call("POST", f"/turns/{turn_id}/finish", body, retry=False))
+
+    def unfinished_ids(self) -> list[str]:
+        """Turns whose finish canopy-web has yet to take."""
+        return self.finish_box.ids() if self.finish_box is not None else []
 
     def report_project_result(self, runner_id: str, request_id: str, ok: bool, detail: str = "") -> dict:
         """How adding one repo as an emdash project went (add_project.py). A 404 means
@@ -728,7 +767,7 @@ class Client:
         return payload or {}
 
     def fail_turn(self, turn_id: str, note: str) -> None:
-        self._call("POST", f"/turns/{turn_id}/finish", {"status": "failed", "result_note": note})
+        self._finish(turn_id, {"status": "failed", "result_note": note})
 
     def abort_turn(self, turn_id: str, reason: str, tool: str = "") -> None:
         """End a turn FAILED and raise it as a failure investigation — also a turn that
