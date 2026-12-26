@@ -81,9 +81,19 @@ def test_probe_classifies_the_weekly_cap(cr, monkeypatch):
     assert res["reset"] is not None
     assert "weekly limit" in res["detail"]
     # One short turn, no tools, never in a turn's worktree.
-    assert seen["argv"][1:] == ["-p", "Reply with OK", "--output-format", "json", "--max-turns", "1"]
+    assert seen["argv"][1:7] == ["-p", "Reply with OK", "--output-format", "json", "--max-turns", "1"]
     assert seen["kw"]["timeout"] == cr.PROBE_TIMEOUT_SECONDS == 90
     assert seen["kw"]["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "tok-1"
+
+
+def test_probe_starts_no_tool_servers_or_user_plugins(cr, monkeypatch):
+    """A probe that loads the user's plugins starts their MCP servers, and Claude Code
+    remembers one that fails, so the next turn on the box skips it."""
+    seen = _fake_run(cr, monkeypatch, stdout=json.dumps({"is_error": False, "result": "OK"}))
+    cr._probe_credential(0)
+    argv = seen["argv"]
+    assert "--strict-mcp-config" in argv and "--mcp-config" not in argv
+    assert argv[argv.index("--setting-sources") + 1] == "project"
 
 
 def test_probe_classifies_not_logged_in(cr, monkeypatch):

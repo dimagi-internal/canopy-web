@@ -13922,7 +13922,10 @@ def _probe_entry(entry: tuple[str, str, str]) -> dict:
     try:
         with tempfile.TemporaryDirectory(prefix="claude-probe-") as scratch:
             proc = subprocess.run(
-                [CLAUDE_BIN, "-p", PROBE_PROMPT, "--output-format", "json", "--max-turns", "1"],
+                # No MCP servers and no user plugins: Claude Code remembers a server that
+                # fails to start, and the next turn on this box would skip it.
+                [CLAUDE_BIN, "-p", PROBE_PROMPT, "--output-format", "json", "--max-turns", "1",
+                 "--strict-mcp-config", "--setting-sources", "project"],
                 cwd=scratch, env=_env_for_credential(entry), stdin=subprocess.DEVNULL,
                 capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
