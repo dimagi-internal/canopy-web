@@ -193,6 +193,24 @@ def _claude_cli_health() -> dict | None:
     return {"name": "claude_cli", "status": "ok" if cli["status"] == "ok" else "fail", "detail": detail}
 
 
+def _adapter_health() -> dict | None:
+    """The `acp_adapter` check: the ACP adapter a headless turn here starts, beside the one this
+    code should run (canopy_acp's pin). None when none is installed: readiness says that where it
+    matters, and a first install is still running."""
+    from . import headless
+    try:
+        from canopy_acp import adapter_status  # noqa: PLC0415 — optional on a laptop
+        argv = headless.adapter_argv()
+    except ImportError:
+        return None
+    if argv is None:
+        return None
+    got = adapter_status(argv)
+    if got["status"] == "unknown":
+        return None
+    return {"name": "acp_adapter", "status": "ok" if got["status"] == "ok" else "warn", "detail": got["detail"]}
+
+
 def _laptop_health(cfg: Config) -> dict | None:
     """The heartbeat's `health`: refresh's report (refresh.py) plus the updater's last
     answer (update.health_check) and the login probe's (login_probe.health_check). None while neither has anything to say, so the
@@ -208,7 +226,7 @@ def _laptop_health(cfg: Config) -> dict | None:
     # (login_probe.py — only once a signed-out box has probed).
     # And, on a Mac, which shell Claude Code's Bash tool runs under (hook_install).
     extra = [c for c in (update_mod.health_check(cfg), login_probe.health_check(cfg),
-                         _shell_health(), _claude_cli_health()) if c]
+                         _shell_health(), _claude_cli_health(), _adapter_health()) if c]
     # What canopy this box runs (CLI and plugin), so the runner list can say who is behind.
     versions = {k: v for k, v in cli_refresh.versions().items() if v}
     setting_up = {"setting_up": update_mod.HOLD.setting_up} if update_mod.HOLD.active else {}

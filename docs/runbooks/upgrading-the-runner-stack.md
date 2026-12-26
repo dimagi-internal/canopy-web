@@ -58,7 +58,9 @@ What canopy works around in Claude Code, and the monthly check that each still a
 
 ## Verifying it
 
-1. **Health**: on canopy-web, the runner's page shows `claude_cli` **ok** with the version and path.
+1. **Health**: on canopy-web, the runner's page shows `claude_cli` **ok** with the version and path, and
+   `acp_adapter` **ok** with the adapter's version. Amber names the version it runs beside the one its code pins
+   (`canopy_acp.adapter_status`); one that stays amber raises `runner_check` to the runner's administrators.
 2. **The artifacts probe.** Claude artifacts are on in every full turn (`CLAUDE_CODE_ARTIFACT=1`, set by
    `canopy_acp.AcpAgent` and `cloud_runner._artifact_env`; there is no switch). Start a turn on the runner
    (`canopy agent dispatch --slug <agent> --runner <box> --managed --no-task`) that asks it to call
