@@ -70,8 +70,8 @@ def brain_read(request: HttpRequest, after: int = 0, limit: int = 3, index: int 
     every row in order, a tool call or result only its head (an error more of it) and a very long line cut, each cut
     row marked `clipped`. Pass `source` to read one due session of your choosing instead (404 when it is not due).
     Always pass the last `next_after` back as `after` (and `next_index` as `index` when it is set: the rest of a long
-    session), also with `source`: passing it back is what shows the page arrived, and a page never acknowledged that
-    way (or quoted by an emit) does not count as read and is due again. `done` comes on an answer that serves nothing.
+    session), also with `source`, which is then what is served: passing it back is what shows the page arrived, and a
+    page never acknowledged that way (or quoted by an emit) does not count as read and is due again. `done` comes on an answer that serves nothing.
     Stopping before `done` (the turn's budget runs low)? Ask once more with `limit` 0: it counts the last page as read
     and serves nothing.
     `whole` with `source` (and `index`: the row before the first you want) serves a source this run already read

@@ -146,8 +146,9 @@ export const RUN_HEALTH: Record<string, { label: string; className: string }> = 
 function runTitle(r: RunHealth): string {
   const what = RUN_HEALTH[r.health]?.label ?? r.health
   const lost = r.unreceived ? `, ${r.unreceived} of ${r.served} not read` : r.served ? `, ${r.served} read` : ''
+  const why = (r.unconfirmed ?? []).map((u) => `\n${u.count} not read: ${u.text}`).join('')
   const said = (r.problems ?? []).map((p) => `\n${p.kind}: ${p.detail}`).join('')
-  return `Run ${r.run}: ${what}${lost}${said}`
+  return `Run ${r.run}: ${what}${lost}${why}${said}`
 }
 
 /** A target's latest runs, oldest to newest, one dot each by how it went at reading; the count of the ones that did

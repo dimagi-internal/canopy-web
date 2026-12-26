@@ -6,7 +6,7 @@ answers lost on the way, a read refused, a tool or rail in its way. That is told
 never a session's words:
 
 * **computed** from what canopy-web already knows: the reads served and the ones never acknowledged
-  (`BrainRunRead.received`, `reading.acknowledge`), and the run's state;
+  (`BrainRunRead.received`, `reading.acknowledge`), why each was not (`BrainRunRead.unconfirmed`), and the run's state;
 * **reported** by the run's own turn (`report`, `brain_report`): what stopped it, in a line, with the sources it
   concerns, kept on the run (`BrainRun.problems`).
 
@@ -15,13 +15,14 @@ that), `blind` (served something and none of it arrived), `partial` (some of it 
 it reported a problem) or `ok`."""
 from __future__ import annotations
 
-from django.db.models import Count, Q, Window
+from django.db.models import Count, Window
 from django.db.models.functions import RowNumber
 from django.utils import timezone
 
 from apps.common import redact
 from apps.harness import auto_debug
 
+from . import reading
 from .models import BrainRun, BrainRunRead
 
 OK, RUNNING, FAILED, BLIND, PARTIAL, TROUBLED = "ok", "running", "failed", "blind", "partial", "troubled"
@@ -29,6 +30,17 @@ VERDICTS = (OK, RUNNING, FAILED, BLIND, PARTIAL, TROUBLED)
 #: The kinds of trouble a run may report.
 KINDS = ("read", "tool", "budget", "other")
 MAX_PROBLEMS, MAX_DETAIL = 10, 500
+#: Why sessions a run was served stayed unconfirmed (`reading.acknowledge`), as people and the agent looking into it
+#: read it.
+WHY = {
+    reading.WAITING: "the run made no further read call after it was sent them",
+    reading.RESTARTED: "the run started reading again from the beginning instead of saying they arrived",
+    reading.REPEATED: "the run sent an earlier position again (a retry after a lost answer, or two calls at once)",
+    reading.SKIPPED: "the run confirmed a different page and never this one",
+    reading.UNKNOWN: "the run sent back a position canopy never gave it",
+    reading.REREAD: "someone asked for them to be read again",
+    "": "the reason was not recorded (the run is from before canopy kept it)",
+}
 #: How many of a target's latest runs the scorecard lists.
 RECENT = 10
 
@@ -37,11 +49,14 @@ class ReportRefusedError(Exception):
     pass
 
 
-def reads_of(run_ids) -> dict[int, tuple[int, int]]:
-    """`{run id: (served, unreceived)}` for these runs."""
-    rows = (BrainRunRead.objects.filter(run_id__in=list(run_ids)).values("run_id")
-            .annotate(n=Count("pk"), lost=Count("pk", filter=Q(received=False))))
-    return {r["run_id"]: (r["n"], r["lost"]) for r in rows}
+def reads_of(run_ids) -> dict[int, tuple[int, int, dict]]:
+    """`{run id: (served, unreceived, {why: how many})}` for these runs."""
+    out: dict[int, tuple[int, int, dict]] = {}
+    for run_id, received, why, n in (BrainRunRead.objects.filter(run_id__in=list(run_ids)).order_by()
+                                     .values_list("run_id", "received", "unconfirmed").annotate(n=Count("pk"))):
+        served, lost, whys = out.get(run_id, (0, 0, {}))
+        out[run_id] = (served + n, lost, whys) if received else (served + n, lost + n, {**whys, why: n})
+    return out
 
 
 def verdict(run: BrainRun, served: int, unreceived: int) -> str:
@@ -57,8 +72,10 @@ def verdict(run: BrainRun, served: int, unreceived: int) -> str:
 
 
 def of_run(run: BrainRun, counts: dict | None = None) -> dict:
-    served, unreceived = (counts if counts is not None else reads_of([run.pk])).get(run.pk, (0, 0))
+    served, unreceived, why = (counts if counts is not None else reads_of([run.pk])).get(run.pk, (0, 0, {}))
     return {"run": run.pk, "health": verdict(run, served, unreceived), "served": served, "unreceived": unreceived,
+            "unconfirmed": [{"reason": k, "count": n, "text": WHY.get(k, WHY[""])}
+                            for k, n in sorted(why.items(), key=lambda x: (-x[1], x[0]))],
             "problems": [{"kind": p.get("kind", "other"), "detail": p.get("detail", ""),
                           "sources": p.get("sources", [])} for p in (run.problems or [])],
             "created_at": run.created_at, "finished_at": run.finished_at}
@@ -67,10 +84,14 @@ def of_run(run: BrainRun, counts: dict | None = None) -> dict:
 def what(row: dict) -> str:
     """What was wrong with an unhealthy run (`of_run`), as the end of a sentence that starts with it."""
     if row["health"] == BLIND:
-        return f"read none of the {row['served']} sessions it was served"
+        return f"read none of the {row['served']} sessions it was served{_because(row)}"
     if row["health"] == PARTIAL:
-        return f"could not read {row['unreceived']} of the {row['served']} sessions it was served"
+        return f"could not read {row['unreceived']} of the {row['served']} sessions it was served{_because(row)}"
     return "reported a problem with its own reading" if could_not_read(row) else "read its sessions and reported a problem"
+
+
+def _because(row: dict) -> str:
+    return " (" + "; ".join(f"{x['count']}: {x['text']}" for x in row["unconfirmed"]) + ")" if row["unconfirmed"] else ""
 
 
 def could_not_read(row: dict) -> bool:

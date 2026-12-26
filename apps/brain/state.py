@@ -276,14 +276,12 @@ def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
     rows = page[:limit]
     reads: dict[int, list] = {}
     verdicts: dict[tuple, tuple] = {}
-    unreceived: dict[int, int] = {}
-    for run_id, session_id, score, why, got in (BrainRunRead.objects.filter(run__in=[r.pk for r in rows])
-                                                .values_list("run_id", "source__session_id", "triage_score",
-                                                             "triage_reason", "received")):
+    counts = health.reads_of(r.pk for r in rows)
+    for run_id, session_id, score, why in (BrainRunRead.objects.filter(run__in=[r.pk for r in rows])
+                                           .values_list("run_id", "source__session_id", "triage_score",
+                                                        "triage_reason")):
         reads.setdefault(run_id, []).append(session_id)
         verdicts[(run_id, session_id)] = (score, why)
-        if not got:
-            unreceived[run_id] = unreceived.get(run_id, 0) + 1
     every = {s for ids in reads.values() for s in ids if s}
     seen = {s.pk: s for s in _readable_sessions(user, slugs).filter(pk__in=every).only("pk", "title", "workspace_id")}
     projects = _projects(user, slugs, {r.subject for r in rows if r.subject_type == "project"})
@@ -293,7 +291,7 @@ def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
         pk__in=[r.subject for r in rows if r.subject_type == "agent" and r.subject.isdecimal()]).values_list("pk", "slug")}
     out = []
     for r in rows:
-        got = reads.get(r.pk, [])
+        got, went = reads.get(r.pk, []), health.of_run(r, counts)
         shown = [seen[s] for s in got if s in seen]
         p = projects.get(r.subject) if r.subject_type == "project" else None
         subject = (p.handle if p is not None else "a project") if r.subject_type == "project" else groups_named.get(
@@ -307,8 +305,7 @@ def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
                                                      "title": redact.redact_text(s.title or "")[0],
                                                      "triage_score": verdicts[(r.pk, s.pk)][0],
                                                      "triage_reason": verdicts[(r.pk, s.pk)][1]} for s in shown],
-                    "hidden": len(got) - len(shown), "unreceived": unreceived.get(r.pk, 0),
-                    "health": health.verdict(r, len(got), unreceived.get(r.pk, 0)),
-                    "problems": health.of_run(r, {r.pk: (len(got), unreceived.get(r.pk, 0))})["problems"],
+                    "hidden": len(got) - len(shown), "unreceived": went["unreceived"],
+                    "unconfirmed": went["unconfirmed"], "health": went["health"], "problems": went["problems"],
                     "context": context_shown(r)})
     return {"runs": out, "next_before": rows[-1].pk if rows else 0, "done": len(page) <= limit}
