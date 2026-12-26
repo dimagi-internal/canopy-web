@@ -433,7 +433,26 @@ async def _django_app(scope, receive, send):
                                  for k, v in forwarded.items()]
         if call.get("json_body"):
             scope, receive = await _ensure_json_body(scope, receive)
+        send = _noting(send, call["beside"])
     await _django_handler(scope, receive, send)
+
+
+#: What a route says beside its body, in a header, that a tool's caller must see too: a list that was cut, and
+#: where its next page starts (`apps/workspace_apps/paging.py`). Header to the key it gets in the answer.
+BESIDE = {b"x-canopy-more": ("more", lambda v: v == "true"), b"x-canopy-next": ("next", str),
+          b"x-canopy-count": ("count", int)}
+
+
+def _noting(send, beside: dict):
+    """`send`, keeping the `BESIDE` headers of the answer in `beside`."""
+    async def noting(event):
+        if event["type"] == "http.response.start":
+            for name, value in event.get("headers", []):
+                if (known := BESIDE.get(name.lower())) is not None:
+                    beside[known[0]] = known[1](value.decode("latin-1"))
+        await send(event)
+
+    return noting
 
 
 #: Encoded separators that must never arrive inside a path parameter.
@@ -686,8 +705,9 @@ class CanopyAPITool(OpenAPITool):
                 await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,
                                   args_summary=summary, ok=False, error=str(exc), **acting(principal))
                 raise Refusal(str(exc)) from exc
+        beside: dict[str, Any] = {}
         token = _current_call.set({
-            "principal": principal, "workspace": workspace,
+            "beside": beside, "principal": principal, "workspace": workspace,
             "json_body": self._route.request_body is not None,
             "headers": _forwarded_headers(),
             "file_path": str(args[file_arg]) if file_arg in args else None,
@@ -712,6 +732,8 @@ class CanopyAPITool(OpenAPITool):
                 short = list_answers.shorten(result.structured_content, self.name)
             if short is not None:
                 return ToolResult(structured_content=short, meta=result.meta)
+            if beside:
+                return ToolResult(structured_content={**result.structured_content, **beside}, meta=result.meta)
         return result
 
 

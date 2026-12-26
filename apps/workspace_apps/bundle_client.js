@@ -63,6 +63,16 @@
     })
   }
 
+  /** A read's rows carry `more`, `next` and `count` (protocol.ts `Rows`): readable, not listed among the rows. */
+  function quiet(data) {
+    if (Array.isArray(data) && Object.prototype.hasOwnProperty.call(data, 'more')) {
+      ['more', 'next', 'count'].forEach(function (k) {
+        if (Object.prototype.hasOwnProperty.call(data, k)) Object.defineProperty(data, k, { enumerable: false })
+      })
+    }
+    return data
+  }
+
   function rejection(msg) {
     var e = new Error(msg.error)
     if (msg.code) { e.error = msg.code; e.code = msg.code }
@@ -389,7 +399,7 @@
       var waiter = pending[msg.id]
       if (!waiter) return
       delete pending[msg.id]
-      if (msg.ok) waiter.resolve(msg.data)
+      if (msg.ok) waiter.resolve(quiet(msg.data))
       else waiter.reject(rejection(msg))
     }
   })

@@ -55,15 +55,24 @@ pages x-…, so a template update can never collide with them)
 
 CODE (fill_slot, add_page, fork_page) runs in canopy's sandbox: the dynamic-view kit (Card, Table,
 Stat, Badge, Form, Input, TextArea, Select, Button, FieldInputs, FieldValues, Slot …), props
-{data, app, scope}; app.query(collection, {where, order, limit}) (a where value may be a list: any
-of), app.act(action, {record, input, params}), app.bulk(action, {records, input, params}) for an
+{data, app, scope}; app.query(collection, {where, order, limit, after, count}) → the records (see ROWS), app.act(action, {record, input, params}), app.bulk(action, {records, input, params}) for an
 action the template marks bulk, app.link(link, record) → {url} for a record's private link,
 app.go(page, params). When the manifest declares `tasks`: app.tasks.query({status, category,
-due_after, due_before, template, recurring, q, limit}) reads the ONE bound project's tasks (each row:
+due_after, due_before, template, recurring, q, limit}) (rows.more says it was cut: ask for less, by status or due) reads the ONE bound project's tasks (each row:
 key, title, notes, status, category, due, priority, labels, assignee, recurrence, template, last_done,
 done_by {name, at} or null, comments [{body, by, at}] the last 3 oldest first, url), and
 app.tasks.act(name, {key, input}) runs a declared task action as the viewer (app.tasks.declared lists
 them); never in a draft's test copy (tasks are live work). A slot fill is `function Fill({ record, app, ...slotProps })`. Never <form>.
+
+ROWS: a read gives at most `limit` records (100 unless you say, 2,000 at most) and says when it was cut:
+rows.more is true and rows.next is where the next page starts. Never show a cut list as if it were all of
+it: page on with app.query(c, {...same, after: rows.next}) until rows.more is false, or say there is more.
+{count: true} puts how many match on rows.count. A source's rows (data.<alias>) carry more and next too.
+Copying the array (map, filter, spread) loses them, so read them first. where matches a value, a list of
+up to 200 values (any of; more is refused), or a range on a number, a date, created_at or updated_at:
+{size: {gte: 10, lt: 20}}. Order by created_at to see each record once while people add and edit.
+In an ENCRYPTED collection the server sees only ids and times, so pages by created_at or updated_at are quick;
+a match, a count with a match, or an order on a field makes the page read and open everything, up to 20,000 records.
 
 SALESFORCE: when the manifest declares `connections`, a page calls
 canopy.connection.request({provider: "salesforce", method, path, query?, body?}) ->

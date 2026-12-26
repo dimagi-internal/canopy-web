@@ -7,7 +7,7 @@
 import { Component, createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Loading as SharedLoading } from 'canopy-ui/ui'
 import { Td, Th, Tr } from '@/components/DataTable'
-import type { AppTaskFilters } from '../protocol'
+import type { AppTaskFilters, Rows } from '../protocol'
 
 type Tone = 'default' | 'success' | 'warning' | 'destructive'
 
@@ -357,7 +357,7 @@ export interface FieldSpec {
   origin?: string
 }
 
-type Opts = { where?: Record<string, unknown>; order?: string; limit?: number }
+type Opts = { where?: Record<string, unknown>; order?: string; limit?: number; after?: string; count?: boolean }
 
 /** The `app` prop (frame/main.tsx `appApi`), also reachable by the kit below. */
 export interface AppApi {
@@ -371,7 +371,7 @@ export interface AppApi {
   dataModel: Record<string, unknown>
   settings: Record<string, unknown>
   fills: Record<string, { key: string; code: string }[]>
-  query: (collection: string, opts?: Opts) => Promise<Record<string, unknown>[]>
+  query: (collection: string, opts?: Opts) => Promise<Rows>
   act: (action: string, opts?: { record?: number | null; input?: Record<string, unknown>; params?: Record<string, unknown> }) => Promise<Record<string, unknown>>
   bulk: (action: string, opts: { records: number[]; input?: Record<string, unknown>; params?: Record<string, unknown> }) => Promise<{ done: number[]; failed: { id: number; error: string }[] }>
   link: (link: string, record: number) => Promise<{ url: string; days: number }>
@@ -392,7 +392,7 @@ export interface AppApi {
 
 export interface AppTasksApi {
   declared: { read: string; actions: Record<string, { role: string; do: string; fields: string[]; label: string }> } | null
-  query: (filters?: AppTaskFilters) => Promise<Record<string, unknown>[]>
+  query: (filters?: AppTaskFilters) => Promise<Rows>
   act: (name: string, opts?: { key?: string | null; input?: Record<string, unknown> }) => Promise<Record<string, unknown>>
 }
 

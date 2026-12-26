@@ -112,20 +112,23 @@ def _host():
 
 @mcp.tool(annotations={"readOnlyHint": True})
 async def app_query(collection: str = "", where: dict | None = None, order: str = "-created_at",
-                    limit: int = 50) -> dict:
+                    limit: int = 50, after: str = "", count: bool = False) -> dict:
     """Read this conversation's app, as the person who asked.
 
     With no `collection`: what the app is and what they may do in it — the collections they may read (with
     their fields), the actions they may run and the task actions it declares. With a `collection`: its
-    records they may read; `where` is field equalities (plus `id`), `order` a field or `created_at`, newest
-    first with a leading `-`.
+    `records` they may read, at most `limit` (200 at most); `more` says whether others match, and then `next`,
+    given back as `after` with the same `where` and `order`, reads the next page. Never say "all" or "none" from a
+    page that has `more`. `count=true` adds the total. `where` matches a field or `id` on a value, a list (any of,
+    at most 200) or a range on a number or date (`{"due": {"gte": "2026-01-01"}}`; `created_at` and `updated_at`
+    too); `order` is a field or `created_at`, newest first with a leading `-`.
     """
     def call(at):
         host = _host()
         if not collection:
             return host.describe(at.workspace, at.key, at.user)
-        return {"records": host.query(at.workspace, at.key, at.user, collection=collection, where=where,
-                                      order=order, limit=limit)}
+        return host.query(at.workspace, at.key, at.user, collection=collection, where=where, order=order,
+                          limit=limit, after=after, count=count)
 
     return await _run("app_query", f"collection={collection or '-'}", call)
 
@@ -150,12 +153,13 @@ async def app_tasks_query(status: str = "", category: str = "", due_after: str =
     """The tasks of the one project this app declares, that the person who asked may read.
 
     `status`, `category`: comma lists. `due_after` / `due_before`: dates (YYYY-MM-DD). `recurring=true` keeps
-    the recurring templates; `template` (a task key) keeps one template's instances.
+    the recurring templates; `template` (a task key) keeps one template's instances. At most `limit` tasks
+    (200 at most); `more` says whether others match: narrow the read by status or due dates to see them.
     """
     filters = {"status": status, "category": category, "due_after": due_after, "due_before": due_before,
                "template": template, "recurring": recurring, "q": q, "limit": limit}
     return await _run("app_tasks_query", f"status={status or '-'}",
-                      lambda at: {"tasks": _host().tasks_query(at.workspace, at.key, at.user, **filters)})
+                      lambda at: _host().tasks_query(at.workspace, at.key, at.user, **filters))
 
 
 @mcp.tool
