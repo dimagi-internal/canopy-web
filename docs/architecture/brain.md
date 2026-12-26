@@ -243,7 +243,8 @@ follows the operator's turn mode and rails. What makes it a learning run:
 - **Served is not read:** only an acknowledged read is learned (`reading.acknowledge`; undo:
   `runs.reread`); run health → brain-findings.md.
 - **Triage** (`triage` module docstring) orders what is due, never filters it: a deterministic, cached, counts-only
-  verdict per due session; `brain_read` serves best first and reads any due one by `source`.
+  verdict per due session; `brain_read` serves best first and reads any due one by `source`, or goes on with one the run left
+  part-read (`reading._set_aside`).
 - **`brain_emit`** writes one output of a declared kind, about the run's own subject, citing sources, and a `key`
   naming what it is: a repeat folds into the open finding with that key (below). Every cited
   source must be one this run read and must still be eligible now, or nothing is written. The lineage
