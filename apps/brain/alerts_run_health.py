@@ -10,9 +10,14 @@ was served and left notes raises nothing here. WHO HAS IT:
   learner's accountable admin), who is told once, unless the investigation is with a person already.
 
 It is a true condition, not an event: the next run of the target that reads cleanly ends it, and a new bad run raises
-it again (its fingerprint is the run). A failed turn is told by `harness.alerts.turn_failure`, not here. Counts, kinds
+it again (its fingerprint is the run). A target that has NEVER run a day after its first slot is told too
+(`_never_ran`), to its operator agent only, with why no run starts. A failed turn is told by `harness.alerts.turn_failure`, not here. Counts, kinds
 and the run's own one-line reports; never a word of a session."""
 from __future__ import annotations
+
+from datetime import timedelta
+
+from canopy_cron import next_slots
 
 from apps.attention.alerts import DISMISS, NOTHING_OWED, Action, Raise
 from apps.harness.models import FailureInvestigation, Turn
@@ -26,6 +31,8 @@ SEVERITY = "action"
 HANDLER = "source"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("dismiss",)
+#: How long after its first slot a target may still have no run before that is told.
+FIRST_RUN_WITHIN = timedelta(days=1)
 
 
 def brain_path(workspace: str) -> str:
@@ -44,6 +51,33 @@ def _with_a_person(run: BrainRun) -> bool:
         status=FailureInvestigation.ESCALATED).values_list("turn_ids", flat=True))
 
 
+def _never_ran(t: BrainTarget, now) -> Raise | None:
+    """`t`, on and with no run of any state, once its first slot is `FIRST_RUN_WITHIN` past. With nothing to read there
+    is nothing to repair, so that is only shown; a refusal is its operator agent's work."""
+    s = t.schedule
+    first = next_slots(s.cron, s.timezone, now=t.created_at, count=1)
+    if not first or now - first[0] < FIRST_RUN_WITHIN or BrainRun.objects.filter(target=t).exists():
+        return None
+    refused = targets.why_not(t, accountable=_accountable(t))
+    empty = not refused and not targets.has_new(t)
+    why = refused or ("there is nothing it may read" if empty else "nothing stops one now, and none was started")
+    return Raise(
+        subject_key=f"brain-target:{t.pk}",
+        workspace=t.workspace_id,
+        title=f"{t.capability.name} for {targets.label(t)} has never run",
+        body="It has been switched on for more than a day and has learned nothing yet. Nothing is needed from you.",
+        details=(f"Target {t.pk}, first due {first[0]:%Y-%m-%d %H:%M} UTC. Why no run starts: {why}. "
+                 + ("Check that it is aimed at the right place and that people there let learning read their "
+                    "conversations; if nobody will, take the target off." if empty else
+                    "`run_learning_target` tries one now and answers with the refusal.")),
+        url=brain_path(t.workspace_id),
+        scopes=(f"workspace:{t.workspace_id}",),
+        fingerprint=f"never-ran:{'empty' if empty else 'refused' if refused else 'not-started'}",
+        handler_agent=t.operator.pk,
+        work=NOTHING_OWED if empty else "",
+    )
+
+
 def reconcile(now) -> list[Raise]:
     out: list[Raise] = []
     aimed = list(BrainTarget.objects.filter(schedule__enabled=True)
@@ -54,6 +88,8 @@ def reconcile(now) -> list[Raise]:
     counts = health.reads_of(r.pk for got in latest.values() for r in got)
     for t in aimed:
         rows = [health.of_run(r, counts) for r in latest[t.pk]]
+        if not rows and (never := _never_ran(t, now)) is not None:
+            out.append(never)
         if not rows or not health.could_not_read(rows[0]):
             continue
         run, row, name = latest[t.pk][0], rows[0], f"{t.capability.name} for {targets.label(t)}"
