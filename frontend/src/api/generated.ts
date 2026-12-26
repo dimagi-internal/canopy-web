@@ -4311,7 +4311,7 @@ export interface paths {
         /**
          * Install an app
          * @description `template` installs one from the store (`list_app_store`); `manifest`
-         *     installs one you wrote. Either way it starts enabled and NOT public.
+         *     installs one you wrote. Either way it starts NOT public, and enabled unless `enabled` is false.
          *
          *     `files` carries a manifest's bundle pages (`"kind": "bundle"`, `"entry": "<file>.html"`): a list
          *     of `{path, content_base64 | text | sha256}`, at most 10 MB in all. Files over one request's size
@@ -4341,6 +4341,28 @@ export interface paths {
          *     after a day.
          */
         readonly post: operations["upload_workspace_app_bundle_blobs"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-app-checks/{workspace}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Check an app's manifest as publishing it would, keeping nothing
+         * @description Runs the whole release of `manifest` (validation, what it changes about who sees and does what, its
+         *     scenarios) and undoes it. `ok: false` carries the refusal in `problem`. For whoever could publish it: the
+         *     app's maintainers, and for an app not installed yet, those who manage the workspace's apps.
+         */
+        readonly post: operations["check_workspace_app_version"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -35419,6 +35441,11 @@ export interface components {
             } | null;
             /** Files */
             readonly files?: readonly components["schemas"]["BundleFileIn"][] | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            readonly enabled: boolean;
         };
         /** BundleBlobOut */
         readonly BundleBlobOut: {
@@ -35433,6 +35460,64 @@ export interface components {
         readonly BundleBlobsIn: {
             /** Files */
             readonly files: readonly components["schemas"]["BundleFileIn"][];
+        };
+        /**
+         * AppCheckOut
+         * @description What publishing a manifest would do. Nothing was kept.
+         */
+        readonly AppCheckOut: {
+            /** Ok */
+            readonly ok: boolean;
+            /** Problem */
+            readonly problem: string;
+            /** Key */
+            readonly key: string;
+            /** Installed */
+            readonly installed: boolean;
+            /** Live Version */
+            readonly live_version?: string | null;
+            /** Draft Open */
+            readonly draft_open: boolean;
+            /** Needs Approval */
+            readonly needs_approval: readonly string[];
+            /** Scenarios */
+            readonly scenarios: readonly components["schemas"]["AppCheckScenarioOut"][];
+            /** Ignored */
+            readonly ignored: readonly string[];
+            /** Pages */
+            readonly pages: readonly components["schemas"]["AppCheckPageOut"][];
+        };
+        /** AppCheckPageOut */
+        readonly AppCheckPageOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Title */
+            readonly title: string;
+            /** Audience */
+            readonly audience: string;
+            /** Kind */
+            readonly kind: string;
+        };
+        /** AppCheckScenarioOut */
+        readonly AppCheckScenarioOut: {
+            /** Name */
+            readonly name: string;
+            /** Ok */
+            readonly ok: boolean;
+            /**
+             * Error
+             * @default
+             */
+            readonly error: string;
+        };
+        /** AppCheckIn */
+        readonly AppCheckIn: {
+            /** Manifest */
+            readonly manifest: {
+                readonly [key: string]: unknown;
+            };
+            /** Files */
+            readonly files?: readonly components["schemas"]["BundleFileIn"][] | null;
         };
         /** InstallationPatch */
         readonly InstallationPatch: {
@@ -79923,6 +80008,32 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["BundleBlobOut"][];
+                };
+            };
+        };
+    };
+    readonly check_workspace_app_version: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AppCheckIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppCheckOut"];
                 };
             };
         };

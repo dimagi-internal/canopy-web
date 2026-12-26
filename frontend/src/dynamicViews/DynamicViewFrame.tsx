@@ -206,6 +206,14 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
   if (gestures.current === null) gestures.current = new Gestures(() => pageClickedFrame(frame.current))
   const loads = useRef(0)
   const [height, setHeight] = useState(240)
+  // Whether the page has drawn something of its data: the frame was sent it, and is not empty.
+  // `canopy app preview` waits for it (`data-app-drawn`).
+  const [drawn, setDrawn] = useState(false)
+  const paint = useRef({ sent: false, height: 0 })
+  const painted = useCallback((now: Partial<{ sent: boolean; height: number }>) => {
+    Object.assign(paint.current, now)
+    setDrawn(paint.current.sent && paint.current.height > 0)
+  }, [])
   const [gone, setGone] = useState(false)
   // Bumped by a bundle page's `reload` message: a new key mounts a fresh frame, whose first load is a first load.
   const [epoch, setEpoch] = useState(0)
@@ -290,6 +298,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
     const bundle = view.bundle ? { pages: view.bundle.pages } : undefined
     post({ channel: CHANNEL, type: 'render', code: view.code, data, scope, theme: theme(), app: app?.context, browser: browser?.info, bundle,
       mode: modeInfo(browser), google: opsCatalogue(), ...(host ? { host: { events: [...host.events] } } : {}) })
+    painted({ sent: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [post, load, view.code, view.bundle, ctxKey, scope.view.version, app?.context, browser, host])
 
@@ -326,6 +335,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           panel.current?.dispose()
           gestures.current?.forget()
           loads.current = 0
+          painted({ sent: false, height: 0 })
           setEpoch((e) => e + 1)
           return
         }
@@ -626,7 +636,10 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           return
         }
         case 'resize':
-          if (Number.isFinite(msg.height)) setHeight(Math.min(Math.max(Math.round(msg.height), 80), 20000))
+          if (Number.isFinite(msg.height)) {
+            setHeight(Math.min(Math.max(Math.round(msg.height), 80), 20000))
+            painted({ height: msg.height })
+          }
           return
         case 'error':
           if (msg.source || msg.stack) console.warn('[canopy] page error', msg.source ?? '', msg.stack ?? '')
@@ -674,6 +687,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
     <iframe
       key={epoch}
       ref={frame}
+      data-app-drawn={app && drawn ? '' : undefined}
       title={view.bundle ? scope.view.title : 'Dynamic view'}
       src={view.bundle ? apiUrl(view.bundle.src) : apiUrl(`/dynamic-views/frame/?${new URLSearchParams({ theme: theme(), ...frameQuery })}`)}
       sandbox={view.bundle ? BUNDLE_SANDBOX : 'allow-scripts'}

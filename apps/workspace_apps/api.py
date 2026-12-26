@@ -56,6 +56,8 @@ from .schemas import (
     ActionIn,
     AiCompleteIn,
     AppAgentOut,
+    AppCheckIn,
+    AppCheckOut,
     AppResealIn,
     AppResealOut,
     AppToResealOut,
@@ -342,7 +344,7 @@ def list_workspace_apps(request: HttpRequest, workspace: str) -> list[Installati
 @gate("integrations", setting=True)
 def install_workspace_app(request: HttpRequest, workspace: str, payload: InstallIn) -> Status:
     """`template` installs one from the store (`list_app_store`); `manifest`
-    installs one you wrote. Either way it starts enabled and NOT public.
+    installs one you wrote. Either way it starts NOT public, and enabled unless `enabled` is false.
 
     `files` carries a manifest's bundle pages (`"kind": "bundle"`, `"entry": "<file>.html"`): a list
     of `{path, content_base64 | text | sha256}`, at most 10 MB in all. Files over one request's size
@@ -352,7 +354,7 @@ def install_workspace_app(request: HttpRequest, workspace: str, payload: Install
     files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files else None
     try:
         inst = services.install(workspace_id=workspace, user=request.user, template=payload.template,
-                                manifest=payload.manifest, files=files)
+                                manifest=payload.manifest, files=files, enabled=payload.enabled)
     except LookupError as exc:
         raise HttpError(404, str(exc)) from exc
     except ValueError as exc:
@@ -377,6 +379,25 @@ def upload_workspace_app_bundle_blobs(request: HttpRequest, workspace: str, payl
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
     return Status(201, [BundleBlobOut(**b) for b in out])
+
+
+@router.post("/workspace-app-checks/{workspace}", response=AppCheckOut,
+             summary="Check an app's manifest as publishing it would, keeping nothing")
+@gate("member", kind="request", viewer_write="an app's maintainer may be a viewer granted the role by name")
+def check_workspace_app_version(request: HttpRequest, workspace: str, payload: AppCheckIn) -> AppCheckOut:
+    """Runs the whole release of `manifest` (validation, what it changes about who sees and does what, its
+    scenarios) and undoes it. `ok: false` carries the refusal in `problem`. For whoever could publish it: the
+    app's maintainers, and for an app not installed yet, those who manage the workspace's apps."""
+    _member_or_404(request, workspace)
+    key = payload.manifest.get("key")
+    inst = AppInstallation.objects.filter(workspace_id=workspace, key=key if isinstance(key, str) else "").first()
+    if inst is not None:
+        _require_maintain(request, inst)
+    else:
+        _require_manage(request, workspace)
+    files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files is not None else None
+    return AppCheckOut(**services.check_version(workspace_id=workspace, user=request.user,
+                                                manifest=payload.manifest, files=files))
 
 
 @router.get("/workspace-apps/{workspace}/{key}", response=InstallationOut,
