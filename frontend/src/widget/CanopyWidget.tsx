@@ -6,6 +6,7 @@ import { API_BASE, CSRF_COOKIE_NAME, apiUrl } from '@/api/base'
 import { PHONE_QUERY, hasInlineLauncher, onInlineLauncherChanged, setAssistant } from './assistant'
 import { buildPageContext } from './pageContext'
 import { tokenUrlFor } from './grantPage'
+import { currentReads, onReadsChanged } from './pageReads'
 import { currentPageState, hasPageState, onPageStateChanged } from './pageState'
 import { resourceChanged } from './pageInvalidation'
 import { useTheme } from '@/theme/ThemeProvider'
@@ -120,6 +121,7 @@ export function CanopyWidget() {
     let cancelled = false
     let unsubscribe: (() => void) | null = null
     let unsubscribeState: (() => void) | null = null
+    let unsubscribeReads: (() => void) | null = null
 
     async function mount() {
       const { data, response } = await apiV2.GET('/api/embed/self')
@@ -191,16 +193,20 @@ export function CanopyWidget() {
       // true after the user filters mid-conversation.
       //
       // The route layer rides along on every push, so a page that declares
-      // state does not have to restate where it is — and a page that declares
-      // none stays silent rather than announcing an empty screen.
+      // state does not have to restate where it is. What the page has read rides
+      // along too (`pageReads`), and is all a page that declares nothing says:
+      // where it is and what it read, never that the screen is empty.
       const pushState = (state: Record<string, unknown>) => {
         handle.setPageState({
           ...buildPageContext(pathRef.current, searchRef.current),
+          reads: currentReads(),
           ...state,
         })
       }
       if (hasPageState()) pushState(currentPageState())
+      else if (currentReads().length) pushState({})
       unsubscribeState = onPageStateChanged(pushState)
+      unsubscribeReads = onReadsChanged(() => pushState(currentPageState()))
 
       // Mirror the page's registry into the widget, and keep mirroring as the
       // user navigates. Declared with SCHEMAS, because an agent that knows an
@@ -242,6 +248,7 @@ export function CanopyWidget() {
       cancelled = true
       unsubscribe?.()
       unsubscribeState?.()
+      unsubscribeReads?.()
       setAssistant(null)
       handleRef.current?.destroy()
       handleRef.current = null
