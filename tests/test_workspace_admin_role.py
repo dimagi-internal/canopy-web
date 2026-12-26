@@ -112,9 +112,9 @@ def test_an_admin_sees_invite_links_only_for_roles_below_them(adm):
                            invited_by=adm[M.OWNER])
     invites.create_invite(workspace=adm["ws"], email="e@dimagi.com", role=M.EDITOR,
                            invited_by=adm[M.OWNER])
-    rows = {i["email"]: i["token"] for i in _c(adm[M.ADMIN]).get(f"/api/workspaces/{WS}/invites/").json()}
+    rows = {i["email"]: i.get("token", "") for i in _c(adm[M.ADMIN]).get(f"/api/workspaces/{WS}/invites/").json()}
     assert rows["e@dimagi.com"] and not rows["o@dimagi.com"]
-    assert not any(i["token"] for i in _c(adm[M.EDITOR]).get(f"/api/workspaces/{WS}/invites/").json())
+    assert not any("token" in i for i in _c(adm[M.EDITOR]).get(f"/api/workspaces/{WS}/invites/").json())
 
 
 # --- the keys stay the owner's ----------------------------------------------------
