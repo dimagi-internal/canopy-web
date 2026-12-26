@@ -194,7 +194,9 @@ workspace installed from its own manifest, a maintainer (a person or an agent an
 /api/workspace-apps/{workspace}/{key}/versions (tool `publish_workspace_app_version`) with
 {manifest, note}. It is validated like an install, must pass its scenarios, and goes live at once
 (any earlier version can be restored). A maintainer at the `content` level gets a 403 naming each
-change to who can see or do what; that needs the `permissions` level or an admin.
+change to who can see or do what; that needs the `permissions` level or an admin. A NEW thing counts
+too, in a version or a draft: an action that deletes, emails people or writes records after itself
+(`then`), a role's first write to a collection, a collection every member reads.
 
 ALWAYS: one change per request item; tell the person in plain words what you changed and that they
 should open the draft's test copy and try it before publishing. Never claim it is live. If you were

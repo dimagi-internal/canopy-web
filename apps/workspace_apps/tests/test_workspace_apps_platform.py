@@ -215,8 +215,11 @@ def test_a_workspace_cannot_add_then_steps_or_link_actions(world, hiring):
 
 @pytest.mark.parametrize("spec,risk", [
     ({"label": "Add a note", "role": "member", "op": "create", "collection": "note", "input": ["application", "body"]},
+     "lets every member change Note, with “Add a note”"),  # only interviewers and recruiters could
+    ({"label": "Jot", "role": "interviewer", "op": "create", "collection": "note", "input": ["application", "body"]},
      None),
-    ({"label": "Drop a note", "role": "member", "op": "delete", "collection": "note"}, None),
+    ({"label": "Drop a note", "role": "member", "op": "delete", "collection": "note"},
+     "adds “Drop a note”, which lets every member delete Note"),
 ])
 def test_an_added_action_is_stored_and_the_draft_still_reads(world, hiring, spec, risk):
     """An add_action's `action` is its spec (a dict): judging its risk must not use it as a name."""

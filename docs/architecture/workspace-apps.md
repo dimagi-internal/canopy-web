@@ -34,13 +34,18 @@ is the admin's decision, made ahead of time:
 
 - **`content`** publishes only versions that change nothing about who can see or do what.
 - **`permissions`** may also publish ones that do: `connections`, `browser`, roles, who
-  reads a collection or field, public and link surfaces, emails' recipients, retention,
-  `tasks`. The admin pre-approved widening this one app.
+  reads a collection or field, public and link surfaces, deletes, emails (a new one, its
+  recipients, or what holds it back), follow-on steps, retention, `tasks`. The admin
+  pre-approved widening this one app.
 
 The one judge of "changes who can see or do what" is `template_diff.changes(live manifest,
 the manifest going live)` (with `overlay.is_risky` for a draft's own ops), on every way a
 version goes live: a draft, a new version, a rollback (going back is judged like going
-forward). A finding without `access.may_widen` is a 403 naming each one in plain words.
+forward). Something new is judged like a change: a new delete, a new email, a new collection
+every member reads, a role's first write to a collection. An action switched off counts as
+absent, so switching it on is adding it. Another action by a role that already writes a
+collection is ordinary (`apps/workspace_apps/tests/test_new_things_that_widen.py` lists both sides). A finding
+without `access.may_widen` is a 403 naming each one in plain words.
 Every published version records what it changed (`AppVersion.reach_changes`), who published
 it and under which right (`published_under`: `admin`, `maintainer:content`,
 `maintainer:permissions`); grants, level changes and revocations are settings, audited as
