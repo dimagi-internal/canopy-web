@@ -27,6 +27,8 @@ name: CI
 # A queue run leaves out what its changes cannot break: each job asks scripts/ci_scope.py first
 # and skips its own steps. The decision is inside the job, not a `needs:` in front of them, so it
 # costs no wait for one more runner and the gate still requires every job.
+#
+# scripts/ci_local.py runs these jobs' steps on a branch before it is pushed, read from this file.
 
 on:
   push:
@@ -576,31 +578,32 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: git diff --name-only --no-renames "$BASE_SHA"...HEAD | python3 scripts/ci_scope.py --docs
 
-      # The source-walking ratchets (seconds each), plus every Django-suite
-      # test file this PR touched, or that reads a doc it touched. A file deleted by the PR is skipped. The
-      # ratchets listed are the ones that fail a PR on its own; in the queue
-      # each such failure also fails every entry built on top of it.
-      - name: Guard tests
-        id: guards
+      # Every Django-suite test file this PR touched, or that reads a doc it touched. A file
+      # deleted by the PR is skipped.
+      - name: Which test files this PR changed
+        id: changed
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           DOC_READERS: ${{ steps.docs.outputs.backend }}
-          PYTHONPYCACHEPREFIX: /tmp/pycache
         run: |
           CHANGED=$(git diff --name-only --diff-filter=d "$BASE_SHA"...HEAD \
             | grep -E '^(tests|apps/[^/]+/tests)/(.*/)?test_[^/]*\.py$' || true)
           CHANGED=$(printf '%s\n' $CHANGED $DOC_READERS | sort -u)
-          # Every guard (a ratchet over the source, docs or a registry) runs here,
-          # so one breaks its own PR instead of ejecting every merge-queue entry
-          # behind it. The guard marker picks them: a new guard needs no edit here.
-          uv run pytest -n auto -q -m "guard and not slow_guard and not needs_migrations"
           # A sweep over the test files would outlast this job's time limit on one machine. The
           # merge queue runs every test on four, and nothing merges without it.
           if [ "$(echo $CHANGED | wc -w)" -gt 60 ]; then
             echo "::notice::$(echo $CHANGED | wc -w) test files changed: the merge queue runs them, not this check."
             CHANGED=
           fi
-          echo "changed=$(echo $CHANGED)" >> "$GITHUB_OUTPUT"
+          echo "files=$(echo $CHANGED)" >> "$GITHUB_OUTPUT"
+
+      # Every guard (a ratchet over the source, docs or a registry) runs here,
+      # so one breaks its own PR instead of ejecting every merge-queue entry
+      # behind it. The guard marker picks them: a new guard needs no edit here.
+      - name: Guard tests
+        env:
+          PYTHONPYCACHEPREFIX: /tmp/pycache
+        run: uv run pytest -n auto -q -m "guard and not slow_guard and not needs_migrations"
 
       # What a doc says must hold: what it cites exists, its links land, and it tells no history.
       - name: The docs' own checks
@@ -625,22 +628,22 @@ jobs:
       # The PR's own test files, on PostgreSQL as in the queue: SQLite would pass what the queue
       # then refuses.
       - name: Start PostgreSQL for the changed test files
-        if: steps.guards.outputs.changed != ''
+        if: steps.changed.outputs.files != ''
         run: >-
           docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 -v /tmp/pgsock:/var/run/postgresql
           --shm-size 1g pgvector/pgvector:pg18
           && timeout 60 bash -c 'until pg_isready -q -h localhost -U postgres; do sleep 1; done'
 
       - name: Build the test database
-        if: steps.guards.outputs.changed != ''
+        if: steps.changed.outputs.files != ''
         uses: ./.github/actions/postgres-test-db
         with:
           workers: "4"
 
       - name: The test files this PR changed, or that read a doc it changed
-        if: steps.guards.outputs.changed != ''
+        if: steps.changed.outputs.files != ''
         env:
-          CHANGED: ${{ steps.guards.outputs.changed }}
+          CHANGED: ${{ steps.changed.outputs.files }}
           PYTHONPYCACHEPREFIX: /tmp/pycache
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
           PG_TEST_SOCKET: /tmp/pgsock
