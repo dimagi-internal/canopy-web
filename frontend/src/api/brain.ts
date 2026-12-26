@@ -62,6 +62,14 @@ export async function getBrainAutonomy(ws: string): Promise<BrainAutonomy> {
   return unwrap(res, 'Could not load what learning may fix by itself') as BrainAutonomy
 }
 
+export type BrainLevelName = NonNullable<components['schemas']['BrainPaceIn']['level']>
+
+/** Choose how hard learning works in `ws` for `days` from now; '' goes back to what its fixes earn (its owners and admins). */
+export async function setBrainLevel(ws: string, level: BrainLevelName, days: number): Promise<BrainAutonomy> {
+  const res = await apiV2.PUT('/api/brain/autonomy/level', { body: { level, days }, headers: pin(ws) })
+  return unwrap(res, 'Could not change how hard learning works') as BrainAutonomy
+}
+
 export type BrainAudits = components['schemas']['BrainAuditsOut']
 export type BrainAudit = components['schemas']['BrainAuditOut']
 export type BrainAuditLabel = components['schemas']['BrainAuditLabelIn']

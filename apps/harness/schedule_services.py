@@ -388,6 +388,7 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
         "routing": schedule.routing,
         "grace_minutes": schedule.grace_minutes,
         "always_run": schedule.always_run,
+        "finish_first": schedule.finish_first,
         "notify": schedule.notify,
         "cli": schedule.cli,
         "last_slot": schedule.last_slot,

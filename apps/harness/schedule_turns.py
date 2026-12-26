@@ -188,6 +188,10 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     makes the run and returns (None, created). With a channel it announces the
     run there, and the turn comes later, once the lead confirms and the channel
     has been read; without one the check-in queues the turn itself.
+
+    A `finish_first` schedule whose last run is still executing starts nothing: the
+    slot is consumed and that run returned (a run past `grace_minutes` is released
+    as any other is, `release_stale_occurrence_turns`, so none holds it forever).
     """
     from .services import enqueue_turn  # services.py imports this module
 
@@ -200,6 +204,13 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     if schedule_hooks.owns(schedule):
         _run, created = schedule_hooks.announce(schedule, slot)
         return None, created
+    if schedule.finish_first and not schedule.run_once_at:
+        busy = _occurrences(schedule).filter(status__in=EXECUTING).order_by("-created_at").first()
+        if busy is not None:
+            if schedule.last_slot is None or slot > schedule.last_slot:
+                schedule.last_slot = slot
+                schedule.save(update_fields=["last_slot", "updated_at"])
+            return busy, False
     key = f"sched:{schedule.id}:{slot.isoformat()}"
     with transaction.atomic():
         running = _job_running(schedule)

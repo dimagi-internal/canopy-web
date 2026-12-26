@@ -9,6 +9,8 @@ Cheap: a line or turn by someone already in it costs one lookup. A line stored i
 signal; `eligibility` reads the session live as well, and the associator refreshes on its next look."""
 from __future__ import annotations
 
+import logging
+
 from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
@@ -17,8 +19,10 @@ from apps.harness import services as harness_services
 from apps.harness.models import Turn
 from apps.harness.signals import session_content_deleted, turn_closed
 
-from . import associate, cascade, elsewhere, health, runs, sources
+from . import associate, cascade, elsewhere, health, runs, sources, targets
 from .models import BrainRun, BrainSource
+
+logger = logging.getLogger(__name__)
 
 
 @receiver(post_save, sender="canopy_sessions.Session", dispatch_uid="brain_activity_fold_schedules_association")
@@ -110,3 +114,12 @@ def _run_ends_with_its_turn(sender, turn, **kwargs):
         runs.finish(run, ok=turn.status == Turn.DONE)
         if turn.status == Turn.DONE:
             health.investigate(BrainRun.objects.select_related("capability").get(pk=run.pk), turn)
+            transaction.on_commit(lambda: _carry_on(run))
+
+
+def _carry_on(run) -> None:
+    """The next run of this one's target, when sessions are still due (`targets.carry_on`). The ended turn never fails for it."""
+    try:
+        targets.carry_on(run)
+    except Exception:  # noqa: BLE001 — its next time comes round anyway
+        logger.exception("run %s was not followed", run.pk)

@@ -8,7 +8,8 @@ today's use. A run stops cleanly at a cap, never in the middle of a source or an
 * **outputs per run** and **per day**: `brain_emit` refuses the next one with the reason (`emit.emit`); a repeat that
   folds into an existing finding (`findings`) writes no new output and costs nothing;
 * **runs per day**, **outputs per day** and **tokens per day**: a fire or a Run now starts nothing once one is spent,
-  and leaves a `brain.target` event saying which (`targets.why_not`).
+  and leaves a `brain.target` event saying which (`targets.why_not`). While the workspace's owners have learning at its
+  maximum (`pace.flat_out`), runs and outputs a day are not counted: only the token cap ends a day.
 
 A target also says how far back its runs read and how long a finding stays fresh (`lookback_days`, `fade_days`,
 `fade_days_by_type`, set by the same people on the same form): a run reads only sessions active in the last
@@ -30,6 +31,7 @@ from django.utils import timezone
 
 from apps.events.models import SessionUsage
 
+from . import pace
 from .models import BrainOutput, BrainRun, BrainRunRead, BrainTarget
 
 #: A target's budget unless its managers set another; what `BrainTarget`'s columns default to.
@@ -140,10 +142,10 @@ def today(target: BrainTarget, now=None) -> dict:
 
 def start_refusal(target: BrainTarget, now=None) -> str:
     """Why `target` may start no run today for its budget, or ""."""
-    lim, used = limits(target), today(target, now)
-    if used["runs"] >= lim.max_runs_per_day:
+    lim, used, counted = limits(target), today(target, now), not pace.flat_out(target.workspace_id)
+    if counted and used["runs"] >= lim.max_runs_per_day:
         return f"its budget of {lim.max_runs_per_day} run(s) a day is spent"
-    if used["outputs"] >= lim.max_outputs_per_day:
+    if counted and used["outputs"] >= lim.max_outputs_per_day:
         return f"its budget of {lim.max_outputs_per_day} output(s) a day is spent"
     if lim.max_tokens_per_day is not None and used["tokens"] >= lim.max_tokens_per_day:
         return f"its budget of {lim.max_tokens_per_day} tokens a day is spent"
@@ -156,7 +158,7 @@ def run_left(run: BrainRun) -> dict:
     read = BrainRunRead.objects.filter(run=run).count()
     wrote = BrainOutput.objects.filter(run=run).count()
     outputs = lim.max_outputs_per_run - wrote
-    if run.target_id is not None:
+    if run.target_id is not None and not pace.flat_out(run.target.workspace_id):
         outputs = min(outputs, lim.max_outputs_per_day - today(run.target)["outputs"])
     return {"sources": max(0, lim.max_sources_per_run - read), "outputs": max(0, outputs)}
 

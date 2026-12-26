@@ -13,6 +13,7 @@ const getBrainRuns = vi.fn<typeof BrainApi.getBrainRuns>()
 const listBrainOutputs = vi.fn<typeof BrainApi.listBrainOutputs>()
 const getBrainOutput = vi.fn<typeof BrainApi.getBrainOutput>()
 const getBrainAutonomy = vi.fn<typeof BrainApi.getBrainAutonomy>()
+const setBrainLevel = vi.fn<typeof BrainApi.setBrainLevel>()
 const getBrainAudits = vi.fn<typeof BrainApi.getBrainAudits>()
 const labelBrainAudit = vi.fn<typeof BrainApi.labelBrainAudit>()
 const runTargetNow = vi.fn<typeof BrainApi.runTargetNow>()
@@ -31,7 +32,7 @@ const listLearningGroups = vi.fn<typeof BrainApi.listLearningGroups>()
 const createLearningGroup = vi.fn<typeof BrainApi.createLearningGroup>()
 const deleteLearningGroup = vi.fn<typeof BrainApi.deleteLearningGroup>()
 vi.mock(import('@/api/brain'), () => ({
-  getBrainScorecard, getFixPlan, askFix, getBrainAutonomy, getBrainAudits, labelBrainAudit,
+  getBrainScorecard, getFixPlan, askFix, getBrainAutonomy, setBrainLevel, getBrainAudits, labelBrainAudit,
   getBrainState, getBrainLinks, getBrainRuns, listBrainOutputs, getBrainOutput, runTargetNow, addTarget, removeTarget, setLearningReads,
   listLearningGroups, createLearningGroup, deleteLearningGroup,
   configureLearner, acknowledgeFlag, setOutputStatus, setTargetBudget, whyNotRead, OUTPUTS_READ: 500 as const,
@@ -157,11 +158,13 @@ function setup(owner = false, url = '/w/dimagi/brain?tab=setup') {
   if (!listBrainOutputs.getMockImplementation()) serve(OUTPUTS)
   if (!getBrainOutput.getMockImplementation()) getBrainOutput.mockRejectedValue(new Error('No such output'))
   getBrainScorecard.mockResolvedValue(SCORECARD)
-  getBrainAutonomy.mockResolvedValue({ held: 9, judged: 13, level: 'Starting', per_day: 5, started_today: 2, left_today: 3,
+  getBrainAutonomy.mockResolvedValue({ held: 9, judged: 13, level: 'Maximum', earned: 'Careful', chosen: 'Maximum',
+    chosen_until: '2027-01-02T12:00:00Z', chosen_by: 'Olive', can_choose: owner, started_today: 2,
     early_days: 5, early_held: 30, early_judged: 36, may_fix: [OUTPUTS[0]], levels: [
-    { name: 'Stopped', now: false, judged: 20, held: 0, per_day: 0, days: 0, sessions: 0, sure: 1 },
-    { name: 'Starting', now: true, judged: 0, held: 0, per_day: 5, days: 7, sessions: 2, sure: 0.5 },
-    { name: 'Trusted', now: false, judged: 40, held: 0.75, per_day: 20, days: 14, sessions: 1, sure: 0.7 }] })
+    { name: 'Stopped', now: false, earned: true, judged: 20, held: 0, days: 0, sure: 1, sure_once: null },
+    { name: 'Careful', now: false, earned: true, judged: 0, held: 0, days: 7, sure: 0.5, sure_once: null },
+    { name: 'Bold', now: false, earned: true, judged: 40, held: 0.75, days: 30, sure: 0.4, sure_once: 0.7 },
+    { name: 'Maximum', now: true, earned: false, judged: 0, held: 0, days: null, sure: 0.25, sure_once: 0.25 }] })
   getBrainAudits.mockResolvedValue({ pending: [], types: ['friction', 'wrong_fact'] })
   labelBrainAudit.mockImplementation(async (_ws: string, id: number) => partial({ id }))
   listLearningGroups.mockResolvedValue([{ workspace: 'dimagi', handle: 'kc-and-mbw', name: 'KC and MBW', about: 'Photos',
@@ -382,11 +385,24 @@ describe('BrainPage', () => {
 
   it('says what learning may fix by itself, and the share of fixes that held that earned it', async () => {
     setup(false, '/w/dimagi/brain?tab=setup')
-    expect(await screen.findByText(/9 of the last 13 fixes held\. Counting every fix at least 5 days old, 30 of 36 have held so far\. 1 open finding qualifies now, and 3 more may start today\./)).toBeTruthy()
-    const row = (name: string) => screen.getByText(name).closest('tr')?.textContent
-    expect(row('Starting')).toContain('Up to 5 a day, from the last 7 days, seen in 2 or more sessions')
-    expect(row('Trusted')).toContain('75% or more hold, over 40 or more fixes')
+    expect(await screen.findByText(/9 of the last 13 fixes held\. Counting every fix at least 5 days old, 30 of 36 have held so far\. 1 open finding qualifies now, and 2 were started today\./)).toBeTruthy()
+    const row = (name: string) => screen.getAllByRole('row').find((r) => r.textContent?.startsWith(name))?.textContent
+    expect(row('Careful')).toContain('From the last 7 days, at least 50% sure, never one seen in a single session')
+    expect(row('Bold')).toContain('75% or more hold, over 40 or more fixes')
+    expect(row('Bold')).toContain('or 70% if seen in a single session')
+    expect(row('Maximum (now)')).toContain('Any that has not faded, at least 25% sure, even if seen in a single session')
     expect(row('Stopped')).toContain('Nothing')
+    expect(screen.getByText(/Maximum was chosen by Olive until .*2027\. After that it is back to Careful/)).toBeTruthy()
+    expect(screen.queryByLabelText('Level')).toBeNull()
+  })
+
+  it('lets an owner choose how hard learning works, for how long, or go back to what its fixes earn', async () => {
+    setup(true, '/w/dimagi/brain?tab=setup')
+    fireEvent.change(await screen.findByLabelText('For how long'), { target: { value: '14' } })
+    setBrainLevel.mockImplementation(async (ws: string) => ({ ...(await getBrainAutonomy(ws)), level: 'Careful', chosen: '', chosen_until: null }))
+    fireEvent.change(screen.getByLabelText('Level'), { target: { value: '' } })
+    await waitFor(() => expect(setBrainLevel).toHaveBeenCalledWith('dimagi', '', 14))
+    await waitFor(() => expect(screen.queryByText(/Maximum was chosen/)).toBeNull())
   })
 
   it('keeps a shipped fix apart as watching until its problem has stayed away', async () => {

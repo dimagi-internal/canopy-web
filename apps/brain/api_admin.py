@@ -38,6 +38,7 @@ from . import (
     opinions,
     outcomes,
     outputs,
+    pace,
     person,
     recheck,
     registry,
@@ -323,29 +324,37 @@ def review_queue(request: HttpRequest, cap: int = review.CAP) -> dict:
 @router.get("/brain/autonomy", response=BrainAutonomyOut, summary="What learning may fix with nobody asked")
 @gate("authenticated")  # visible_to, then only the ones you may decide; the counts carry no words
 def get_autonomy(request: HttpRequest) -> dict:
-    """How many of learning's recent fixes stopped their problem, the level that has earned, and what the level lets an
-    operator agent fix with nobody asked: how many a day, how many of those are left today whichever run started the others,
-    and the open findings that qualify now (`may_fix`, best first,
-    only the ones you may decide), more than one day's worth when there are. High stakes and anything that needs a
-    person's choice are never among them. Pinned to a workspace, that workspace's and the ones below it."""
+    """How many of learning's recent fixes stopped their problem, how hard learning works for it (the level its owners chose
+    until a date, else the one that record earns), and what an operator agent may fix with nobody asked: every open finding
+    the level offers now (`may_fix`, best first, only the ones you may decide), with no number a day. High stakes and
+    anything that needs a person's choice are never among them. Pinned to a workspace, that workspace's and the ones below
+    it."""
+    return autonomy_out(request)
+
+
+def autonomy_out(request: HttpRequest) -> dict:
     as_person = manager_leg_open(request)
-    acting = None if as_person else actor_mod.resolve(request)[0]
-    acting = acting if acting is not None and acting.is_agent else None
+    actor = actor_mod.resolve(request)[0]
+    acting = actor if not as_person and actor is not None and actor.is_agent else None
     slugs, memo = scope.of_request(request), {}
     held, judged = autonomy.fixes_judged(slugs)
     early_held, early_judged = autonomy.fixes_judged(slugs, days=autonomy.EARLY_DAYS)
-    at = autonomy.level(held, judged)
-    started = autonomy.started_today(slugs)
+    earned, ws = autonomy.level(held, judged), getattr(request, "workspace_slug", None) or ""
+    setting = pace.chosen(ws)
+    at = autonomy.in_force(earned, setting)
     rows = [o for o in outputs.visible_to(request.user, as_person=as_person, acting=acting)
             .select_related("capability", "status_by", "run__session__agent")
             .filter(workspace_id__in=slugs, status=findings.OPEN)
             if (findings.actor_may_set(acting, o) if acting is not None
                 else as_person and findings.acts_for(request.user, o, memo))]
-    return {"held": held, "judged": judged, "level": at.name, "per_day": at.per_day,
-            "started_today": started, "left_today": max(0, at.per_day - started),
+    return {"held": held, "judged": judged, "level": at.name, "earned": earned.name,
+            "chosen": setting.level if setting else "", "chosen_until": setting.until if setting else None,
+            "chosen_by": (u.get_full_name() or u.email) if setting and (u := setting.updated_by) else "",
+            "can_choose": bool(ws) and actor is not None and actor.may_manage(ws),
+            "started_today": autonomy.started_today(slugs),
             "early_days": autonomy.EARLY_DAYS, "early_held": early_held, "early_judged": early_judged,
             "levels": [{**asdict(lv), "now": lv is at} for lv in (autonomy.STOPPED, *autonomy.LEVELS)],
-            "may_fix": outputs_out(request.user, autonomy.may_fix(rows, at)[:50], as_person=as_person, acting=acting)}
+            "may_fix": outputs_out(request.user, autonomy.may_fix(rows, at)[:200], as_person=as_person, acting=acting)}
 
 
 def _audit_out(a) -> dict:

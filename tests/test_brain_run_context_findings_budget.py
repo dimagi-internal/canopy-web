@@ -6,13 +6,15 @@ import pytest
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.brain import budget, context, emit, findings, reading, sources, targets
+from apps.brain import budget, context, emit, findings, pace, reading, runs, sources, targets
 from apps.brain.models import BrainOutput, BrainRun, LearningConsent, OutputLineage
 from apps.brain.schemas import BrainRunContext
 from apps.canopy_sessions.models import Message, Session
 from apps.events.models import SessionUsage
+from apps.harness import services
+from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.brain_world import aim, brain_world, member, reads, start_target as _start, user
+from tests.fixtures.brain_world import aim, brain_world, fire, member, read_page, reads, start_target as _start, user
 from tests.fixtures.accounts import logged_in as _c
 from tests.fixtures.built_once import built_once
 
@@ -84,8 +86,6 @@ def test_a_repeat_with_the_same_key_folds_into_the_open_finding(w):
     first = _start(w)
     out = _finding(w, first)
     assert out.folded is False and out.status == "open" and out.seen == 1
-    from apps.brain import runs
-
     runs.finish(first, ok=True)
     _chat(w["ws"], w["alice"], "it timed out again")
     second = _start(w)
@@ -98,8 +98,6 @@ def test_a_repeat_with_the_same_key_folds_into_the_open_finding(w):
 
 
 def test_a_dismissed_finding_takes_a_repeat_in_and_stays_dismissed(w):
-    from apps.brain import runs
-
     first = _start(w)
     out = _finding(w, first)
     findings.set_status(out, "dismissed", by=w["owner"])
@@ -171,8 +169,6 @@ def test_a_run_s_outputs_stop_at_its_budget_and_a_repeat_costs_nothing(w):
 
 
 def test_a_target_starts_no_run_past_its_daily_budget(w):
-    from apps.brain import runs
-
     targets.set_budget(w["target"], max_runs_per_day=1)
     first = _start(w)
     runs.finish(first, ok=False)
@@ -181,8 +177,6 @@ def test_a_target_starts_no_run_past_its_daily_budget(w):
 
 
 def test_tokens_a_day_are_checked_before_a_run_starts(w):
-    from apps.brain import runs
-
     targets.set_budget(w["target"], max_tokens_per_day=1000)
     first = _start(w)
     runs.finish(first, ok=False)
@@ -212,3 +206,69 @@ def test_the_outputs_list_never_mixes_organisations_unpinned(w):
     WorkspaceMembership.objects.create(user=w["owner"], workspace=zeta, role=WorkspaceMembership.OWNER)
     assert _c(w["owner"]).get("/api/brain/outputs/").status_code == 422           # two trees: name one
     assert _c(w["owner"]).get("/api/w/acme/brain/outputs/").status_code == 200
+
+
+# ---- a run that ends with sessions still due is followed at once ------------------------------------------------
+
+def _end(run):
+    turn = Turn.objects.get(chat_session_id=run.session_id)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING)
+    turn.refresh_from_db()
+    services.finish_turn(turn, status=Turn.DONE)
+
+
+def _next(w, run):
+    return BrainRun.objects.filter(target=w["target"], pk__gt=run.pk).first()
+
+
+@pytest.fixture()
+def behind(w, django_capture_on_commit_callbacks):
+    """A target with more sessions due than one run reads: (a run that read one of them, how to end it)."""
+    for i in range(targets.CARRY_ON_LEAST):
+        _chat(w["ws"], w["alice"], f"more work {i}")
+    [run] = fire(w["target"])
+    read_page(run, limit=1)
+
+    def end(which):
+        with django_capture_on_commit_callbacks(execute=True):
+            _end(which)
+    return run, end
+
+
+def test_a_run_that_ends_with_sessions_due_is_followed_at_once(w, behind):
+    run, end = behind
+    end(run)
+    following = _next(w, run)
+    assert following.state == BrainRun.OPEN and following.slot is None
+    end(following)                                                          # it read nothing, so none follows it
+    assert _next(w, following) is None
+
+
+def test_a_run_that_failed_or_leaves_few_due_is_not_followed(w, behind):
+    run, end = behind
+    runs.finish(run, ok=False)
+    assert _next(w, run) is None
+    [again] = fire(w["target"])
+    while reading.candidates(again).count() >= targets.CARRY_ON_LEAST:
+        read_page(again, limit=1)
+    end(again)
+    assert _next(w, again) is None
+
+
+def test_carrying_on_keeps_to_the_days_budget_until_the_owners_ask_for_the_maximum(w, behind):
+    run, end = behind
+    targets.set_budget(w["target"], max_runs_per_day=1)
+    end(run)
+    assert _next(w, run) is None
+    pace.choose(w["target"].workspace, "Bold", days=7, by=w["owner"])
+    assert targets.carry_on(run) is None
+    pace.choose(w["target"].workspace, "Maximum", days=7, by=w["owner"])
+    assert targets.carry_on(run).state == BrainRun.OPEN
+
+
+def test_a_target_switched_off_is_not_carried_on(w, behind):
+    run, end = behind
+    w["target"].schedule.enabled = False
+    w["target"].schedule.save()
+    end(run)
+    assert _next(w, run) is None

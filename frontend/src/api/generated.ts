@@ -24984,11 +24984,11 @@ export interface paths {
         };
         /**
          * What learning may fix with nobody asked
-         * @description How many of learning's recent fixes stopped their problem, the level that has earned, and what the level lets an
-         *     operator agent fix with nobody asked: how many a day, how many of those are left today whichever run started the others,
-         *     and the open findings that qualify now (`may_fix`, best first,
-         *     only the ones you may decide), more than one day's worth when there are. High stakes and anything that needs a
-         *     person's choice are never among them. Pinned to a workspace, that workspace's and the ones below it.
+         * @description How many of learning's recent fixes stopped their problem, how hard learning works for it (the level its owners chose
+         *     until a date, else the one that record earns), and what an operator agent may fix with nobody asked: every open finding
+         *     the level offers now (`may_fix`, best first, only the ones you may decide), with no number a day. High stakes and
+         *     anything that needs a person's choice are never among them. Pinned to a workspace, that workspace's and the ones below
+         *     it.
          */
         readonly get: operations["get_autonomy"];
         readonly put?: never;
@@ -26056,6 +26056,30 @@ export interface paths {
          *     audited and listed on the brain page.
          */
         readonly put: operations["set_learning_reads"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/autonomy/level": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Choose how hard learning works in a workspace (its owners and admins)
+         * @description Choose the level learning works at in the workspace the request is pinned to, and below it, for `days` from now;
+         *     after that the level its fixes earn is back, as it is at once with an empty `level`. A level says which findings an
+         *     operator agent works with nobody asked, never how many. At Maximum it works every low-stakes finding that has not
+         *     faded, checking first that the problem is still there, and learners read until they have caught up, whatever their runs and outputs a day (a target's token cap still holds).
+         *     High stakes stay a person's at every level, and learning whose fixes fail more than they hold stays stopped.
+         */
+        readonly put: operations["set_autonomy"];
         readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
@@ -45636,6 +45660,11 @@ export interface components {
              * @default false
              */
             readonly always_run: boolean;
+            /**
+             * Finish First
+             * @default false
+             */
+            readonly finish_first: boolean;
             /** Notify */
             readonly notify: readonly string[];
             /**
@@ -45763,6 +45792,11 @@ export interface components {
              */
             readonly always_run: boolean;
             /**
+             * Finish First
+             * @default false
+             */
+            readonly finish_first: boolean;
+            /**
              * Notify
              * @default [
              *       "inbox"
@@ -45822,6 +45856,8 @@ export interface components {
             readonly grace_minutes?: number | null;
             /** Always Run */
             readonly always_run?: boolean | null;
+            /** Finish First */
+            readonly finish_first?: boolean | null;
             /** Notify */
             readonly notify?: readonly string[] | null;
             /** Cli */
@@ -45891,6 +45927,11 @@ export interface components {
              * @default false
              */
             readonly always_run: boolean;
+            /**
+             * Finish First
+             * @default false
+             */
+            readonly finish_first: boolean;
             /** Notify */
             readonly notify: readonly string[];
             /**
@@ -46042,6 +46083,11 @@ export interface components {
              */
             readonly always_run: boolean;
             /**
+             * Finish First
+             * @default false
+             */
+            readonly finish_first: boolean;
+            /**
              * Notify
              * @default [
              *       "inbox"
@@ -46083,6 +46129,8 @@ export interface components {
             readonly grace_minutes?: number | null;
             /** Always Run */
             readonly always_run?: boolean | null;
+            /** Finish First */
+            readonly finish_first?: boolean | null;
             /** Notify */
             readonly notify?: readonly string[] | null;
             /** Cli */
@@ -69805,25 +69853,25 @@ export interface components {
              */
             readonly held: number;
             /**
-             * Per Day
-             * @description How many fixes a day an operator may start with nobody asked.
+             * Earned
+             * @description Whether a record earns it. If not, only the workspace's owners choose it.
              */
-            readonly per_day: number;
+            readonly earned: boolean;
             /**
              * Days
-             * @description Only findings that happened, or were checked, within this many days.
+             * @description Only findings that happened, or were checked, within this many days; null: any still fresh.
              */
-            readonly days: number;
-            /**
-             * Sessions
-             * @description Only findings seen in at least this many sessions, or that came back after a fix.
-             */
-            readonly sessions: number;
+            readonly days: number | null;
             /**
              * Sure
-             * @description Only findings learning is at least this sure of today.
+             * @description How sure learning must be today of one seen in two or more sessions, or back after a fix.
              */
             readonly sure: number;
+            /**
+             * Sure Once
+             * @description How sure it must be of one seen in a single session; null: never those.
+             */
+            readonly sure_once: number | null;
         };
         /**
          * BrainAutonomyOut
@@ -69842,24 +69890,39 @@ export interface components {
             readonly held: number;
             /**
              * Level
-             * @description The level that record earns.
+             * @description The level in force: the one chosen, else the one the record earns. Stopped stands whatever was chosen.
              */
             readonly level: string;
             /**
-             * Per Day
-             * @description How many fixes a day that allows, in all runs together.
+             * Earned
+             * @description The level the record earns.
              */
-            readonly per_day: number;
+            readonly earned: string;
+            /**
+             * Chosen
+             * @description The level the workspace's owners (or an ancestor's) chose, or empty.
+             */
+            readonly chosen: string;
+            /**
+             * Chosen Until
+             * @description When that choice ends and the earned level is back.
+             */
+            readonly chosen_until: string | null;
+            /**
+             * Chosen By
+             * @description Who chose it, when they are still here.
+             */
+            readonly chosen_by: string;
+            /**
+             * Can Choose
+             * @description Whether you may choose this workspace's level.
+             */
+            readonly can_choose: boolean;
             /**
              * Started Today
              * @description Findings an agent took up since midnight UTC with nobody asking.
              */
             readonly started_today: number;
-            /**
-             * Left Today
-             * @description How many more may be started today.
-             */
-            readonly left_today: number;
             /**
              * Early Days
              * @description A first look at the newest fixes is taken after this many days. It earns nothing.
@@ -69882,7 +69945,7 @@ export interface components {
             readonly levels: readonly components["schemas"]["BrainAutonomyLevel"][];
             /**
              * May Fix
-             * @description The open findings the level allows, best first, at most 50; `left_today` says how many of them to start.
+             * @description The open findings the level offers, best first, at most 200. No number of them a day: all of them are to be worked.
              */
             readonly may_fix: readonly components["schemas"]["BrainOutputOut"][];
         };
@@ -72851,6 +72914,21 @@ export interface components {
              * @description On, off, or null to inherit from the nearest workspace above that sets it.
              */
             readonly on: boolean | null;
+        };
+        /** BrainPaceIn */
+        readonly BrainPaceIn: {
+            /**
+             * Level
+             * @description How hard learning works here, least first; empty to go back to the level its fixes earn.
+             * @enum {string}
+             */
+            readonly level: "" | "Careful" | "Steady" | "Bold" | "Maximum";
+            /**
+             * Days
+             * @description For how many days from now.
+             * @default 7
+             */
+            readonly days: number;
         };
         /** LearnerConfigIn */
         readonly LearnerConfigIn: {
@@ -109584,6 +109662,48 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["LearningReadsOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_autonomy: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainPaceIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainAutonomyOut"];
                 };
             };
             /** @description Forbidden */

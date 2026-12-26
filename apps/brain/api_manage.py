@@ -51,6 +51,7 @@ from . import (
     eligibility,
     groups,
     learning_reads,
+    pace,
     participants,
     readers,
     registry,
@@ -58,9 +59,11 @@ from . import (
     sources,
     targets,
 )
-from .api_admin import _cap_out
+from .api_admin import _cap_out, autonomy_out
 from .models import ABOUT_A_PERSON, BrainCapability, BrainRun, BrainRunArtifact, BrainTarget, agrees
 from .schemas import (
+    BrainAutonomyOut,
+    BrainPaceIn,
     BrainRunRereadIn,
     BrainRunRereadOut,
     BrainRunState,
@@ -212,6 +215,33 @@ def set_learning_reads(request: HttpRequest, payload: LearningReadsIn) -> dict:
                       summary=(f"{actor.label} set learning reads in {ws} from {_word(before.own)} to "
                                f"{_word(after.own)} (in effect: {'on' if after.on else 'off'})"))
     return reads_out(actor, ws)
+
+
+@router.put("/brain/autonomy/level", response={200: BrainAutonomyOut, **refusals(403, 422)},
+            summary="Choose how hard learning works in a workspace (its owners and admins)")
+@gate("brain.manage", setting=True)  # an owner or admin here or above, or a canopy admin; a person or an admin agent
+def set_autonomy(request: HttpRequest, payload: BrainPaceIn) -> dict:
+    """Choose the level learning works at in the workspace the request is pinned to, and below it, for `days` from now;
+    after that the level its fixes earn is back, as it is at once with an empty `level`. A level says which findings an
+    operator agent works with nobody asked, never how many. At Maximum it works every low-stakes finding that has not
+    faded, checking first that the problem is still there, and learners read until they have caught up, whatever their runs and outputs a day (a target's token cap still holds).
+    High stakes stay a person's at every level, and learning whose fixes fail more than they hold stays stopped."""
+    actor = actor_mod.of(request)
+    ws = _pinned(request)
+    if not actor.may_manage(ws):
+        raise ProblemError(403, f"Only {ws}'s owners and admins (or an ancestor's) choose how hard learning works there",
+                           type_=TYPE_FORBIDDEN)
+    workspace = Workspace.objects.get(slug=ws)
+    before = pace.chosen(ws)
+    before = {"level": before.level, "until": before.until.isoformat()} if before else None
+    after = pace.choose(workspace, payload.level, days=payload.days, by=actor.user)
+    after = {"level": after.level, "until": after.until.isoformat()} if after else None
+    actor_mod.note(request, actor)
+    audit.note_change(scope=f"workspace:{ws}/brain_pace", before=before, after=after, workspace=workspace,
+                      summary=(f"{actor.label} set how hard learning works in {ws} to {payload.level} for {payload.days} days"
+                               if payload.level else f"{actor.label} set how hard learning works in {ws} back to what its "
+                               "fixes earn"))
+    return autonomy_out(request)
 
 
 @router.patch("/brain/learners/{slug}/", response={200: CapabilityOut, **refusals(403, 404, 422)},

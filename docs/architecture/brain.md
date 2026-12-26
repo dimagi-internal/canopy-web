@@ -390,6 +390,10 @@ brain page, a setting. A run stops cleanly at a cap, never mid-source or mid-out
 cap starts nothing (`budget.start_refusal`, in `targets.why_not`). Tokens are checked before a run starts, never during
 one (canopy-web cannot stop a model mid-turn); a run is one turn by construction.
 
+**A run is followed at once while sessions are still due** (`targets.carry_on`). One conversation holds only some thirty
+pages, so a run ends itself with the rest due, whatever its budget. When it read something, ended cleanly and left
+`CARRY_ON_LEAST` or more, its target's next run starts then, within the day's budget, not at the target's next time.
+
 **Run now** on the brain page (`targets.run_now`) is the target's schedule's own Run now: one run, answering to the
 schedule's creator, with who pressed it recorded, or the reason it cannot start. Adding and taking away a target are
 settings of the same people, for `<ws>` or a workspace below it (`api_manage.may_manage_target`).

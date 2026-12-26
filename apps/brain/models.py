@@ -732,6 +732,20 @@ class WorkspaceLearningReads(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
+class BrainPace(models.Model):
+    """How hard learning works in one workspace, chosen by its owners and admins until a date (`pace`). No row, or a date
+    that passed: the level its fixes earn (`autonomy.level`)."""
+
+    workspace = models.OneToOneField("workspaces.Workspace", on_delete=models.CASCADE, primary_key=True,
+                                     related_name="brain_pace")
+    #: The name of one of `autonomy.LEVELS`.
+    level = models.CharField(max_length=20)
+    until = models.DateTimeField()
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+
 class BrainRunArtifact(models.Model):
     """Something a learning run's turn made in canopy-web, or reported making outside it (a PR, an issue, a link).
     Recorded by the server from the turn's own credential (`lineage`), never by the skill, with `OutputLineage`
