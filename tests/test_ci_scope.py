@@ -109,10 +109,14 @@ def test_the_nightly_watch_names_a_test_that_reads_out_there_unknown(monkeypatch
     docs, runner = str(ROOT / "docs"), str(ROOT / "runner" / "canopy_acp")
     monkeypatch.setattr(_outside.sys, "path", [runner])
 
-    watch._during("tests/test_ci_scope.py::test_x")  # a known reader
+    watch._begin("tests/test_ci_scope.py::test_x")  # a known reader
     hooks[0]("open", (f"{docs}/a.md", "r", 0))
-    watch._during("tests/test_board_counts.py::test_x")
+    watch._end()
+    watch._begin("tests/test_board_counts.py::test_x")
     hooks[0]("open", (str(ROOT / "apps" / "a.py"), "r", 0))
     hooks[0]("os.listdir", (runner,))  # the import system
+    watch._end()
+    watch._begin("tests/test_board_counts.py::test_x")
+    hooks[0]("open", (f"{docs}/a.md", "r", 0))
     with pytest.raises(AssertionError, match="tests/test_board_counts.py opened"):
-        hooks[0]("open", (f"{docs}/a.md", "r", 0))
+        watch._end()

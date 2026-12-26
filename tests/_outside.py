@@ -15,6 +15,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 OUTSIDE = ("frontend", "runner", "docs", "site")
 
@@ -56,35 +58,49 @@ class Watch:
 
     def __init__(self) -> None:
         self.file: str | None = None
+        self.opened: str | None = None
+        self.imports: dict[str | None, str] = {}
         self.places = tuple(f"{ROOT / d}{os.sep}" for d in OUTSIDE)
         sys.addaudithook(self._saw)
 
     def _saw(self, event: str, args: tuple) -> None:
-        if self.file is None or event not in ("open", "os.listdir", "os.scandir"):
+        # Only noted: raised from here, it would reach whoever opened the file, often a thread
+        # whose death leaves the test waiting for ever.
+        if self.file is None or self.opened or event not in ("open", "os.listdir", "os.scandir"):
             return
         path = args[0]
         if not isinstance(path, (str, os.PathLike)) or not os.path.abspath(path).startswith(self.places):
             return
-        if event != "open" and os.fspath(path) in sys.path:
-            return  # Python looking for a module, not the test
-        reader, self.file = self.file, None  # so reporting it does not come back here
-        raise AssertionError(
-            f"{reader} opened {path}, and tests/_outside.py does not know it reads anything outside the "
+        if event == "open" or os.fspath(path) not in sys.path:  # else Python looking for a module
+            self.opened = os.fspath(path)
+
+    def _begin(self, nodeid: str) -> None:
+        rel = nodeid.split("::")[0]
+        self.opened = None
+        self.file = rel if rel.endswith(".py") and not reads_outside(rel) else None
+
+    def _end(self) -> None:
+        reader, opened = self.file, self.opened or self.imports.get(self.file)
+        self.file = None
+        assert not opened, (
+            f"{reader} opened {opened}, and tests/_outside.py does not know it reads anything outside the "
             "backend, so a merge that changes only that file would skip it. Name the path in the test, "
             "or widen `_NAMES_IT`.")
 
-    def _during(self, nodeid: str) -> None:
-        rel = nodeid.split("::")[0]
-        self.file = rel if rel.endswith(".py") and not reads_outside(rel) else None
-
-    def pytest_collectstart(self, collector) -> None:
-        self._during(collector.nodeid)
-
-    def pytest_collectreport(self) -> None:
+    @pytest.hookimpl(wrapper=True)
+    def pytest_make_collect_report(self, collector):
+        self._begin(collector.nodeid)
+        report = yield
+        if self.opened:  # by importing the file: each of its tests says so
+            self.imports[self.file] = self.opened
         self.file = None
+        return report
 
     def pytest_runtest_logstart(self, nodeid) -> None:
-        self._during(nodeid)
+        self._begin(nodeid)
 
-    def pytest_runtest_logfinish(self) -> None:
-        self.file = None
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_runtest_teardown(self):
+        result = yield
+        self._end()
+        return result
