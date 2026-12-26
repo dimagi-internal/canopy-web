@@ -6,6 +6,7 @@ from __future__ import annotations
 
 
 import pytest
+from canopy_transcript import BLOCK_STRIDE
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
@@ -119,6 +120,24 @@ def test_a_session_that_grew_well_past_its_read_is_read_again_from_there(w):
     [served] = reading.read_next(again, limit=5)["sources"]
     assert served["read_before"] == 2 and served["messages"][0]["index"] == 3
     assert BrainRunRead.objects.get(run=again).through == 2 + 5 + reading.REREAD_ROWS
+
+
+def test_growth_is_counted_in_rows_however_far_apart_they_are_numbered(w):
+    """A runner's session numbers its rows `BLOCK_STRIDE` apart, so one more row is not a session that grew."""
+    s = _chat(w["ws"], w["alice"], "long")
+    first = _start(w)
+    read_page(first)
+    runs.finish(first, ok=True)
+
+    def grow(n):
+        at = Message.objects.filter(session=s).count()
+        for i in range(at, at + n):
+            Message.objects.create(session=s, role=Message.USER, turn_index=i * BLOCK_STRIDE, plaintext="more",
+                                   author={"user_id": w["alice"].pk})
+    grow(reading.REREAD_ROWS - 1)
+    assert targets.has_new(w["target"]) is False
+    grow(1)
+    assert targets.has_new(w["target"]) is True
 
 
 # ---- the run is told the open findings, and folds a repeat ----------------------------------------------------------

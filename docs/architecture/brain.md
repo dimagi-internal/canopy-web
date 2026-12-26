@@ -234,7 +234,8 @@ follows the operator's turn mode and rails. What makes it a learning run:
 
 - **`brain_read`** (the `reading` module docstring is the contract) serves the run's next eligible sources once each,
   best first by triage, only those active within its target's window (an older session is never read and no run walks
-  back through a backlog), leaving out what a clean run of the same feature already read for the same subject unless it
+  back through a backlog), leaving out what a clean run of the same feature already read for the same subject (a workspace
+  and an agent of it count as one: the learner looks for the same things in both, `reading.ONE_READING`) unless it
   grew since. Each comes through the core read (`transcript_read.read`) in the feature's scope (`reading.view_of`; a
   judge never wider than `opening`), secrets scrubbed, never cut by speaker, and a page always fits one tool result
   (`reading.CLIENT_RESULT_CHARS`: a longer MCP result is saved to a file the transcript rail will not let the agent
@@ -243,7 +244,8 @@ follows the operator's turn mode and rails. What makes it a learning run:
 - **Served is not read:** only an acknowledged read is learned (`reading.acknowledge`; undo:
   `runs.reread`); run health → brain-findings.md. A call confirms one page, so of reads sent at once the rest stay
   unconfirmed: every answer names them (`unconfirmed`), and naming one as `source` serves it again.
-- **Triage** (`triage` module docstring) orders what is due, never filters it: a deterministic, cached, counts-only
+- **Triage** (`triage` module docstring) orders what is due, never filters it, sessions no run has read ahead of ones it
+  reads on in (`reading.first_reads`): a deterministic, cached, counts-only
   verdict per due session; `brain_read` serves best first and reads any due one by `source`, or goes on with one the run left
   part-read (`reading._set_aside`).
 - **`brain_emit`** writes one output of a declared kind, about the run's own subject, citing sources, and a `key`

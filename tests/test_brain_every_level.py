@@ -11,11 +11,11 @@ import pytest
 from apps.agents.models import Agent
 from apps.brain import eligibility, reading, registry, runs, sources, targets
 from apps.brain.models import BrainCapability, BrainRun, BrainTarget
-from apps.canopy_sessions.models import Session
+from apps.canopy_sessions.models import Message, Session
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.accounts import logged_in as _client
-from tests.fixtures.brain_world import agree, member, reads, user
+from tests.fixtures.brain_world import agree, member, read_page, reads, user
 from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
@@ -137,6 +137,35 @@ def test_an_agent_target_and_the_workspace_target_run_side_by_side(w):
     b, why = targets.start(one, accountable=w["jj"])
     assert a is not None and b is not None, why
     assert {a.subject_type, b.subject_type} == {"system", "agent"}
+
+
+def test_what_one_of_them_read_is_not_read_again_by_the_other(w):
+    """The same learner looks for the same things in both, so a session is read once, whichever came first."""
+    agree(w["jj"], "system")
+    whole = targets.add(w["system"], workspace=w["dimagi"], by=w["jj"])
+    one = targets.add(w["system"], workspace=w["dimagi"], agent=w["ada"], by=w["jj"])
+    for first, then in ((one, whole), (whole, one)):
+        src = _unattended(w["ada"], w["dimagi"])
+        Message.objects.create(session=src.session, role=Message.ASSISTANT, turn_index=1, plaintext="done")
+        run, why = targets.start(first, accountable=w["jj"])
+        assert run is not None, why
+        assert [x["source"] for x in read_page(run)["sources"]] == [src.pk]
+        runs.finish(run, ok=True)
+        assert targets.has_new(then) is False
+
+
+def test_a_read_for_another_workspace_does_not_count_here(w):
+    """What a run finds is seen in its own workspace and above, so the one below still learns from its session."""
+    agree(w["jj"], "system")
+    above = targets.add(w["system"], workspace=w["dimagi"], by=w["jj"])
+    below = targets.add(w["system"], workspace=w["connect"], by=w["jj"])
+    src = _unattended(w["hal"], w["connect"])
+    Message.objects.create(session=src.session, role=Message.ASSISTANT, turn_index=1, plaintext="done")
+    run, why = targets.start(above, accountable=w["jj"])
+    assert run is not None, why
+    assert [x["source"] for x in read_page(run)["sources"]] == [src.pk]
+    runs.finish(run, ok=True)
+    assert targets.has_new(above) is False and targets.has_new(below) is True
 
 
 def test_an_agent_target_is_for_a_system_learner_and_an_agent_there(w):

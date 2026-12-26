@@ -3,7 +3,8 @@
 A run walks its feature's eligible sources best first (`triage`: a cheap, explainable verdict on each, counts of
 friction and of what is new; ties, and anything past what it triaged, most recently active first by `activity`: the
 session's last activity, the rule its list shows), a few at a time, or any one due source it names (`source`),
-leaving out what it already read and what a clean run of the same feature read for the same subject (unless a removal
+leaving out what it already read and what a clean run of the same feature read for the same subject, a workspace and an
+agent of it counting as one (`ONE_READING`; unless a removal
 asked for it to be derived again, or the session grew by `REREAD_ROWS` rows since: then it is due again and served
 from where that read stopped). A target's run reads only sessions active in its
 window (`budget.lookback_days`): an older one is never read, and nothing walks back through a backlog.
@@ -66,6 +67,8 @@ MAX_SOURCES, MAX_CHARS = 5, 40_000
 #: length. A learner looks for what happened between people and agents; a tool's raw payload is mostly bulk, and a
 #: whole one is a `whole` read away. Any row, `whole` too, is cut to what one call may send (`_fit`), so none overflows.
 TOOL_CLIP, ERROR_CLIP, TEXT_CLIP = 500, 2_000, 20_000
+#: The subjects one learner reads a session once for: how canopy works, over a workspace or for one agent of it.
+ONE_READING = ("system", "agent")
 #: The purpose of a run that decides which project sessions belong to (layer 3 of `associate`): it is served
 #: the title and the person's opening lines only (the core read's `opening` view), and the project's outcome and
 #: open tasks beside them.
@@ -73,7 +76,10 @@ JUDGE = "judge"
 JUDGE_LINES, JUDGE_LINE_CHARS = transcript_read.OPENING_LINES, transcript_read.OPENING_LINE_CHARS
 #: How many rows a session must have grown past where a clean read of it stopped before it is due again (a few turns
 #: of work): a session that keeps going is learned from again, from there on, and one that ticked is not re-read.
+#: Rows are counted, never taken from `turn_index`: a runner's session numbers its rows `BLOCK_STRIDE` apart.
 REREAD_ROWS = 50
+#: Of the sessions a run is served, how many no run has read come before each one that is read on in (`first_reads`).
+FIRST_READS = 2
 
 
 class NotReadingError(RuntimeError):
@@ -159,17 +165,32 @@ def candidates(run: BrainRun):
     if run.purpose != JUDGE:
         # A session that grew well past where its last clean read stopped is due again, from there.
         qs = qs.annotate(_rows=_last_row())
-        due |= Q(_unknown=False, _through__isnull=False, _rows__gte=F("_through") + REREAD_ROWS)
+        grew = Message.objects.filter(session=OuterRef("session_id"), turn_index__gt=OuterRef("_through"))
+        due |= (Q(_unknown=False, _through__isnull=False, _rows__gte=F("_through") + REREAD_ROWS)
+                & Q(Exists(grew.order_by("turn_index")[REREAD_ROWS - 1:REREAD_ROWS])))
     return qs.filter(due).order_by(F("_active").desc(), "-pk")
 
 
 def verdicts(run: BrainRun, due=None) -> list:
-    """The triage verdicts of this run's due sessions, best first (`triage.judge`, in the run's view); none for a
-    judge, which reads a few opening lines of each, newest first. `due`: `candidates(run)` when already built."""
+    """The triage verdicts of this run's due sessions, best first (`triage.judge`, in the run's view), the ones no run
+    has read ahead (`first_reads`); none for a judge, which reads a few opening lines of each, newest first. `due`:
+    `candidates(run)` when already built."""
     view = view_of(run)
     if run.purpose == JUDGE or view == transcript_read.OPENING:
         return []
-    return triage.judge(due if due is not None else candidates(run), view)
+    return first_reads(triage.judge(due if due is not None else candidates(run), view))
+
+
+def first_reads(found: list) -> list:
+    """`found` (verdicts, best first) with `FIRST_READS` sessions no run has read before each one that is read on in,
+    each kind still best first. A long session scores high on every part of it, so by score alone the same few long
+    ones took nearly every read, a page a run, and the rest were never reached."""
+    new, on = [v for v in found if v.after < 0], [v for v in found if v.after >= 0]
+    out = []
+    while new and on:
+        out += [*new[:FIRST_READS], on.pop(0)]
+        del new[:FIRST_READS]
+    return out + new + on
 
 
 def ordered(run: BrainRun, limit: int) -> list:
@@ -203,9 +224,13 @@ def subtree(slug: str) -> set[str]:
 
 def _clean_reads(run: BrainRun):
     """What a clean run of this feature read for this subject AND showed it received (`acknowledge`): a source served
-    whose answer never arrived is not learned, so it stays due."""
-    return BrainRunRead.objects.filter(run__capability_id=run.capability_id, run__subject_type=run.subject_type,
-                                       run__subject=run.subject, run__state=BrainRun.DONE, received=True)
+    whose answer never arrived is not learned, so it stays due. A workspace's run and one about an agent there read
+    the same sessions for the same thing (`ONE_READING`), so what either read, both have; another workspace's run does
+    not count, because what it finds is seen there."""
+    subject = ({"run__subject_type__in": ONE_READING, "run__scope": run.scope} if run.subject_type in ONE_READING
+               else {"run__subject_type": run.subject_type, "run__subject": run.subject})
+    return BrainRunRead.objects.filter(run__capability_id=run.capability_id, run__state=BrainRun.DONE, received=True,
+                                       **subject)
 
 
 def _redo(run: BrainRun):
