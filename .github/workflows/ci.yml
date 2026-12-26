@@ -296,6 +296,27 @@ jobs:
           fi
           echo "generated.ts is up to date."
 
+      # Started here, waited for by `Build the frontend` below: it needs one core of the four, and
+      # the package tests between would otherwise put the whole job over its time budget.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            frontend/package-lock.json
+            site/package-lock.json
+
+      - name: Start building the frontend
+        if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
+        working-directory: frontend
+        run: |
+          (
+            status=0
+            { npm ci --ignore-scripts && npm run build; } > /tmp/frontend-build.log 2>&1 || status=$?
+            echo "$status" > /tmp/frontend-build.exit.new && mv /tmp/frontend-build.exit.new /tmp/frontend-build.exit
+          ) &
+
       # A pure function of the migrations, the settings and the pinned dependencies, so it is
       # built once per distinct set of them, on the push to main; a merge_group ref reads main's
       # caches. A PR that adds a migration restores main's newest dump and applies its own on top.
@@ -442,23 +463,16 @@ jobs:
       - name: Run dimagi-canopy SDK tests
         if: github.event_name != 'push' && steps.scope.outputs.packages != 'false'
         working-directory: sdk/python
-        run: uv run --extra test pytest -q
+        run: uv run --extra test --with pytest-xdist pytest -q -n auto
 
-      # The frontend, on this job's runner and not one of its own: a queue run that changes both a
-      # package and the frontend is rare, and any other run has time for it here.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
-        with:
-          node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: |
-            frontend/package-lock.json
-            site/package-lock.json
-
+      # The frontend, on this job's runner and not one of its own. Its build has been running since
+      # before the packages.
       - name: Build the frontend
         if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
-        working-directory: frontend
-        run: npm ci --ignore-scripts && npm run build
+        run: |
+          timeout 600 bash -c 'until [ -f /tmp/frontend-build.exit ]; do sleep 1; done'
+          cat /tmp/frontend-build.log
+          exit "$(cat /tmp/frontend-build.exit)"
 
       - name: Run vitest
         if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
