@@ -22,7 +22,9 @@ None) must keep seeing an empty database.
 from __future__ import annotations
 
 import asyncio
+import gc
 import socket
+import time
 
 import pytest
 
@@ -236,6 +238,37 @@ def _fresh_process_state():
     one that keys by row id or wall time belongs in `tests/fixtures/process_state.py`."""
     forget_process_state()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _one_rate_window(monkeypatch):
+    """Rate-limit windows start with the test, so the clock's minute turning over in the middle of
+    one does not hand it a fresh budget."""
+    try:
+        from apps.common import rate_limit
+    except Exception:  # a suite with no Django
+        return
+    monkeypatch.setattr(rate_limit, "STARTS_AT", time.time())
+
+
+@pytest.fixture(autouse=True)
+def _no_plan_of_a_slow_statement(monkeypatch):
+    """A statement slow on a busy machine is not explained: that runs three more, in a test that
+    may be counting them (`tests/test_slow_plans.py` turns it back on)."""
+    try:
+        from apps.common import slow_plans
+    except Exception:  # a suite with no Django
+        return
+    monkeypatch.setattr(slow_plans, "PLAN_MS", 0)
+
+
+def pytest_collection_finish(session):
+    """What is loaded by now stays for the whole run: Python's cycle collector stops walking it, as
+    in production (`config/asgi.py`), and looks less often. Walking it took up to a second at a time
+    on a CI machine, in whichever test was running."""
+    gc.collect()
+    gc.freeze()
+    gc.set_threshold(50_000, 20, 100)
 
 
 #: False while a test marked `explicit_opt_in` runs.

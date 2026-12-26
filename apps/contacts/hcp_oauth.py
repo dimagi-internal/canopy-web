@@ -56,7 +56,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
-from apps.common import oauth_core
+from apps.common import oauth_core, rate_limit
 from apps.common.oauth_core import OAuthError
 from apps.common.token_hash import hash_token
 
@@ -505,15 +505,7 @@ RATE_LIMIT_PER_MINUTE = 120
 
 
 def check_rate(client: HcpClient) -> None:
-    window = int(timezone.now().timestamp() // 60)
-    key = f"hcp-rate:{client.pk}:{window}"
-    cache.add(key, 0, timeout=120)
-    try:
-        count = cache.incr(key)
-    except ValueError:
-        cache.set(key, 1, timeout=120)
-        count = 1
-    if count > RATE_LIMIT_PER_MINUTE:
+    if rate_limit.over(f"hcp-rate:{client.pk}", RATE_LIMIT_PER_MINUTE, 60):
         raise hcp.HcpError("rate-limited", f"at most {RATE_LIMIT_PER_MINUTE} requests a minute per client")
 
 

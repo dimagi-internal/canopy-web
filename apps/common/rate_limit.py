@@ -11,10 +11,19 @@ import time
 
 from django.core.cache import cache
 
+#: The moment windows are counted from (epoch seconds). The tests move it to each test's own start,
+#: so no test is cut in two by a minute turning over.
+STARTS_AT = 0.0
+
+
+def window_number(window: int) -> int:
+    """Which `window`-second window it is now."""
+    return int((time.time() - STARTS_AT) // window)
+
 
 def slot(key: str, window: int) -> str:
     """The cache key counting `key` in the current window."""
-    return f"{key}:{int(time.time() // window)}"
+    return f"{key}:{window_number(window)}"
 
 
 def over(key: str, limit: int, window: int) -> bool:

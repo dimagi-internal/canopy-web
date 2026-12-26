@@ -1,13 +1,15 @@
 from unittest import mock
 
+import pytest
 from django.core.cache import cache
 
 from apps.common import rate_limit
 from apps.common.rate_limit import over
 
 
-def setup_function():
-    cache.clear()
+@pytest.fixture(autouse=True)
+def _windows_as_in_production(monkeypatch):
+    monkeypatch.setattr(rate_limit, "STARTS_AT", 0.0)
 
 
 def test_refuses_past_the_limit_within_a_window():

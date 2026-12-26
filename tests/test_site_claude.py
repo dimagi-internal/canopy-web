@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 
 import anthropic
 import httpx2
@@ -307,13 +308,28 @@ async def test_a_call_that_found_every_runner_full_gets_the_room_that_comes_free
 
 @pytest.mark.asyncio
 async def test_a_call_taken_at_the_last_moment_is_not_called_busy(w, monkeypatch):
-    monkeypatch.setattr(model_calls, "OFFER_SECONDS", 0.5)
+    """The offer runs out while the runner has the call and has not reported yet. Stepped by
+    events, not by sleeping: a slow machine cannot turn it into a call nobody took."""
+    taken, looked, skew = asyncio.Event(), asyncio.Event(), [0.0]
+
+    async def wait_for(coming, timeout):
+        if skew[0]:
+            looked.set()  # past its look at who has the call, and waiting on
+            return await asyncio.wait_for(coming, timeout)
+        coming.close()
+        await taken.wait()
+        skew[0] = model_calls.OFFER_SECONDS + 1
+        raise TimeoutError
+
+    monkeypatch.setattr(model_calls, "asyncio", SimpleNamespace(wait_for=wait_for))
+    monkeypatch.setattr(model_calls, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + skew[0]))
     async with Box(w) as box:
         report = box.part
 
         async def late(call_id, **part):
             if part["seq"] == 0:
-                await asyncio.sleep(1)
+                taken.set()
+                await looked.wait()
             return await report(call_id, **part)
 
         monkeypatch.setattr(box, "part", late)

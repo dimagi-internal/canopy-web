@@ -799,8 +799,11 @@ def start_in_app(cfg, wt: Path, title: str, features: dict | None = None) -> str
     channel = wt / CHANNEL
     (channel / "seeded").write_text("start")
     n = next_followup_index(host, "start", ".json")
-    (host / f"start-{n}.json").write_text(json.dumps({
+    # Renamed into place: the host's mod watches for the name, and must never read half a request.
+    tmp = host / f".start-{n}.tmp"
+    tmp.write_text(json.dumps({
         "cwd": str(wt), "title": title, "prompt": SEED_PROMPT, "background": START_BACKGROUND}))
+    os.replace(tmp, host / f"start-{n}.json")
 
     def answered():
         try:
