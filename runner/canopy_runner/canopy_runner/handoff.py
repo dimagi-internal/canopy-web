@@ -104,6 +104,8 @@ CLONES_DIR = ".canopy-clones"
 #: `handoff.CAPTURE_WAIT` for the whole snapshot. Past either, the rest are named as left.
 MAX_CLONES = 30
 CLONES_SECONDS = 60.0
+#: How much longer the clones past those limits are only LOOKED at, to name just those that hold work.
+CLEAN_SECONDS = 20.0
 
 #: Where a move puts the loose files of the session's scratch folder (`clones.scratchpads`), by the
 #: Claude session they are of; hidden and found again as CLONES_DIR is.
@@ -406,6 +408,10 @@ def _capture_clones(found: list[Path], max_bytes: int, scratch=()
     for n, path in enumerate(found):
         row = {"path": str(path), "repo": ""}
         if n >= MAX_CLONES or time.monotonic() > until:
+            # Not packed, but one that was only read has nothing to lose: look, for a little longer.
+            if time.monotonic() < until + CLEAN_SECONDS and _nothing_of_its_own(path):
+                clean.append({**row, "branch": "", "skipped": []})
+                continue
             left.append({**row, "why": "there were too many clones to pack in the time a move has"})
             continue
         try:
@@ -431,6 +437,17 @@ def _capture_clones(found: list[Path], max_bytes: int, scratch=()
         elif not stashes:
             clean.append({k: row[k] for k in ("path", "repo", "branch", "skipped")})
     return carried, left, clean
+
+
+def _nothing_of_its_own(clone: Path) -> bool:
+    """Whether a clone plainly holds nothing that is not on its remote: every commit pushed, no change,
+    no untracked file, no stash. Cheap; anything it cannot tell is False."""
+    try:
+        return not (_out(clone, "status", "--porcelain", timeout=5)
+                    or int(_out(clone, "rev-list", "--count", "HEAD", "--branches", "--not", "--remotes", timeout=5))
+                    or _out(clone, "stash", "list", timeout=5))
+    except (SnapshotError, OSError, ValueError, subprocess.SubprocessError):
+        return False
 
 
 def _with_clones(archive: bytes, carried, left, clean, max_bytes: int) -> tuple[bytes, dict]:

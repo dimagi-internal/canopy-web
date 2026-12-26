@@ -1014,6 +1014,70 @@ def test_a_machine_that_is_leaving_says_so_at_once(ctx):
     assert "The next message you send in that chat brings it" in raised.body
 
 
+def _fetching(s):
+    return Turn.objects.filter(chat_session=s, idempotency_key__startswith="late-clones:")
+
+
+def _leaving_with_a_clone(ctx, *, closed=True):
+    from apps.harness.models import RunnerLeave
+
+    s, h = _missing_a_clone(ctx)
+    Turn.objects.filter(chat_session=s).update(status=Turn.DONE)
+    if closed:
+        Session.objects.filter(pk=s.pk).update(status=Session.ARCHIVED)
+    assert handoff.fetch_late_clones() == 0, "nobody waits for it yet"
+    RunnerLeave.objects.create(runner=ctx.source)
+    return s, h
+
+
+def test_a_leaving_machine_fetches_a_finished_chats_clones_and_the_chat_is_closed_again(ctx):
+    s, h = _leaving_with_a_clone(ctx)
+    handoff.settle_overdue()
+    handoff.settle_overdue()
+    turn = _fetching(s).get()
+    s.refresh_from_db()
+    assert s.status == Session.ACTIVE and _offered(s) == [{"handoff": h.pk, "paths": [MISSED]}]
+
+    h = _late_report(ctx, h, {"path": MISSED, "ok": True})
+    assert h.close_status == SessionHandoff.PENDING, "the machine is free to go"
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+    handoff.settle_overdue()
+    s.refresh_from_db()
+    assert s.status == Session.ARCHIVED and handoff.OPENED_FOR_CLONES_KEY not in s.metadata
+
+
+def test_fetching_clones_gives_up_after_its_tries_and_never_repeats_an_unanswered_one(ctx):
+    s, h = _leaving_with_a_clone(ctx)
+    for n in range(1, handoff.LATE_CLONE_TRIES + 1):
+        handoff.fetch_late_clones()
+        assert _fetching(s).count() == n
+        _fetching(s).update(status=Turn.DONE)
+        handoff.fetch_late_clones()
+        assert _fetching(s).count() == n, "it said nothing: not sent again"
+        h = _late_report(ctx, h, {"path": MISSED, "ok": False, "error": "no such commit"})
+    handoff.fetch_late_clones()
+    assert _fetching(s).count() == handoff.LATE_CLONE_TRIES and len(_alerts()) == 1
+
+
+def test_a_chat_someone_wrote_in_since_stays_open(ctx):
+    s, _ = _leaving_with_a_clone(ctx)
+    handoff.fetch_late_clones()
+    _fetching(s).update(status=Turn.DONE)
+    Turn.objects.create(chat_session=s, workspace=ctx.ws, prompt="hi", idempotency_key="later", status=Turn.DONE)
+    handoff.fetch_late_clones()
+    s.refresh_from_db()
+    assert s.status == Session.ACTIVE and handoff.OPENED_FOR_CLONES_KEY not in s.metadata
+
+
+def test_a_quiet_move_that_left_a_clone_behind_keeps_the_source_open(ctx):
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.cloud.id), user=ctx.user)
+    SessionHandoff.objects.filter(session=s).update(quiet=True)
+    h = _upload(ctx, s.handoffs.get(), manifest=_manifest(**CLEAN, clones_left=[LEFT]))
+    assert h.parked and h.close_status == SessionHandoff.KEPT and LEFT["path"] in h.close_error
+    assert _due(ctx) == []
+
+
 def test_what_is_not_only_clones_in_the_snapshot_is_still_a_persons_call(ctx):
     s, h = _missing_a_clone(ctx, clones_left=[{"path": "/home/x/big", "why": "too big"}])
     assert _offered(s) == [] and len(_alerts()) == 1
