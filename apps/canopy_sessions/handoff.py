@@ -84,6 +84,15 @@ SCRATCH_DIR = ".canopy-scratch"
 
 #: How often the chat's turns try to put in clones its move could not, before a person is asked.
 LATE_CLONE_TRIES = 3
+#: The turn that brings them when nobody writes in the chat and the old machine is leaving.
+LATE_CLONES_PROMPT = (
+    "<!-- canopy:moved -->\n"     # MOVE_MARK
+    "Code this chat had been working on is coming across from its old computer.\n\n"
+    "canopy sent this message only to carry it: nothing is asked of you. Do no work, and change, push or "
+    "delete nothing. If a line below says the code arrived, your whole reply is one short line saying so; "
+    "if none does, say that it has not arrived.")
+#: `Session.metadata`: the turn a closed chat was opened for (`fetch_late_clones`). It is closed again after it.
+OPENED_FOR_CLONES_KEY = "opened_for_late_clones"
 
 #: The agent's first command on the target: wait for the runner's restore report.
 WAIT_COMMAND = (
@@ -808,6 +817,7 @@ def settle_overdue(now=None) -> int:
             logger.exception("could not settle handoff %s", h.pk)
     wake_written()
     settle_superseded()
+    fetch_late_clones()
     drop_old_archives(now)
     return n
 
@@ -967,8 +977,9 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
                                      "now: restore it into the session, or close it if it is not needed")
                 else:
                     h.close_status, h.close_error = SessionHandoff.PENDING, ""
-            elif late and h.close_status == SessionHandoff.PENDING and (manifest or {}).get("clones_left"):
-                # No restore will say so (`close_due`): what was left is only on the source.
+            elif (late or h.quiet) and h.close_status == SessionHandoff.PENDING and (manifest or {}).get("clones_left"):
+                # No restore will say so before the source closes (`close_due`; a quiet move's
+                # restore waits for the next message): what was left is only on the source.
                 h.close_status, h.close_error = SessionHandoff.KEPT, _left_note(manifest)
         else:
             HandoffArchive.objects.filter(handoff=h).delete()
@@ -1074,6 +1085,57 @@ def late_clones_for(turn) -> list[dict]:
             SessionHandoff.objects.filter(session_id=turn.chat_session_id, close_status=SessionHandoff.KEPT,
                                           restore_status=SessionHandoff.MISMATCH).select_related("session")
             if clones_on_their_way(h)]
+
+
+def fetch_late_clones() -> int:
+    """A machine that is leaving waits for clones that go in at their chat's next turn
+    (`clones_on_their_way`), and a finished chat never has one: give it that turn. One for each
+    try, so a turn that never reports is not sent again and the alert reaches a person. A chat
+    that was closed is closed again after it."""
+    from . import control  # noqa: PLC0415 — cycle: control reaches placement, which imports this module
+
+    _close_again()
+    n = 0
+    for h in (SessionHandoff.objects.filter(close_status=SessionHandoff.KEPT, restore_status=SessionHandoff.MISMATCH,
+                                            source_runner__leave__isnull=False)
+              .select_related("session", "requested_by")):
+        session = h.session
+        if (not clones_on_their_way(h)
+                or Turn.objects.filter(chat_session=session, status__in=list(Turn.NON_TERMINAL)).exists()):
+            continue
+        key = f"late-clones:{h.id.hex}:{int((h.restore_report or {}).get('late_tries') or 0)}"
+        if Turn.objects.filter(idempotency_key=key).exists():
+            continue
+        try:
+            with transaction.atomic():
+                opened = control.unarchive_session(session, reason="its code is coming from a leaving machine")
+                turn, _ = harness_services.enqueue_turn(
+                    session=session, origin=_origin(session), prompt=LATE_CLONES_PROMPT, idempotency_key=key,
+                    origin_ref={"thread_key": session.runner_binding.thread_key or str(session.id),
+                                "chat_session_id": str(session.id)},
+                    enqueued_by=h.requested_by, initiator=_initiator_from(h.initiator, h.requested_by),
+                    parent={"session": session})
+                if opened:
+                    services._merge_metadata(session, {OPENED_FOR_CLONES_KEY: str(turn.pk)})
+            n += 1
+        except Exception:  # noqa: BLE001 — one bad row must not stop the rest
+            logger.exception("could not fetch the late clones of handoff %s", h.pk)
+    return n
+
+
+def _close_again() -> None:
+    """Close each chat `fetch_late_clones` opened, once that turn is over, unless someone has written since."""
+    from . import control  # noqa: PLC0415 — as in `fetch_late_clones`
+
+    for session in Session.objects.filter(metadata__has_key=OPENED_FOR_CLONES_KEY):
+        turn = Turn.objects.filter(pk=session.metadata[OPENED_FOR_CLONES_KEY]).first()
+        if turn is not None and turn.status in Turn.NON_TERMINAL:
+            continue
+        with transaction.atomic():
+            session.metadata = {k: v for k, v in session.metadata.items() if k != OPENED_FOR_CLONES_KEY}
+            session.save(update_fields=["metadata", "updated_at"])
+            if turn is not None and not Turn.objects.filter(chat_session=session, created_at__gt=turn.created_at).exists():
+                control.archive_session(session)
 
 
 def record_late_clones(h: SessionHandoff, report: dict) -> SessionHandoff:

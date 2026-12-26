@@ -187,7 +187,8 @@ and ignored files never travel.
   the chat's own folder. canopy-web checks the answer against what was missing, not the report's `ok`
   (`handoff.record_late_clones`), and only then lets the source close. The alert is raised when
   `LATE_CLONE_TRIES` run out, when nobody writes in the chat for `alerts_handoff.LATE_QUIET`, or at once
-  when the source machine is leaving.
+  when the source machine is leaving. A leaving machine does not wait for someone to write: canopy sends the
+  chat one turn per try (`handoff.fetch_late_clones`), and closes again a chat that was closed.
 - **What the person sees.** A move's prompt opens with `handoff.MOVE_MARK` and one plain
   line (`handoff.move_notice`: where to, by fleet and short machine id, and whether the
   work came); the chat draws that line and folds the rest under "What the agent was told"
