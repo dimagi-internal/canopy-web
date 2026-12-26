@@ -4272,7 +4272,12 @@ export interface paths {
         readonly get: operations["get_app_store_detail"];
         readonly put?: never;
         readonly post?: never;
-        readonly delete?: never;
+        /**
+         * Remove one of the workspace's own apps from its store: only one installed nowhere
+         * @description For a trial app nobody needs: deletes `template` (`<workspace>/<key>`) and every version of it, for good.
+         *     409 while it is installed (uninstall it first) and for canopy's own apps. `confirm` repeats the key.
+         */
+        readonly delete: operations["remove_app_store_entry"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -4409,7 +4414,8 @@ export interface paths {
          *     maintainers and admins. A version that changes who can see or do what (403 names
          *     each change) needs a workspace admin, or a maintainer at the `permissions` level;
          *     409 while a draft is open, a check fails or the version string is taken; 422 for
-         *     a manifest that does not validate.
+         *     a manifest that does not validate. It goes live at once: to look at it first, send the
+         *     same manifest to `start_workspace_app_draft`.
          */
         readonly post: operations["publish_workspace_app_version"];
         readonly delete?: never;
@@ -4429,10 +4435,16 @@ export interface paths {
         readonly get: operations["get_workspace_app_draft"];
         readonly put?: never;
         /**
-         * Start a draft (a change, or the template's update) with its own test copy
+         * Start a draft (a change, the template's update, or a whole new version) with its own test copy
          * @description The draft starts as the live app. Its test copy holds the template's sample
          *     records — never live data — and sends nothing. `upgrade=true` puts the same
          *     changes over the newest template version.
+         *
+         *     `manifest` (with `files` for its bundle pages) opens a whole new version of your workspace's own
+         *     app, in the shape installing takes: try it on its test copy, then publish it exactly as tried
+         *     (`publish_workspace_app_draft` with the draft's `digest`). Sent again, it replaces that draft with a
+         *     new one. 409 while a draft of the app's own changes is open or the version string is taken; 422 for a
+         *     manifest that does not validate.
          */
         readonly post: operations["start_workspace_app_draft"];
         /** Throw a draft away, with its test copy */
@@ -4573,7 +4585,8 @@ export interface paths {
          * Publish the draft: it becomes the live app
          * @description Refused while a change is set aside or a check fails. A change to what the
          *     public sees or who can do what needs a workspace admin, or a maintainer an admin
-         *     allowed to change this app's permissions.
+         *     allowed to change this app's permissions. `digest` (from the draft) says which draft you
+         *     tried: 409 if it was changed or replaced since. Required for a whole new version.
          */
         readonly post: operations["publish_workspace_app_draft"];
         readonly delete?: never;
@@ -35046,6 +35059,11 @@ export interface components {
             readonly versions: readonly components["schemas"]["StoreVersionOut"][];
             /** Installed */
             readonly installed: boolean;
+            /**
+             * Own
+             * @default false
+             */
+            readonly own: boolean;
             /** Ai */
             readonly ai?: string | null;
         };
@@ -35527,6 +35545,8 @@ export interface components {
             readonly review: {
                 readonly [key: string]: unknown;
             };
+            /** Digest */
+            readonly digest: string;
         };
         /** DraftIn */
         readonly DraftIn: {
@@ -35540,6 +35560,12 @@ export interface components {
              * @default
              */
             readonly note: string;
+            /** Manifest */
+            readonly manifest?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Files */
+            readonly files?: readonly components["schemas"]["BundleFileIn"][] | null;
         };
         /** SetupOut */
         readonly SetupOut: {
@@ -79830,6 +79856,29 @@ export interface operations {
             };
         };
     };
+    readonly remove_app_store_entry: {
+        readonly parameters: {
+            readonly query: {
+                readonly template: string;
+                readonly confirm?: string;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     readonly get_app_store_screenshot: {
         readonly parameters: {
             readonly query: {
@@ -80322,7 +80371,9 @@ export interface operations {
     };
     readonly publish_workspace_app_draft: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly digest?: string;
+            };
             readonly header?: never;
             readonly path: {
                 readonly workspace: string;

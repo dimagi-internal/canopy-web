@@ -310,6 +310,25 @@ def get_app_store_detail(request: HttpRequest, workspace: str, template: str) ->
         raise HttpError(404, str(exc)) from exc
 
 
+@router.delete("/workspace-app-store/{workspace}/detail", response={204: None},
+               summary="Remove one of the workspace's own apps from its store: only one installed nowhere")
+@gate("integrations", setting=True)
+def remove_app_store_entry(request: HttpRequest, workspace: str, template: str, confirm: str = ""):
+    """For a trial app nobody needs: deletes `template` (`<workspace>/<key>`) and every version of it, for good.
+    409 while it is installed (uninstall it first) and for canopy's own apps. `confirm` repeats the key."""
+    _member_or_404(request, workspace)
+    _require_manage(request, workspace)
+    try:
+        services.remove_listing(workspace, template, confirm=confirm)
+    except LookupError as exc:
+        raise HttpError(404, str(exc)) from exc
+    except services.Refused as exc:
+        raise _refusal(exc) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
+    return Status(204, None)
+
+
 @router.get("/workspace-app-store/{workspace}/screenshot", response={200: None},
             summary="A store app's screenshot, by the file its listing names")
 @gate("member")
@@ -414,7 +433,7 @@ def uninstall_workspace_app(request: HttpRequest, workspace: str, key: str):
     # Its app members and outstanding app-member invites lose it first: a later app under the same
     # key must not open to anyone who was in this one.
     wsvc.forget_app(workspace=inst.workspace, app_key=inst.key, by=request.user)
-    inst.delete()
+    services.uninstall(inst)
     return Status(204, None)
 
 
@@ -424,7 +443,7 @@ def uninstall_workspace_app(request: HttpRequest, workspace: str, key: str):
 def _draft_out(v: AppVersion) -> DraftOut:
     return DraftOut(id=v.pk, number=v.number, origin=v.origin, template_version=v.template_version.version,
                     note=v.note, space=v.space, created_by=_email(v.created_by), created_at=v.created_at,
-                    review=services.review(v))
+                    review=services.review(v), digest=services.digest(v))
 
 
 def _open_draft(request: HttpRequest, workspace: str, key: str, *,
@@ -479,18 +498,35 @@ def get_workspace_app_draft(request: HttpRequest, workspace: str, key: str) -> D
 
 
 @router.post("/workspace-apps/{workspace}/{key}/draft", response={201: DraftOut},
-             summary="Start a draft (a change, or the template's update) with its own test copy")
+             summary="Start a draft (a change, the template's update, or a whole new version) with its own test copy")
 @gate("member", kind="content", viewer_write="an app's maintainer may be a viewer granted the role by name")
 def start_workspace_app_draft(request: HttpRequest, workspace: str, key: str, payload: DraftIn) -> Status:
     """The draft starts as the live app. Its test copy holds the template's sample
     records — never live data — and sends nothing. `upgrade=true` puts the same
-    changes over the newest template version."""
+    changes over the newest template version.
+
+    `manifest` (with `files` for its bundle pages) opens a whole new version of your workspace's own
+    app, in the shape installing takes: try it on its test copy, then publish it exactly as tried
+    (`publish_workspace_app_draft` with the draft's `digest`). Sent again, it replaces that draft with a
+    new one. 409 while a draft of the app's own changes is open or the version string is taken; 422 for a
+    manifest that does not validate."""
     inst = _installation(request, workspace, key, enabled=False)
     _require_maintain(request, inst)
+    if payload.manifest is not None and payload.upgrade:
+        raise HttpError(422, "send `upgrade` or `manifest`, not both")
+    if payload.files is not None and payload.manifest is None:
+        raise HttpError(422, "`files` come with a `manifest`")
     try:
-        v = services.start_draft(inst, user=request.user, upgrade=payload.upgrade, note=payload.note)
+        if payload.manifest is not None:
+            files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files is not None else None
+            v = services.start_release_draft(inst, manifest=payload.manifest, user=request.user, note=payload.note,
+                                             files=files)
+        else:
+            v = services.start_draft(inst, user=request.user, upgrade=payload.upgrade, note=payload.note)
     except services.Refused as exc:
         raise _refusal(exc) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
     return Status(201, _draft_out(v))
 
 
@@ -614,14 +650,16 @@ def add_workspace_app_helper(request: HttpRequest, workspace: str, key: str, pay
 @router.post("/workspace-apps/{workspace}/{key}/draft/publish", response=InstallationOut,
              summary="Publish the draft: it becomes the live app")
 @gate("member", kind="content", viewer_write="an app's maintainer may be a viewer granted the role by name")
-def publish_workspace_app_draft(request: HttpRequest, workspace: str, key: str) -> InstallationOut:
+def publish_workspace_app_draft(request: HttpRequest, workspace: str, key: str,
+                                digest: str = "") -> InstallationOut:
     """Refused while a change is set aside or a check fails. A change to what the
     public sees or who can do what needs a workspace admin, or a maintainer an admin
-    allowed to change this app's permissions."""
+    allowed to change this app's permissions. `digest` (from the draft) says which draft you
+    tried: 409 if it was changed or replaced since. Required for a whole new version."""
     inst, v = _open_draft(request, workspace, key)
     try:
         services.publish(v, user=request.user, may_approve_risk=access.may_widen(request.user, inst),
-                         authority=access.authority(request.user, inst))
+                         authority=access.authority(request.user, inst), tried=digest)
     except services.Refused as exc:
         raise _refusal(exc) from exc
     inst.refresh_from_db()
@@ -657,7 +695,8 @@ def publish_workspace_app_version(request: HttpRequest, workspace: str, key: str
     maintainers and admins. A version that changes who can see or do what (403 names
     each change) needs a workspace admin, or a maintainer at the `permissions` level;
     409 while a draft is open, a check fails or the version string is taken; 422 for
-    a manifest that does not validate."""
+    a manifest that does not validate. It goes live at once: to look at it first, send the
+    same manifest to `start_workspace_app_draft`."""
     inst = _installation(request, workspace, key, enabled=False)
     _require_maintain(request, inst)
     try:
@@ -851,6 +890,8 @@ def ai_complete_workspace_app(request: HttpRequest, workspace: str, key: str, pa
     try:
         space = _space(request, inst, draft)
         m = services.manifest_for(inst, space)
+        if space != LIVE and m.get("ai"):
+            raise app_ai.Refused(409, "a draft's test copy never asks the AI model: this works once it is published")
         return app_ai.complete(inst, request.user, payload.model_dump(by_alias=True), space=space, manifest=m)
     except app_ai.Refused as exc:
         raise HttpError(exc.status, str(exc)) from exc

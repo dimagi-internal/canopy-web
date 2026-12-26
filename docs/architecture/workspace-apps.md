@@ -75,6 +75,19 @@ scenarios must pass, and it goes live as a new `AppTemplateVersion` plus a new `
 draft is open, for a version string already used, and for canopy's own templates (theirs
 arrive as updates). Nothing is kept when it is refused.
 
+**Trying it first** is the normal way (`POST …/draft` with `manifest`, `services.start_release_draft`): the
+same version opens as a draft with a test copy, its scenarios run, and what it would reach is listed
+(`review.template_change.risks`: the composed new manifest against the live one, the same judgement as a
+direct release). Its `AppTemplateVersion` is stored `pending`, which the store, installs and updates skip
+(`services.released_versions`); publishing releases that same row, and discarding or uninstalling deletes
+it. Publishing names the draft's `digest` (its template manifest and overlay), so a draft replaced or
+changed since somebody tried it is a 409. Sending a manifest again replaces the open draft with a NEW one,
+never one of the workspace's own changes. The Customize page takes a manifest file or an app's folder
+(`frontend/src/workspaceApps/versionFiles.ts`).
+
+**A trial app nobody needs** leaves the store with `DELETE /api/workspace-app-store/{ws}/detail`
+(`services.remove_listing`): an admin, the workspace's own template, installed nowhere, its key repeated.
+
 ## The manifest (`manifest.py`)
 
 Its module docstring lists what an app can declare: `roles` (each a **workspace
@@ -334,7 +347,9 @@ Template pages draw what the workspace adds without knowing it (`FieldInputs` /
 ## The life cycle (`services.py`, routes in `api.py`)
 
 1. **Draft** starts as the live app with a **test copy** seeded from `fixtures`: never
-   live data, nothing is emailed, the maintainer holds every app role.
+   live data, nothing is emailed, the maintainer holds every app role. Its pages may be code nobody
+   approved, so they reach nothing real: no connected account, AI model, task or live canopy read
+   (`AppFrame.tsx`, `connectionCalls.ts::usableSurface`, `api.py::_live_only`, `ai_complete_workspace_app`).
 2. **Change** into the same draft by an agent the maintainer lets onto THIS draft
    (`AppVersion.helpers`: read the guide, add/remove ops, open the test copy, run checks;
    never publish, discard, roll back or start a draft; publishing or discarding ends
@@ -349,7 +364,7 @@ Template pages draw what the workspace adds without knowing it (`FieldInputs` /
 5. **Restore** (`services.rollback`): an earlier version becomes live again as a new
    version; overlays only add, so it reads today's records. Judged like a publish.
 
-A template update is taken as a draft (`upgrade=true`), then the same steps.
+A template update is taken as a draft (`upgrade=true`), and so is a whole new version (`manifest`), then the same steps.
 
 ## Reused, not rebuilt
 

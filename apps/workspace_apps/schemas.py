@@ -88,6 +88,8 @@ class StoreAppDetailOut(Schema):
     emails: list[StoreEmailOut]
     versions: list[StoreVersionOut]
     installed: bool
+    #: This workspace's own template. While installed nowhere, an admin may remove it (`remove_app_store_entry`).
+    own: bool = False
     #: The manifest's `ai.purpose`: the app's pages send what they show to canopy's model for this.
     ai: str | None = None
 
@@ -430,6 +432,10 @@ class DraftIn(Schema):
     #: Move the draft onto the newest template version (an update).
     upgrade: bool = False
     note: str = ""
+    #: Or a whole new version of your workspace's own app to try first: its whole manifest, pages included.
+    manifest: dict[str, Any] | None = None
+    #: Its bundle pages' files, as installing takes them; none keeps the live version's files.
+    files: list[BundleFileIn] | None = None
 
 
 class DraftOut(Schema):
@@ -443,6 +449,8 @@ class DraftOut(Schema):
     created_at: datetime
     #: `services.review`: changes, risks, quarantine, template_change, forked_pages, checks.
     review: dict[str, Any]
+    #: What publishing this draft would make live, as one hash. Send it back when publishing.
+    digest: str
 
 
 class RollbackIn(Schema):
