@@ -15,7 +15,6 @@ own login reporting the run done.
 """
 from __future__ import annotations
 
-from canopy_cron import next_slots
 from django.db.models import Q
 from django.http import HttpRequest
 from django.utils import timezone
@@ -26,6 +25,7 @@ from apps.agents import services as agent_services
 from apps.agents.models import AgentProject, AgentTask
 from apps.api.auth import session_auth
 from apps.api.route_gates import gate
+from apps.harness import schedule_turns
 from apps.workspaces import services as wsvc
 
 from . import checkins
@@ -53,7 +53,7 @@ def _project_ref(p: AgentProject) -> dict:
 def checkin_out(c: ProjectCheckin, user) -> dict:
     s = c.schedule
     try:
-        nxt = next_slots(s.cron, s.timezone, now=timezone.now(), count=3) if s is not None and c.enabled else []
+        nxt = schedule_turns.next_runs(s) if s is not None and c.enabled else []
     except Exception:  # noqa: BLE001
         nxt = []
     p = c.project

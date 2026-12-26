@@ -6,10 +6,11 @@ import type * as SchedulesApi from '@/api/schedules'
 import { partial } from '@/testing/partial'
 
 const listTriggers = vi.fn<typeof TriggersApi.listTriggers>(async () => [])
+const updateTrigger = vi.fn<typeof TriggersApi.updateTrigger>(async () => partial({}))
 vi.mock(import('@/api/triggers'), () => ({
   listTriggers: (...a) => listTriggers(...a),
   runTriggerNow: vi.fn<typeof TriggersApi.runTriggerNow>(),
-  updateTrigger: vi.fn<typeof TriggersApi.updateTrigger>(),
+  updateTrigger,
   createTrigger: vi.fn<typeof TriggersApi.createTrigger>(),
   deleteTrigger: vi.fn<typeof TriggersApi.deleteTrigger>(),
 }))
@@ -106,5 +107,24 @@ describe('TriggersSection plain jobs', () => {
     render(<TriggersSection />)
     await screen.findByText('Weekly')
     expect(screen.getAllByText('Run now')).toHaveLength(1)
+  })
+})
+
+describe('TriggersSection paused until a date', () => {
+  it('says until when, and Resume ends the pause', async () => {
+    listTriggers.mockResolvedValueOnce(partial([
+      row({ paused_until: '2031-01-05T07:00:00Z', timezone: 'America/Denver', next_runs: ['2031-01-05T16:00:00Z'] }),
+    ]))
+    render(<TriggersSection />)
+    expect(await screen.findByText(/^paused until .*5/)).toBeTruthy()
+    fireEvent.click(screen.getByText('Resume'))
+    await waitFor(() => expect(updateTrigger).toHaveBeenCalledWith('hal', 1, { enabled: true, paused_until: null }))
+  })
+
+  it('still pauses a running one with no date', async () => {
+    listTriggers.mockResolvedValueOnce(partial([row({ paused_until: null })]))
+    render(<TriggersSection />)
+    fireEvent.click(await screen.findByText('Pause'))
+    await waitFor(() => expect(updateTrigger).toHaveBeenCalledWith('hal', 1, { enabled: false }))
   })
 })

@@ -21,6 +21,11 @@ function StatusChip({ status }: { status: string }): JSX.Element {
   return <span className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] ${tone}`}>{status}</span>
 }
 
+/** The day a paused schedule starts again, where the schedule lives. */
+function pauseEnd(iso: string, timeZone: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone })
+}
+
 /** "When" for a trigger: its cadence, its one instant, or the mail that fires it. */
 function describeWhen(row: Trigger): string {
   if (row.kind === 'inbound_mail') {
@@ -83,7 +88,10 @@ export function TriggersSection(): JSX.Element {
   async function onToggle(row: Trigger) {
     setError(null)
     try {
-      await updateTrigger(agent.slug, row.id, { enabled: !row.enabled })
+      // Resuming one that is paused until a date ends that pause too.
+      await updateTrigger(agent.slug, row.id, row.paused_until
+        ? { enabled: true, paused_until: null }
+        : { enabled: !row.enabled })
       await load()
     } catch (e) {
       // The row snaps back on reload; say why, or a failed pause reads as a
@@ -157,11 +165,13 @@ export function TriggersSection(): JSX.Element {
                       ? row.run_once_at && row.last_slot
                         ? 'done'
                         : 'paused'
-                      : row.kind === 'inbound_mail'
-                        ? 'on mail'
-                        : row.next_runs?.[0]
-                          ? relativeAge(row.next_runs[0], new Date(), { future: true, seconds: false })
-                          : '—'}
+                      : row.paused_until
+                        ? `paused until ${pauseEnd(row.paused_until, row.timezone)}`
+                        : row.kind === 'inbound_mail'
+                          ? 'on mail'
+                          : row.next_runs?.[0]
+                            ? relativeAge(row.next_runs[0], new Date(), { future: true, seconds: false })
+                            : '—'}
                   </Td>
                   <Td density="roomy">
                     <StatusChip status={row.last_status} />
@@ -180,7 +190,7 @@ export function TriggersSection(): JSX.Element {
                       onClick={() => void onToggle(row)}
                       variant="outline" size="xs" className="ml-2"
                     >
-                      {row.enabled ? 'Pause' : 'Resume'}
+                      {row.enabled && !row.paused_until ? 'Pause' : 'Resume'}
                     </Button>
                     <Button
                       onClick={() => setEditing(row)}
