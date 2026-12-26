@@ -34,7 +34,8 @@ cr._fetch_clone = lambda *a, **k: True
 cr._refresh_agent_plugin = lambda *a, **k: None
 cr._clone_refresh_env = lambda slug, env: env
 out = {"took_back": cr.take_back_agent_clones()}
-script = "id -un; git rev-parse HEAD; git log -1 --format=%s; git status --porcelain; echo x > made"
+script = ("id -un; git rev-parse HEAD; git log -1 --format=%s; readlink /proc/self/ns/ipc; "
+          "stat -c %U /proc/[0-9]* 2>/dev/null | sort -u | tr '\\n' ' '; echo; git status --porcelain; echo x > made")
 cli = ["/bin/sh", "-c", script]
 def turn(n, session):
     tid = f"00000000-0000-4000-8000-00000000000{n}"
@@ -145,7 +146,9 @@ def main() -> int:
         ran = got[name]
         say(ran["code"] == 0 and ran["said"][:3] == [user, head, "start"], f"a turn in its {name} folder: {ran}")
         say(ran["adopted"], f"its {name} folder is on root's side")
-    say(got["again"]["said"][3:4] == ["?? made"], f"a chat's next turn finds what it left: {got['again']}")
+        say(ran["said"][3] != os.readlink("/proc/self/ns/ipc"), f"a turn in its {name} folder has its own IPC")
+        say(ran["said"][4].split() == [user], f"and sees no other user's processes ({ran['said'][4]})")
+    say(got["again"]["said"][5:6] == ["?? made"], f"a chat's next turn finds what it left: {got['again']}")
     say(got["kept"], "a finished turn's folder with a change in it is kept")
     say(got["released"], "and let go once it has none")
 

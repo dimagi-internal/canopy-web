@@ -68,9 +68,9 @@ def agent_argv(user: str, home: pathlib.Path, runner_home: str, unit: str, comma
     binds = [(str(home), runner_home), *rw]
     props = [
         "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=tmpfs", "PrivateTmp=yes",
-        "PrivateNetwork=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes",
-        "ProtectControlGroups=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes", "UMask=0007",
-        "KillMode=control-group", f"RuntimeMaxSec={seconds}",
+        "PrivateNetwork=yes", "PrivateIPC=yes", "ProtectProc=invisible", "ProtectKernelTunables=yes",
+        "ProtectKernelModules=yes", "ProtectControlGroups=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes",
+        "UMask=0007", "KillMode=control-group", f"RuntimeMaxSec={seconds}",
         *(("Nice=19", "IOSchedulingClass=idle") if quiet else ()),
         "ReadWritePaths=" + " ".join(f"-{p}" for pair in binds for p in pair),
         "InaccessiblePaths=" + " ".join(f"-{p}" for p in HIDDEN),
