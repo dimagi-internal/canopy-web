@@ -26,7 +26,7 @@ from django.utils import timezone
 
 from apps.api.errors import ProblemError
 
-from . import links, request_memo
+from . import guests, links, request_memo
 from .models import (
     MAX_DEPTH,
     Workspace,
@@ -470,7 +470,7 @@ def member_role(user, workspace, *, include_guests: bool = False) -> str | None:
 
 
 def guest_scope(user, workspace) -> dict:
-    """What `user` is a GUEST of `workspace` for (`{"apps": {key: app role}}`), or `{}` when
+    """What `user` is a GUEST of `workspace` for (`{"apps": {key: app role or roles}}`), or `{}` when
     they are not a guest there — a full member (direct or inherited) is never read as a guest,
     so this cannot narrow anyone. The one reader of a guest's scope."""
     m = membership(user, workspace, include_guests=True)
@@ -479,10 +479,9 @@ def guest_scope(user, workspace) -> dict:
     return m.scope or {}
 
 
-def guest_app_role(user, workspace, app_key: str) -> str | None:
-    """The app role a guest of `workspace` holds in its app `app_key`, or None."""
-    role = (guest_scope(user, workspace).get("apps") or {}).get(app_key)
-    return role if isinstance(role, str) and role else None
+def guest_app_roles(user, workspace, app_key: str) -> list[str]:
+    """The app roles a guest of `workspace` holds in its app `app_key` ([] for none)."""
+    return guests.app_roles((guest_scope(user, workspace).get("apps") or {}).get(app_key))
 
 
 def guest_scopes(user) -> dict[str, dict]:
@@ -515,7 +514,7 @@ def app_landing(user) -> str | None:
     if len(scopes) != 1 or member_roles(user):
         return None
     slug, scope = next(iter(scopes.items()))
-    apps = [k for k, role in (scope.get("apps") or {}).items() if isinstance(role, str) and role]
+    apps = [k for k, role in (scope.get("apps") or {}).items() if guests.app_roles(role)]
     if len(apps) != 1:
         return None
     return links.scoped_path(slug, f"/apps/{apps[0]}/")
@@ -1197,16 +1196,16 @@ def remove_member(*, workspace: Workspace, user_id, by=None) -> None:
     _guarded_owner_mutation(workspace=workspace, user_id=user_id, mutate=_mutate)
 
 
-def set_app_member_app(*, workspace: Workspace, user_id, app_key: str, app_role: str | None,
+def set_app_member_app(*, workspace: Workspace, user_id, app_key: str, app_roles: list[str] | None,
                        by=None) -> WorkspaceMembership | None:
-    """Change what an APP MEMBER (a guest) holds in ONE app: `app_role` puts them in `app_key` at
-    that app role (adding the app, or changing its role); None takes them out of it. Their other
+    """Change what an APP MEMBER (a guest) holds in ONE app: `app_roles` puts them in `app_key` at
+    exactly those app roles (adding the app, or replacing the roles they had in it); None takes them out of it. Their other
     apps are untouched. Taking them out of their last app removes them from the workspace
     (`remove_member`, with its sweep) and returns None: an app member in for nothing is no one.
 
-    What they reach in an app is read live from this scope (`guest_app_role`, the session
+    What they reach in an app is read live from this scope (`guest_app_roles`, the session
     tenant leg, `app_role` access lines), so the change holds at once with nothing to sweep.
-    Whether `app_role` is one the app declares and `by` may maintain the app is the caller's
+    Whether each is one the app declares and `by` may maintain the app is the caller's
     (`guests.validate_scope`). `MemberError('not_found')` if they are not here at all,
     `MemberError('invalid_role')` if they are a full member: a role, not a scope, says what
     they reach."""
@@ -1218,10 +1217,10 @@ def set_app_member_app(*, workspace: Workspace, user_id, app_key: str, app_role:
         if m.role != _GUEST:
             raise MemberError("invalid_role")
         apps = dict((m.scope or {}).get("apps") or {})
-        if app_role is None:
+        if app_roles is None:
             apps.pop(app_key, None)
         else:
-            apps[app_key] = app_role
+            apps[app_key] = guests.stored_roles(app_roles)
         if not apps:
             remove_member(workspace=workspace, user_id=user_id, by=by)
             return None
@@ -1244,7 +1243,7 @@ def forget_app(*, workspace: Workspace, app_key: str, by=None) -> dict:
                 remove_member(workspace=workspace, user_id=m.user_id, by=by)
                 counts["removed"] += 1
             else:
-                set_app_member_app(workspace=workspace, user_id=m.user_id, app_key=app_key, app_role=None, by=by)
+                set_app_member_app(workspace=workspace, user_id=m.user_id, app_key=app_key, app_roles=None, by=by)
                 counts["narrowed"] += 1
         for inv in WorkspaceInvite.objects.select_for_update().filter(
                 workspace=workspace, role=_GUEST, accepted_at__isnull=True, revoked_at__isnull=True,

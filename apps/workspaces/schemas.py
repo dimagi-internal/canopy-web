@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import EmailStr, Field
+from pydantic import EmailStr, Field, model_validator
 
 from apps.common.schemas import StrictModel
 
@@ -238,9 +238,16 @@ class MemberRoleUpdateIn(StrictModel):
 
 
 class AppMemberAppIn(StrictModel):
-    # The app role the app member holds in this one app: one the app declares, never
-    # `maintainer`, `member` or `public`.
-    app_role: str = Field(min_length=1, max_length=80)
+    # The app roles the app member is to hold in this one app, all of them: each one the app
+    # declares, never `maintainer`, `member` or `public`. `app_role` is the same for a single one.
+    app_roles: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(default=[], max_length=20)
+    app_role: str = Field(default="", max_length=80)
+
+    @model_validator(mode="after")
+    def _one_way(self):
+        if bool(self.app_roles) == bool(self.app_role):
+            raise ValueError("send `app_roles` (at least one) or `app_role`, not both; DELETE takes them out of the app")
+        return self
 
 
 class MemberAddIn(StrictModel):
