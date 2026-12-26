@@ -6,6 +6,7 @@ import datetime as dt
 
 import pytest
 from django.contrib.auth.models import User
+from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.harness import schedule_services as ss
@@ -95,6 +96,24 @@ def test_update_applies_only_supplied_fields(owner, agent):
     out = ss.update_schedule(owner, "eva", s.id, {"enabled": False})
     assert out.enabled is False
     assert out.cron == "0 9 1 * *"  # untouched
+
+
+@pytest.mark.parametrize("change", [{"cron": "* * * * *"}, {"timezone": "Asia/Kolkata"}, {"enabled": True}])
+def test_new_times_or_switching_on_never_owe_a_slot_already_past(owner, agent, change):
+    was = {"enabled": False} if "enabled" in change else {}
+    s = ss.create_schedule(owner, "eva", {"name": "S", "prompt": "x", "cron": "0 9 * * *", **was})
+    AgentSchedule.objects.filter(pk=s.pk).update(last_slot=dt.datetime(2026, 1, 1, tzinfo=dt.UTC))
+    before = timezone.now()
+    out = ss.update_schedule(owner, "eva", s.id, change)
+    assert schedule_turns.fire_after_of(out) >= before
+
+
+def test_a_change_that_moves_no_times_keeps_what_is_owed(owner, agent):
+    s = ss.create_schedule(owner, "eva", {"name": "S", "prompt": "x", "cron": "0 9 * * *"})
+    owed = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+    AgentSchedule.objects.filter(pk=s.pk).update(last_slot=owed)
+    out = ss.update_schedule(owner, "eva", s.id, {"prompt": "y", "cron": "0 9 * * *", "enabled": True})
+    assert schedule_turns.fire_after_of(out) == owed
 
 
 def test_serialize_shape(owner, agent):
