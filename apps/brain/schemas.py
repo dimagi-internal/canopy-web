@@ -1075,6 +1075,12 @@ class BrainRunRereadOut(StrictModel):
     unread: int = Field(description="How many of its reads now count as not read: the next run reads them again.")
 
 
+class BrainRunUnconfirmed(StrictModel):
+    reason: str = Field(description="`reading.WAITING` and the rest; empty when it was served before reasons were kept.")
+    count: int = Field(description="How many of the run's unconfirmed sessions.")
+    text: str = Field(description="The reason in words (`health.WHY`).")
+
+
 class BrainRunState(StrictModel):
     id: int
     learner: str
@@ -1090,6 +1096,7 @@ class BrainRunState(StrictModel):
     hidden: int = Field(description="The ones you do not: a count only.")
     unreceived: int = Field(0, description="Sources served whose arrival the run never showed (it never asked past "
                             "their page or quoted them): they do not count as learned and are due again.")
+    unconfirmed: list[BrainRunUnconfirmed] = Field(default_factory=list, description="Why those did not arrive.")
     health: str = Field("", description="How the run went at reading: `health.verdict`.")
     problems: list[BrainRunProblem] = Field(default_factory=list, description="What its own turn reported stopped it.")
     context: BrainRunContext | None = Field(None, description="What the run was told when it started, without the ids "
@@ -1171,6 +1178,7 @@ class BrainRunHealth(StrictModel):
                         "(some did not) or `troubled` (all arrived but it reported a problem): `health.verdict`.")
     served: int = Field(0, description="Sources it was served.")
     unreceived: int = Field(0, description="Served but never shown to arrive: not learned, due again.")
+    unconfirmed: list[BrainRunUnconfirmed] = Field(default_factory=list, description="Why those did not arrive.")
     problems: list[BrainRunProblem] = Field(default_factory=list, description="What its own turn reported stopped it.")
     created_at: dt.datetime
     finished_at: dt.datetime | None = None

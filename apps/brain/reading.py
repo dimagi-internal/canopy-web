@@ -323,19 +323,50 @@ def whole(row: dict, m) -> dict:
     return _fit(row)
 
 
+#: Why a served read is still unconfirmed (`BrainRunRead.unconfirmed`), kept as it happens so nobody has to work it out
+#: later: nothing was asked since it was served, or what the first call that passed it by carried instead of its
+#: position. "" is confirmed, or a read from before reasons were kept. `health.WHY` says each in words.
+WAITING, RESTARTED, REPEATED, SKIPPED, UNKNOWN, REREAD = ("waiting", "restarted", "repeated", "skipped", "unknown",
+                                                         "reread")
+
+
 def acknowledge(run: BrainRun, *, after: int | None = None, index: int | None = None, sources=None) -> int:
     """Mark served reads received: those of the page whose position (`next_after`, and `next_index` when it set one)
     the caller passed back, or the `sources` an emit quoted. Only a call that carries what that page handed out shows
     it arrived: a retry from the start, or a read of some other source, does not. Returns how many were marked."""
-    qs = BrainRunRead.objects.filter(run=run, received=False)
+    reads = BrainRunRead.objects.filter(run=run)
     if sources is not None:
-        qs = qs.filter(source_id__in=list(sources))
+        # A quote shows the source arrived, not that its latest part did.
+        page = reads.filter(source_id__in=list(sources), received=False)
     elif after is None:
         return 0
     else:
-        qs = qs.filter(page_after=after)
-        qs = qs.filter(page_index=index) if index is not None else qs.filter(page_index__isnull=True)
-    return qs.update(received=True, received_through=F("through"))
+        page = reads.filter(page_after=after, page_index=index)
+        if index is None and not page.exists():
+            # A run leaving a long source part-read carries `after` alone. Only that page handed it out, so it arrived,
+            # and with it whatever the page served whole. A later part (already received) stays unproven.
+            page = reads.filter(page_after=after, received=False)
+    return page.update(received=True, received_through=F("through"), unconfirmed="")
+
+
+def _passed_by(run: BrainRun, after: int, index: int | None, confirmed: int, known: bool) -> None:
+    """Keep why the pages this call did not confirm are unconfirmed: the first call to pass a page by says it."""
+    if confirmed:
+        why = SKIPPED
+    elif not after and index is None:
+        why = RESTARTED
+    else:
+        why = REPEATED if known else UNKNOWN
+    BrainRunRead.objects.filter(run=run, received=False, unconfirmed=WAITING).update(unconfirmed=why)
+
+
+def _confirm(run: BrainRun, after: int, index: int | None) -> None:
+    """The caller carried a position: the page that handed it out arrived, and any other still waiting was passed by."""
+    page = BrainRunRead.objects.filter(run=run, page_after=after)
+    known = page.exists()                               # handed out by this run, whichever part of a long source
+    fresh = page.filter(received=False).exists()
+    marked = acknowledge(run, after=after, index=index)
+    _passed_by(run, after, index, marked if fresh else 0, known)
 
 
 def read_whole(run: BrainRun, *, source: int, index: int | None = None, after: int = 0, turn_id: str = "") -> dict:
@@ -349,6 +380,7 @@ def read_whole(run: BrainRun, *, source: int, index: int | None = None, after: i
         raise NotReadingError("this run may not read")
     if not BrainRunRead.objects.filter(run=run, source_id=source).exists():
         raise NotDueError(f"source {source} is not one this run has read: read it first, then look closer")
+    acknowledge(run, after=after)                       # carrying the loop's position shows its last page arrived
     src = eligible_for(run).filter(pk=source).select_related("session").first()
     if src is None:
         raise NotDueError(f"source {source} is no longer open to this run")
@@ -372,17 +404,20 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
               index: int | None = None, source: int | None = None) -> dict:
     """Serve the next sources due (best first: `ordered`), or the one due source named by `source` (`NotDueError`
     when it is not due), and record them, with how far each was read (`BrainRunRead.through`). `next_after` is what to pass back; `done` says nothing is left. A source larger than a whole call is served in parts: its last part's `next_index` (and the
-    response's) is what to pass as `index`, with `next_after`, to read on in it. The caller carries the position:
+    response's) is what to pass as `index`, with `next_after`, to read on in it. With a `source` other than that one,
+    the position only confirms the page and `source` is served. The caller carries the position:
     reading a source twice discloses nothing new."""
     if (learning_reads.run_refusal(run.capability, run.subject, run.scope) or not run.capability.enabled
             or run.state != BrainRun.OPEN):
         raise NotReadingError("this run may not read")
-    acknowledge(run, after=after, index=index)          # the caller carried the last page's position: it arrived
+    _confirm(run, after, index)                         # the caller carried the last page's position: it arrived
     if int(limit) <= 0:
         return _stopped(run, after, budget.run_left(run), why="caller")  # a run stopping before `done`: ack only
     limit = max(1, min(int(limit), MAX_SOURCES))
     left = budget.run_left(run)
     wanted = source
+    if index is not None and wanted is not None and wanted != after + 1:
+        index = None                                    # the position of the page before; `source` is what comes next
     if index is not None:
         limit = 1                                       # the rest of a source already served (and counted)
     elif left["sources"] <= 0:
@@ -448,6 +483,8 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
         # What this page hands out is what acknowledges it: the next call passing it back shows it arrived.
         BrainRunRead.objects.filter(run=run, source_id__in=[x["source"] for x in served]).update(
             page_after=last, page_index=next_index)
+        BrainRunRead.objects.filter(run=run, source_id__in=[x["source"] for x in served], received=False).update(
+            unconfirmed=WAITING)
     left = budget.run_left(run)
     stopped = "sources" if left["sources"] <= 0 and next_index is None else ""
     # `done` only on an answer that serves nothing, so the caller always asks once past its last page: that ask is

@@ -570,7 +570,7 @@ def claude_cli_status(env: dict | None = None) -> dict:
         out.update(status="old", detail=(
             f"Claude Code {version or 'of unknown version'} at {found} is below the minimum "
             f"{CLAUDE_MIN_VERSION}: turns run on the adapter's bundled CLI instead, without "
-            "Claude's artifacts. Update it (the runner's bootstrap does on its next start)."))
+            "Claude's artifacts. Update it: a cloud runner's Refresh does."))
     return out
 
 

@@ -210,6 +210,30 @@ def test_an_update_after_the_finish_is_not_this_refreshs_change(box):
     assert out["refresh"]["state"] == "done" and out["refresh"]["changes"] == []
 
 
+def _on_toolchain(status="ok", **kw):
+    health = _health(bootstrapped_at=timezone.now().timestamp() + 5, **kw)
+    health["checks"].append({"name": "shared_env", "status": status, "detail": "current g2" if status == "ok" else "npm: boom"})
+    return health
+
+
+def test_the_claude_code_root_builds_after_the_bootstrap_is_this_refreshs_change(box):
+    _refresh(box)
+    with box["commits"]():
+        _beat(box["client"], box["runner"], health=_on_toolchain())
+    out = _beat(box["client"], box["runner"], health=_on_toolchain(claude="2.1.9"))
+    assert [(c["name"], c["before"], c["after"]) for c in out["refresh"]["changes"]] == [("Claude Code", "2.1.1", "2.1.9")]
+    Runner.objects.filter(pk=box["runner"].pk).update(refresh_finished_at=timezone.now() - timedelta(hours=1))
+    out = _beat(box["client"], box["runner"], health=_on_toolchain(claude="2.1.10"))
+    assert out["refresh"]["changes"][0]["after"] == "2.1.9"          # a later hourly update is not
+
+
+def test_a_toolchain_that_could_not_be_rebuilt_is_a_problem_with_the_refresh(box):
+    _refresh(box)
+    with box["commits"]():
+        out = _beat(box["client"], box["runner"], health=_on_toolchain(status="warn"))
+    assert out["refresh"]["problems"] == ["shared_env: npm: boom"]
+
+
 def test_stuck_after_half_an_hour_is_an_alert_handed_to_the_asker(box):
     _refresh(box)
     r = box["runner"]

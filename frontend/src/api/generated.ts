@@ -15755,7 +15755,8 @@ export interface paths {
          *     runner on that machine with its egress lock — `locked` (a sensitive-data box always is) and
          *     `allow`, the hosts beyond the box's base set — and `features`, what a runner administrator
          *     switched on for it (`apps/harness/box_features.py`). Root applies both on top of the box's
-         *     own setting, never below it. Any bad proof: one uniform 401.
+         *     own setting, never below it. `refresh_requested_at` is its last Refresh, which root answers by
+         *     checking the box's shared toolchain for updates. Any bad proof: one uniform 401.
          */
         readonly post: operations["box_egress"];
         readonly delete?: never;
@@ -24638,8 +24639,8 @@ export interface paths {
          *     every row in order, a tool call or result only its head (an error more of it) and a very long line cut, each cut
          *     row marked `clipped`. Pass `source` to read one due session of your choosing instead (404 when it is not due).
          *     Always pass the last `next_after` back as `after` (and `next_index` as `index` when it is set: the rest of a long
-         *     session), also with `source`: passing it back is what shows the page arrived, and a page never acknowledged that
-         *     way (or quoted by an emit) does not count as read and is due again. `done` comes on an answer that serves nothing.
+         *     session), also with `source`, which is then what is served: passing it back is what shows the page arrived, and a
+         *     page never acknowledged that way (or quoted by an emit) does not count as read and is due again. `done` comes on an answer that serves nothing.
          *     Stopping before `done` (the turn's budget runs low)? Ask once more with `limit` 0: it counts the last page as read
          *     and serves nothing.
          *     `whole` with `source` (and `index`: the row before the first you want) serves a source this run already read
@@ -55634,6 +55635,8 @@ export interface components {
             readonly features: {
                 readonly [key: string]: unknown;
             };
+            /** Refresh Requested At */
+            readonly refresh_requested_at?: string | null;
         };
         /** BoxEgressIn */
         readonly BoxEgressIn: {
@@ -71232,6 +71235,11 @@ export interface components {
              */
             readonly unreceived: number;
             /**
+             * Unconfirmed
+             * @description Why those did not arrive.
+             */
+            readonly unconfirmed?: readonly components["schemas"]["BrainRunUnconfirmed"][];
+            /**
              * Health
              * @description How the run went at reading: `health.verdict`.
              * @default
@@ -71244,6 +71252,24 @@ export interface components {
             readonly problems?: readonly components["schemas"]["BrainRunProblem"][];
             /** @description What the run was told when it started, without the ids of the sessions due (their count stays). */
             readonly context?: components["schemas"]["BrainRunContext"] | null;
+        };
+        /** BrainRunUnconfirmed */
+        readonly BrainRunUnconfirmed: {
+            /**
+             * Reason
+             * @description `reading.WAITING` and the rest; empty when it was served before reasons were kept.
+             */
+            readonly reason: string;
+            /**
+             * Count
+             * @description How many of the run's unconfirmed sessions.
+             */
+            readonly count: number;
+            /**
+             * Text
+             * @description The reason in words (`health.WHY`).
+             */
+            readonly text: string;
         };
         /** BrainRunHealth */
         readonly BrainRunHealth: {
@@ -71266,6 +71292,11 @@ export interface components {
              * @default 0
              */
             readonly unreceived: number;
+            /**
+             * Unconfirmed
+             * @description Why those did not arrive.
+             */
+            readonly unconfirmed?: readonly components["schemas"]["BrainRunUnconfirmed"][];
             /**
              * Problems
              * @description What its own turn reported stopped it.

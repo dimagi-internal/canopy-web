@@ -162,7 +162,9 @@ The stack parameter `Runners` lists them (`cloud_runner.parse_runners`); `up.sh 
   `RUNNER_SECRET_FILES=0|1` overrides) and only with a new enough canopy CLI. The `secrets` health check
   says which path a box is on and why.
 - A turn's env is resolved in memory, written 0600 to the turn's own tmpfs path and handed over as
-  `CANOPY_AGENT_ENV_FILE`; it is removed in the turn's `finally` and swept at start. A turn whose env
+  `CANOPY_AGENT_ENV_FILE`; it is removed in the turn's `finally` and swept at start. A value with line
+  breaks is in it too, and one that cannot be handed over is named ([vault.md](vault.md) § A value with
+  line breaks). A turn whose env
   has a source but cannot be resolved is not run: it fails `[runner] could not resolve <slug>'s
   credentials`, canopy-web re-queues it, and the box stops claiming that agent for a growing interval
   (`CRED_BACKOFF_STEPS`, via the claim's `paused` list) so the re-queue is not spent at once.
@@ -290,7 +292,8 @@ the previous one is kept. Same inputs as `current`: nothing is built. Browsers g
 Playwright versions runners' plugins pin, and root installs the Ubuntu packages they need (`install-deps`'s
 names, run by root's own apt-get). It rebuilds hourly when a pin moves, and within a minute when a runner's
 canopy plugin is newer than its canopy CLI (`turn_upkeep.keep_canopy_in_step`): canopy refuses to send email
-from an older CLI. A turn user's PATH names `current/`, so a running turn gets the new CLI too. `shared_env.py --check` says what is current and whether it is sound.
+from an older CLI. A Refresh asked of any runner on the box starts one too: root reads `refresh_requested_at` with
+the egress answer (`apply_egress`), one build per ask. A turn user's PATH names `current/`, so a running turn gets the new CLI too. `shared_env.py --check` says what is current and whether it is sound.
 
 On unless switched off from canopy-web (below), or with `RUNNER_SHARED_ENV=1` in box.env whatever canopy-web says
 (`cloud_runner.install_shared_env`). Each runner puts the
@@ -316,7 +319,12 @@ the ones that join later included: `PUT /api/harness/runner-fleets/{id}/box-feat
 runners, `PUT /api/harness/runner-fleets/trees/{id}/box-features` (`RunnerFleetTree.box_features`), set by the tree's
 owner or an admin of its root workspace. A runner's own setting, once made, is what counts for
 that runner, so one member can be ahead of or behind its fleet. The box-wide pieces (the toolchain's timer, the turn broker) are installed when any runner needs
-them. They only switch pieces on (box.env stands), and a sensitive-data box takes none.
+them. They only switch pieces on (box.env stands).
+
+**A sensitive-data box takes neither from canopy-web, and always has the shared toolchain** (`box_for_runner`): its
+egress lock closes the npm registry, so nothing its runner does can install a newer Claude Code, and root's build is
+the only way it gets one. The lock is unchanged: root and the build user are outside it, the runner reads the result
+and cannot write it. It builds no browsers there (`shared_env.json` `browsers: false`), and never has turn users.
 
 The box then checks itself: with turn users on, root runs the self check (`turn_self_check.py --due`,
 `canopy-turn-self-check.service`, started every minute, a no-op unless due) when what it tests changed (the

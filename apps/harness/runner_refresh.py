@@ -47,14 +47,19 @@ logger = logging.getLogger(__name__)
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 #: The checks a refresh itself reports on: a cloud box's bootstrap, a laptop's
-#: in-place refresh, and the two installs it updates. One not `ok` after a
-#: refresh is what "it finished, but" means.
-REFRESH_CHECKS = ("bootstrap", "refresh", "canopy.cli", "claude.version")
+#: in-place refresh, and the installs it updates (`shared_env`: the box's shared
+#: toolchain, which root rebuilds for it; `claude_cli`: Claude Code is new enough for
+#: turns). One not `ok` after a refresh is what "it finished, but" means.
+REFRESH_CHECKS = ("bootstrap", "refresh", "canopy.cli", "claude.version", "claude_cli", "shared_env")
 
 #: How long after its bootstrap a refresh still reads `updating` while a part is
 #: behind: the code updater's 30-minute timer, plus a turn in flight. Past it the
 #: part is not on its way, it is behind (`runner_behind`).
 UPDATING_FOR = timedelta(hours=2)
+
+#: How long root's rebuild of the shared toolchain may take to show after the bootstrap: a minute
+#: to be told, the build, and the runner's next look at its versions.
+TOOLCHAIN_FOR = timedelta(minutes=30)
 
 
 def _checks(runner) -> dict[str, dict]:
@@ -210,6 +215,20 @@ def finished(runner, now) -> None:
     if runner.refresh_requested_by_id and runner.refresh_requested_via in ("", "ui"):
         pk = runner.pk
         transaction.on_commit(lambda: _notify(pk))
+
+
+def follow(runner, now) -> None:
+    """Called on every other beat. A box's shared toolchain is rebuilt by root, some minutes after
+    the bootstrap that finishes the refresh: a Claude Code that arrives within TOOLCHAIN_FOR is
+    this refresh's, so `changes` names it. Anything else that moves after the finish is not."""
+    if runner.refresh_finished_at is None or now - runner.refresh_finished_at > TOOLCHAIN_FOR:
+        return
+    claude, had = versions(runner).get("Claude Code", ""), runner.refresh_after or {}
+    if "shared_env" not in _checks(runner) or not claude or claude == had.get("Claude Code"):
+        return
+    after = {**had, "Claude Code": claude}
+    Runner.objects.filter(pk=runner.pk, refresh_finished_at=runner.refresh_finished_at).update(refresh_after=after)
+    runner.refresh_after = after
 
 
 def message(runner) -> tuple[str, str]:

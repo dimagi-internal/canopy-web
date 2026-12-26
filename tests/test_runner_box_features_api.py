@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client
+from django.utils import timezone
 
 from apps.events.models import SettingChange
 from apps.harness import aws_iam_proof
@@ -96,6 +97,13 @@ def test_a_sensitive_box_is_told_no_features_whatever_is_stored(w, monkeypatch):
     RunnerFlag.objects.create(runner=w["box"], flag="sensitive_data")
     rows = {x["name"]: x for x in _box_read(monkeypatch).json()["runners"]}
     assert rows["fleet-1-a"]["features"] == {}
+
+
+def test_the_box_is_told_when_a_refresh_was_last_asked(w, monkeypatch):
+    at = timezone.now()
+    Runner.objects.filter(pk=w["box"].pk).update(refresh_requested_at=at)
+    rows = {x["name"]: x["refresh_requested_at"] for x in _box_read(monkeypatch).json()["runners"]}
+    assert rows["fleet-1-a"][:19] == at.isoformat()[:19] and rows["fleet-1-a-marshellis"] is None
 
 
 # ── a fleet's setting, for every machine of it ───────────────────────────────

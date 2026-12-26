@@ -18,7 +18,10 @@ A turn never runs on the adapter's bundled Claude Code when the machine has a ne
 `canopy_acp.AcpAgent` sets `CLAUDE_CODE_EXECUTABLE` to the machine's `claude` when it meets
 `CLAUDE_MIN_VERSION`, and a cloud box's `cloud_runner.py` sets it in the turn env too (its imported
 `canopy_acp` can be one start behind, because the bootstrap refreshes that clone after the daemon starts). Below it, the turn falls back to the bundled one, and the runner's **`claude_cli`
-health check fails** with the version it found (the runner's page on canopy-web → health).
+health check fails** with the version it found (the runner's page on canopy-web → health). A sensitive-data box
+runs `claude -p`, so it runs the machine's own whatever its version. An update that could not be made is amber on
+`claude.version` (a runner that keeps its own) or `shared_env` (root's toolchain, which a sensitive-data box always
+has), and Refresh tries both again.
 
 ## Bumping: one command, one PR
 

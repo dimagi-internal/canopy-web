@@ -596,6 +596,8 @@ class BrainRunRead(models.Model):
     #: The position (`next_after`, `next_index`) of the page that last served it: passing it back acknowledges it.
     page_after = models.IntegerField(null=True, blank=True)
     page_index = models.IntegerField(null=True, blank=True)
+    #: While not `received`: why (`reading.WAITING` and the rest). Empty: received, or served before this was kept.
+    unconfirmed = models.CharField(max_length=20, blank=True, default="", db_default="")
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["run", "source"], name="brain_run_reads_once")]

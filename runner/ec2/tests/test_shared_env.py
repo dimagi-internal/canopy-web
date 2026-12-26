@@ -130,6 +130,14 @@ def test_a_build_publishes_one_whole_read_only_generation(se, tmp_path):
     assert any(c[0][:2] == ["npm", "install"] for c in world.calls)
 
 
+def test_a_build_told_no_browsers_installs_none(se, tmp_path):
+    world = World(se)
+    status = _build(se, tmp_path, world, playwright={"1.59.1"},
+                    conf={"adapter_version": VERSIONS["acp_adapter"], "browsers": False})
+    assert status["ok"] and status["browsers"] == []
+    assert not any("playwright" in " ".join(map(str, argv)) for argv, _kw in world.calls)
+
+
 def test_same_versions_build_nothing(se, tmp_path):
     world = World(se)
     first = _build(se, tmp_path, world)
@@ -399,6 +407,12 @@ def test_the_shared_env_is_installed_only_where_turned_on(cloud_runner, monkeypa
     assert cloud_runner.shared_env_stale() is True
     cloud_runner.install_shared_env({"RUNNER_SHARED_ENV": "1"}, run=run)
     assert cloud_runner.shared_env_stale() is False
+    # A sensitive-data box builds the same tools with no browsers (and the packages those bring).
+    box = {"RUNNER_SHARED_ENV": "1", "RUNNER_DATA_MODE": "sensitive_data"}
+    assert cloud_runner.shared_env_stale(box) is True
+    cloud_runner.install_shared_env(box, run=run)
+    assert json.loads((tmp_path / "shared-env" / "shared_env.json").read_text())["browsers"] is False
+    assert cloud_runner.shared_env_stale(box) is False
     shown.clear()
     assert cloud_runner.shared_env_stale() is False                           # unreadable: leave it
     (tmp_path / "shared-env" / "shared_env.json").unlink()
@@ -423,6 +437,39 @@ def test_bootstrap_leaves_claude_to_the_shared_toolchain():
     body = text[text.index("ensure_claude_current() {"):]
     body = body[:body.index("\n}\n")]
     assert body.index("CANOPY_SHARED_TOOLS") < body.index("npm i -g")
+
+
+@pytest.mark.parametrize("npm, said", [
+    ("exit 1", "the latest version could not be read from the npm registry"),
+    ('[ "$1" = view ] && echo 2.2.0 && exit 0; exit 1', "installing 2.2.0 failed"),
+    ('[ "$1" = view ] && echo 2.1.0 && exit 0; exit 1', ""),
+])
+def test_a_claude_code_the_bootstrap_could_not_update_is_a_warning_on_the_runner(cloud_runner, monkeypatch,
+                                                                                tmp_path, npm, said):
+    """It was a line in the box's log and a green bootstrap, for two months."""
+    text = (EC2 / "bootstrap_agents.sh").read_text()
+    body = text[text.index("claude_not_updated() {"):]
+    body = body[:body.index("\n}\n", body.index("ensure_claude_current() {")) + 3]
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    for name, script in (("npm", npm), ("claude", "echo '2.1.0 (Claude Code)'")):
+        (bins / name).write_text(f"#!/bin/sh\n{script}\n")
+        (bins / name).chmod(0o755)
+    mark = tmp_path / "mark"
+    mark.write_text("left from the last start")
+    stubs = "ok() { :; }; warn() { :; }; hold_claims() { :; }; release_claims() { :; }\n"
+    subprocess.run(["bash", "-euc", f"SCRIPT_DIR={tmp_path}\n{stubs}{body}\nensure_claude_current"], check=True,
+                   env={"PATH": f"{bins}:/usr/bin:/bin", "HOME": str(tmp_path), "CANOPY_CLAUDE_UPDATE_FILE": str(mark)})
+    assert mark.read_text() == said
+    checks = {}
+    monkeypatch.setattr(cloud_runner, "_set_check", lambda n, s, d="": checks.__setitem__(n, (s, d)))
+    monkeypatch.setattr(cloud_runner, "CLAUDE_UPDATE_FILE", mark)
+    monkeypatch.setattr(cloud_runner, "_version_of", lambda cmd: "2.1.0")
+    for name in ("_box_feature_checks", "_plugins_check", "_canopy_cli_check"):
+        monkeypatch.setattr(cloud_runner, name, lambda: None)
+    cloud_runner._slow_checks()
+    assert checks["claude.version"] == (("warn", f"Claude Code 2.1.0: not updated, {said}") if said
+                                        else ("ok", "Claude Code 2.1.0"))
 
 
 # ── turn users ───────────────────────────────────────────────────────────────

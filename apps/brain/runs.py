@@ -33,7 +33,7 @@ from apps.harness import services as harness
 from apps.harness.models import Turn
 from apps.harness.session_ownership import own
 
-from . import facts, learning_reads, lineage, registry
+from . import facts, learning_reads, lineage, reading, registry
 from .context import document, prompt_lines
 from .eligibility import eligible
 from .models import (
@@ -236,7 +236,7 @@ def reread(run: BrainRun, *, sources=None) -> int:
         cited = OutputLineage.objects.filter(output_kind="brain.output", output_id__in=outputs,
                                              cited=True).values("source_id")
         qs = qs.exclude(source_id__in=cited)
-    return qs.update(received=False, received_through=None)
+    return qs.update(received=False, received_through=None, unconfirmed=reading.REREAD)
 
 
 def _close_rederivations(run: BrainRun) -> None:
