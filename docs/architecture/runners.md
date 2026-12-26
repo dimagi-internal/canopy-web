@@ -177,9 +177,9 @@ The stack parameter `Runners` lists them (`cloud_runner.parse_runners`); `up.sh 
 
 A runner's turn cannot reach the instance role (it reads the runner seed secrets). `runner/ec2/aws_broker.py`
 (root, uid from `SO_PEERCRED`) assumes the read-only role for it and hands back an hour of keys in
-`credential_process` shape; its module docstring is the spec. **Only an agent with a runner of its own gets
-one** (`agent:<slug>`, and the agent must be listed for the role in `aws_broker.ROLES`): there the uid IS the
-agent. A tree runner is always refused itself, because its agents' turns may share its uid; with the turn broker
+`credential_process` shape; its module docstring is the spec. **Only a caller whose uid is
+one agent gets one**, and the agent must be listed for the role in `aws_broker.ROLES`. On an agent's own runner
+(`agent:<slug>`) the uid IS the agent. A tree runner is always refused itself, because its agents' turns may share its uid; with the turn broker
 on, though, an agent's turns run as its own turn user (`ct-<runner>-<agent>`, made only by root), and the broker
 treats that uid as the agent on that tree runner (`aws_broker.turn_caller`). **And a person must have
 vouched for that runner for that agent**: the request carries the agent's device endorsements (`canopy aws
@@ -213,7 +213,7 @@ hands that value only to the conversation the grant belongs to; the CLI never wr
 
 A runner runs under `NoNewPrivileges`, so `runner/ec2/job_broker.py` (root, uid from `SO_PEERCRED`) starts a
 plain job as `canopy-job` in a sandboxed unit; no request can name a path, a user or a property. What it
-isolates is in its module docstring and `runner/ec2/README.md` § Plain jobs; how a job is written is in
+isolates is in its module docstring and [runner-jobs.md](runner-jobs.md); how a job is written is in
 [runner-flags-and-schedules.md](runner-flags-and-schedules.md) § Plain jobs; the self check that must print PASS
 on a real box first is in [deploy.md](deploy.md).
 

@@ -1,7 +1,6 @@
 # canopy-device-key (Secure Enclave device key)
 
-A tiny Swift CLI that holds this Mac's **device key** for Canopy Vault
-(dimagi-internal/canopy#946, canopy-web#1538). canopy-web hands an agent's
+A tiny Swift CLI that holds this Mac's **device key** for Canopy Vault. canopy-web hands an agent's
 credentials only to an approved device (a zero-knowledge read needs its proof); the
 proof is an RFC 9449 DPoP JWS on `GET /credentials/resolve`, signed by this key.
 
@@ -16,7 +15,7 @@ canopy-device-key ecdh-derive <epk>     # Z (32-byte shared x-coordinate), base6
                                         # epk = base64url X9.62 uncompressed P-256 point
 ```
 
-**Zero-knowledge vault (canopy-web#1550).** A second, separate enclave key —
+**Zero-knowledge vault.** A second, separate enclave key —
 `SecureEnclave.P256.KeyAgreement.PrivateKey`, same access control, stored as
 `~/.canopy/device-key/se-ecdh.key` (0600) — that a zero-knowledge agent's vault key is
 ECDH-ES-wrapped to. It only answers `ecdh-derive`: Z for a wrap's ephemeral point; canopy's

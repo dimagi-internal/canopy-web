@@ -38,8 +38,7 @@ Rows produced here are interchangeable with
 `canopy_transcript.rows_for_hook`'s, so the client renders one protocol whatever
 produced it. They carry `index = -1` — live rows are a view overlay and are
 never persisted. The durable record stays the transcript, which an ACP session
-writes normally at `~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl`
-(verified 2026-07-27), so adopting ACP costs the durable path nothing.
+writes normally at `~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl`.
 
 ## Where it runs
 

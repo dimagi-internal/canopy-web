@@ -8,8 +8,8 @@ they behave can become useless, or wrong, without anything failing. This is the 
 
 | What canopy does | Because Claude Code or the adapter | Where | Check it | Last confirmed |
 |---|---|---|---|---|
-| Sends a held delete back to the agent before asking a person | asks about a delete it cannot read, even in bypass; runs the same delete with a full path | `runner/canopy_acp/canopy_acp/held_delete_hook.py` | `test_adapter_contract.py`, the three `delete` tests | 2.1.358, adapter 0.119.2, 2026-12-25 |
-| Gives the reason through a hook, not the ACP answer | always tells the agent "User refused permission to run tool" on an ACP "no", and sends no reason with the prompt | same | read the adapter's `permissions/effects.js` (`deny`) and `presentation.js` | adapter 0.119.2, 2026-12-25 |
+| Sends a held delete back to the agent before asking a person | asks about a delete it cannot read, even in bypass; runs the same delete with a full path | `runner/canopy_acp/canopy_acp/held_delete_hook.py` | `test_adapter_contract.py`, the three `delete` tests | 2.1.358, adapter 0.119.2 |
+| Gives the reason through a hook, not the ACP answer | always tells the agent "User refused permission to run tool" on an ACP "no", and sends no reason with the prompt | same | read the adapter's `permissions/effects.js` (`deny`) and `presentation.js` | adapter 0.119.2 |
 | Answers yes to every Claude artifact prompt | asks about many artifact calls even in bypass | `canopy_acp/client.py` `ALWAYS_ALLOWED_SERVERS` | with that rule off, does a shared-artifact read still ask? | not re-checked since added |
 | Turns artifacts on in each session | leaves them out of an Agent SDK session unless asked | `canopy_acp/client.py` `artifacts_env` | runbook, "The artifacts probe" | not re-checked since added |
 | Writes file rules as `Edit(path)`, never `Write(path)` | ignores a `Write(path)` rule | `runner/canopy_runner/canopy_runner/native_permissions.py` | a `Write(path)` deny: does Write still write there? | 2.1.287 |

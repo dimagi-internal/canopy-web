@@ -1,8 +1,8 @@
 """Docs say what is true now, never what used to be.
 
 Git keeps history (`git log -S`, `gh pr view`); a history line in a doc is a second copy that goes
-wrong. This fails on the shapes a history line takes in CLAUDE.md, the root `*.md` and every
-`docs/**/*.md`, and on the return of the design-record directories. A rule keeps its REASON in the
+wrong. This fails on the shapes a history line takes in CLAUDE.md, the root `*.md`, every
+`docs/**/*.md` and every `runner/**/*.md`, and on the return of the design-record directories. A rule keeps its REASON in the
 present tense ("do not relax X: Y depends on it"); that is a rule, not history. Pure stdlib.
 """
 from __future__ import annotations
@@ -15,7 +15,9 @@ import pytest
 pytestmark = pytest.mark.advisory
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DOCS = [ROOT / "CLAUDE.md", *sorted(ROOT.glob("*.md")), *sorted((ROOT / "docs").rglob("*.md"))]
+DOCS = [ROOT / "CLAUDE.md", *sorted(ROOT.glob("*.md")), *sorted((ROOT / "docs").rglob("*.md")),
+        *sorted(p for p in (ROOT / "runner").rglob("*.md")
+                if not {"node_modules", ".venv", ".build"} & set(p.parts))]
 HISTORY = re.compile(
     r"\b20\d\d-[01]\d-[0-3]\d\b"                               # an ISO date
     r"|(?<![\w/&-])#\d{3,5}\b|\bPR #?\d+"                      # a PR or issue number
@@ -25,6 +27,7 @@ HISTORY = re.compile(
 )
 # A string that LOOKS like history and is not: {(doc, the matched text): why}. A stale entry fails.
 ALLOW: dict[tuple[str, str], str] = {
+    ("runner/ec2/README.md", "2011-06-15"): "the AWS STS API version a signed request names",
     ("docs/architecture/embedding-actions-and-access.md", "2025-06-18"): "an MCP protocol revision id the host must send",
     ("docs/architecture/work.md", "2026-07-28"): "an MCP protocol revision id: the revision with no per-connection session",
 }
