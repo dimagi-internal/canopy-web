@@ -1419,7 +1419,7 @@ def test_the_self_check_is_in_every_sha_path_list():
 
 def test_every_doc_runs_the_self_check_where_it_is_installed():
     root = EC2.parent.parent
-    for doc in (root / "docs/architecture/deploy.md", EC2 / "README.md", EC2 / "job_self_check.sh"):
+    for doc in (root / "docs/architecture/deploy.md", root / "docs/architecture/runner-jobs.md", EC2 / "job_self_check.sh"):
         text = doc.read_text()
         assert f"sudo bash {SELF_CHECK_ON_A_BOX}" in text, doc
         assert "/opt/canopy-web/runner/ec2/job_self_check.sh" not in text, doc
@@ -1593,11 +1593,10 @@ def test_runner_starts_after_the_job_broker(cloud_runner):
     assert "canopy-job-broker.service" in cloud_runner.SYSTEMD_UNITS["canopy-runner@.service"].split("Wants=")[0]
 
 
-def test_readme_says_what_a_job_cannot_be_kept_from():
-    readme = (EC2 / "README.md").read_text()
-    section = readme[readme.index("## Plain jobs"):readme.index("## Several runners on one machine")]
+def test_the_jobs_doc_says_what_a_job_cannot_be_kept_from():
+    section = (EC2.parent.parent / "docs/architecture/runner-jobs.md").read_text()
     for needle in ("job_self_check.sh", "Base64", "NoNewPrivileges", "Manual check", "job_broker.py",
-                   "isn't a boundary", "their own runner", "/nonexistent"):
+                   "isn't a boundary", "turn users are on", "/nonexistent"):
         assert needle in section, needle
 
 
