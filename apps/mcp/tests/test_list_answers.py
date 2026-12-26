@@ -157,3 +157,63 @@ def test_the_shortened_single_reads_are_real_tools(name):
     ids = {op.operation_id or op.view_func.__name__ for _, router in api._routers
            for view in router.path_operations.values() for op in view.operations}
     assert name in list_answers.ONE_THING and name in ids
+
+
+def _sessions(n):
+    return {"sessions": [{"id": f"s{i}", "title": f"Session {i}", "opening": "word " * 300, "project": "",
+                          "members": [{"email": "a@example.com"}] * 5} for i in range(n)], "next_cursor": "abc"}
+
+
+def test_a_page_that_names_its_rows_itself_fits_too():
+    got = list_answers.shorten(_sessions(60), "search_sessions")
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    assert [r["id"] for r in got["sessions"]] == [f"s{i}" for i in range(60)]
+    assert got["next_cursor"] == "abc"
+
+
+def test_a_page_whose_rows_are_cut_says_its_cursor_would_skip_them():
+    got = list_answers.shorten(_sessions(400), "search_sessions")
+    kept = len(got["sessions"])
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and 0 < kept < 400
+    assert f"after all 400, so for the rest ask again with `limit` {kept}" in got["shortened"]
+
+
+#: Pages that answer in full, and why.
+IN_FULL = {
+    "brain_read": "fits by itself, and must be read whole (`apps.brain.reading.CLIENT_RESULT_CHARS`)",
+    "read_asked_session": "the words of a conversation",
+    "list_human_inputs": "the words of a conversation",
+    "workspace_pulse_opportunities": "two short lists, neither of which is the page",
+}
+
+
+def test_every_page_is_shortened_or_says_why_not():
+    """A route that pages under a name `shorten` does not know would answer past the client's limit."""
+    from apps.mcp import api_tools
+
+    schema = api_tools.api_schema()
+    parts = schema["components"]["schemas"]
+
+    def full(x):
+        while "$ref" in x:
+            x = parts[x["$ref"].rsplit("/", 1)[-1]]
+        return x
+
+    pages = {}
+    for path, item in schema["paths"].items():
+        op = item.get("get")
+        if not op or api_tools.excluded_reason(path, "get", op):
+            continue
+        answers = {str(k): v for k, v in op["responses"].items()}
+        shape = answers.get("200", {}).get("content", {}).get("application/json", {}).get("schema")
+        asks = {p["name"] for p in op.get("parameters", [])}
+        if shape and asks & {"limit", "before", "after", "cursor", "offset"}:
+            fields = full(shape).get("properties", {})
+            lists = {k for k, v in fields.items() if full(v).get("type") == "array"}
+            if lists and "items" not in lists:
+                pages[op["operationId"]] = lists
+    assert len(pages) > 10
+    known = {**list_answers.ONE_THING, list_answers.SESSION_TOOL: None, **IN_FULL}
+    assert {n for n in pages if n not in known and n not in list_answers.PAGES} == set()
+    assert {n: k for n, k in list_answers.PAGES.items() if k not in pages.get(n, ())} == {}
+    assert all(list_answers.is_list_tool(n, "GET") for n in list_answers.PAGES)

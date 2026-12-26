@@ -704,7 +704,7 @@ class CanopyAPITool(OpenAPITool):
         if isinstance(result.structured_content, dict):
             short = None
             if list_answers.is_list_tool(self.name, method):
-                short = list_answers.shorten(result.structured_content)
+                short = list_answers.shorten(result.structured_content, self.name)
             elif self.name == list_answers.SESSION_TOOL:
                 short = list_answers.shorten_session(result.structured_content, args.get("view") or "")
             elif self.name in list_answers.ONE_THING:
