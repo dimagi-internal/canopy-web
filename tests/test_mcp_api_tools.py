@@ -627,3 +627,20 @@ def test_a_list_too_long_for_one_answer_arrives_short_and_says_so(tenancy):
     assert len(json.dumps(got, ensure_ascii=False)) < 50_000
     assert len(got["items"]) == got["total"] == 31 and "shortened" in got
     assert "shortened" not in whole
+
+
+@pytest.mark.parametrize("args", [{"view": "conversation"}, {"view": "full"}, {"full": True}])
+def test_a_whole_session_too_long_for_one_answer_arrives_as_its_newest_rows(tenancy, args):
+    from apps.canopy_sessions.models import Message
+    from apps.canopy_sessions.services import create_session
+
+    session = create_session(workspace=Workspace.objects.get(slug="dimagi"), created_by=tenancy["jj"],
+                             agent=Agent.objects.get(slug="eva"))
+    Message.objects.bulk_create(
+        Message(session=session, role=(Message.USER, Message.ASSISTANT)[i % 2], turn_index=i,
+                plaintext=f"{i} " + "word " * 600, typed=not i % 2) for i in range(60))
+    with as_user(tenancy["jj"]):
+        got = _call("canopy_sessions_get_session", {"session_id": str(session.pk), "workspace": "dimagi", **args})
+    assert len(json.dumps(got, ensure_ascii=False)) < 50_000
+    assert got["messages"][-1]["turn_index"] == 59 and got["has_more_before"] is True
+    assert f"`before` {got['messages'][0]['turn_index']}" in got["shortened"]
