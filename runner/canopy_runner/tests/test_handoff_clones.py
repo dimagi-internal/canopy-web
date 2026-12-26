@@ -126,6 +126,47 @@ def test_a_second_move_carries_the_clone_on(session, origin, tmp_path):  # noqa:
     assert (target2 / handoff.CLONES_DIR / "canopy" / "app.py").read_text() == "changed\n"
 
 
+def test_a_clone_left_here_by_an_earlier_move_is_kept_and_the_newer_one_goes_beside_it(session, origin, tmp_path):  # noqa: F811
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    git(c, "checkout", "-q", "-b", "side")
+    (c / "side.py").write_text("side\n")
+    git(c, "add", ".")
+    git(c, "commit", "-q", "-m", "on another branch")
+    git(c, "checkout", "-q", "-b", "fix", "origin/main")
+    (c / "notes.txt").write_text("first\n")
+
+    def come_back():
+        archive, _ = handoff.capture(wt, session_log=log)
+        return handoff.restore(target, archive, clone_url=lambda repo: str(origin))
+
+    _, _, target, report = move(wt, log, origin, tmp_path)
+    assert report["ok"] is True, report
+    first = target / handoff.CLONES_DIR / "canopy"
+
+    report = come_back()                                  # nothing changed: the one here is it
+    assert report["ok"] is True and report["clones"][0]["to"] == str(first), report
+    assert [p.name for p in first.parent.iterdir()] == ["canopy"]
+
+    (c / "notes.txt").write_text("second\n")              # same `git status`, other content
+    report = come_back()
+    [got] = report["clones"]
+    assert report["ok"] is True and got["to"] == str(first) + "-2", report
+    assert any("left alone" in n for n in got["notes"])
+    assert (first / "notes.txt").read_text() == "first\n"
+    assert (first.parent / "canopy-2" / "notes.txt").read_text() == "second\n"
+
+    git(c, "branch", "-q", "-f", "side", "side~1")        # only another branch moved
+    git(c, "checkout", "-q", "side")
+    (c / "side.py").write_text("other\n")
+    git(c, "add", "side.py")
+    git(c, "commit", "-q", "-m", "side again")
+    git(c, "checkout", "-q", "fix")
+    (c / "notes.txt").write_text("first\n")
+    report = come_back()
+    assert report["ok"] is True and report["clones"][0]["to"] == str(first) + "-3", report
+
+
 def test_a_clone_that_cannot_be_carried_is_named_and_the_restore_is_not_ok(session, origin, tmp_path):  # noqa: F811
     wt, log = session
     c = beside(origin, tmp_path, log, wt)
