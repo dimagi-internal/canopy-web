@@ -264,11 +264,13 @@ def _no_plan_of_a_slow_statement(monkeypatch):
 
 def pytest_collection_finish(session):
     """What is loaded by now stays for the whole run: Python's cycle collector stops walking it, as
-    in production (`config/asgi.py`), and looks less often. Walking it took up to a second at a time
-    on a CI machine, in whichever test was running."""
+    in production (`config/asgi.py`). Walking it took up to a second at a time on a CI machine, in
+    whichever test was running.
+
+    How often it looks is left alone: garbage that lives longer can hold a half-read database cursor,
+    whose closing then breaks the transaction of a later test."""
     gc.collect()
     gc.freeze()
-    gc.set_threshold(50_000, 20, 100)
 
 
 #: False while a test marked `explicit_opt_in` runs.
