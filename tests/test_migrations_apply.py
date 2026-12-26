@@ -2,7 +2,7 @@
 replaying the whole graph, so reaching the assertion is most of the proof.
 
 needs_migrations: it is the one standing migration test, run first in
-`Migrations, packages and frontend` (ci.yml), whose test DB is built this way. A data migration's own test (walk back to BEFORE, seed, migrate to
+`Migrations and packages` (ci.yml), whose test DB is built this way. A data migration's own test (walk back to BEFORE, seed, migrate to
 AFTER) lives only until that migration has deployed — see CLAUDE.md."""
 from __future__ import annotations
 

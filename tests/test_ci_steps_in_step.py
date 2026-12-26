@@ -1,4 +1,4 @@
-"""`PR fast checks` repeats three of `Migrations, packages and frontend`'s steps; they must stay the same.
+"""`PR fast checks` repeats three of `Migrations and packages`'s steps; they must stay the same.
 
 ci.yml's fast job runs the lint, migration-sync and system-check commands early so a PR fails
 in a minute instead of in the queue. If the two copies drift, the fast job
@@ -46,15 +46,22 @@ def _normalised(step: dict) -> dict:
 
 
 def test_the_fast_job_runs_the_same_checks_as_the_queue():
-    queue = _job_named("Migrations, packages")
+    queue = _job_named("Migrations and packages")
     fast = _job_named("PR fast checks")
     for needle in SHARED:
         assert _normalised(_step_for(fast, needle)) == _normalised(_step_for(queue, needle)), (
-            f"ci.yml: the `{needle}` step differs between `Migrations, packages and frontend` and `PR fast checks`; "
+            f"ci.yml: the `{needle}` step differs between `Migrations and packages` and `PR fast checks`; "
             "change both together")
 
 
 def test_each_shared_step_runs_in_every_queue_run():
-    queue = _job_named("Migrations, packages")
+    queue = _job_named("Migrations and packages")
     for needle in SHARED:
         assert _step_for(queue, needle).get("if") == "github.event_name != 'push'", needle
+
+
+def test_the_required_check_waits_for_every_suite():
+    """A suite missing from the gate's `needs:` would run and never block."""
+    jobs = _jobs()
+    gate = jobs.pop("test-backend-gate")
+    assert {name for name in jobs if name.startswith("test-")} <= set(gate["needs"])

@@ -58,11 +58,11 @@ jobs:
   # ── Backend ────────────────────────────────────────────────────────────
   #
   # ONE required check for everything: `Backend tests`, the name the `main protection`
-  # ruleset requires, is a gate that needs every suite (backend, migrations, packages
-  # and frontend, browser). The name is historical; renaming a required check
+  # ruleset requires, is a gate that needs every suite (backend, migrations and
+  # packages, frontend, browser). The name is historical; renaming a required check
   # blocks every open PR whose branch predates the rename. A new job joins its
   # `needs:`, never the ruleset. The org runs at most 20 jobs at once and a queue run
-  # is 7 jobs and the gate, so each job here must pay for its runner: no job of its own for a
+  # is 8 jobs and the gate, so each job here must pay for its runner: no job of its own for a
   # suite that fits in a sibling's setup.
   #
   # `Backend pytest` is a matrix of 4 shards (conftest.py's PYTEST_SHARD hook: whole
@@ -70,7 +70,7 @@ jobs:
   # production runs: SQLite ignores row locks, serializes every writer and is loose about
   # types. No shard replays the migrations: each restores main's migrated database and
   # clones a copy per xdist worker (.github/actions/postgres-test-db, ~20 s). The migrations
-  # themselves are proved by `Migrations, packages and frontend`, which also runs the repo-wide static gates.
+  # themselves are proved by `Migrations and packages`, which also runs the repo-wide static gates.
   test-backend:
     name: Backend pytest (${{ matrix.shard }}/4)
     if: github.event_name != 'pull_request' && github.event_name != 'push'
@@ -166,7 +166,7 @@ jobs:
   # the migrated database every other job restores: replaying the whole graph on the production
   # engine is the proof that every migration applies (tests/test_migrations_apply.py).
   test-migrations-and-packages:
-    name: Migrations, packages and frontend
+    name: Migrations and packages
     if: github.event_name != 'pull_request'
     # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours.
     # Never for a fork's pull request.
@@ -295,27 +295,6 @@ jobs:
             exit 1
           fi
           echo "generated.ts is up to date."
-
-      # Started here, waited for by `Build the frontend` below: it needs one core of the four, and
-      # the package tests between would otherwise put the whole job over its time budget.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
-        with:
-          node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: |
-            frontend/package-lock.json
-            site/package-lock.json
-
-      - name: Start building the frontend
-        if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
-        working-directory: frontend
-        run: |
-          (
-            status=0
-            { npm ci --ignore-scripts && npm run build; } > /tmp/frontend-build.log 2>&1 || status=$?
-            echo "$status" > /tmp/frontend-build.exit.new && mv /tmp/frontend-build.exit.new /tmp/frontend-build.exit
-          ) &
 
       # A pure function of the migrations, the settings and the pinned dependencies, so it is
       # built once per distinct set of them, on the push to main; a merge_group ref reads main's
@@ -465,27 +444,6 @@ jobs:
         working-directory: sdk/python
         run: uv run --extra test --with pytest-xdist pytest -q -n auto
 
-      # The frontend, on this job's runner and not one of its own. Its build has been running since
-      # before the packages.
-      - name: Build the frontend
-        if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
-        run: |
-          timeout 600 bash -c 'until [ -f /tmp/frontend-build.exit ]; do sleep 1; done'
-          cat /tmp/frontend-build.log
-          exit "$(cat /tmp/frontend-build.exit)"
-
-      - name: Run vitest
-        if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
-        working-directory: frontend
-        run: npm run test
-
-      # The public product site (site/, Astro) — static pages served at / to
-      # signed-out visitors. Built here so a broken page fails the PR, not the deploy.
-      - name: Build the public site
-        if: github.event_name != 'push' && steps.scope.outputs.frontend != 'false'
-        working-directory: site
-        run: npm ci --ignore-scripts && npm run build
-
   # The checks that only make sense on a PR, because they compare against the
   # PR's BASE — which a merge-group run does not have. On a PR these are the
   # whole of what the two required gates wait for.
@@ -607,7 +565,7 @@ jobs:
       - name: Restore saved bytecode
         uses: ./.github/actions/python-bytecode
 
-      # The same commands `Migrations, packages and frontend` runs; keep them in step.
+      # The same commands `Migrations and packages` runs; keep them in step.
       - name: Lint (ruff — pyflakes)
         run: uv run ruff check . --select F --ignore F403,F405
 
@@ -826,7 +784,7 @@ jobs:
 
   test-backend-gate:
     name: Backend tests
-    needs: [test-backend, test-migrations-and-packages, test-e2e, pr-fast-checks, pr-frontend-checks]
+    needs: [test-backend, test-migrations-and-packages, test-frontend, test-e2e, pr-fast-checks, pr-frontend-checks]
     # always(): without it a failed `needs` SKIPS this job, and a skipped
     # required check counts as passing — the gate would wave failures through.
     # Not on push: there the suites do not run, and the commit already carries
@@ -1142,6 +1100,49 @@ jobs:
         with:
           path: /tmp/e2edb.dump
           key: ${{ steps.e2edb.outputs.cache-primary-key }}
+
+  # A runner of its own: sharing the `Migrations and packages` job made that one 341 to 412 s
+  # whenever a change needs both (five runs, December 2026), a minute past every other job. A change
+  # that cannot affect the frontend gives this runner back in seconds.
+  test-frontend:
+    name: Frontend tests
+    if: github.event_name != 'pull_request' && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: What this run needs
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_scope.py
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.scope.outputs.frontend != 'false'
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            frontend/package-lock.json
+            site/package-lock.json
+
+      - name: Build
+        if: steps.scope.outputs.frontend != 'false'
+        working-directory: frontend
+        run: npm ci --ignore-scripts && npm run build
+
+      - name: Run vitest
+        if: steps.scope.outputs.frontend != 'false'
+        working-directory: frontend
+        run: npm run test
+
+      # The public product site (site/, Astro) — static pages served at / to
+      # signed-out visitors. Built here so a broken page fails the PR, not the deploy.
+      - name: Build the public site
+        if: steps.scope.outputs.frontend != 'false'
+        working-directory: site
+        run: npm ci --ignore-scripts && npm run build
 
   # Two issues, each kept open only while it is true: the nightly run is red, and a queue job
   # runs longer than the budget (docs/architecture/testing.md § The time budget).

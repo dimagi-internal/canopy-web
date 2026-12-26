@@ -110,7 +110,7 @@ Declared in `pyproject.toml`:
   `guard`, never this.
 - `slow_guard`: a guard too slow for every PR (a tenancy sweep over every route). It runs in the
   merge queue only.
-- `needs_migrations`: walks the real migration history. CI runs these in `Migrations, packages and frontend`,
+- `needs_migrations`: walks the real migration history. CI runs these in `Migrations and packages`,
   outside the sharded job.
 - `nightly`: an exhaustive walk run by `nightly-walks.yml`, not the merge queue.
 - `explicit_opt_in`: the test sees the real `ProjectOptIn` default instead of the conftest's
