@@ -278,6 +278,9 @@ def maintain(root: pathlib.Path, runners, *, run=subprocess.run, now: float | No
         share = runner_root(root, runner["id"]) / "share"
         with contextlib.suppress(OSError):
             if share.is_dir():
+                if os.geteuid() == 0:
+                    with contextlib.suppress(Refused):   # said by the next turn's start, which it refuses
+                        close_state(share, "", runner["user"], run)
                 prune_farms(share, now=now)
     with contextlib.suppress(OSError):
         keep_canopy_in_step(runners, run=run)

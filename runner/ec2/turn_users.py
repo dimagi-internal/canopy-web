@@ -121,6 +121,19 @@ def ensure_user(user: str, home: pathlib.Path, run=subprocess.run) -> tuple:
     return pw.pw_uid, pw.pw_gid
 
 
+def close_state(folder: pathlib.Path, turn_user_name: str, runner_user: str, run=subprocess.run) -> None:
+    """Only this agent's turn user ("" for none) and its runner may pass into a folder of root's: an
+    agent's adopted folders, or a runner's plugin farms. What is in one was private because the
+    runner's home is; much of it is 0755 itself, so without this every other turn user could read it
+    here. A turn it is mounted in needs no way through it. Set in one step: a chmod first would shut
+    out the turns running in it until the ACL was back."""
+    users = [f"u:{u}:r-x" for u in (turn_user_name, runner_user) if u]
+    spec = ",".join(["u::rwx", "g::---", "o::---", *users, "m::r-x"])
+    res = run(["setfacl", "--set", spec, str(folder)], capture_output=True, text=True)
+    if res.returncode != 0:
+        raise Refused(f"Couldn't close the folder to others ({(res.stderr or '').strip()[:200]}).")
+
+
 def grant_runner(path: pathlib.Path, runner_user: str, run=subprocess.run) -> None:
     """The runner reads and writes what the turn writes here: an ACL, now and for new files."""
     for spec in (f"u:{runner_user}:rwX", f"d:u:{runner_user}:rwX", "m::rwx", "d:m::rwx"):
