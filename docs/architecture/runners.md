@@ -162,7 +162,9 @@ The stack parameter `Runners` lists them (`cloud_runner.parse_runners`); `up.sh 
   `RUNNER_SECRET_FILES=0|1` overrides) and only with a new enough canopy CLI. The `secrets` health check
   says which path a box is on and why.
 - A turn's env is resolved in memory, written 0600 to the turn's own tmpfs path and handed over as
-  `CANOPY_AGENT_ENV_FILE`; it is removed in the turn's `finally` and swept at start. A turn whose env
+  `CANOPY_AGENT_ENV_FILE`; it is removed in the turn's `finally` and swept at start. A value with line
+  breaks is in it too, and one that cannot be handed over is named ([vault.md](vault.md) § A value with
+  line breaks). A turn whose env
   has a source but cannot be resolved is not run: it fails `[runner] could not resolve <slug>'s
   credentials`, canopy-web re-queues it, and the box stops claiming that agent for a growing interval
   (`CRED_BACKOFF_STEPS`, via the claim's `paused` list) so the re-queue is not spent at once.

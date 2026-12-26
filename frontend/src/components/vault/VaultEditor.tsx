@@ -59,8 +59,9 @@ const MAX_UPLOAD_BYTES = 64 * 1024
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/
 
 /**
- * A JSON key file (a Google service-account key) on one line: a value holding a line break
- * is not an environment variable, and the runner leaves it out of an agent's env. A raw line
+ * A JSON key file (a Google service-account key) on one line, so the readers of an env file that
+ * go line by line see it too (a value with line breaks reaches a turn only through its environment
+ * and `canopy cred exec`, docs/architecture/vault.md § A value with line breaks). A raw line
  * break in JSON can only sit between tokens (inside a string it is written `\n`), so dropping
  * each with its indentation leaves the same JSON. Anything that is not JSON (a PEM) is kept as is.
  */

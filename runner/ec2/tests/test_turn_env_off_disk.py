@@ -595,6 +595,67 @@ def test_the_turns_environment_keeps_a_values_own_apostrophe(env_file):
     assert env["ENDS_IN_APOSTROPHE"] == "the boys'" and env["SYMBOLS"] == ENV_VALUES["SYMBOLS"]
 
 
+# ---- a value with line breaks (a PEM key) reaches the turn -------------------------------
+
+PEM = "-----BEGIN KEY-----\nabc=\nSTRAY=not-a-variable\n-----END KEY-----\n"
+
+
+@pytest.fixture
+def pem_turn(off_disk, monkeypatch):
+    """The canopy CLI's answer for an agent holding a PEM and a name no variable can have."""
+    mod, _ = off_disk
+    logs = []
+    monkeypatch.setattr(mod, "_log", logs.append)
+    monkeypatch.setattr(mod, "_TURN_VALUE_GAPS", {})
+    monkeypatch.setattr(mod, "_api", lambda *a, **k: (200, {}))
+    monkeypatch.setattr(mod, "_cred_env_doc", lambda slug, turn_id, **k: {
+        "agent": slug, "source": "canopy-web", "values": {"SIGNING_KEY": PEM, "CANOPY_WEB_PAT": "w", "NONE": ""},
+        "not_handed": [{"name": "signing.pem", "why": "its name cannot be an environment variable"}]})
+    return mod, logs
+
+
+def test_a_multi_line_value_reaches_the_turns_process_and_its_file(pem_turn):
+    """End to end but for Claude: resolve, file, environment, and a child started with them."""
+    mod, logs = pem_turn
+    path = mod.write_turn_env("eva", TID)
+    env = mod._agent_env("eva")
+    child = subprocess.run(["bash", "-c", 'printf %s "$SIGNING_KEY"'], env=env, capture_output=True, text=True)
+    assert child.stdout == PEM and env["NONE"] == ""
+    assert "STRAY" not in env
+    lines = path.read_text().splitlines()
+    assert [mod._read_multiline(ln) for ln in lines if ln.startswith(mod.MULTILINE_MARK)] == [("SIGNING_KEY", PEM)]
+    assert [ln for ln in lines if not ln.startswith("#")] == ["CANOPY_WEB_PAT=w", "NONE="]
+    assert os.stat(path).st_mode & 0o777 == 0o600
+    mod.remove_turn_env(TID)
+    assert not path.exists()
+    assert "BEGIN KEY" not in "\n".join(logs)
+
+
+def test_a_withheld_multi_line_value_stays_withheld(pem_turn):
+    mod, _ = pem_turn
+    path = mod.write_turn_env("eva", TID, withheld=frozenset({"SIGNING_KEY"}))
+    assert "SIGNING_KEY" not in path.read_text()
+
+
+def test_a_value_the_turn_cannot_have_is_named_to_it_and_in_health(pem_turn):
+    mod, logs = pem_turn
+    env = mod._agent_env("eva")
+    assert "signing.pem: its name cannot" in env["CANOPY_VAULT_GAPS"]
+    check = mod._HEALTH["env.eva"]
+    assert check["status"] == "warn" and "signing.pem" in check["detail"]
+    assert any("signing.pem" in ln for ln in logs)
+
+
+def test_a_box_that_keeps_files_reads_a_multi_line_value_from_them(off_disk, monkeypatch, tmp_path):
+    mod, _ = off_disk
+    monkeypatch.setenv("RUNNER_SECRET_FILES", "1")
+    monkeypatch.setattr(mod, "_api", lambda *a, **k: (200, {}))
+    (tmp_path / "home" / ".eva").mkdir(parents=True)
+    (tmp_path / "home" / ".eva" / ".env").write_text(mod._env_line("SIGNING_KEY", PEM) + "\nPLAIN=x\n")
+    env = mod._agent_env("eva")
+    assert env["SIGNING_KEY"] == PEM and env["PLAIN"] == "x"
+
+
 def test_a_value_no_plain_quote_pair_holds_is_left_for_parsers(cloud_runner):
     assert cloud_runner._env_line("T", "fake_Ab1-_.:/@%+=,x") == "T=fake_Ab1-_.:/@%+=,x"
     assert cloud_runner._env_line("T", "it's $5") == "T=it's $5"

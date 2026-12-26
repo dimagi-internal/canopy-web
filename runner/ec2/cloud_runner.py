@@ -6170,7 +6170,15 @@ def _value_gaps(doc: dict) -> str:
     for skip in doc.get("sealed_skipped") or []:
         if isinstance(skip, dict):
             parts.append(f"{skip.get('name')}: {skip.get('why') or 'sealed to other devices'}")
+    for stuck in doc.get("not_handed") or []:   # stored and opened, but no environment holds it
+        if isinstance(stuck, dict):
+            parts.append(f"{stuck.get('name')}: {stuck.get('why') or 'cannot be an environment variable'}")
     return "; ".join(parts)[:1500]
+
+
+#: `_TURN_VALUE_GAPS` in the turn's own environment, so the agent can say what it lacks and why
+#: (canopy's SessionStart hook prints it, `canopy cred exec` quotes it).
+VAULT_GAPS_ENV = "CANOPY_VAULT_GAPS"
 
 
 # ── backing off an agent whose credentials this box cannot resolve ──────────
@@ -6215,6 +6223,24 @@ def _turn_env_dir(turn_id: str, *, create: bool = True) -> pathlib.Path | None:
     return root / str(turn_id)
 
 
+#: Starts the comment line holding one value with line breaks (a PEM key), which `NAME=value`
+#: cannot: shells and line readers skip it, canopy's `agent_env_file` reads it back. The format
+#: is canopy's `agent_env_file.multiline_line`: change both together.
+MULTILINE_MARK = "#canopy:multiline "
+
+
+def _read_multiline(line: str) -> tuple[str, str] | None:
+    """(name, value) from a `MULTILINE_MARK` line, or None for any other line."""
+    if not line.startswith(MULTILINE_MARK):
+        return None
+    try:
+        doc = json.loads(line[len(MULTILINE_MARK):])
+        name, value = doc["name"], doc["value"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return (name, value) if isinstance(name, str) and isinstance(value, str) else None
+
+
 def _env_line(name: str, value: str) -> str:
     """`NAME=value`, quoted only when a shell would not read the bare value back: the rule
     of the canopy CLI's `cred_cli._env_line`, whose env files have the same readers.
@@ -6223,7 +6249,10 @@ def _env_line(name: str, value: str) -> str:
     quote pair off and keep the rest (each agent's `bin/_env.py`, canopy's
     `agent_env_file`), so only one plain pair is written, never `shlex.quote`'s `'"'"'`
     form. A value no plain pair holds for both (an apostrophe together with `"`, `$`, a
-    backtick, a backslash or `!`; a trailing backslash) is written bare: parsers read it."""
+    backtick, a backslash or `!`; a trailing backslash) is written bare: parsers read it.
+    A value with line breaks becomes one comment line (`MULTILINE_MARK`)."""
+    if value and value.splitlines() != [value]:
+        return MULTILINE_MARK + json.dumps({"name": name, "value": value})
     if not value or (shlex.quote(value) == value and not value.startswith("=")):
         return f"{name}={value}"
     if "'" in value and value[0] in "{[":
@@ -6265,7 +6294,7 @@ def write_turn_env(slug: str, turn_id: str, *, withheld=frozenset()) -> pathlib.
         path = d / "env"
         body = f"# {slug} credentials for one turn ({turn_id[:8]}), removed when it ends.\n" + \
             "".join(f"{_env_line(k, v)}\n" for k, v in values.items()
-                    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) and "\n" not in v)
+                    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k))
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as fh:
             fh.write(body)
@@ -6457,7 +6486,10 @@ def _agent_env(slug: str | None) -> dict:
         # turn's own tmpfs file (`CANOPY_AGENT_ENV_FILE`, in `extra`) for the readers
         # that cannot see this environment (the MCP headersHelper). No
         # `~/.<slug>/.env` is read or written — `cred sync` would write one.
-        lines = [f"{k}={v}" for k, v in (_turn_values(slug) or {}).items()]
+        lines = [_env_line(k, v) if v.splitlines() != [v] else f"{k}={v}"
+                 for k, v in (_turn_values(slug) or {}).items()]
+        if _TURN_VALUE_GAPS.get(slug):
+            env[VAULT_GAPS_ENV] = _TURN_VALUE_GAPS[slug]
         env_file = pathlib.Path(str(extra.get("CANOPY_AGENT_ENV_FILE") or "(memory)"))
     else:
         env_file = pathlib.Path.home() / f".{slug}" / ".env"
@@ -6468,9 +6500,10 @@ def _agent_env(slug: str | None) -> dict:
     loaded = 0
     for line in lines:
         line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+        multi = _read_multiline(line)
+        if multi is None and (not line or line.startswith("#") or "=" not in line):
             continue
-        key, _, value = line.partition("=")
+        key, value = multi or line.partition("=")[::2]
         key = key.strip()
         if not key or not key.replace("_", "").isalnum():
             continue
@@ -6478,7 +6511,7 @@ def _agent_env(slug: str | None) -> dict:
             continue  # GitHub is the owner's, issued per turn — never the agent's .env
         if key in withheld:
             continue  # its own login at the site this page turn is held on (`page_site`)
-        value = _unquoted(value)
+        value = value if multi else _unquoted(value)
         # An agent .env provisioned before canopy moved names its OLD address;
         # left alone it would send every CLI call this turn makes there.
         if key in ("CANOPY_WEB_API_URL", "CANOPY_BASE_URL") and value.rstrip("/") in FORMER_BASES:

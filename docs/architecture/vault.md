@@ -106,6 +106,12 @@ A person can lend an agent their OWN Google account through the same runner sign
 
 Values sealed per reader on purpose, each with its own keeper that re-seals for new machines, are not vault values in this sense: delegated credentials (§ Connect your own Google account), connections ([vault-connections.md](vault-connections.md)), capability slot data and sealed AWS sessions.
 
+### A value with line breaks
+
+A PEM key or a licence file is stored as it is and reaches the agent's turns in their environment on every runner; the way to use one is `canopy cred exec --ref NAME -- <cmd>` (canopy `agent-core/agent-runtime.md`). In a turn's env file it is one `#canopy:multiline` comment line, which line-by-line readers skip (`cloud_runner._env_line`, the format of canopy's `agent_env_file.multiline_line`: change both together).
+
+What a turn still cannot be handed (a name that is no variable name, a NUL byte, over 128 KB, a vault the box cannot open) is named, never dropped silently: in the turn's `CANOPY_VAULT_GAPS`, the runner's `env.<slug>` health check (`cloud_runner._value_gaps`) and the agent's readiness report.
+
 ## An agent asking to change its own vault
 
 An agent never writes its own vault, except to store a value canopy-web made at its own request (§ How a value enters a vault): `PUT /api/agents/{slug}/credentials` is for whoever manages it (`vault_gates.vault_manager`). It asks instead, `POST /api/agents/{slug}/credential-requests` (`canopy agent cred request`): names to set with their values, names to delete, and why. That files an `agent.credential_change` approval ([approvals.md](approvals.md)); the rules are `credentials/credential_changes.py`'s module docstring.
