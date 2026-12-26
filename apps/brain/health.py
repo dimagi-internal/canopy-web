@@ -130,7 +130,7 @@ def investigate(run: BrainRun, turn) -> None:
              "apps/brain/reading.py in canopy-web, the procedure canopy's brain-learn skill.")
     if run.target_id:
         note += f" Once the fix is live, run_learning_target with target_id={run.target_id} shows whether it holds."
-    auto_debug.on_turn_troubled(turn, kind=f"learning-run:{kinds}", note=note)
+    auto_debug.on_turn_troubled(turn, kind=f"{auto_debug.LEARNING_RUN}{kinds}", note=note)
 
 
 def of_targets(target_ids) -> dict[int, dict]:

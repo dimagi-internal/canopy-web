@@ -32,7 +32,8 @@ module is the brakes. Each one, and the incident class it stops:
   told only "the fix did not hold" has nothing to act on, so the debugger looks again,
   with its last resolution in the prompt. `MAX_DEBUG_TURNS` per investigation ends the
   resolve/recur loop: after that, or when the resolve was a person's or needed one, it is
-  handed to the debugger's owner with no turn.
+  handed to the debugger's owner with no turn. An investigation that holds many faults under one name
+  (`_many_faults`) says nothing about a fix failing, so its repeats are always the debugger's.
 
 ONE LIFECYCLE: the error causes an alert that triggers an auto-debug session,
 and a successful resolution closes the alert; a clean alert -> fix -> resolved
@@ -128,6 +129,8 @@ REPEAT_WINDOW = dt.timedelta(minutes=30)
 #: Debug turns one investigation may start: the first look, and one more when the
 #: debugger's own fix did not hold. After that a recurrence goes to a person.
 MAX_DEBUG_TURNS = 2
+#: The `kind` prefix of a learning run's own report of trouble (`apps/brain/health.py`).
+LEARNING_RUN = "learning-run:"
 ASK_MAX = 300
 #: How an agent words a hand-off, in every prompt that offers one.
 HAND_OFF_WORDS = (
@@ -385,12 +388,26 @@ def _investigate(turn: Turn, note: str, *, status: str, normalized: str = "") ->
     return inv
 
 
+def _many_faults(inv) -> bool:
+    """Does `inv` hold every fault of a class, not one? A learning run names only the class of its trouble (`tool`,
+    `read`), so the next one is most likely something else: no sign that the last fix failed, and nothing a person
+    was asked before answers it."""
+    return inv.normalized_note.startswith(LEARNING_RUN)
+
+
+def _needed(inv) -> str:
+    """What a person did for the last resolve (`It needed: …`), "" when nobody was asked for anything. Read through
+    `_asked_of_person`: a stored note can still hold a recurrence notice in that place."""
+    found = re.search(r"\bit needed: ", _SPACE.sub(" ", inv.resolution_note or ""), re.IGNORECASE)
+    return _asked_of_person(found.string[found.end():]) if found else ""
+
+
 def _debugger_may_retry(inv) -> bool:
-    """Is this the debugger's own fix not holding, with a debug turn left to spend on it?
-    A resolve by a person, or one that rested on something a person did (`It needed: …`),
-    goes back to a person."""
-    return (inv.triggers < MAX_DEBUG_TURNS and _is_debugger(inv.resolved_by)
-            and "it needed:" not in (inv.resolution_note or "").lower())
+    """Is this for the debugger rather than a person? A new fault of a class always is (`_many_faults`). Otherwise it
+    is the debugger's own fix not holding, with a debug turn left to spend on it: a resolve by a person, or one that
+    rested on something a person did (`_needed`), goes back to a person."""
+    return _many_faults(inv) or (
+        inv.triggers < MAX_DEBUG_TURNS and _is_debugger(inv.resolved_by) and not _needed(inv))
 
 
 def _recurred_after_fix(inv, runner, debugger, agent_slug: str = "") -> bool:
@@ -437,14 +454,13 @@ def _came_back_ask(inv, agent_slug: str) -> str:
         if resolution.startswith(button):
             still = resolution[len(button):].lstrip(" .;:").rstrip()
             if still.lower().startswith("it needed:"):
-                still = still[len("it needed:"):].strip()
+                still = _needed(inv)
             if still:
                 return f"{who}, because it was marked fixed without a fix. Still needed: {still}"
             return (f"{who}, because it was marked fixed without a fix. Ask your agent to find the cause, or "
                     f"close this if you expect it.")
     # A resolve that recorded what a person was asked to do (`resolve`) says so again.
-    _, _, needed = resolution.partition("It needed: ")
-    if needed:
+    if needed := _needed(inv):
         return f"{who}, after it was fixed. Check that this is still done: {needed}"
     return f"{who}, after it was fixed. Ask your agent to look for a different cause."
 
@@ -1056,7 +1072,10 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
         "open with them. When they say they made the fix, check it against live "
         "state and resolve it yourself, saying in `note` what you checked: do not "
         "leave them a Mark resolved click.",
-        ("This is the last debug turn canopy starts for this investigation: if it comes back "
+        ("This investigation holds every fault a learning run reports under this name, so an earlier resolution may be "
+         "about something else. If another comes, canopy starts a debug turn for it: hand off what only a person can do."
+         if _many_faults(inv) else
+         "This is the last debug turn canopy starts for this investigation: if it comes back "
          "after this, it goes to a person." if inv.triggers >= MAX_DEBUG_TURNS else
          "If it comes back after your fix, canopy only counts it on a runner without the fix, "
          "and otherwise starts one more debug turn; after that it goes to a person."),

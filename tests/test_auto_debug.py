@@ -446,6 +446,40 @@ def test_a_recurrence_notice_is_not_kept_as_something_a_person_did(ada, ws, runn
     assert auto_debug._debugger_may_retry(inv)
 
 
+@pytest.mark.parametrize("note,needed", [
+    ("Fixed it. It needed: It came back on ace (box) at 21 Dec 07:05 UTC: an old error", ""),
+    ("Fixed it. It needed: Sign Claude in.", "Sign Claude in."),
+    ("Fixed it.", ""),
+])
+def test_a_note_stored_with_an_old_recurrence_notice_asks_nobody(ada, ws, note, needed):
+    ada.user = login = a_user("ada-login@dimagi.com")
+    ada.save(update_fields=["user"])
+    inv = FailureInvestigation(workspace=ws, fingerprint="f", normalized_note="boom", triggers=1, resolved_by=login,
+                               resolution_note=note)
+    assert auto_debug._needed(inv) == needed
+    assert auto_debug._debugger_may_retry(inv) is (needed == "")
+    assert "It came back on" not in auto_debug._came_back_ask(inv, "ace")
+    assert (needed or "different cause") in auto_debug._came_back_ask(inv, "ace")
+
+
+def test_a_learning_runs_next_fault_is_the_debuggers_however_often(ada, ws, runner, django_capture_on_commit_callbacks):
+    """One investigation holds every `tool` fault of the learning runs, so a new one never goes to a person as the last
+    one failing again, not even once the debug turns of a single failure are spent or a person closed it."""
+    turn = Turn.objects.create(agent=_agent(ws, "ace"), origin="api", idempotency_key="t-learn", status=Turn.DONE,
+                               claimed_by=runner, claimed_at=timezone.now(), session_key="c-learn")
+    with django_capture_on_commit_callbacks(execute=True):
+        for n in range(auto_debug.MAX_DEBUG_TURNS + 2):
+            inv = auto_debug.on_turn_troubled(turn, kind="learning-run:tool", note=f"fault {n}")
+            assert inv.status == FailureInvestigation.OPEN and inv.handler is None, n
+            assert f"fault {n}" in inv.debug_turn.prompt and "it goes to a person" not in inv.debug_turn.prompt
+            _finish_debug_turns()
+            Turn.objects.filter(pk=inv.debug_turn_id).update(
+                created_at=timezone.now() - auto_debug.REPEAT_WINDOW - dt.timedelta(hours=1))
+            inv.refresh_from_db()
+            auto_debug.resolve(inv, note="Fixed. It needed: Sign Claude in.", by=a_member())
+    assert inv.triggers == auto_debug.MAX_DEBUG_TURNS + 2
+
+
 def _code(runner, sha, committed):
     Runner.objects.filter(pk=runner.pk).update(code_sha=sha, code_committed_at=int(committed.timestamp()))
     runner.refresh_from_db()
