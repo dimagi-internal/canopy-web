@@ -59668,6 +59668,11 @@ export interface components {
              */
             readonly isolated: boolean;
             readonly definition?: components["schemas"]["ClaimDefinitionOut"] | null;
+            /**
+             * Late Clones
+             * @default []
+             */
+            readonly late_clones: readonly components["schemas"]["LateClonesOut"][];
         };
         /**
          * InvocationOut
@@ -59688,6 +59693,19 @@ export interface components {
              * @default
              */
             readonly rest: string;
+        };
+        /**
+         * LateClonesOut
+         * @description Git clones a move packed and could not put into the chat (`canopy_sessions.handoff.late_clones`).
+         */
+        readonly LateClonesOut: {
+            /**
+             * Handoff
+             * Format: uuid
+             */
+            readonly handoff: string;
+            /** Paths */
+            readonly paths: readonly string[];
         };
         /** ModelCallOut */
         readonly ModelCallOut: {

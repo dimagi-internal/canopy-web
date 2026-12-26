@@ -577,6 +577,8 @@ def post_handoff_restored(request: HttpRequest, runner_id: uuid.UUID, handoff_id
     """The restore's report. Only a verified one (`ok`) lets the source close its
     task; anything else keeps it open and raises an alert."""
     h = _handoff_for(runner_or_404(request, runner_id), handoff_id, side="target")
+    if payload.report.get("late_clones"):
+        return _ack(handoff.record_late_clones(h, payload.report))
     return _ack(handoff.record_restore(h, payload.report))
 
 

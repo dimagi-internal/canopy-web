@@ -16903,9 +16903,10 @@ def _capture_as_turn_user(hc, item: dict, wt: pathlib.Path, log: pathlib.Path | 
                                f"be left behind ({str(exc)[:300]})") from exc
 
 
-def _restore_as_turn_user(hc, hid: str, slug: str, cwd: pathlib.Path, archive: bytes | None, env: dict | None) -> dict:
-    """`handoff.restore` as the agent's own user, whose git and files they are; the snapshot goes in
-    as a file sent with a turn does. -> the report. Raises TurnUserError."""
+def _restore_as_turn_user(hc, hid: str, slug: str, cwd: pathlib.Path, archive: bytes | None, env: dict | None,
+                          do: str = "restore_into", args: tuple = ()) -> dict:
+    """`handoff.restore` (or `do`, given `args` too) as the agent's own user, whose git and files they
+    are; the snapshot goes in as a file sent with a turn does. -> the report. Raises TurnUserError."""
     sent = ATTACHMENT_DIR / hid
     packed = sent / "pack.tar.gz"
     try:
@@ -16914,7 +16915,7 @@ def _restore_as_turn_user(hc, hid: str, slug: str, cwd: pathlib.Path, archive: b
             packed.unlink(missing_ok=True)
             packed.write_bytes(archive)
             _ask_turn_broker("adopt", slug=slug, kind="attachments", name=hid)
-        with _handoff_as_agent(hc, hid, slug, cwd, "restore_into", [str(packed) if archive is not None else ""],
+        with _handoff_as_agent(hc, hid, slug, cwd, do, [str(packed) if archive is not None else "", *args],
                                env or {}, HANDOFF_RESTORE_SECONDS) as (out, uid):
             report = json.loads(_read_own(out / "restored.json", uid))
         if not isinstance(report, dict):
@@ -17065,6 +17066,45 @@ def _restore_handoff(runner_id: str, ref: dict, cwd: pathlib.Path, env: dict | N
         _log(f"handoff {hid[:8]}: could not place the transcript to resume: {exc}")
         return ""
     return sid
+
+
+def _restore_late_clones(runner_id: str, turn: dict, cwd: pathlib.Path, env: dict | None, slug: str = "") -> str:
+    """The git clones an earlier move could not put into this chat's folder (`turn["late_clones"]`), put
+    in now, before its agent starts, and reported: canopy-web closes the old copy only when all are in.
+    Returns the line that tells the agent, or "". Never stops the turn: what fails is tried again at a
+    later one, and canopy-web asks a person when it keeps failing."""
+    hc = _handoff_core()
+    put: list[dict] = []
+    for item in turn.get("late_clones") or []:
+        hid, paths = str(item.get("handoff") or ""), [str(p) for p in item.get("paths") or []]
+        if hc is None or not hid or not paths:
+            continue
+        try:
+            archive = _api_bytes(f"/runners/{runner_id}/handoffs/{hid}/archive")
+            if archive is None:
+                _log(f"handoff {hid[:8]}: could not download the clones it still holds; tried again next turn")
+                continue
+            try:
+                if getattr(_TURN_ENV, "own_user", False):
+                    report = _restore_as_turn_user(hc, hid, slug, cwd, archive, env,
+                                                   "restore_late_clones_into", (paths,))
+                else:
+                    report = hc.restore_late_clones(cwd, archive, paths, env=env)
+            except Exception as exc:  # noqa: BLE001 — said, so that it is not tried for ever
+                report = {"late_clones": True, "ok": False, "clones": [],
+                          "mismatch": [{"what": "clones", "why": str(exc)[:300]}]}
+            _api("POST", f"/runners/{runner_id}/handoffs/{hid}/restored", {"report": report})
+            good = [c for c in report.get("clones") or [] if c.get("ok")]
+            put += good
+            _log(f"handoff {hid[:8]}: {len(good)} of {len(paths)} clone(s) from an earlier move put in late")
+        except Exception as exc:  # noqa: BLE001
+            _log(f"handoff {hid[:8]}: clones from an earlier move not put in: {exc}")
+    if not put:
+        return ""
+    # `authorship.without_late_clones_note` and the chat's reducer drop this from the person's message.
+    return ("[canopy] Code from before this chat moved computers has arrived: "
+            + "; ".join(f"{c.get('path')} is now at {c.get('to')}" for c in put)
+            + ". It was not here until now. Nothing else in your folder changed.")
 
 
 def _sync_session_views(runner_id: str, *, with_backfills: bool = True) -> None:
@@ -19966,6 +20006,9 @@ def _run_turn(runner_id: str, turn: dict) -> None:
                 elif handoff_ref.get("resume"):
                     # Planned to resume, could not: the prompt that does not claim it.
                     prompt = handoff_ref.get("cold_prompt") or prompt
+            if turn.get("late_clones") and cwd is not None and not _TURN_ENV.lean:
+                arrived = _restore_late_clones(runner_id, turn, cwd, _agent_env(slug), slug)
+                prompt = f"{prompt}\n\n{arrived}" if arrived else prompt
             prompt = _with_attachments(prompt, *_fetch_attachments(runner_id, turn))
         if confined:
             # Never resume, never be resumed: an email thread can hold a staff turn

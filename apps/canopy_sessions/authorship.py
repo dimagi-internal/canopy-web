@@ -39,6 +39,18 @@ def without_attachment_note(text: str) -> str:
     return _ATTACHMENT_NOTE.sub("", text or "")
 
 
+#: What the cloud runner adds under a message when code from before the chat's move arrives with
+#: it (`cloud_runner._restore_late_clones`). Always last but for the attachment note.
+_LATE_CLONES_NOTE = re.compile(
+    r"\s*\[canopy\] Code from before this chat moved computers has arrived: .*"
+    r"Nothing else in your folder changed\.\s*\Z", re.S)
+
+
+def without_late_clones_note(text: str) -> str:
+    """`text` without the runner's trailing line about code that arrived late."""
+    return _LATE_CLONES_NOTE.sub("", text or "")
+
+
 #: The line the cloud runner opens a message with when it delivers it INTO a running
 #: turn (`cloud_runner._rider_prompt`): that turn's caller envelope names its own
 #: asker, so the agent is told here who sent this one. It is the runner's, not the
@@ -55,8 +67,8 @@ def without_rider_note(text: str) -> str:
 
 def as_sent(text: str) -> str:
     """A transcript's user line as the person sent it: without what a runner put
-    around it (`without_rider_note`, `without_attachment_note`)."""
-    return without_attachment_note(without_rider_note(text))
+    around it (`without_rider_note`, `without_attachment_note`, `without_late_clones_note`)."""
+    return without_late_clones_note(without_attachment_note(without_rider_note(text)))
 
 
 def _unescape(name: str) -> str:

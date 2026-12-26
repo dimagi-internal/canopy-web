@@ -31,6 +31,10 @@ source closes and its machine can go. The next message (`wake`, from `enqueue_tu
 enqueues the transfer turn ahead of itself, and the restore happens then. A parked session
 moved again takes the same handoff along (`_retarget`).
 
+A git clone the target could not put in, when it was all that was missing, does not need a
+person: the chat's next turn on a cloud box carries it (`late_clones_for`), it goes beside
+whatever is there, and the source closes once every one is in (`record_late_clones`).
+
 A sensitive conversation's work is never packed: canopy-web would hold it in the
 clear, which is the one thing a sensitive conversation promises it does not.
 """
@@ -77,6 +81,9 @@ MAX_PARTS = 32
 CLONES_DIR = ".canopy-clones"
 #: And its scratch files (`canopy_runner.handoff.SCRATCH_DIR`).
 SCRATCH_DIR = ".canopy-scratch"
+
+#: How often the chat's turns try to put in clones its move could not, before a person is asked.
+LATE_CLONE_TRIES = 3
 
 #: The agent's first command on the target: wait for the runner's restore report.
 WAIT_COMMAND = (
@@ -1033,6 +1040,62 @@ def record_restore(h: SessionHandoff, report: dict) -> SessionHandoff:
         if ok:
             # The source may close its task now (`due_for`).
             runner_sync.bump(h.source_runner_id)
+    return h
+
+
+def late_clones(h: SessionHandoff) -> list[str]:
+    """The clones of `h` its target could not put in, by their path on the source, when they are ALL
+    that is missing and canopy-web still means to put them in: [] otherwise, a person decides."""
+    report, manifest = h.restore_report or {}, h.manifest or {}
+    if (h.close_status != SessionHandoff.KEPT or h.capture_status != SessionHandoff.CAPTURED
+            or h.restore_status != SessionHandoff.MISMATCH or not report.get("restored") or report.get("error")
+            or manifest.get("clones_left") or int(report.get("late_tries") or 0) >= LATE_CLONE_TRIES):
+        return []
+    held = {c.get("path") for c in manifest.get("clones") or []}
+    missing = [str(c.get("path")) for c in report.get("clones") or [] if not c.get("ok") and c.get("path") in held]
+    said = sorted(str(m.get("what")) for m in report.get("mismatch") or [])
+    return missing if missing and said == sorted(f"the clone {p}" for p in missing) else []
+
+
+def clones_on_their_way(h: SessionHandoff) -> bool:
+    """Will `h`'s missing clones go in by themselves at the chat's next turn?"""
+    if not late_clones(h) or sensitivity.is_sensitive(h.session) or h.session.content_deleted_at is not None:
+        return False
+    return (RunnerBinding.objects.filter(session_id=h.session_id, runner__kind=Runner.CLOUD).exists()
+            and HandoffArchive.objects.filter(handoff=h).exists())
+
+
+def late_clones_for(turn) -> list[dict]:
+    """What the runner that claimed `turn` puts into its chat's folder before the agent starts. A
+    confined turn runs with no repo checkouts, so it carries none."""
+    if not turn.chat_session_id or turn.capability:
+        return []
+    return [{"handoff": h.pk, "paths": late_clones(h)} for h in
+            SessionHandoff.objects.filter(session_id=turn.chat_session_id, close_status=SessionHandoff.KEPT,
+                                          restore_status=SessionHandoff.MISMATCH).select_related("session")
+            if clones_on_their_way(h)]
+
+
+def record_late_clones(h: SessionHandoff, report: dict) -> SessionHandoff:
+    """How putting them in went (`late_clones_for`). Judged here against what was missing, never by
+    the report's own `ok`: only when each one is in does the source get to close its copy."""
+    with transaction.atomic():
+        h = SessionHandoff.objects.select_for_update(of=("self",)).select_related("session", "target_runner").get(pk=h.pk)
+        missing = late_clones(h)
+        if not missing:
+            return h    # settled meanwhile: closed by a person, or this is a repeat
+        old = h.restore_report
+        got = {c.get("path"): c for c in report.get("clones") or [] if c.get("path") in missing}
+        still = [p for p in missing if (got.get(p) or {}).get("ok") is not True]
+        why = {p: (got.get(p) or {}).get("error") or (got.get(p) or {}).get("mismatch")
+               or report.get("mismatch") or "nothing was said about it" for p in still}
+        merged = {**old, "ok": not still, "late_tries": int(old.get("late_tries") or 0) + 1,
+                  "clones": [got.get(c.get("path"), c) for c in old["clones"]],
+                  "mismatch": [{"what": f"the clone {p}", "why": why[p]} for p in still]}
+        if not still:
+            return record_restore(h, merged)
+        h.restore_report = merged
+        h.save(update_fields=["restore_report"])
     return h
 
 

@@ -501,3 +501,56 @@ def test_the_scratch_files_of_a_turn_whose_folder_is_gone_travel(cloud_runner, b
     cloud_runner._drain_handoffs("r1")
     said = _captured(box)
     assert said["ok"] is True and list(said["manifest"]["scratch"]["files"]) == [f"{SID}/notes.md"]
+
+
+def _late(cloud_runner, box, monkeypatch, own_user=False):
+    """A packed session with one clone, and the chat's folder that went on without it."""
+    source = _worktree(box, box.tmp / "source")
+    clone = source / "canopy"
+    git(box.tmp, "clone", "-q", str(box.origin), str(clone))
+    (clone / "app.py").write_text("in the clone\n")
+    archive, manifest = handoff.capture(source)
+    [row] = manifest["clones"]
+    monkeypatch.setattr(cloud_runner, "_api_bytes", lambda path: archive)
+    monkeypatch.setattr(handoff, "origin_url_for", lambda repo: str(box.origin))
+    turn = {"late_clones": [{"handoff": HID, "paths": [row["path"]]}]}
+    return row["path"], turn
+
+
+def test_clones_a_move_missed_go_in_before_a_later_turn_and_the_agent_is_told(cloud_runner, box, monkeypatch):
+    path, turn = _late(cloud_runner, box, monkeypatch)
+    target = _worktree(box, cloud_runner._session_workdir("chat-late"))
+    note = cloud_runner._restore_late_clones("r1", turn, target, None)
+    to = target / handoff.CLONES_DIR / "canopy"
+    assert (to / "app.py").read_text() == "in the clone\n"
+    assert f"{path} is now at {to}" in note
+    [(_, _, body)] = [c for c in box.calls if c[1] == f"/runners/r1/handoffs/{HID}/restored"]
+    assert body["report"]["late_clones"] is True and body["report"]["ok"] is True
+
+
+def test_the_agents_own_user_puts_late_clones_in(cloud_runner, box, own_user, monkeypatch):
+    path, turn = _late(cloud_runner, box, monkeypatch)
+    monkeypatch.setattr(cloud_runner, "ATTACHMENT_DIR", box.tmp / "work" / "attachments")
+    monkeypatch.setattr(handoff, "restore_late_clones", lambda *a, **k: pytest.fail("restored as the runner"))
+    target = _worktree(box, own_user.wt)
+    cloud_runner._TURN_ENV.own_user = True
+    try:
+        cloud_runner._restore_late_clones("r1", turn, target, {"PATH": os.environ["PATH"]}, "echo")
+    finally:
+        cloud_runner._TURN_ENV.own_user = False
+    [(_, _, body)] = [c for c in box.calls if c[1].endswith("/restored")]
+    [got] = body["report"]["clones"]
+    assert got["path"] == path, (body, own_user.said)     # its origin is a local folder, so git may refuse it
+
+
+def test_late_clones_that_fail_are_reported_and_never_stop_the_turn(cloud_runner, box, monkeypatch):
+    _, turn = _late(cloud_runner, box, monkeypatch)
+    target = _worktree(box, cloud_runner._session_workdir("chat-late2"))
+    monkeypatch.setattr(handoff, "restore_late_clones", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    assert cloud_runner._restore_late_clones("r1", turn, target, None) == ""
+    [(_, _, body)] = [c for c in box.calls if c[1].endswith("/restored")]
+    assert body["report"]["ok"] is False and "disk full" in str(body["report"]["mismatch"])
+    box.calls.clear()
+    monkeypatch.setattr(cloud_runner, "_api_bytes", lambda path: None)     # canopy-web away: not a try
+    assert cloud_runner._restore_late_clones("r1", turn, target, None) == ""
+    assert box.calls == []
