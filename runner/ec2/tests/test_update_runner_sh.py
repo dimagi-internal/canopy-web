@@ -189,6 +189,7 @@ class Box:
                 "CANOPY_WEB_REPO_DIR": str(self.repo),
                 "STATE_FILE": str(self.root / "state.json"),
                 "RESTART_CMD": str(self.bin / "fake-restart"),
+                "RUNNERS_FILE": str(self.root / "no-runners.json"),
                 **self.env(),
             },
         )
@@ -197,6 +198,24 @@ class Box:
 @pytest.fixture
 def box(tmp_path):
     return Box(tmp_path)
+
+
+def test_a_runner_machines_own_runner_list_is_never_read(box, tmp_path, monkeypatch):
+    """The suite also runs ON runner machines, whose list of runners the script reads by default:
+    with it, every single-runner test here would run as that machine's several runners."""
+    machine = tmp_path / "machine-etc"
+    machine.mkdir()
+    (machine / "runners.json").write_text(json.dumps({"box": "real", "runners": []}))
+    default = "/etc/canopy-runner"
+    assert default in SCRIPT.read_text()
+    script = tmp_path / "update_runner.sh"
+    script.write_text(SCRIPT.read_text().replace(default, str(machine)))
+    monkeypatch.setitem(globals(), "SCRIPT", script)
+    sha = box.seed_repo(GOOD_RUNNER)
+    box.stamp(sha)
+    box.expect(sha)
+    out = box.run("--check")
+    assert out.stdout.startswith("current"), out.stdout + out.stderr
 
 
 # --- the four verdicts ------------------------------------------------------
