@@ -54,7 +54,7 @@ export function InviteAppMemberForm({
     try {
       const inv = await createInvite(workspace, value, 'app_member', { [app.key]: appRole })
       setEmail('')
-      setSent({ email: inv.email, link: inviteLink(inv.token), status: inv.email_status ?? null })
+      setSent({ email: inv.email, link: inviteLink(inv), status: inv.email_status ?? null })
       onInvited?.(inv)
     } catch (e2) {
       setError(errorText(e2, 'That did not work.'))

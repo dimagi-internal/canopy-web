@@ -12999,7 +12999,8 @@ export interface paths {
         /**
          * Invites waiting for me
          * @description Invites addressed to you that you have not accepted yet, newest first.
-         *     Open `/invite/<token>` to accept one.
+         *     To accept one, the person opens canopy's Home, or the link emailed to them.
+         *     `token` (the link is `/invite/<token>`) is given only to a browser.
          */
         readonly get: operations["my_invites"];
         readonly put?: never;
@@ -13342,17 +13343,18 @@ export interface paths {
         };
         /**
          * List invites (member-only)
-         * @description Every member sees who has been invited; an invite's `token` is given only to
-         *     a member who may manage members (admin or owner) and may grant that invite's
-         *     role (an admin does not get an admin's or owner's link), and is empty for
-         *     everyone else.
+         * @description Every member sees who has been invited. An invite's `token` (its link) is there
+         *     only in a browser, for a member who may manage members (admin or owner) and may
+         *     grant that invite's role (an admin does not get an admin's or owner's link).
          */
         readonly get: operations["list_invites"];
         readonly put?: never;
         /**
          * Invite by email (admin or owner)
          * @description Creates the invite and emails its link to the address. `email_status`
-         *     says whether the email went out; the link in `token` works either way.
+         *     says whether the email went out. The link itself (`token`) is given only to
+         *     a browser: when no email went out, a person copies it from the workspace's
+         *     Members page.
          *     Inviting an address that already has an outstanding invite returns that
          *     invite and emails its link again (at most once a minute).
          *
@@ -13401,7 +13403,7 @@ export interface paths {
          *     revoked — including one that has expired — emailed to the invited address.
          *     The previous link stops working. Accepted or revoked invites answer 410;
          *     invite the address again instead. 429 if this invite was emailed under a
-         *     minute ago.
+         *     minute ago. The new link (`token`) is given only to a browser.
          */
         readonly post: operations["reissue_invite"];
         readonly delete?: never;
@@ -50147,11 +50149,14 @@ export interface components {
         /**
          * MyInviteOut
          * @description An invite addressed to the caller, not yet accepted. `token` opens
-         *     `/invite/<token>`, the link the invite email already sent them.
+         *     `/invite/<token>`, the link the invite email already sent them; only a
+         *     browser is given it.
          */
         readonly MyInviteOut: {
+            /** Id */
+            readonly id: number;
             /** Token */
-            readonly token: string;
+            readonly token?: string | null;
             /** Workspace Slug */
             readonly workspace_slug: string;
             /** Workspace Display Name */
@@ -50427,7 +50432,7 @@ export interface components {
                 readonly [key: string]: unknown;
             };
             /** Token */
-            readonly token: string;
+            readonly token?: string | null;
             /**
              * Expires At
              * Format: date-time

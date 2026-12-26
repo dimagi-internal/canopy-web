@@ -64,7 +64,7 @@ function PendingInvites(): JSX.Element | null {
   return (
     <div className="mb-6 rounded border border-primary/30 bg-primary/5 px-3 py-2 text-[13px]">
       {invites.map((inv) => (
-        <div key={inv.token} className="flex items-center justify-between gap-3 py-1">
+        <div key={inv.id} className="flex items-center justify-between gap-3 py-1">
           <span className="text-foreground">
             You're invited to <span className="font-medium">{inv.workspace_display_name}</span> as {inv.role}
             {inv.invited_by_email ? <span className="text-muted-foreground"> by {inv.invited_by_email}</span> : null}.

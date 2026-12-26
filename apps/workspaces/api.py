@@ -152,10 +152,21 @@ def _member_out(m: WorkspaceMembership, agent_slug: str = "", is_test: bool | No
                      is_test=testpeople.is_test(m.user) if is_test is None else is_test)
 
 
-def _invite_out(inv: WorkspaceInvite, email_status: str | None = None, *,
+def _link_token(request: HttpRequest, inv: WorkspaceInvite) -> dict:
+    """The invite's token as a field, for a browser only; nothing for a bearer token or an MCP
+    call, whose answers are kept in transcripts. A session cookie minted from a token counts as
+    a browser here: the Canopy Runner app's window and an adopted test account's browser show
+    these pages. The routes that use this set `exclude_unset`, so an absent token is no field."""
+    if getattr(request, "auth_method", None) or getattr(request, "via_mcp", False):
+        return {}
+    return {"token": inv.token}
+
+
+def _invite_out(request: HttpRequest, inv: WorkspaceInvite, email_status: str | None = None, *,
                 with_token: bool = True) -> InviteOut:
     return InviteOut(
-        id=inv.id, email=inv.email, role=guests.public_role(inv.role), scope=inv.scope or {}, token=inv.token if with_token else "",
+        **(_link_token(request, inv) if with_token else {}),
+        id=inv.id, email=inv.email, role=guests.public_role(inv.role), scope=inv.scope or {},
         expires_at=inv.expires_at, accepted_at=inv.accepted_at, revoked_at=inv.revoked_at,
         created_at=inv.created_at, invited_by_email=inv.invited_by.email or None,
         last_emailed_at=inv.last_emailed_at, email_status=email_status,
@@ -220,17 +231,18 @@ def list_workspaces(request: HttpRequest) -> list[WorkspaceOut]:
     return sorted(rows, key=lambda w: w.inherited)  # stable: keeps -created_at within each group
 
 
-@router.get("/invites/mine", response=list[MyInviteOut], summary="Invites waiting for me")
+@router.get("/invites/mine", response=list[MyInviteOut], exclude_unset=True, summary="Invites waiting for me")
 @gate("authenticated", step_up="the caller's own invite links, already emailed to them")
 def my_invites(request: HttpRequest) -> list[MyInviteOut]:
     """Invites addressed to you that you have not accepted yet, newest first.
-    Open `/invite/<token>` to accept one."""
+    To accept one, the person opens canopy's Home, or the link emailed to them.
+    `token` (the link is `/invite/<token>`) is given only to a browser."""
     # Matched on the signed-in email's mailbox (`invites.mailbox_key`), so a Gmail
     # invite sent to another dot spelling still shows. Listing joins nothing:
     # only accepting does.
     return [
         MyInviteOut(
-            token=inv.token, workspace_slug=inv.workspace.slug,
+            **_link_token(request, inv), id=inv.id, workspace_slug=inv.workspace.slug,
             workspace_display_name=inv.workspace.display_name, role=guests.public_role(inv.role), scope=inv.scope or {},
             invited_by_email=inv.invited_by.email or None, expires_at=inv.expires_at,
         )
@@ -677,11 +689,14 @@ def remove_app_member_app(request: HttpRequest, slug: str, user_id: int, app_key
 
 
 # ---- invites ----
-@router.post("/{slug}/invites/", response={201: InviteOut}, summary="Invite by email (admin or owner)",)
+@router.post("/{slug}/invites/", response={201: InviteOut}, exclude_unset=True,
+             summary="Invite by email (admin or owner)")
 @gate("members.manage", setting=True, step_up="an invite link")
 def create_invite(request: HttpRequest, slug: str, payload: InviteCreateIn) -> Status:
     """Creates the invite and emails its link to the address. `email_status`
-    says whether the email went out; the link in `token` works either way.
+    says whether the email went out. The link itself (`token`) is given only to
+    a browser: when no email went out, a person copies it from the workspace's
+    Members page.
     Inviting an address that already has an outstanding invite returns that
     invite and emails its link again (at most once a minute).
 
@@ -714,16 +729,15 @@ def create_invite(request: HttpRequest, slug: str, payload: InviteCreateIn) -> S
         )
     except invites.InviteError as exc:
         raise HttpError(422, _TEAM_INVITE if exc.code == "team" else "invalid invite") from exc
-    return Status(201, _invite_out(inv, notifications.email_invite(invite=inv)))
+    return Status(201, _invite_out(request, inv, notifications.email_invite(invite=inv)))
 
 
-@router.get("/{slug}/invites/", response=list[InviteOut], summary="List invites (member-only)",)
+@router.get("/{slug}/invites/", response=list[InviteOut], exclude_unset=True, summary="List invites (member-only)",)
 @gate("member", step_up="an invite link")  # tokens only to members.manage
 def list_invites(request: HttpRequest, slug: str) -> list[InviteOut]:
-    """Every member sees who has been invited; an invite's `token` is given only to
-    a member who may manage members (admin or owner) and may grant that invite's
-    role (an admin does not get an admin's or owner's link), and is empty for
-    everyone else."""
+    """Every member sees who has been invited. An invite's `token` (its link) is there
+    only in a browser, for a member who may manage members (admin or owner) and may
+    grant that invite's role (an admin does not get an admin's or owner's link)."""
     m = _membership_or_404(request.user, slug)
     # A pending invite's token IS the invite — the link that admits someone at
     # its role, owner included — so it goes only to a member who may manage members
@@ -732,7 +746,7 @@ def list_invites(request: HttpRequest, slug: str) -> list[InviteOut]:
     # link the owners never meant to send. A viewer still sees the list (the page
     # shows it to everyone), just not the links.
     return [
-        _invite_out(i, with_token=perms.role_allows(m.role, perms.MEMBERS_MANAGE)
+        _invite_out(request, i, with_token=perms.role_allows(m.role, perms.MEMBERS_MANAGE)
                     and perms.may_manage_member(m.role, None, i.role))
         for i in WorkspaceInvite.objects.filter(workspace_id=slug)
         .select_related("invited_by")
@@ -754,7 +768,7 @@ def revoke_invite(request: HttpRequest, slug: str, invite_id: int):
     return Status(204, None)
 
 
-@router.post("/{slug}/invites/{invite_id}/reissue", response=InviteOut,
+@router.post("/{slug}/invites/{invite_id}/reissue", response=InviteOut, exclude_unset=True,
              summary="Send a fresh link for an invite (admin or owner)")
 @gate("members.manage", setting=True, step_up="an invite link")
 def reissue_invite(request: HttpRequest, slug: str, invite_id: int) -> InviteOut:
@@ -762,7 +776,7 @@ def reissue_invite(request: HttpRequest, slug: str, invite_id: int) -> InviteOut
     revoked — including one that has expired — emailed to the invited address.
     The previous link stops working. Accepted or revoked invites answer 410;
     invite the address again instead. 429 if this invite was emailed under a
-    minute ago."""
+    minute ago. The new link (`token`) is given only to a browser."""
     m = _require(request.user, slug, perms.MEMBERS_MANAGE)
     try:
         inv = WorkspaceInvite.objects.select_related("invited_by", "workspace").get(
@@ -781,7 +795,7 @@ def reissue_invite(request: HttpRequest, slug: str, invite_id: int) -> InviteOut
         inv = invites.reissue_invite(invite=inv)
     except invites.InviteError as exc:
         raise HttpError(_INVITE_ERROR_STATUS[exc.code], f"invite {exc.code.replace('_', ' ')}")
-    return _invite_out(inv, notifications.email_invite(invite=inv))
+    return _invite_out(request, inv, notifications.email_invite(invite=inv))
 
 
 @router.get("/invites/{token}/preview", response=InvitePreviewOut, auth=None,

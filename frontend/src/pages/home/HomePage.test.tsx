@@ -111,7 +111,7 @@ describe('HomePage', () => {
     // opening their invite link had no way back to it.
     loadAttention.mockResolvedValue({ now: [], quiet: [], hidden: [] })
     listMyInvites.mockResolvedValue(partial([{
-      token: 'tok123', workspace_slug: 'marshellis', workspace_display_name: 'Marshellis',
+      id: 1, token: 'tok123', workspace_slug: 'marshellis', workspace_display_name: 'Marshellis',
       role: 'editor', invited_by_email: 'jj@dimagi.com', expires_at: new Date().toISOString(),
     }]))
     show()

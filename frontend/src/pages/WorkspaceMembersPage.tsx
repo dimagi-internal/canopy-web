@@ -201,11 +201,11 @@ export function WorkspaceMembersPage(): JSX.Element | null {
   }
 
   async function copyInviteLink(inv: InviteOut) {
-    if (await copyText(inviteLink(inv.token))) {
+    if (await copyText(inviteLink(inv))) {
       setCopiedInviteId(inv.id)
     } else {
       // clipboard blocked — fall back to putting the link on screen to select by hand
-      setReissued({ email: inv.email, link: inviteLink(inv.token), status: null })
+      setReissued({ email: inv.email, link: inviteLink(inv), status: null })
     }
   }
 
@@ -217,7 +217,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
     try {
       const fresh = await reissueInvite(slug, inv.id)
       setInvites((prev) => (prev ?? []).map((i) => (i.id === fresh.id ? fresh : i)))
-      setReissued({ email: fresh.email, link: inviteLink(fresh.token), status: fresh.email_status ?? null })
+      setReissued({ email: fresh.email, link: inviteLink(fresh), status: fresh.email_status ?? null })
     } catch (e) {
       setRowError(e instanceof Error ? e.message : 'Failed to resend the invite')
     } finally {
@@ -234,7 +234,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
     // Re-inviting an address with an outstanding invite returns THAT row
     // (re-armed server-side), not a new one — replace, don't duplicate.
     setInvites((prev) => [inv, ...(prev ?? []).filter((i) => i.id !== inv.id)])
-    setCreated({ email: inv.email, link: inviteLink(inv.token), status: inv.email_status ?? null })
+    setCreated({ email: inv.email, link: inviteLink(inv), status: inv.email_status ?? null })
   }
 
   async function handleCopy() {
@@ -432,7 +432,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
                       <TableCell className="text-right">
                         {mayManageMember(myRole, null, inv.role) && (
                         <div className="flex justify-end gap-1">
-                          {live && (
+                          {live && inv.token && (
                             <Button
                               type="button"
                               variant="ghost"

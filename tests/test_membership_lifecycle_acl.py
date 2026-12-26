@@ -236,7 +236,7 @@ def test_a_non_owner_sees_invites_without_their_tokens(life):
 
     rows = _client(viewer).get(f"/api/workspaces/{WS}/invites/").json()
     assert [r["email"] for r in rows] == ["new@dimagi.com"]
-    assert rows[0]["token"] == ""
+    assert "token" not in rows[0]
     assert token not in str(rows)
 
     rows = _client(life["owner"]).get(f"/api/workspaces/{WS}/invites/").json()
