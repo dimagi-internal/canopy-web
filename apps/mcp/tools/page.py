@@ -35,8 +35,12 @@ from __future__ import annotations
 from asgiref.sync import sync_to_async
 
 from apps.harness import sensitivity
+from apps.mcp.api_tools import tool_call_for
 from apps.mcp.audit import current_user_id, write_audit
 from apps.mcp.server import mcp
+
+#: Reads answered per page, whatever a page sends (`pageReads.ts` keeps 20).
+MAX_READS = 20
 
 
 def _visible_pages(user_id: int) -> list[dict]:
@@ -105,6 +109,12 @@ def _page_of_chat() -> list[dict] | None:
 
 def _page_out(session) -> dict:
     state = dict(session.page_state or {})
+    # The page sends addresses; the agent gets the tools that read the same (`frontend/src/widget/pageReads.ts`).
+    reads = state.pop("reads", None)
+    calls = [call for address in (reads if isinstance(reads, list) else [])[:MAX_READS]
+             if isinstance(address, str) and (call := tool_call_for(address))]
+    if calls:
+        state["reads"] = calls
     return {
         "session_id": str(session.id),
         "state": state,
@@ -133,6 +143,10 @@ async def current_page() -> list[dict]:
     ids' surrounding fields as authoritative; the state is a snapshot of a
     browser tab, while the tool returns live data under the caller's own
     permissions.
+
+    `reads` lists what the page has read, as tool calls (`tool`, `args`): on a
+    page that names no `backing_tool`, repeat the one that fits the question to
+    see what is on screen. You may lack access to some; that is your own access.
 
     Call this when a request is about "these", "the ones on screen", "what I'm
     looking at", or any scope narrower than everything the user can access.
