@@ -38,6 +38,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from .client import CredentialRefused
+
 logger = logging.getLogger("canopy_acp.turn")
 
 #: How long a finished turn waits for the session's last process to exit.
@@ -64,6 +66,10 @@ class TurnError(RuntimeError):
         super().__init__(detail)
         self.detail = detail
         self.session_id = session_id
+
+
+class TurnRefused(TurnError, CredentialRefused):
+    """The turn could not run because its Claude login was refused (`CredentialRefused`)."""
 
 
 def content_text(update: dict) -> str:
@@ -315,8 +321,9 @@ def _turn_error(exc, agent, stream: _Stream, session_id: str, step: str = SENT,
         except Exception:  # noqa: BLE001 — older or fake agents have none
             pass
         log(f"ACP turn failed {where}: {detail}; adapter stderr: {tail or '(none)'}")
-    return TurnError(f"{detail} ({why})" if why else detail,
-                     session_id or getattr(agent, "session_id", "") or "")
+    kind = TurnRefused if isinstance(exc, CredentialRefused) else TurnError
+    return kind(f"{detail} ({why})" if why else detail,
+                session_id or getattr(agent, "session_id", "") or "")
 
 
 def _release(agent, on_end, session_id, release_wait, processes):

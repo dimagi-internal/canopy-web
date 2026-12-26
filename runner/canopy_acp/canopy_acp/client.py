@@ -93,29 +93,53 @@ class PermissionDecision:
         return {"outcome": "selected", "optionId": self.option_id}
 
 
+#: The adapter's answers that are about the Claude login a turn ran on: ACP's `auth_required`
+#: and `quota exceeded` codes, and the categories Claude Code gives an API refusal, which the
+#: adapter passes on as `data.errorKind` (some under its general internal-error code).
+CREDENTIAL_CODES = frozenset({-32000, -32003})
+CREDENTIAL_KINDS = frozenset({"rate_limit", "billing_error", "authentication_failed",
+                              "oauth_org_not_allowed", "account_on_hold"})
+
+
+class CredentialRefused(RuntimeError, subprocess.SubprocessError):
+    """The Claude login was refused: out of usage, out of credit, or signed out. An answer the
+    runners act on (the next login runs the turn, or the box pauses and says why), not a fault of
+    their code. A SubprocessError, so `canopy_runner.error_report.NOT_OURS` leaves it out."""
+
+
+def _error_class(error) -> type[RuntimeError]:
+    if isinstance(error, dict):
+        data = error.get("data")
+        kind = data.get("errorKind") if isinstance(data, dict) else None
+        if error.get("code") in CREDENTIAL_CODES or (isinstance(kind, str) and kind in CREDENTIAL_KINDS):
+            return CredentialRefused
+    return RuntimeError
+
+
 class Pending:
     """A request in flight. `result()` blocks until the reply lands."""
 
-    __slots__ = ("_event", "_value", "_error")
+    __slots__ = ("_event", "_value", "_error", "_error_class")
 
     def __init__(self):
         self._event = threading.Event()
         self._value = None
         self._error: str | None = None
+        self._error_class: type[RuntimeError] = RuntimeError
 
     def _resolve(self, value) -> None:
         self._value = value
         self._event.set()
 
-    def _fail(self, message: str) -> None:
-        self._error = message
+    def _fail(self, message: str, error_class: type[RuntimeError] = RuntimeError) -> None:
+        self._error, self._error_class = message, error_class
         self._event.set()
 
     def result(self, timeout: float | None = None):
         if not self._event.wait(timeout):
             raise TimeoutError("ACP request timed out")
         if self._error is not None:
-            raise RuntimeError(self._error)
+            raise self._error_class(self._error)
         return self._value
 
 
@@ -376,7 +400,7 @@ class AcpConnection:
             return
         error = message.get("error")
         if error:
-            waiter._fail(str(error.get("message") or error))
+            waiter._fail(str(error.get("message") or error), _error_class(error))
         else:
             waiter._resolve(message.get("result"))
 

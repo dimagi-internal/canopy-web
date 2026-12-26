@@ -14,6 +14,7 @@ from .client import (
     CLAUDE_MIN_VERSION,
     AcpAgent,
     AcpConnection,
+    CredentialRefused,
     Pending,
     PermissionDecision,
     allow_first_option,
@@ -30,13 +31,13 @@ from .menus import (
     menu_from_permission_request,
     option_id_for,
 )
-from .turn import TurnError, TurnResult, adopt_turn, drive_turn
+from .turn import TurnError, TurnRefused, TurnResult, adopt_turn, drive_turn
 from .updates import TERMINAL_STATUSES, ToolCall, UpdateReducer
 
 __all__ = [
-    "AcpAgent", "AcpConnection", "Pending", "PermissionDecision",
+    "AcpAgent", "AcpConnection", "CredentialRefused", "Pending", "PermissionDecision",
     "TERMINAL_STATUSES", "ToolCall", "UpdateReducer",
-    "TurnError", "TurnResult", "adopt_turn", "drive_turn",
+    "TurnError", "TurnRefused", "TurnResult", "adopt_turn", "drive_turn",
     "ADAPTER_PACKAGE", "ADAPTER_VERSION", "CLAUDE_MIN_VERSION", "artifacts_env", "claude_cli_status", "allow_first_option", "find_adapter", "install_adapter", "is_held_delete",
     "elicitation_answer", "menu_from_elicitation", "menu_from_permission_request",
     "option_id_for", "standing_yes",

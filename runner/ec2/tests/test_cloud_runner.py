@@ -2634,6 +2634,64 @@ def test_a_failure_it_logs_and_survives_is_reported_without_its_words(cloud_runn
     assert [p["type"] for p in body["problems"]] == ["KeyError"] and "pat@" not in str(body)
 
 
+@pytest.mark.parametrize("error, counted", [
+    ({"code": -32003, "message": "You've hit your weekly limit", "data": {"errorKind": "rate_limit"}}, []),
+    ({"code": -32603, "message": "Internal error", "data": {"errorKind": "billing_error"}}, []),
+    ({"code": -32000, "message": "Authentication required"}, []),
+    ({"code": -32603, "message": "Internal error: The Claude Agent process exited unexpectedly."}, ["RuntimeError"]),
+    ({"code": -32602, "message": "Invalid params", "data": {"errorKind": ["rate_limit"]}}, ["RuntimeError"]),
+])
+def test_a_refused_claude_login_is_not_the_runners_error_and_a_turn_that_broke_is(
+        cloud_runner, monkeypatch, tmp_path, error, counted):
+    """From the adapter's own answer, through the shared turn loop and both lines the runner logs about it."""
+    from canopy_acp import Pending, TurnError, UpdateReducer, drive_turn
+    from canopy_acp.client import AcpConnection
+    from canopy_sdk import errors
+    sent = []
+    monkeypatch.setattr(errors.Reporter, "start", lambda self: None)
+    monkeypatch.setattr(cloud_runner, "_api", lambda method, path, body, **kw: (sent.append(body), (200, {}))[1])
+    monkeypatch.setattr(cloud_runner, "_count_error", cloud_runner._count_error)      # put back afterwards
+
+    class Agent:
+        session_id = "s-1"
+
+        def start(self):
+            return {}
+
+        def new_session(self, timeout=None):
+            return self.session_id
+
+        def prompt(self, _text) -> Pending:
+            conn = AcpConnection(write_to=None, read_from=None)
+            waiter = conn.expect(1)
+            conn._settle(1, {"id": 1, "error": error})
+            return waiter
+
+        def exit_report(self):
+            return ""
+
+        def stderr_tail(self):
+            return ""
+
+        def close(self):
+            pass
+
+    try:
+        cloud_runner._report_errors("r-1")
+        try:
+            drive_turn("go", make_agent=lambda **kw: Agent(), reducer=UpdateReducer(), emit=lambda e: None,
+                       cwd=tmp_path, release_wait=0, log=cloud_runner._log)
+        except TurnError as exc:
+            assert exc.detail.startswith(error["message"])
+            cloud_runner._log(f"turn t-1: ACP executor failed: {exc.detail}")
+        else:
+            pytest.fail("the turn did not fail")
+        errors._installed.send()
+    finally:
+        errors.uninstall()
+    assert [p["type"] for body in sent for p in body["problems"]] == counted
+
+
 @pytest.mark.parametrize("code, out, err, counted", [
     (1, "", "Error: could not reach canopy-web for eva's credentials", []),
     (3, "", "", []),
