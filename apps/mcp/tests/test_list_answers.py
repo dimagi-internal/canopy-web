@@ -150,7 +150,8 @@ def test_a_page_of_messages_that_fits_is_untouched():
     assert list_answers.shorten_messages({"messages": _session(4)["messages"], "has_more_before": True}) is None
 
 
-@pytest.mark.parametrize("name", ["read_turn_events", "get_session_info", "list_messages"])
+@pytest.mark.parametrize("name", ["read_turn_events", "get_session_info", "list_messages", "list_machines",
+                                  "get_machine", "get_workspace_project"])
 def test_the_shortened_single_reads_are_real_tools(name):
     from apps.api.api import api
 
@@ -176,6 +177,59 @@ def test_a_page_whose_rows_are_cut_says_its_cursor_would_skip_them():
     kept = len(got["sessions"])
     assert _len(got) <= list_answers.MAX_LIST_CHARS and 0 < kept < 400
     assert f"after all 400, so for the rest ask again with `limit` {kept}" in got["shortened"]
+
+
+def _points(n, low_at=None):
+    return [{"at": f"2026-12-24T{i // 60:02d}:{i % 60:02d}:00Z", "mem_total_mb": 15701, "mem_used_mb": 1000 + i % 2,
+             "mem_available_min_mb": 9 if i == low_at else 5000, "turns_mb": None, "cpu_pct": 1.5, "disk_free_mb": 78498,
+             "disk_total_mb": 147718, "cpu_wait_pct": 0.1, "oom_kills": int(i == low_at), "turns": 1, "turn_cap": 30,
+             "blocked_minutes": 1} for i in range(n)]
+
+
+def test_machines_keep_their_whole_range_and_their_worst_moment_in_longer_steps():
+    fleet = {"since": "s", "step_seconds": 60, "agents": [], "machines": [
+        {"key": f"i-{k}", "name": f"box {k}", "points": _points(240, low_at=77)} for k in range(7)]}
+    got = list_answers.ONE_THING["list_machines"](fleet)
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    assert [m["key"] for m in got["machines"]] == [f"i-{k}" for k in range(7)]
+    every = got["step_seconds"] // 60
+    assert every > 1 and f"every {every} steps" in got["shortened"]
+    for m in got["machines"]:
+        assert len(m["points"]) == -(-240 // every) and m["points"][0]["at"] == "2026-12-24T00:00:00Z"
+        assert min(p["mem_available_min_mb"] for p in m["points"]) == 9
+        assert sum(p["oom_kills"] for p in m["points"]) == 1
+        assert sum(p["blocked_minutes"] for p in m["points"]) == 240
+
+
+def test_machines_with_much_else_to_say_still_keep_their_history():
+    fleet = {"step_seconds": 600, "machines": [
+        {"key": f"i-{k}", "disk_largest": [{"name": "n" * 60, "mb": 1}] * 40, "points": _points(144)} for k in range(8)]}
+    got = list_answers.ONE_THING["list_machines"](fleet)
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    assert all(isinstance(m["points"], list) and len(m["points"]) > 5 for m in got["machines"])
+
+
+def test_one_machine_with_many_turns_fits_and_says_how_many_turns_are_left_out():
+    one = {"step_seconds": 120, "machine": {"key": "i-1", "points": _points(180)},
+           "turns": [{"id": f"t{i}", "title": "word " * 40, "error": "", "memory": [[1, 2]] * 90} for i in range(400)]}
+    got = list_answers.ONE_THING["get_machine"](one)
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    assert got["machine"]["points"] and got["turns"][0]["id"] == "t0"
+    assert f"`turns` has only its first {len(got['turns'])} of 400" in got["shortened"]
+
+
+def test_a_project_s_page_keeps_every_list_and_cuts_only_the_longest():
+    page = {"handle": "p", "tasks": _rows(6), "draft_updates": [{"id": i, "body": "word " * 2000} for i in range(500)],
+            "milestones": [{"id": 1, "title": "M"}]}
+    got = list_answers.ONE_THING["get_workspace_project"](page)
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    assert got["handle"] == "p" and len(got["tasks"]) == 6 and got["milestones"] == page["milestones"]
+    assert f"`draft_updates` has only its first {len(got['draft_updates'])} of 500" in got["shortened"]
+
+
+@pytest.mark.parametrize("tool", ["list_machines", "get_machine", "get_workspace_project"])
+def test_a_machine_or_project_that_fits_is_untouched(tool):
+    assert list_answers.ONE_THING[tool]({"machines": [{"points": _points(3)}], "tasks": _rows(1)}) is None
 
 
 #: Pages that answer in full, and why.

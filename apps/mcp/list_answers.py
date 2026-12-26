@@ -10,6 +10,8 @@ A session's transcript (`SESSION_TOOL`, its default tail and every whole-session
 (`shorten_session`): it starts later, says so and names the cursor for the rest. So are a
 page of its messages (`shorten_messages`), a turn's events (`shorten_events`, which stops earlier)
 and a session's info (`shorten_info`).
+Machines (`shorten_machines`) keep their whole time range, in longer steps. A project's page
+(`shorten_parts`) holds several lists, each shortened as a list is.
 Any other tool that reads one thing, or the words of a conversation, answers in full.
 """
 from __future__ import annotations
@@ -39,6 +41,10 @@ TOOL_ROW_CHARS = 1000
 MESSAGES_TOOL = "list_messages"
 #: A turn's ledger, read forward from `after`; and everything stored about a session.
 EVENTS_TOOL, INFO_TOOL = "read_turn_events", "get_session_info"
+#: The cloud machines with their history, one of them, and a project's page.
+MACHINES_TOOL, MACHINE_TOOL, PROJECT_TOOL = "list_machines", "get_machine", "get_workspace_project"
+#: The least the machines' histories may take of an answer, however long the rest is.
+MIN_POINTS_CHARS = 13_000
 _TOOL_ROLES = ("tool_use", "tool_result")
 
 _LIST_NAME = re.compile(r"(?:^|_)list_")
@@ -208,5 +214,76 @@ def shorten_info(answer: dict) -> dict | None:
     return {**short, "shortened": note}
 
 
-#: What reads one thing and is still shortened, by tool.
-ONE_THING = {EVENTS_TOOL: shorten_events, INFO_TOOL: shorten_info, MESSAGES_TOOL: shorten_messages}
+def shorten_parts(answer: dict, did: tuple = ()) -> dict | None:
+    """An object that holds several lists made to fit, or None when it already does: each list's rows are
+    shortened as `shorten` does, then the longest list loses its last rows, as often as it takes.
+    `did` is what the caller already left out, for the note."""
+    if _size(answer) <= MAX_LIST_CHARS:
+        return {**answer, "shortened": _parts_note(did)} if did else None
+    room = MAX_LIST_CHARS - 1000  # the note
+    lists = {k: [_without_empty(r) for r in v] for k, v in answer.items() if isinstance(v, list)}
+    for keep, count in STEPS:
+        short = {k: [_clip(_counted(r) if count else r, keep) for r in lists[k]] if k in lists else _clip(v, keep)
+                 for k, v in answer.items()}
+        if _size(short) <= room:
+            break
+    said = [*did, "empty fields of a row are left out", f"text over {keep} characters is clipped"]
+    if count:
+        said.append("lists and objects inside a row are only counted")
+    while _size(short) > room:
+        longest = max(lists, key=lambda k: _size(short[k]), default=None)
+        if longest is None or len(short[longest]) < 2:
+            break
+        size = _size(short[longest])
+        fewer = _leading(short[longest], max(size - (_size(short) - room), size // 2))
+        short[longest] = fewer if len(fewer) < len(short[longest]) else fewer[:-1]
+    said += [f"`{k}` has only its first {len(short[k])} of {len(v)}" for k, v in lists.items() if len(short[k]) < len(v)]
+    return {**short, "shortened": _parts_note(said)}
+
+
+def _parts_note(did) -> str:
+    return (f"This was too long for one answer: {'; '.join(did)}. A list's own tool, or a shorter time range where "
+            "there is one, has the rest. Never write clipped text back.")
+
+
+#: How steps of a machine's history become one: the worst moment stays the worst. What is not named is the last step's.
+_JOIN = {**dict.fromkeys(("mem_used_mb", "turns_mb"), lambda v: round(sum(v) / len(v))),
+         "cpu_pct": lambda v: round(sum(v) / len(v), 1),
+         **dict.fromkeys(("mem_available_min_mb", "disk_free_mb"), min),
+         **dict.fromkeys(("swap_used_mb", "cpu_wait_pct", "memory_wait_pct", "io_wait_pct", "turns"), max),
+         **dict.fromkeys(("oom_kills", "blocked_minutes"), sum)}
+
+
+def _joined(points: list[dict]) -> dict:
+    """Some consecutive steps of a machine's history as one, at the time of the first."""
+    out = {"at": points[0]["at"]}
+    for key in {k: None for p in points for k in p if k != "at"}:
+        values = [p[key] for p in points if p.get(key) is not None]
+        if values:
+            out[key] = _JOIN.get(key, lambda v: v[-1])(values)
+    return out
+
+
+def shorten_machines(answer: dict) -> dict | None:
+    """The machines, or one, made to fit, or None when they already do: their histories keep the whole range in
+    longer steps, then what is still too long is shortened as `shorten_parts` does."""
+    if _size(answer) <= MAX_LIST_CHARS:
+        return None
+    machines = answer["machines"] if "machines" in answer else [answer.get("machine") or {}]
+    histories, every = [m.get("points") or [] for m in machines], 1
+    room = max(MIN_POINTS_CHARS, MAX_LIST_CHARS - 1500 - (_size(answer) - _size(histories)))
+    joined = histories
+    while _size(joined) > room and max(map(len, joined)) > 1:
+        every += 1
+        joined = [[_joined(h[i:i + every]) for i in range(0, len(h), every)] for h in histories]
+    if every == 1:
+        return shorten_parts(answer)
+    short = [{**m, "points": p} for m, p in zip(machines, joined)]
+    return shorten_parts({**answer, **({"machines": short} if "machines" in answer else {"machine": short[0]}),
+                          "step_seconds": every * (answer.get("step_seconds") or 0)},
+                         (f"every {every} steps of a machine's history are joined into one, which keeps their worst moment",))
+
+
+#: What is not one list and is still shortened, by tool.
+ONE_THING = {EVENTS_TOOL: shorten_events, INFO_TOOL: shorten_info, MESSAGES_TOOL: shorten_messages,
+             MACHINES_TOOL: shorten_machines, MACHINE_TOOL: shorten_machines, PROJECT_TOOL: shorten_parts}
