@@ -7,6 +7,9 @@ question `/credentials/resolve` asks). Neither half is enough alone. With
 `CANOPY_STORED_LOGIN_NEEDS_MACHINE` on for an agent, this trade is all its stored login
 opens (`apps/tokens/stored_login.py`). The route is `apps/agents/api_machine_login.py`.
 
+A login ends within a minute of its machine losing that standing (`revoke_stale`), and at
+once when its key is revoked or its runner retired.
+
 The login answers to nobody's turn: like the stored one, it acts as the agent and for no
 person (`turn_asker` finds no turn behind it).
 """
@@ -20,6 +23,7 @@ from django.utils import timezone
 
 from apps.tokens.models import PersonalToken
 
+from . import device_keys
 from .models import MachineAgentToken, RunnerDeviceKey
 
 logger = logging.getLogger(__name__)
@@ -57,6 +61,22 @@ def _audit(agent, key: RunnerDeviceKey) -> None:
 def _revoke(qs) -> int:
     ids = list(qs.filter(token__revoked_at__isnull=True).values_list("token_id", flat=True))
     return PersonalToken.objects.filter(pk__in=ids).update(revoked_at=timezone.now()) if ids else 0
+
+
+def revoke_stale() -> int:
+    """End every live login whose machine would not be given one now: its device key is not an
+    approved one, or its runner no longer serves the agent (`device_keys.runner_serves_agent`,
+    what the issue asked). On the off-request clock, so no request pays for the question."""
+    live = list(MachineAgentToken.objects.filter(token__revoked_at__isnull=True, token__expires_at__gt=timezone.now())
+                .select_related("agent", "device_key", "runner__owner"))
+    if not live:
+        return 0
+    facts = device_keys.serving_facts(list({row.agent_id: row.agent for row in live}.values()))
+    served = {r.pk: r for r in facts.runners}
+    ended = [row.pk for row in live
+             if row.device_key.status != RunnerDeviceKey.ACTIVE or row.runner_id not in served
+             or not device_keys.runner_serves_agent(served[row.runner_id], row.agent, facts)]
+    return _revoke(MachineAgentToken.objects.filter(pk__in=ended)) if ended else 0
 
 
 def revoke_for_key(key: RunnerDeviceKey) -> int:
