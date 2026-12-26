@@ -40,6 +40,7 @@ from .claim import DEFAULT_LEASE_SECONDS
 from .dispatch_approval import KEY as DISPATCH_APPROVAL_KEY
 from .ledger import append_events
 from .models import Runner, RunnerDrill, Turn, TurnEvent
+from .requeue import back_in_queue
 from .routing import EXECUTING, MIDTURN_FAILED
 from .session_ownership import NONE as NO_OWNER
 from .session_ownership import Declared
@@ -878,9 +879,7 @@ def finish_turn(
         with transaction.atomic():   # nobody claims it before its logins are revoked
             waiting = Turn.objects.filter(
                 pk=turn.pk, status__in=[Turn.CLAIMED, Turn.RUNNING], session_key="", **claim,
-            ).update(status=Turn.QUEUED, claimed_by=None, claimed_at=None, lease_expires_at=None,
-                     started_at=None, rides_turn=None, origin_ref=ref, result_note=result_note,
-                     cli="")
+            ).update(**back_in_queue(rides_turn=None, origin_ref=ref, result_note=result_note))
             if waiting and claim:
                 revoke_for_turn(turn.pk)
         turn.refresh_from_db()
@@ -940,18 +939,7 @@ def finish_turn(
         with transaction.atomic():   # nobody claims it before its logins are revoked
             requeued = Turn.objects.filter(
                 pk=turn.pk, status__in=[Turn.CLAIMED, Turn.RUNNING], session_key="", **claim,
-            ).update(
-                status=Turn.QUEUED,
-                attempts=F("attempts") + 1,
-                claimed_by=None,
-                claimed_at=None,
-                lease_expires_at=None,
-                started_at=None,
-                result_note=result_note,
-                # Picked again at the next claim: no session was made, so nothing
-                # holds it to the CLI that failed to start (`clis.allowed`).
-                cli="",
-            )
+            ).update(**back_in_queue(attempts=F("attempts") + 1, result_note=result_note))
             if requeued and claim:
                 revoke_for_turn(turn.pk)
         turn.refresh_from_db()
@@ -1153,9 +1141,8 @@ def requeue_capped_session(turn: Turn, *, attempt: str, note: str = "") -> bool:
     # Guarded on the finish this report is about, so a late one never moves another run.
     moved = Turn.objects.filter(
         pk=turn.pk, status=Turn.DONE, claimed_by=runner, finished_at=turn.finished_at,
-    ).update(status=Turn.QUEUED, claimed_by=None, claimed_at=None, lease_expires_at=None,
-             started_at=None, finished_at=None, session_key="", cli="", chat_session=None,
-             canopy_session=None, origin_ref=ref, result_note=note)
+    ).update(**back_in_queue(finished_at=None, session_key="", chat_session=None, canopy_session=None,
+                              origin_ref=ref, result_note=note))
     if not moved:
         return False
     turn.refresh_from_db()
@@ -1173,9 +1160,7 @@ def _back_in_queue(turn: Turn, runner: Runner, attempt: str, note: str) -> bool:
     # Guarded on the claim this report is about, so a late one never moves another run.
     moved = Turn.objects.filter(
         pk=turn.pk, status__in=list(EXECUTING), claimed_by=runner, claimed_at=turn.claimed_at,
-    ).update(status=Turn.QUEUED, claimed_by=None, claimed_at=None, lease_expires_at=None,
-             started_at=None, rides_turn=None, session_key="", cli="", origin_ref=ref,
-             result_note=note)
+    ).update(**back_in_queue(rides_turn=None, session_key="", origin_ref=ref, result_note=note))
     turn.refresh_from_db()
     if moved:
         append_events(turn, [{"kind": "status", "payload": {

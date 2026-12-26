@@ -228,7 +228,8 @@ failure again.
   (`apps/session_sharing/redact.py`) recognise the prefixes: a new prefix goes into both.
 - **What each kind may do is one table**, `apps/tokens/kinds.py`: every credential type a
   route records (`request.auth_credential["type"]`; none = `session`), what it reaches, whether
-  it may mint another credential (a session or a PAT only), whether it is a turn speaking for
+  it may mint another credential (a session or a PAT only, and not a login issued for one turn or
+  machine, nor a session a token opened: `middleware.minting_refusal`), whether it is a turn speaking for
   its asker (a caller token: refused where only the person may act), and whether it may carry
   `X-Canopy-On-Behalf-Of` (a PAT). Ask the table (`kinds.speaks_for_a_turn(request)`,
   `kinds.kind_of(cred).may_mint`); `tests/test_token_kinds.py` fails a comparison against a
