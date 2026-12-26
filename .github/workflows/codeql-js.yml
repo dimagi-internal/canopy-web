@@ -3,10 +3,10 @@ name: CodeQL (JavaScript/TypeScript)
 # CodeQL, one workflow per language so each runs only when its own files change (the
 # repo-wide default setup analysed all three on every PR push and every merge, about a
 # quarter of the org's 20 concurrent runners). A newer push to a PR cancels its older
-# run. On main a run always finishes, and merges that land meanwhile share one next run:
-# the finished run saves the baseline database that makes PR runs fast, and cancelling
-# would starve it whenever merges come faster than a scan. Weekly, everything, so a new
-# query in the CodeQL bundle reaches code nobody touched.
+# run. Main is scanned four times a day, not on every merge: a change was already scanned on
+# its PR, and scanning main again after each merge was 8% of this repo's runner time. That
+# scan saves the baseline database that makes PR runs fast, and applies new CodeQL queries
+# to code nobody touched.
 on:
   pull_request:
     paths:
@@ -18,19 +18,8 @@ on:
       - "**/*.cjs"
       - "**/package-lock.json"
       - ".github/workflows/codeql-js.yml"
-  push:
-    branches: [main]
-    paths:
-      - "**/*.ts"
-      - "**/*.tsx"
-      - "**/*.js"
-      - "**/*.jsx"
-      - "**/*.mjs"
-      - "**/*.cjs"
-      - "**/package-lock.json"
-      - ".github/workflows/codeql-js.yml"
   schedule:
-    - cron: "23 5 * * 1"
+    - cron: "17 5,11,17,23 * * *"
   workflow_dispatch:
 
 concurrency:

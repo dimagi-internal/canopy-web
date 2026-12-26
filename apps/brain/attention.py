@@ -49,7 +49,7 @@ def items(request, *, slugs: set[str]) -> list[AttentionRow]:
                         .filter(workspace_id__in=slugs, status=findings.OPEN, judgment__route=judgment.OWNER)
                         .select_related("capability__registered_by", "run"))
             if needs.question(o) and not plain.jargon(needs.question(o))
-            and needs.of(o, faded=findings.faded(o, findings.fade_days_of(o, memo))) == needs.ANSWER
+            and needs.of(o, faded=findings.faded(o, findings.fade_days_of(o, memo)), sure=None) == needs.ANSWER
             and asked(o, memo) == user.pk and findings.acts_for(user, o, memo)]
     if not mine:
         return []

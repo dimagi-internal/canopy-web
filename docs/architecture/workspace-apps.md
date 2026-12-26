@@ -308,7 +308,8 @@ adds or changes a job is an admin's to publish.
   `POST url/actions/<name>` runs an update the manifest gives the job's own `role`, on that record and no other
   (`api_jobs.py`). The file goes away when the run is over.
 - **`tick` keeps it going.** While the record says the work is on and no turn is on it, the job is started again, with a
-  growing wait if it keeps ending quickly. So **a job must be safe to start twice** and find its own work again.
+  growing wait if it keeps ending quickly. If no start ever collected its access, it is given up after 20 minutes
+  (`NEVER_OPENED`) and the reason goes in `note_field`. So **a job must be safe to start twice** and find its own work again.
 - A **test copy** of the app asks for nothing.
 
 ## The overlay (`overlay.py`)

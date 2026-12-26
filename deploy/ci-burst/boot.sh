@@ -1,0 +1,35 @@
+#!/bin/bash
+# One GitHub Actions job, then this machine powers off (which terminates it).
+# Rendered by burst.py; @NAMES@ are filled in there. No credential is placed here except
+# the single-use runner config, which is spent when this runner connects.
+shutdown -P "+@MINUTES@"             # the hard limit, whatever happens to the burst
+trap 'shutdown -c; shutdown -P now' EXIT   # any failure below also ends the machine
+set -euxo pipefail
+export DEBIAN_FRONTEND=noninteractive
+systemctl disable --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer || true
+APT=(-o DPkg::Lock::Timeout=180 -o Acquire::Retries=3)
+apt-get "${APT[@]}" update
+apt-get "${APT[@]}" install -y --no-install-recommends \
+  docker.io docker-buildx git git-lfs gh curl jq zip unzip zstd xz-utils rsync acl \
+  build-essential pkg-config python3-venv postgresql-client
+
+# Same user, uid and paths as GitHub's hosted image: cached virtualenvs hard-code them.
+id runner 2>/dev/null || useradd -m -u 1001 -s /bin/bash runner
+usermod -aG docker runner
+echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner
+install -d -o runner -g runner /opt/hostedtoolcache /home/runner/work
+
+cd /home/runner
+curl -fsSL --retry 5 -o /tmp/runner.tgz "https://github.com/actions/runner/releases/download/v@VERSION@/actions-runner-linux-x64-@VERSION@.tar.gz"
+echo "@SHA256@  /tmp/runner.tgz" | sha256sum -c -
+tar xzf /tmp/runner.tgz && rm /tmp/runner.tgz
+./bin/installdependencies.sh || apt-get "${APT[@]}" install -y 'libicu[0-9][0-9]' libssl3t64
+cat > .env <<'ENV'
+LANG=C.UTF-8
+ImageOS=ubuntu26
+RUNNER_TOOL_CACHE=/opt/hostedtoolcache
+AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache
+ENV
+chown -R runner:runner /home/runner
+{ set +x; } 2>/dev/null   # keep the runner config out of the console log
+sudo -u runner -H ./run.sh --jitconfig '@JITCONFIG@'

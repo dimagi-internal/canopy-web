@@ -260,11 +260,11 @@ def test_the_review_ranks_by_what_matters_times_how_sure_and_leaves_out_what_is_
     assert review.queue(w["alice"], ["acme"])[1] == 0                   # a member who decides nothing is asked nothing
 
 
-def test_what_happened_lately_comes_before_the_same_thing_long_ago_and_an_old_problem_never_sinks_to_nothing():
+def test_what_happened_lately_comes_before_the_same_thing_long_ago():
     w = brain_world()
     out, now, reach = _finding(w, confidence=0.8, stakes="high"), timezone.now(), {"sessions": 1, "people": 1}
     at = {d: review.score(out, reach, now - dt.timedelta(days=d), now) for d in (0, 7, 30, 3000)}
-    assert at[0] > at[7] > at[30] > at[3000] > at[0] * review.OLDEST * 0.9
+    assert at[0] > at[7] > at[30] > at[3000]
     # When it happened decides, not when a run last read it; an aggregate pattern never shows when that was.
     assert review.score(out, reach, None, now) == pytest.approx(at[0], abs=0.01)
     out.capability.purpose_class = "aggregate"

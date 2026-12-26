@@ -1250,14 +1250,15 @@ _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _ROLE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 MAX_JOB_HOURS = 8
 _JOB_KEYS = {"agent", "repo", "job", "collection", "role", "hours_field", "max_hours", "vault_project", "aws", "running",
-             "approved", "declined", "lost", "approval_field", "summary"}
+             "approved", "declined", "lost", "approval_field", "note_field", "summary"}
 
 
 def _validate_jobs(raw, roles: dict, collections: dict, actions: dict) -> dict:
     """Work outside canopy an action asks for and an owner approves (`jobs.py`): {name: {agent, repo, job (in
     that repo's .canopy/jobs.yaml), collection, role (the job's own, on its one record), hours_field, max_hours,
     vault_project?, aws? {while_approved: [role], until_done: [role]}, running (the record while the work is on),
-    approved / declined / lost (what canopy sets then), approval_field, summary}}."""
+    approved / declined / lost (what canopy sets then), approval_field, note_field? (where canopy says why the job
+    could not start), summary}}."""
     asked = {a["job"] for a in actions.values() if a.get("job") is not None}
     if raw in (None, {}):
         if asked:
@@ -1286,6 +1287,9 @@ def _validate_jobs(raw, roles: dict, collections: dict, actions: dict) -> dict:
             _fail(f"{where}.hours_field", "must name a number field of the collection")
         if fields.get(spec.get("approval_field"), {}).get("type") != "url":
             _fail(f"{where}.approval_field", "must name a url field of the collection")
+        note = spec.get("note_field") or ""
+        if note and (not isinstance(note, str) or fields.get(note, {}).get("type") != "text"):
+            _fail(f"{where}.note_field", "must name a text field of the collection")
         hours = spec.get("max_hours", MAX_JOB_HOURS)
         if type(hours) is not int or not 1 <= hours <= MAX_JOB_HOURS:
             _fail(f"{where}.max_hours", f"must be 1 to {MAX_JOB_HOURS}")
@@ -1319,7 +1323,8 @@ def _validate_jobs(raw, roles: dict, collections: dict, actions: dict) -> dict:
         out[name] = {"agent": spec["agent"], "repo": spec["repo"], "job": spec["job"], "collection": coll,
                      "role": spec["role"], "hours_field": spec["hours_field"], "max_hours": hours,
                      "vault_project": project, "aws": aws, "running": running, **sets,
-                     "approval_field": spec["approval_field"], "summary": summary}
+                     "approval_field": spec["approval_field"], "summary": summary,
+                     **({"note_field": note} if note else {})}
     if asked - set(out):
         _fail("jobs", f"does not declare {', '.join(sorted(map(str, asked - set(out))))}")
     return out

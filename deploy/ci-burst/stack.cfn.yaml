@@ -1,0 +1,152 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  ci-burst: a network for single-use GitHub Actions runners, and the two roles the canopy app "GitHub CI" uses
+  during an approved burst. It holds no machine and costs nothing between bursts.
+
+# The machines are isolated by absence: no VPC peering, endpoints, SSH key, inbound rule or role on the
+# launch template. Neither role here can pass a role to a machine. tests/test_ci_burst.py fails if that changes.
+
+Parameters:
+  CanopyRole:
+    # canopy-web's own task role. It hands these roles only to an approved run of this app's job
+    # (canopy-web: CANOPY_APP_JOB_AWS_ROLES in config/settings/base.py).
+    Type: String
+    Default: canopy-web-task-role
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.99.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: false
+      Tags: [{ Key: Name, Value: ci-burst }]
+  Igw:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: ci-burst }]
+  IgwAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Igw }
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc }
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: IgwAttachment
+    Properties: { RouteTableId: !Ref Routes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Igw }
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.99.0.0/20, AvailabilityZone: !Sub "${AWS::Region}a", MapPublicIpOnLaunch: true, Tags: [{ Key: ci-burst, Value: network }] }
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.99.16.0/20, AvailabilityZone: !Sub "${AWS::Region}b", MapPublicIpOnLaunch: true, Tags: [{ Key: ci-burst, Value: network }] }
+  SubnetC:
+    Type: AWS::EC2::Subnet
+    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.99.32.0/20, AvailabilityZone: !Sub "${AWS::Region}c", MapPublicIpOnLaunch: true, Tags: [{ Key: ci-burst, Value: network }] }
+  AssocA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubnetA, RouteTableId: !Ref Routes }
+  AssocB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubnetB, RouteTableId: !Ref Routes }
+  AssocC:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubnetC, RouteTableId: !Ref Routes }
+  Sg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: ci-burst runners - no inbound, web only outbound
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }
+  Template:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: ci-burst
+      LaunchTemplateData:
+        # The same Ubuntu release as GitHub's `ubuntu-latest`, whose caches the repos share; the newest image at each launch.
+        ImageId: resolve:ssm:/aws/service/canonical/ubuntu/server/26.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+        # Powering off IS the teardown: the machine halts itself after one job or at its deadline.
+        InstanceInitiatedShutdownBehavior: terminate
+        MetadataOptions: { HttpTokens: required, HttpEndpoint: enabled, HttpPutResponseHopLimit: 1 }
+        SecurityGroupIds: [!Ref Sg]
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1
+            Ebs: { VolumeSize: 60, VolumeType: gp3, Iops: 6000, Throughput: 400, Encrypted: true, DeleteOnTermination: true }
+
+  # Open for the approved hours only.
+  StartRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: ci-burst
+      Description: Starts CI burst machines in the ci-burst network. Nothing else.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${CanopyRole}" }
+            Action: [sts:AssumeRole, sts:TagSession, sts:SetSourceIdentity]
+            Condition: { StringEquals: { sts:SourceIdentity: canopy-app-dimagi-github-ci } }
+      Policies:
+        - PolicyName: start
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: ec2:DescribeSubnets, Resource: "*" }
+              - Sid: LaunchOnlyOurSizesTagged
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/ci-burst: runner
+                    ec2:InstanceType: [m7a.xlarge, m7i.xlarge, m6a.xlarge, m6i.xlarge]
+                  ArnEquals: { ec2:LaunchTemplate: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:launch-template/${Template}" }
+              - Sid: LaunchOnlyIntoOurNetwork
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:launch-template/${Template}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${SubnetA}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${SubnetB}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${SubnetC}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${Sg}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}::image/*
+              - Sid: TagOnlyWhileLaunching
+                Effect: Allow
+                Action: ec2:CreateTags
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*
+                Condition: { StringEquals: { ec2:CreateAction: RunInstances } }
+              - { Sid: AmiPointer, Effect: Allow, Action: ssm:GetParameters, Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}::parameter/aws/service/canonical/*" }
+  # Open until a burst has cleared up.
+  DestroyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: ci-burst-destroy
+      Description: Ends CI burst machines. Nothing else.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${CanopyRole}" }
+            Action: [sts:AssumeRole, sts:TagSession, sts:SetSourceIdentity]
+            Condition: { StringEquals: { sts:SourceIdentity: canopy-app-dimagi-github-ci } }
+      Policies:
+        - PolicyName: destroy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: ec2:DescribeInstances, Resource: "*" }
+              - Sid: EndOnlyOurMachines
+                Effect: Allow
+                Action: ec2:TerminateInstances
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+                Condition: { StringEquals: { aws:ResourceTag/ci-burst: runner } }

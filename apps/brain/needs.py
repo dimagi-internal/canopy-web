@@ -1,9 +1,9 @@
 """What an output needs next, and from whom: the one rule that sorts the Learning page, so no screen works it out again.
 
 - `answer`: the fix turns on a choice only a person makes (`judgment.route` is `owner`), put to them as its question.
-- `start`: nothing is left to choose and learning is at least `SURE` sure; an agent can do it once it is asked.
+- `start`: nothing is left to choose and learning is still at least `SURE` sure (`judgment.sure_now`, which falls with age); an agent can do it once it is asked.
 - `working`: someone took it up (`accepted`).
-- `wait`: too little to act on yet: held by its run, under `SURE`, never rated, or not seen again lately (faded).
+- `wait`: too little to act on yet: held by its run, under `SURE` by now, never rated, or not seen again lately (faded).
 - `read`: words to read, not a problem to fix (`READING`).
 - `closed`: done, dismissed or merged away.
 
@@ -22,8 +22,9 @@ READING = ("update_draft", "contributor_page")
 SURE = 0.5
 
 
-def of(out: BrainOutput, *, faded: bool) -> str:
-    """What `out` needs next; `faded` is `findings.faded` of it, which the caller reads once per page."""
+def of(out: BrainOutput, *, faded: bool, sure: float | None) -> str:
+    """What `out` needs next; `faded` is `findings.faded` of it and `sure` its `judgment.sure_now`, which the caller
+    reads once per page."""
     if out.status not in findings.FOLDS_INTO:
         return CLOSED
     if out.kind in READING:
@@ -35,7 +36,7 @@ def of(out: BrainOutput, *, faded: bool) -> str:
         return WAIT
     if j.get("route") == judgment.OWNER:
         return ANSWER
-    return START if (j.get("confidence") or 0) >= SURE else WAIT
+    return START if (sure or 0) >= SURE else WAIT
 
 
 def question(out: BrainOutput) -> str:

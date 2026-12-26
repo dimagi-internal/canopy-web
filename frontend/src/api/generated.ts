@@ -53118,6 +53118,11 @@ export interface components {
                 readonly [key: string]: unknown;
             };
             /**
+             * Sure Now
+             * @description How sure to be of it today, 0 to 1: the stated confidence, halved every 10 days since it last happened or was last checked, whichever is later. Null when unrated or closed.
+             */
+            readonly sure_now?: number | null;
+            /**
              * Needs
              * @description What it needs next (`apps/brain/needs.py`). answer: a person's yes or no to its question. start: nothing to choose; an agent can do it once asked. working: someone took it up. wait: too little to act on yet. read: an update or page, nothing to fix. closed.
              * @default
@@ -53131,7 +53136,7 @@ export interface components {
             readonly impact: string;
             /**
              * Rank
-             * @description Its impact, times how sure learning is, times how recently it happened; higher is first.
+             * @description Its impact, times how sure to be of it today (`sure_now`); higher is first.
              * @default 0
              */
             readonly rank: number;

@@ -64,6 +64,7 @@ jobs:
   check:
     name: Is this version already on npm?
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.v.outputs.version }}
       publish: ${{ steps.v.outputs.publish }}
@@ -88,6 +89,7 @@ jobs:
     # this a branch's unreviewed code would publish to npm under our name.
     if: github.ref == 'refs/heads/main' && needs.check.outputs.publish == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write   # the release tag
       id-token: write   # required for OIDC Trusted Publishing
@@ -97,8 +99,8 @@ jobs:
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
+          # No npm cache: this job downloads a few packages, and saving those few under the key the
+          # test jobs read would leave them a cache that holds almost nothing.
       # Trusted Publishing + provenance need npm >= 11.5.1. npm@latest is now v12
       # (requires node >= 22), so pin the major and keep node new enough for it.
       - name: Upgrade npm

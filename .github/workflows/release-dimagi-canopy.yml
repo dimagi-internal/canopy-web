@@ -44,6 +44,7 @@ jobs:
     # this a branch's unreviewed code would be tagged and released as the SDK.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: sdk/python

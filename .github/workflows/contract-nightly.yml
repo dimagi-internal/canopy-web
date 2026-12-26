@@ -26,6 +26,7 @@ jobs:
   contract-tests-nightly:
     name: Contract tests (Schemathesis, exhaustive)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     services:
       postgres:
         # pgvector: migration agents/0064 creates the `vector` extension.

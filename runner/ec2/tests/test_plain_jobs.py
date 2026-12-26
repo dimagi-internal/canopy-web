@@ -233,9 +233,11 @@ def test_failed_fetch_refuses_never_stale(runner, origins):
     assert "latest" in str(exc.value)
 
 
-def test_failed_first_clone_refuses(runner):
-    with pytest.raises(runner.JobRefused):
-        runner._job_fetch_archive("missing-repo", T1, None)
+@pytest.mark.parametrize("env, said", [({}, True), ({"GH_TOKEN": "t"}, False)])
+def test_failed_first_clone_refuses_and_names_a_missing_login(runner, env, said):
+    with pytest.raises(runner.JobRefused) as exc:
+        runner._job_fetch_archive("missing-repo", T1, {**os.environ, **env})
+    assert ("no GitHub login" in str(exc.value)) is said
 
 
 def test_missing_main_refuses(runner, origins):
