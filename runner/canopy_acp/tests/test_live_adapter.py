@@ -5,10 +5,10 @@ agent. This file tests the assumption underneath all of it — that the adapter
 speaks what we think it speaks — and it is the only test here that spends
 tokens, needs Node, and needs Claude auth.
 
-Skipped unless the adapter is actually resolvable, so it is opt-in on a laptop
-and on the cloud box and silent in CI:
+Skipped unless ACP_LIVE=1 asks for it: a machine can have the adapter and no
+signed-in Claude, where every test here fails.
 
-    ACP_ADAPTER_PATH=…/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js \\
+    ACP_LIVE=1 ACP_ADAPTER_PATH=…/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js \\
         pytest tests/test_live_adapter.py -v
 """
 import os
@@ -18,8 +18,8 @@ import pytest
 from canopy_acp import AcpAgent, UpdateReducer, find_adapter
 
 pytestmark = pytest.mark.skipif(
-    find_adapter(os.environ.get("ACP_ADAPTER_PATH")) is None,
-    reason="claude-agent-acp not installed (set ACP_ADAPTER_PATH)",
+    os.environ.get("ACP_LIVE") != "1" or find_adapter(os.environ.get("ACP_ADAPTER_PATH")) is None,
+    reason="needs ACP_LIVE=1, a signed-in claude and claude-agent-acp (ACP_ADAPTER_PATH)",
 )
 
 

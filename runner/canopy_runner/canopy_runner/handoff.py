@@ -309,6 +309,19 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
     return found, left
 
 
+def _held_elsewhere(worktree: Path, branch: str) -> bool:
+    """Whether another worktree of this clone has `branch` checked out. Asked for, because git
+    2.43's `checkout -B` takes such a branch without a word and moves it under that worktree."""
+    here = os.path.realpath(_out(worktree, "rev-parse", "--show-toplevel"))
+    for entry in _out(worktree, "worktree", "list", "--porcelain").split("\n\n"):
+        lines = entry.splitlines()
+        if (f"branch refs/heads/{branch}" in lines
+                and not any(x.startswith("prunable") for x in lines)
+                and os.path.realpath(lines[0].removeprefix("worktree ")) != here):
+            return True
+    return False
+
+
 def _has_a_commit(checkout: Path) -> bool:
     return _git(checkout, "rev-parse", "-q", "--verify", "HEAD", check=False).returncode == 0
 
@@ -1160,7 +1173,8 @@ def _restore(worktree: Path, manifest: dict, members: dict, report: dict, env) -
         raise SnapshotError(f"commit {head[:12]} is neither on origin nor in the snapshot")
 
     if branch:
-        if _git(worktree, "checkout", "-q", "-B", branch, head, check=False).returncode != 0:
+        if (_held_elsewhere(worktree, branch)
+                or _git(worktree, "checkout", "-q", "-B", branch, head, check=False).returncode != 0):
             _git(worktree, "checkout", "-q", "--detach", head)
             report["notes"].append(f"branch {branch} is checked out elsewhere on this box; "
                                    f"restored detached at {head[:12]}")

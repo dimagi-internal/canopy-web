@@ -207,6 +207,19 @@ def test_clean_tree_restores_just_the_branch(origin, tmp_path):
     assert any("checked out elsewhere" in n for n in report["notes"])
 
 
+def test_restore_leaves_a_branch_another_worktree_holds_where_it_is(origin, dirty_source, tmp_path):
+    """Two sessions of one clone: the other one's branch must not move under its files."""
+    archive, m = handoff.capture(dirty_source)
+    wt = target_worktree(origin, tmp_path)
+    other = tmp_path / "other"
+    git(wt, "worktree", "add", "-q", "-b", m["branch"], str(other), "origin/main")
+    before = git(other, "rev-parse", "HEAD")
+    report = handoff.restore(wt, archive)
+    assert report["ok"] and report["branch"] == ""
+    assert git(other, "rev-parse", "HEAD") == before
+    assert git(other, "status", "--porcelain") == ""
+
+
 def test_restore_refuses_a_target_with_tracked_changes(origin, dirty_source, tmp_path):
     archive, _ = handoff.capture(dirty_source)
     wt = target_worktree(origin, tmp_path)
