@@ -241,7 +241,8 @@ follows the operator's turn mode and rails. What makes it a learning run:
   open). The directives of the people in a source travel with it, the sources removed since the feature learned from
   them are named (`revoked`), and every source served is recorded (`BrainRunRead`, a `brain.read` event).
 - **Served is not read:** only an acknowledged read is learned (`reading.acknowledge`; undo:
-  `runs.reread`); run health → brain-findings.md.
+  `runs.reread`); run health → brain-findings.md. A call confirms one page, so of reads sent at once the rest stay
+  unconfirmed: every answer names them (`unconfirmed`), and naming one as `source` serves it again.
 - **Triage** (`triage` module docstring) orders what is due, never filters it: a deterministic, cached, counts-only
   verdict per due session; `brain_read` serves best first and reads any due one by `source`, or goes on with one the run left
   part-read (`reading._set_aside`).

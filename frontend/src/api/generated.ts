@@ -24644,6 +24644,8 @@ export interface paths {
          *     Always pass the last `next_after` back as `after` (and `next_index` as `index` when it is set: the rest of a long
          *     session), also with `source`, which is then what is served: passing it back is what shows the page arrived, and a
          *     page never acknowledged that way (or quoted by an emit) does not count as read and is due again. `done` comes on an answer that serves nothing.
+         *     Ask one page at a time: a call confirms one page, so of several sent at once the others stay unconfirmed.
+         *     `unconfirmed` names them: pass each one's position back with `limit` 0, or its id as `source` to be served it again.
          *     Stopping before `done` (the turn's budget runs low)? Ask once more with `limit` 0: it counts the last page as read
          *     and serves nothing.
          *     `whole` with `source` (and `index`: the row before the first you want) serves a source this run already read
@@ -69165,6 +69167,11 @@ export interface components {
              * @description Sources removed since this learner learned from them: what came from them is withdrawn; do not rely on or rebuild it. Told once.
              */
             readonly revoked?: readonly number[];
+            /**
+             * Unconfirmed
+             * @description Sources served earlier in this run that it has not shown to have arrived: they do not count as read. For each, pass back the `next_after` (and `next_index`) its answer gave, with `limit` 0, or name it as `source` to be served it again.
+             */
+            readonly unconfirmed?: readonly number[];
             /** @description What this run may still read and write; when `stopped` is set the run's budget ended the reading. */
             readonly budget?: components["schemas"]["BrainRunBudgetLeft"] | null;
         };

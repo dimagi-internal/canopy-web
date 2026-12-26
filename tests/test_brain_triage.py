@@ -176,7 +176,7 @@ def test_brain_read_can_read_any_due_session_by_id_and_nothing_else(w):
     with pytest.raises(reading.NotDueError):
         reading.read_next(run, source=carol.pk)
     with pytest.raises(reading.NotDueError):
-        reading.read_next(run, source=quiet.pk)                                   # read already: no longer due
+        reading.read_next(run, after=page["next_after"], source=quiet.pk)         # it arrived: no longer due
     assert _titles(reading.read_next(run, limit=5)) == ["rough"]
 
 

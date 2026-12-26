@@ -219,3 +219,31 @@ def test_a_session_left_part_read_is_due_in_the_next_run_from_there(w):
     reading.read_next(run, after=first["next_after"], limit=0)
     runs.finish(run, ok=True)
     assert _indexes(reading.read_next(_run(w))) == [(long.pk, [2, 3])]
+
+
+def test_of_two_reads_sent_at_once_the_run_is_told_which_one_is_unconfirmed(w):
+    a, b, c = (_chat(w, t, 1) for t in "abc")
+    run = _run(w)
+    first = reading.read_next(run, source=a.pk)
+    one = reading.read_next(run, after=first["next_after"], source=b.pk)
+    two = reading.read_next(run, after=first["next_after"], source=c.pk)     # sent beside `one`, with the same position
+    assert two["unconfirmed"] == [b.pk]
+    end = reading.read_next(run, after=two["next_after"])
+    assert end["done"] is True and end["unconfirmed"] == [b.pk]
+    assert reading.read_next(run, after=one["next_after"], limit=0)["unconfirmed"] == []
+    assert health.of_run(run)["unreceived"] == 0
+
+
+def test_a_session_whose_answer_was_lost_is_served_again_by_name(w, monkeypatch):
+    a, b = _chat(w, "a", 1), _chat(w, "b", 1)
+    run = _run(w)
+    first = reading.read_next(run, source=a.pk)
+    reading.read_next(run, after=first["next_after"], source=b.pk)            # its answer is lost
+    monkeypatch.setattr(reading.budget, "run_left", lambda run: {"sources": 0, "outputs": 5})
+    again = reading.read_next(run, after=first["next_after"], source=b.pk)    # it was counted already
+    assert _indexes(again) == [(b.pk, [0])] and again["unconfirmed"] == []
+    reading.read_next(run, after=again["next_after"], limit=0)
+    assert _row(run, b).received is True
+    with pytest.raises(reading.NotDueError):                                  # it arrived: not served a third time
+        monkeypatch.undo()
+        reading.read_next(run, after=again["next_after"], source=b.pk)

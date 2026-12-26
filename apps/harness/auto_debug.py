@@ -449,6 +449,28 @@ def _came_back_ask(inv, agent_slug: str) -> str:
     return f"{who}, after it was fixed. Ask your agent to look for a different cause."
 
 
+#: How an ask canopy wrote itself for a recurrence starts (`_recurred_after_fix`, `_came_back_ask`): it says the
+#: failure is back, and asks a person for nothing they could have done.
+_RECURRED = re.compile(r"^(?:.{1,200}? has the same problem again\b|The same problem is back\b|It was fixed, but it is "
+                       r"happening again\b|It came back (?:on|after)\b)", re.IGNORECASE)
+#: What such an ask carries on from the hand-off before it.
+_CARRIED = re.compile(r"(?:Still needed|Check that this is still done): ")
+
+
+def _asked_of_person(ask: str) -> str:
+    """What a person was asked to DO, out of an investigation's `ask`: the hand-off's words, unwrapped from any
+    recurrence ask around them, or "" when canopy only said that the failure came back. Kept on the resolution as
+    `It needed: …`, which sends the next recurrence to a person: a recurrence notice there would do that for nothing
+    and repeat an old failure as if it were the new one."""
+    ask = _SPACE.sub(" ", ask or "").strip()
+    while _RECURRED.match(ask):
+        carried = _CARRIED.search(ask)
+        if carried is None:
+            return ""
+        ask = ask[carried.end():].strip()
+    return ask
+
+
 def _name(slug: str) -> str:
     return Agent.objects.filter(slug=slug).values_list("name", flat=True).first() or slug
 
@@ -1084,7 +1106,7 @@ def resolve(inv: FailureInvestigation, *, note: str, by=None, fix_commit: str = 
     never a resolve. So a repeat still says what was needed, the debugger's note on such a
     row carries the hand-off's ask (`It needed: …`), which `_came_back_ask` repeats."""
     if inv.status == FailureInvestigation.ESCALATED and is_investigator(inv, by):
-        ask = _SPACE.sub(" ", inv.ask or "").strip()
+        ask = _asked_of_person(inv.ask)
         if ask and "It needed:" not in note:
             note = f"{note.rstrip()} It needed: {ask}"
     inv.resolved_at = timezone.now()
@@ -1117,9 +1139,7 @@ def resolve_from_alert(inv: FailureInvestigation, *, by=None,
     """A person's "Mark resolved" on the alert. It names no fix, so keep what the
     hand-off said was needed on the resolution note: if it comes back, the next ask
     repeats it (`_came_back_ask`) instead of losing it."""
-    ask = _SPACE.sub(" ", inv.ask or "").strip()
-    if "Still needed: " in ask:  # a recurrence's ask: keep only what it carried, never nest
-        ask = ask.split("Still needed: ", 1)[1]
+    ask = _asked_of_person(inv.ask)
     note = f"{ALERT_RESOLVED} It needed: {ask}" if ask else ALERT_RESOLVED
     return resolve(inv, note=note, by=by, close_alert=close_alert)
 

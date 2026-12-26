@@ -406,6 +406,46 @@ def test_a_recurrence_after_a_real_resolve_says_it_is_happening_again(
     assert "first boom" in inv.sample_note and "the old story" in inv.resolution_note
 
 
+@pytest.mark.parametrize("ask,needed", [
+    ("ace has the same problem again, after it was fixed. Ask your agent to look for a different cause.", ""),
+    ("The same problem is back, after it was fixed. Ask your agent to look for a different cause.", ""),
+    ("It was fixed, but it is happening again. Ask your agent to look for a different cause.", ""),
+    ("ace has the same problem again, after it was fixed. Check that this is still done: It came back on ace (box) at "
+     "20 Dec 13:07 UTC: an old error", ""),
+    ("ace has the same problem again, because it was marked fixed without a fix. Still needed: Attach the vault.",
+     "Attach the vault."),
+    ("ace has the same problem again, after it was fixed. Check that this is still done: Sign Claude in.",
+     "Sign Claude in."),
+    ("Sign Claude in.", "Sign Claude in."),
+])
+def test_only_what_a_person_was_asked_to_do_is_carried_on(ask, needed):
+    assert auto_debug._asked_of_person(ask) == needed
+
+
+def test_a_recurrence_notice_is_not_kept_as_something_a_person_did(ada, ws, runner, django_capture_on_commit_callbacks):
+    """The debugger closes a failure that had come back: the next repeat is the debugger's again, and nobody is sent
+    the last recurrence's words as if they were news."""
+    ace = _agent(ws, "ace")
+    login = a_user("ada-login@dimagi.com")
+    ada.user = login
+    ada.save(update_fields=["user"])
+    with django_capture_on_commit_callbacks(execute=True):
+        _fail(ace, runner, "boom")
+        inv = FailureInvestigation.objects.get()
+        inv.triggers = auto_debug.MAX_DEBUG_TURNS                      # spent: the repeat goes to a person
+        inv.save(update_fields=["triggers"])
+        auto_debug.resolve(inv, note="First fix.", by=login)
+        _finish_debug_turns()
+        _fail(ace, runner, "boom")
+    inv.refresh_from_db()
+    assert inv.status == FailureInvestigation.ESCALATED
+    auto_debug.resolve(inv, note="Second fix.", by=login)
+    inv.refresh_from_db()
+    assert inv.resolution_note == "Second fix."
+    inv.triggers = 1
+    assert auto_debug._debugger_may_retry(inv)
+
+
 def _code(runner, sha, committed):
     Runner.objects.filter(pk=runner.pk).update(code_sha=sha, code_committed_at=int(committed.timestamp()))
     runner.refresh_from_db()
