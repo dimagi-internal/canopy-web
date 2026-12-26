@@ -72,6 +72,15 @@ class ApprovalChoiceOut(StrictModel):
     label: str
 
 
+class ApprovalReplacesOut(StrictModel):
+    url: str = Field(description="The earlier request's page, app-relative.")
+    status: Status
+    names: list[str] = Field(description="What both requests are about, e.g. the names both set.")
+    at: dt.datetime = Field(description="When it was decided; when it was asked, if it is still waiting.")
+    by: str = Field(description="Who decided it; empty while it is waiting.")
+    by_you: bool
+
+
 class ApprovalCardOut(StrictModel):
     id: int
     key: str
@@ -93,6 +102,9 @@ class ApprovalCardOut(StrictModel):
     client_step: dict[str, Any] | None = Field(default=None, description=(
         "Work the request's page does in the approver's browser as they approve (`name`, plus the kind's "
         "ids), e.g. `aws.sealed_session`: make a sealed AWS session. Null for most kinds."))
+    replaces: ApprovalReplacesOut | None = Field(default=None, description=(
+        "An earlier request for the same thing, approved or still waiting, that this one follows. Its approval "
+        "does not cover this one."))
     requested_by: str
     session_url: str = Field(default="", description=(
         "The session it was asked from, app-relative: open it to redirect the agent. Empty when canopy does "

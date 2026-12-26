@@ -34,6 +34,11 @@ The rules:
   back, so it can tell the person which value it asked for). A name the requester files as
   non-secret configuration (`show`) is the one exception: its value is stored on the request and
   shown verbatim to whoever can see the approval.
+* **Refused when filed, if no turn of the agent could be handed it:** a person is never asked to
+  sign for a value the agent could not use (`_refuse_what_no_turn_gets`), and the refusal says why
+  and what to file instead.
+* **One that follows another for the same name says so** (`previous`): in its title and at the top
+  of its page, so it is not taken for the one already approved.
 * **Idempotent:** asking for the same change while it is pending returns the pending request.
 * **Closes cleanly:** declined, withdrawn (by whoever asked, or anyone who could approve) and
   expired requests apply nothing and drop their ciphertext (`closed`).
@@ -54,6 +59,8 @@ import re
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
+from apps.harness import canopy_release
+
 from ..models import Agent, AgentCredential, AgentCredentialChange
 from . import accounts, vault_members, zk, zk_seal
 from .zk import ZkError
@@ -61,6 +68,12 @@ from .zk import ZkError
 SET, DELETE = "set", "delete"
 #: A name a request may set or delete: an environment variable's, or a stored entry's (`canopy-pat`).
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.\-]{0,119}$")
+#: What a turn can be handed: canopy puts each value in the turn's environment (its
+#: `cred_cli._why_not_env`, the same rule: change both together).
+ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+#: Entries canopy itself reads by name (a Google login, its OAuth clients, a canopy login), never
+#: through a turn's environment (canopy `cred_cli._CANOPY_ITEM_RE`).
+CANOPY_ENTRY_RE = re.compile(r"^(gog|canopy|google)-")
 MAX_NAMES = 20
 MAX_VALUE_LEN = 8192
 _FINGERPRINT_SALT = "canopy.agents.credential_change.fingerprint"
@@ -132,6 +145,7 @@ def plan(agent: Agent, values: dict[str, str], deletes: list[str], show: list[st
         accounts.refuse_delegated_names(agent, names)
     except ZkError as exc:
         raise ChangeError(str(exc), 409) from exc
+    _refuse_what_no_turn_gets(agent, values)
     stored = set(AgentCredential.objects.filter(agent=agent, name__in=names).values_list("name", flat=True))
     missing = sorted(set(deletes) - stored)
     if missing:
@@ -151,6 +165,27 @@ def plan(agent: Agent, values: dict[str, str], deletes: list[str], show: list[st
     sealed = {name: zk_seal.seal_for_agent(agent, name, value.strip()) for name, value in values.items()}
     _refuse_too_long_to_store(agent, values, sealed)
     return changes, sealed, agent.zk_kv
+
+
+def _refuse_what_no_turn_gets(agent: Agent, values: dict[str, str]) -> None:
+    """Refuse, when filing, a value the agent's turns could never be handed, with why and what to file
+    instead: nobody is asked to sign for it. Names and reasons only, never a value. (An environment
+    variable's other limits are met before this: 128 KB by MAX_VALUE_LEN, no NUL byte by
+    `apps.api.nul_guard`. Deleting any entry stays allowed.)"""
+    mine = {n: v.strip() for n, v in values.items() if not CANOPY_ENTRY_RE.match(n)}
+    why = [f"{n}: a turn gets each value as an environment variable, and this name cannot be one. Ask again with "
+           f"a name of letters, digits and underscores, such as {re.sub(r'[^A-Za-z0-9_]', '_', n).upper()}"
+           for n in sorted(mine) if not ENV_NAME_RE.match(n)]
+    lines = sorted(n for n, v in mine.items() if "\n" in v or "\r" in v)
+    if lines:
+        machines = [k.runner.health for k in zk.eligible_device_keys(agent)]
+        if machines and all(canopy_release.drops_multiline(h) for h in machines):
+            why.append(f"{', '.join(lines)}: a value with line breaks, which no machine that runs {agent.slug} can "
+                       f"hand a turn yet (it takes canopy {canopy_release.MULTILINE_MIN_CLI} or later). Ask again once "
+                       "one has updated, or ask now with it base64-encoded, and decode it where you use it")
+    if why:
+        raise ChangeError(f"nothing was asked for, because {agent.slug}'s turns could not be handed "
+                          f"{'this value' if len(why) == 1 else 'these values'}. {'. '.join(why)}.")
 
 
 def _refuse_too_long_to_store(agent: Agent, values: dict[str, str], sealed: dict[str, str]) -> None:
@@ -180,6 +215,20 @@ def pending_same(agent: Agent, changes: list[dict]) -> AgentCredentialChange | N
     return (AgentCredentialChange.objects.filter(agent=agent, status=AgentCredentialChange.PENDING,
                                                  digest=_digest(agent, changes))
             .select_related("agent", "approval").first())
+
+
+def previous(row: AgentCredentialChange) -> AgentCredentialChange | None:
+    """The latest earlier request that set a name `row` sets too and that somebody approved (done, or
+    approved and failed) or may still approve. A declined, withdrawn or expired one is passed over:
+    nobody signed it. None for a request canopy-web filed itself, whose card says what it renews."""
+    names = set(row.names(SET))
+    if not names or row.purpose:
+        return None
+    earlier = (AgentCredentialChange.objects.filter(
+        agent=row.agent_id, purpose="", pk__lt=row.pk,
+        status__in=(AgentCredentialChange.APPLIED, AgentCredentialChange.FAILED, AgentCredentialChange.PENDING))
+        .select_related("approval", "decided_by").defer("sealed").order_by("-pk"))
+    return next((r for r in earlier.iterator(chunk_size=50) if names & set(r.names(SET))), None)
 
 
 def create(agent: Agent, *, changes: list[dict], sealed: dict, kv: int, reason: str, requested_by=None,

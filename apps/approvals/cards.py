@@ -75,6 +75,17 @@ def outcome_line(req: ApprovalRequest) -> str:
     }.get(req.status, "Waiting for a decision.")
 
 
+def _replaces(kind, params, viewer) -> dict | None:
+    """The card's `replaces`: the earlier request (`Kind.replaces`), and who approved it when."""
+    found = kind.replaces(params)
+    if found is None:
+        return None
+    prior = found["request"]
+    return {"url": url(prior), "status": prior.status, "names": found["names"],
+            "at": prior.decided_at or prior.created_at, "by": who(prior.decided_by) if prior.decided_by_id else "",
+            "by_you": viewer is not None and prior.decided_by_id == viewer.pk}
+
+
 def build(req: ApprovalRequest, *, viewer=None) -> dict:
     """The card as a dict matching `ApprovalCardOut`. `viewer` fills `can_decide` and
     `session_url`.
@@ -86,8 +97,9 @@ def build(req: ApprovalRequest, *, viewer=None) -> dict:
         label, needs, step_up = kind.label, kind.needs, kind.step_up
         choices = [{"value": v, "label": lbl} for v, lbl in kind.choices(params)] if req.is_pending else []
         client_step = kind.client_step(params)
+        replaces = _replaces(kind, params, viewer)
     except kinds.KindError:
-        label, needs, step_up, choices, client_step = req.kind, "", False, [], None
+        label, needs, step_up, choices, client_step, replaces = req.kind, "", False, [], None, None
     sent = {}
     for d in req.deliveries.select_related("user"):
         sent.setdefault(who(d.user), set()).add(d.channel)
@@ -99,7 +111,7 @@ def build(req: ApprovalRequest, *, viewer=None) -> dict:
         "id": req.pk, "key": req.key, "kind": req.kind, "kind_label": label, "needs": needs,
         "title": req.title, "summary": req.summary, "status": req.status, "workspace": req.workspace_id,
         "url": url(req), "page_url": page_url(req), "step_up": step_up, "choices": choices,
-        "client_step": client_step,
+        "client_step": client_step, "replaces": replaces,
         "requested_by": requested_by(req), "session_url": session_url(req, viewer), "reason": req.reason, "evidence": req.evidence,
         "plan": req.plan, "if_declined": req.if_declined, "source_url": req.source_url,
         "created_at": req.created_at, "expires_at": req.expires_at,

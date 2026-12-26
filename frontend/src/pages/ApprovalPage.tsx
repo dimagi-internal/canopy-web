@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { fmtDateTime } from '@/lib/format'
 import { scopedPath } from '@/lib/scopedLinks'
 import { Button, Loading } from 'canopy-ui/ui'
 import { approveWithPasskey, decideApproval, getApproval, type ApprovalCard } from '@/api/approvals'
@@ -49,9 +50,33 @@ function PlanStep({ text }: { text: string }): JSX.Element {
   )
 }
 
+/** An earlier request for the same thing, said before anything else: the two read alike, so this one is
+ *  easily taken for the one already approved. */
+function Replaces({ earlier, waiting }: { earlier: NonNullable<ApprovalCard['replaces']>; waiting: boolean }): JSX.Element {
+  const names = earlier.names.join(', ')
+  const at = fmtDateTime(earlier.at)
+  return (
+    <p
+      className="mb-3 rounded-md border border-border bg-muted/40 p-3 text-[13px] text-foreground [overflow-wrap:anywhere]"
+      data-testid="approval-replaces"
+    >
+      {earlier.status === 'pending' ? (
+        <><b>Not the same as the one asked on {at}</b>, which is still waiting: {names}.</>
+      ) : (
+        <>
+          <b>Replaces the one {earlier.by_you ? 'you' : earlier.by || 'someone'} approved on {at}</b>
+          {earlier.status === 'failed' && ', which could not be done'}: {names}.
+          {waiting && ' That approval does not cover this one.'}
+        </>
+      )}{' '}
+      <Link to={earlier.url} className="text-primary hover:underline">Open the earlier one</Link>
+    </p>
+  )
+}
+
 /**
  * One approval request (`/w/:workspace/approvals/:id`) — the page a push, a Slack message, an email and
- * an alert all open. Top to bottom: what is asked this time, with a link to the session asking; the
+ * an alert all open. Top to bottom: an earlier request it could be taken for; what is asked this time, with a link to the session asking; the
  * buttons; then what is the same for every request. What approving WILL DO is the server's rendering of
  * the request's typed params; the requester's own words are kept apart and labelled as theirs. `?do=approve|decline`
  * (the email's buttons) pre-selects the choice and asks for one more tap — a link never decides by itself.
@@ -136,6 +161,7 @@ export function ApprovalPage(): JSX.Element | null {
   return (
     <div className="max-w-2xl space-y-4" data-testid="approval-card">
       <section className="rounded-lg border border-border bg-card p-5" aria-label="The request">
+        {card.replaces && <Replaces earlier={card.replaces} waiting={card.status === 'pending'} />}
         <p className="text-[12px] text-muted-foreground" data-testid="approval-kind">
           {card.kind_label} · asked by {card.requested_by || (newKeyStep ? 'canopy' : 'someone')}
           {card.session_url && (

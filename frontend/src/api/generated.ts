@@ -10044,7 +10044,9 @@ export interface paths {
          *     the agent's vault approves with a passkey on its page (`approval_url`); approving writes exactly
          *     this. Asking again for the same change while it is pending returns it (200). 409 `zk_no_recipients`
          *     when nobody can read the agent's values yet; 409 for a delegated entry or a name with nothing to
-         *     delete; 422 for a bad name or value.
+         *     delete; 422 for a bad name or value, or one the agent's turns could not be handed (a name that is no
+         *     environment variable's, or line breaks while its machines are too old for them): nobody is asked, and
+         *     the message says what to file instead.
          */
         readonly post: operations["request_credential_change"];
         readonly delete?: never;
@@ -63602,6 +63604,8 @@ export interface components {
             readonly client_step?: {
                 readonly [key: string]: unknown;
             } | null;
+            /** @description An earlier request for the same thing, approved or still waiting, that this one follows. Its approval does not cover this one. */
+            readonly replaces?: components["schemas"]["ApprovalReplacesOut"] | null;
             /** Requested By */
             readonly requested_by: string;
             /**
@@ -63681,6 +63685,37 @@ export interface components {
              * Format: date-time
              */
             readonly at: string;
+        };
+        /** ApprovalReplacesOut */
+        readonly ApprovalReplacesOut: {
+            /**
+             * Url
+             * @description The earlier request's page, app-relative.
+             */
+            readonly url: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            readonly status: "pending" | "done" | "failed" | "declined" | "cancelled" | "expired";
+            /**
+             * Names
+             * @description What both requests are about, e.g. the names both set.
+             */
+            readonly names: readonly string[];
+            /**
+             * At
+             * Format: date-time
+             * @description When it was decided; when it was asked, if it is still waiting.
+             */
+            readonly at: string;
+            /**
+             * By
+             * @description Who decided it; empty while it is waiting.
+             */
+            readonly by: string;
+            /** By You */
+            readonly by_you: boolean;
         };
         /** ApprovalEvidenceIn */
         readonly ApprovalEvidenceIn: {
