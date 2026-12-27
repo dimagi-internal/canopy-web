@@ -171,16 +171,16 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
 
   return (
     <>
+      {error && <div className={`${fill ? 'absolute inset-x-0 top-0 z-10 m-2' : 'mb-3'} rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive`}>{error}</div>}
+      {/* A live member page is the page canopy's panel is on: it may describe itself to the agent bound
+          to this app and offer it actions (its `page_*` tools), as a view does on its own page. Never
+          with encrypted data: what the page tells the agent would leave this browser unencrypted. */}
       {ask}
       {written.length > 0 && (
         <div className={fill ? 'absolute inset-x-0 top-0 z-10 m-2' : ''}>
           <EmailNotice workspace={workspace.slug} app={app.key} rows={written} onClose={() => setWritten([])} />
         </div>
       )}
-      {error && <div className={`${fill ? 'absolute inset-x-0 top-0 z-10 m-2' : 'mb-3'} rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive`}>{error}</div>}
-      {/* A live member page is the page canopy's panel is on: it may describe itself to the agent bound
-          to this app and offer it actions (its `page_*` tools), as a view does on its own page. Never
-          with encrypted data: what the page tells the agent would leave this browser unencrypted. */}
       <DynamicViewFrame view={view} scope={scope} onError={setError} app={hosted} pagePanel={surface === 'member' && !draft && !embed && !encrypted}
         browser={surface === 'member' && !draft ? browser : undefined} fill={fill}
         host={surface === 'member' && !draft ? embed?.host : undefined} frameQuery={frameQuery} />

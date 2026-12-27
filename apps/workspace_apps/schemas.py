@@ -173,6 +173,9 @@ class InstallationOut(InstallationSummaryOut):
     #: what a page needs to draw fields it did not know about (an added question).
     data_model: dict[str, Any]
     settings: dict[str, Any]
+    #: Whether what this app writes to people would go out now: every switch above it is on (its own included).
+    #: A page that promises an email reads this (`canopy.app.email_on`).
+    email_on: bool = False
     #: Set when this response describes a draft's test copy (`?draft=`).
     draft: DraftInfoOut | None = None
     #: The Salesforce calls the app's pages declare (`connections`), so the page can tell a read from a
@@ -190,9 +193,6 @@ class InstallationOut(InstallationSummaryOut):
     #: This app has encrypted collections the caller's roles read (`encrypted_records.py`): its live pages open with
     #: the app's key, in the browser (`GET …/vault`).
     needs_key: bool = False
-    #: Whether what this app writes to people would go out now: every switch above it is on (its own included).
-    #: A page that promises an email reads this (`canopy.app.email_on`).
-    email_on: bool = False
 
 
 class AppVaultVersionOut(Schema):

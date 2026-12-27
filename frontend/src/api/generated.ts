@@ -35491,6 +35491,11 @@ export interface components {
             readonly settings: {
                 readonly [key: string]: unknown;
             };
+            /**
+             * Email On
+             * @default false
+             */
+            readonly email_on: boolean;
             readonly draft?: components["schemas"]["DraftInfoOut"] | null;
             /**
              * Connections
@@ -35525,11 +35530,6 @@ export interface components {
              * @default false
              */
             readonly needs_key: boolean;
-            /**
-             * Email On
-             * @default false
-             */
-            readonly email_on: boolean;
         };
         /** MenuGroupOut */
         readonly MenuGroupOut: {
