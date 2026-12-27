@@ -282,6 +282,20 @@ def test_a_socket_ack_folds_into_the_reply_and_its_stops_are_honoured(loop, monk
     CANCELLED_TURNS.discard("t-9")
 
 
+def test_a_switched_runtime_reaches_the_runner_on_the_socket_ack(loop, monkeypatch):
+    """Without it the switch waited for the next REST beat, up to REST_REFRESH_SECONDS later."""
+    cfg, clock, client = loop
+    sock = _Socket()
+    monkeypatch.setattr(main_mod, "_control", sock)
+    seen = []
+    monkeypatch.setattr(main_mod.desktop, "observe", lambda me: seen.append((me or {}).get("engine")))
+    main_mod.run_once(cfg, client)
+    sock.last_ack, sock.acks = {"type": "heartbeat.ack", "engine": "claude-desktop", "v": 1}, 1
+    clock.t += 5
+    main_mod.run_once(cfg, client)
+    assert seen[-1] == "claude-desktop"
+
+
 def test_with_sync_and_the_socket_the_claim_waits_for_a_wake_or_the_safety_clock(loop, monkeypatch):
     cfg, clock, client = loop
     sock = _Socket()

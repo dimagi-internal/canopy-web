@@ -51,6 +51,20 @@ def test_a_handoff_with_no_reason_is_refused(w):
     assert r.status_code == 422 and r.json()["error"] == ownership.OWNERSHIP_REQUIRED
 
 
+def test_managed_from_a_chat_with_no_agent_is_not_told_to_name_the_parent_it_named(w):
+    chat = Session.objects.create(workspace=w["ws"], project="canopy-web", created_by=w["jj"], title="code")
+    r = _as(w["jj"]).post("/api/canopy-sessions/", {
+        "agent_slug": "hal", "ownership": "managed", "parent": {"session": str(chat.pk)}},
+        content_type="application/json")
+    assert r.status_code == 422, r.content
+    said = r.json()["detail"]
+    assert "chat with no agent" in said and "Leave `ownership` out" in said and "name that turn" not in said
+    r = _as(w["jj"]).post("/api/canopy-sessions/", {"agent_slug": "hal", "parent": {"session": str(chat.pk)}},
+                          content_type="application/json")
+    assert r.status_code == 200, "what the refusal says to do works"
+    assert Session.objects.get(pk=r.json()["id"]).parent_session_id == chat.pk
+
+
 def test_the_declaration_may_ride_on_parent(w):
     client = pat_client(w["ada_login"])
     r = client.post("/api/canopy-sessions/", {"agent_slug": "hal", "parent": {

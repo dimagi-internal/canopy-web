@@ -391,10 +391,15 @@ def _cut(text: str, limit: int) -> str:
 
 
 def _speaker(m) -> str:
+    from . import transcript_read  # noqa: PLC0415 — only a transfer's settle needs it
+
     if m.role != Message.USER:
         return "Agent"
     if authorship.canopy_said(m):
         return authorship.CANOPY["name"]
+    flags = transcript_read.record_flags(m)
+    if flags and not m.author and not transcript_read.typed_by_flags(flags):
+        return "Automatic message"
     name = (m.author or {}).get("name") if isinstance(m.author, dict) else ""
     return f"Person ({name})" if name else "Person"
 
@@ -433,7 +438,8 @@ def conversation_recap(session: Session, *, initiator=None) -> str:
     A sensitive conversation's words reach only its own people: none are recapped,
     and the agent is told to ask. Nor are a deleted conversation's, a sealed row's (it
     stores no plaintext; a `cc1:` envelope in the text is skipped too), or
-    an earlier move's own prompt. Secrets are scrubbed (`common.redact`): this text is
+    an earlier move's own prompt, nor text Claude Code loaded itself
+    (`transcript_read.is_loaded_text`: a compaction summary, a skill's body). Secrets are scrubbed (`common.redact`): this text is
     stored again, as the transfer turn's prompt.
     """
     from apps.common import redact  # noqa: PLC0415 — only a transfer's settle needs it
@@ -451,7 +457,7 @@ def conversation_recap(session: Session, *, initiator=None) -> str:
         transcript_read._normalized_prompt(p) for key in _HANDOFF_TURN_KEYS
         for p in Turn.objects.filter(chat_session=session, idempotency_key__startswith=key)
         .values_list("prompt", flat=True)}
-    rows = []
+    rows, injected = [], transcript_read.InjectedPrompts(session)
     for m in transcript_read.view_rows(session, transcript_read.CONVERSATION):
         # A sealed row keeps no plaintext (`sensitivity.seal`), so the view never yields
         # one; a row whose text is itself an envelope is skipped all the same.
@@ -460,7 +466,8 @@ def conversation_recap(session: Session, *, initiator=None) -> str:
             continue
         if m.role == Message.USER and (
                 text.startswith(_HANDOFF_PROMPT_OPENINGS)
-                or transcript_read._normalized_prompt(text) in handoff_prompts):
+                or transcript_read._normalized_prompt(text) in handoff_prompts
+                or transcript_read.is_loaded_text(m, injected)):
             continue
         rows.append((m, redact.redact_text(text)[0]))
     if not rows:

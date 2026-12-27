@@ -269,6 +269,11 @@ def for_create(user, *, parent, asked: dict, workspace_slug: str, unsaid: Declar
     # The parent turn's agent; an agent creating with no turn named owns it itself.
     owner = turn_agent(parent_turn) or creator
     if mode == MANAGED:
+        if owner is None and (parent_turn is not None or parent_session is not None):
+            raise OwnershipRefused(OWNERSHIP_REQUIRED, "`managed` is for a child an agent drives, and the parent "
+                                   "you named is a chat with no agent. Leave `ownership` out: the session is then "
+                                   "yours, linked to this chat, and yours to close (close_session). Or hand it "
+                                   "to a person: ownership=handoff with handoff_reason.")
         if owner is None:
             raise OwnershipRefused(OWNERSHIP_REQUIRED, "`managed` is for a child an agent's turn drives: "
                                    f"name that turn as `parent`, or hand it to a person. Pass {FIX}.")

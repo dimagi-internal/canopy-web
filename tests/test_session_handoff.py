@@ -725,6 +725,36 @@ def test_the_recap_keeps_the_last_reply_whole(ctx):
     assert "EARLIER " in recap and "EARLIER-END" not in recap
 
 
+def test_the_recap_leaves_out_what_claude_code_loaded_itself(ctx):
+    """A compaction summary or a skill's body is not something anyone said; a scheduled prompt or
+    another session's message is what the agent was asked, and stays."""
+    from apps.canopy_sessions.transcript_ingest import BLOCK_STRIDE
+
+    s = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="compacted", created_by=ctx.user)
+
+    def say(n, role, text, **flags):
+        _say(s, n * BLOCK_STRIDE, role, text, content={"record": flags} if flags else {})
+
+    say(0, Message.USER, "fix the export")
+    say(1, Message.USER, "This session is being continued from a previous conversation. SUMMARY-FLAGGED",
+        compact_summary=True)
+    say(2, Message.USER, "SKILL-BODY-FLAGGED", meta=True, source_tool_use_id="tu_1")
+    say(3, Message.USER, "COMMAND-BODY-FLAGGED", meta=True)
+    say(4, Message.USER, "WAKE-UP check the build", meta=True, prompt_source="system")
+    # Stored before runners kept the record's flags: told by shape and place.
+    say(5, Message.USER, "This session is being continued from a previous conversation. SUMMARY-OLD")
+    say(6, Message.USER, "<command-name>/ship</command-name>")
+    say(7, Message.USER, "COMMAND-BODY-OLD")
+    say(8, Message.USER, "and the import too")
+    say(9, Message.ASSISTANT, "both done")
+    recap = handoff.conversation_recap(s)
+    for kept in ("fix the export", "WAKE-UP", "/ship", "and the import too", "both done"):
+        assert kept in recap, kept
+    assert recap.count("--- Automatic message, ") == 1, "the wake-up is not the person's"
+    for loaded in ("SUMMARY", "SKILL-BODY", "COMMAND-BODY"):
+        assert loaded not in recap, loaded
+
+
 def test_a_huge_last_reply_stays_within_the_budget(ctx):
     s = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="huge", created_by=ctx.user)
     for n in range(10):
