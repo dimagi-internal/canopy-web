@@ -7045,8 +7045,11 @@ export interface paths {
         /**
          * Propose changes to a stored agent's definition (creates or replaces the draft on a branch)
          * @description `changes` are applied to the LIVE revision `base`: `content` (text) or `content_b64`
-         *     writes a file, `content: null` deletes one. The result replaces an earlier draft on the same
-         *     `branch` (whose approval request, if any, is withdrawn); drafts on other branches stay. The
+         *     writes a file, `content: null` deletes one. The result replaces the open draft on the same
+         *     `branch` (whose approval request, if any, is withdrawn), which must be named in `replaces`
+         *     unless this same turn saved it: an open draft you did not name is 409 `draft_moved`, which says
+         *     who saved it and when. Read its diff and send its changes with yours, or use another `branch`;
+         *     drafts on other branches stay. The
          *     same draft can be made with `git push` to a branch of `git_url`. A `base` that is not live is 409 `stale_base`; a
          *     change the file policy refuses is 422 with `problems`. Nothing goes live: whoever may
          *     publish it does (`publish`). When an agent writes it (its own login, or any turn's token),
@@ -12861,7 +12864,10 @@ export interface paths {
          * Post a project update: its health and a short note
          * @description A person's update is published (unless `draft`). An agent posting under
          *     its own login always writes a draft — the lead publishes it, choosing the
-         *     health: the agent proposes, the person decides.
+         *     health: the agent proposes, the person decides. The project's lead agent publishes
+         *     its own draft (`…/updates/{id}/publish`) where the project's `lead_agent_may_publish`
+         *     is on: post, then publish. `replaces` names your own earlier drafts this one stands in
+         *     for, which leave the list to publish; 409, with nothing posted, for any other.
          */
         readonly post: operations["post_project_update"];
         readonly delete?: never;
@@ -20134,6 +20140,10 @@ export interface paths {
          *     when their own yes approves this agent's outbound (owner, admin, or an editor whose
          *     line is not manual-only); anything else is a 403 saying why. The turn records it,
          *     its brief and caller envelope state it, and it runs `auto` when they may grant that.
+         *
+         *     `also_open` in the answer lists this agent's open work on the same pull request, issue
+         *     or board task that you may read: send to that session instead and cancel this turn
+         *     (`POST /turns/{id}/cancel`), or tell each of the other.
          */
         readonly post: operations["enqueue_turn"];
         readonly delete?: never;
@@ -33571,6 +33581,28 @@ export interface components {
              */
             readonly error: string;
         };
+        /**
+         * AlsoOpenOut
+         * @description Open work of the same agent that names the same thing (`harness.same_work`).
+         */
+        readonly AlsoOpenOut: {
+            /**
+             * Turn Id
+             * Format: uuid
+             */
+            readonly turn_id: string;
+            /** Status */
+            readonly status: string;
+            /** About */
+            readonly about: readonly string[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Canopy Session Id */
+            readonly canopy_session_id?: string | null;
+        };
         /** ContactTurnOut */
         readonly ContactTurnOut: {
             /**
@@ -33740,6 +33772,11 @@ export interface components {
              * @default
              */
             readonly content_hidden_reason: string;
+            /**
+             * Also Open
+             * @default []
+             */
+            readonly also_open: readonly components["schemas"]["AlsoOpenOut"][];
             /**
              * Created At
              * Format: date-time
@@ -40215,6 +40252,8 @@ export interface components {
              * @default draft
              */
             readonly branch: string;
+            /** Replaces */
+            readonly replaces?: number | null;
             /** Changes */
             readonly changes: readonly components["schemas"]["DefinitionChangeIn"][];
             /**
@@ -50891,6 +50930,8 @@ export interface components {
             readonly draft: boolean;
             /** Checkin Run */
             readonly checkin_run?: number | null;
+            /** Replaces */
+            readonly replaces?: readonly number[];
         };
         /** ProjectUpdatePublishIn */
         readonly ProjectUpdatePublishIn: {
@@ -60981,6 +61022,11 @@ export interface components {
              */
             readonly content_hidden_reason: string;
             /**
+             * Also Open
+             * @default []
+             */
+            readonly also_open: readonly components["schemas"]["AlsoOpenOut"][];
+            /**
              * Created At
              * Format: date-time
              */
@@ -62687,6 +62733,11 @@ export interface components {
              * @default
              */
             readonly content_hidden_reason: string;
+            /**
+             * Also Open
+             * @default []
+             */
+            readonly also_open: readonly components["schemas"]["AlsoOpenOut"][];
             /**
              * Created At
              * Format: date-time

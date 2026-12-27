@@ -22,11 +22,12 @@ def _post(client, url, body=None, **extra):
     return client.post(url, data=json.dumps(body or {}), content_type="application/json", **extra)
 
 
-def _draft(client, base=1, changes=None, **extra):
+def _draft(client, base=1, changes=None, replaces=None, branch="draft", **extra):
     changes = changes or [{"path": "skills/trail/SKILL.md",
                            "content": "---\nname: trail\ndescription: Walk a trail.\n---\nWalk it.\n"}]
     return _post(client, f"/api/agents/{SLUG}/definition/drafts",
-                 {"base": base, "changes": changes, "message": "add trail"}, **extra)
+                 {"base": base, "changes": changes, "message": "add trail", "branch": branch,
+                  **({"replaces": replaces} if replaces is not None else {})}, **extra)
 
 
 def _files(**files):

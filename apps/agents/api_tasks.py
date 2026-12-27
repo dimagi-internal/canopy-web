@@ -543,7 +543,10 @@ def list_project_updates(request: HttpRequest, workspace: str, handle: str,
 def post_project_update(request: HttpRequest, workspace: str, handle: str, payload: ProjectUpdateIn) -> Status:
     """A person's update is published (unless `draft`). An agent posting under
     its own login always writes a draft — the lead publishes it, choosing the
-    health: the agent proposes, the person decides."""
+    health: the agent proposes, the person decides. The project's lead agent publishes
+    its own draft (`…/updates/{id}/publish`) where the project's `lead_agent_may_publish`
+    is on: post, then publish. `replaces` names your own earlier drafts this one stands in
+    for, which leave the list to publish; 409, with nothing posted, for any other."""
     project = project_ws_or_404(request, workspace, handle)
     require_project_edit(request, project)
     author_agent = project_agent_login(request, project)
@@ -552,9 +555,12 @@ def post_project_update(request: HttpRequest, workspace: str, handle: str, paylo
         run = project.checkin_runs.filter(pk=payload.checkin_run).first()
         if run is None:
             raise HttpError(422, f"check-in run {payload.checkin_run} is not {project.name}'s")
-    update = work.post_update(project, health=payload.health, body=payload.body, draft=payload.draft,
-                              author_user=None if author_agent else request.user, author_agent=author_agent,
-                              checkin_run=run)
+    try:
+        update = work.post_update(project, health=payload.health, body=payload.body, draft=payload.draft,
+                                  author_user=None if author_agent else request.user, author_agent=author_agent,
+                                  checkin_run=run, replaces=payload.replaces)
+    except ValueError as exc:
+        raise HttpError(409, str(exc)) from exc
     return Status(201, ProjectUpdateOut.model_validate(update))
 
 

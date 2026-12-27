@@ -155,6 +155,18 @@ class InitiatorOut(Schema):
     parent: dict | None = None
 
 
+class AlsoOpenOut(Schema):
+    """Open work of the same agent that names the same thing (`harness.same_work`)."""
+
+    turn_id: uuid.UUID
+    status: str
+    #: The pull requests, issues (`repo#123`) and board tasks both prompts name.
+    about: list[str]
+    created_at: dt.datetime
+    #: Its conversation: send there instead. Null while a runner has not made it.
+    canopy_session_id: uuid.UUID | None = None
+
+
 class TurnOut(Schema):
     id: uuid.UUID
     # Exactly one of these is set — a turn targets an agent or a repo, never
@@ -257,6 +269,9 @@ class TurnOut(Schema):
     # Set when the hidden content can be read elsewhere by this caller (a person's chat
     # with the caller's own agent: `turn_access.OWN_CHAT_REASON`). Empty otherwise.
     content_hidden_reason: str = ""
+    # On the answer to `POST /turns/` only: what this agent already has open on the pull
+    # request, issue or task this prompt names, as far as the caller may read it.
+    also_open: list[AlsoOpenOut] = []
     created_at: dt.datetime
     claimed_at: dt.datetime | None
     started_at: dt.datetime | None
