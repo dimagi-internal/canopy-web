@@ -9,6 +9,7 @@ import datetime as dt
 import json
 
 import pytest
+from django.test import Client
 from django.utils import timezone
 
 from apps.approvals import asker, live_yes
@@ -19,14 +20,20 @@ from apps.harness.models import Turn
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.accounts import logged_in, stepped_up
+from tests.fixtures.built_once import built_once
 from tests.fixtures.passkey_confirm import approve_approval
 from tests.fixtures.turns import asked_turn, box_login
-from tests.test_agent_work_request import ASK, URL, _ask, _login, w  # noqa: F401 — `w` is the fixture
+from tests.fixtures.work_requests import ASK, URL, ask_for_work as _ask, bailey_login as _login, work_world
 from tests.token_helpers import bearer_client, bearer_headers
 
 pytestmark = pytest.mark.django_db
 PAIRS = "/api/me/start-at-once/"
 PAIR = {"from_agent": "bailey", "to_agent": "ada"}
+
+
+@built_once
+def w():
+    return work_world()
 
 
 def _on(w, who="jj"):
@@ -241,7 +248,6 @@ def test_the_yes_goes_no_further_than_the_turn_it_started(w):
 
 
 def _post_dispatch(w, child):
-    from django.test import Client
     return _post(Client(), "/api/harness/turns/", {
         "agent_slug": "ada", "origin": "api", "idempotency_key": "k", "prompt": "x", "ownership": "managed",
         "approved": "everything", "parent": {"turn": str(child.pk)}}, **bearer_headers(box_login(w, child)))
