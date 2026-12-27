@@ -208,6 +208,9 @@ def relay_argv(unit: str, user: str, home: pathlib.Path, attempt: pathlib.Path,
         "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=tmpfs",
         "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectControlGroups=yes",
         "RestrictSUIDSGID=yes", "LockPersonality=yes", "UMask=0007", "KillMode=control-group",
+        # Another user's processes (their command lines carry prompts), its message queues and System V
+        # shared memory stay unseen.
+        "ProtectProc=invisible", "PrivateIPC=yes",
         # Out of memory, the kernel ends one process (a test run, a build). systemd's default then
         # stops the whole unit, so the turn would die with it; as the runner's own unit, it goes on.
         "OOMPolicy=continue",
@@ -548,7 +551,7 @@ def _hung_up(conn: socket.socket) -> bool:
 
 
 class TurnRequest(RunnerRequest):
-    name, log = "turn broker", staticmethod(_log)
+    name, log, ops = "turn broker", staticmethod(_log), FIELDS
 
     def caller(self, uid: int) -> dict | None:
         return self.server.runners().get(uid)

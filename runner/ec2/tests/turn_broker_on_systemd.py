@@ -34,7 +34,8 @@ cr._fetch_clone = lambda *a, **k: True
 cr._refresh_agent_plugin = lambda *a, **k: None
 cr._clone_refresh_env = lambda slug, env: env
 out = {"took_back": cr.take_back_agent_clones()}
-script = "id -un; git rev-parse HEAD; git log -1 --format=%s; git status --porcelain; echo x > made"
+script = ("id -un; git rev-parse HEAD; git log -1 --format=%s; readlink /proc/self/ns/ipc; "
+          "stat -c %U /proc/[0-9]* 2>/dev/null | sort -u | tr '\\n' ' '; echo; git status --porcelain; echo x > made")
 cli = ["/bin/sh", "-c", script]
 def turn(n, session):
     tid = f"00000000-0000-4000-8000-00000000000{n}"
@@ -110,12 +111,41 @@ def load(name: str, path: pathlib.Path):
     return mod
 
 
+def egress_for_real(cr) -> None:
+    """The egress rules on real iptables: one runner locked, loaded again, refused, then let go."""
+    uid = pwd.getpwnam("canopy-t").pw_uid
+    runners = [{"id": RUNNER, "uid": uid}, {"id": "other", "uid": uid + 1}]
+    probe = ["/usr/bin/python3", "-c", "import socket; socket.create_connection(('1.1.1.1', 443), 5)"]
+
+    def chain() -> list:
+        return subprocess.run(["iptables", "-S", cr.EGRESS_CHAIN], capture_output=True, text=True).stdout.split("\n")
+
+    def jumps() -> int:
+        out = subprocess.run(["iptables", "-S", "OUTPUT"], capture_output=True, text=True).stdout
+        return out.count(f"-j {cr.EGRESS_CHAIN}")
+    say(as_runner(probe).returncode == 0, "a runner that isn't locked reaches the internet")
+    say("iptables" in cr.egress_rules(runners, locked={RUNNER}), "the egress rules load")
+    first = chain()
+    say(as_runner(probe).returncode != 0, "a locked runner does not")
+    cr.egress_rules(runners, locked={RUNNER})
+    say(chain() == first and jumps() == 1, f"loading them again changes nothing ({first})")
+    try:
+        cr.egress_rules([{"id": RUNNER, "uid": 2**32 + uid}], locked={RUNNER})
+        say(False, "rules iptables refuses are an error")
+    except RuntimeError:
+        say(chain() == first, "rules iptables refuses leave the ones there were")
+    cr.egress_rules(runners)
+    say(as_runner(probe).returncode == 0, "and let go, it reaches it again")
+
+
 def main() -> int:
     if os.geteuid() != 0 or os.environ.get("CANOPY_THROWAWAY_MACHINE") != "1":
         print("Run this as root on a throwaway machine, with CANOPY_THROWAWAY_MACHINE=1.", file=sys.stderr)
         return 2
     set_up()
-    load("cloud_runner", OPT / "cloud_runner.py").imds_rules()      # as the box's own setup does
+    cr = load("cloud_runner", OPT / "cloud_runner.py")
+    cr.imds_rules()      # as the box's own setup does
+    egress_for_real(cr)
     sys.path.insert(0, str(OPT / "turn-broker"))
     import turn_broker as tb  # noqa: PLC0415  (root's installed copy)
     import turn_folders  # noqa: PLC0415
@@ -145,7 +175,9 @@ def main() -> int:
         ran = got[name]
         say(ran["code"] == 0 and ran["said"][:3] == [user, head, "start"], f"a turn in its {name} folder: {ran}")
         say(ran["adopted"], f"its {name} folder is on root's side")
-    say(got["again"]["said"][3:4] == ["?? made"], f"a chat's next turn finds what it left: {got['again']}")
+        say(ran["said"][3] != os.readlink("/proc/self/ns/ipc"), f"a turn in its {name} folder has its own IPC")
+        say(ran["said"][4].split() == [user], f"and sees no other user's processes ({ran['said'][4]})")
+    say(got["again"]["said"][5:6] == ["?? made"], f"a chat's next turn finds what it left: {got['again']}")
     say(got["kept"], "a finished turn's folder with a change in it is kept")
     say(got["released"], "and let go once it has none")
 

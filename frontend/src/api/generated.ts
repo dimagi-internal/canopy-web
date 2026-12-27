@@ -13417,9 +13417,9 @@ export interface paths {
         };
         readonly get?: never;
         /**
-         * Put an app member in one app at an app role (admin or owner)
-         * @description Adds the app to an app member's apps, or changes their app role in it; their other
-         *     apps are untouched. Like inviting one, it needs the right to maintain the app beside
+         * Put an app member in one app at one or more app roles (admin or owner)
+         * @description Adds the app to an app member's apps, or sets the roles they hold in it (`app_roles`, the whole set:
+         *     one left out is gone at once; `app_role` for a single one); their other apps are untouched. Like inviting one, it needs the right to maintain the app beside
          *     managing members. 422 for a full member: their workspace role already reaches every app.
          */
         readonly put: operations["set_app_member_app"];
@@ -13460,7 +13460,7 @@ export interface paths {
          *     invite and emails its link again (at most once a minute).
          *
          *     `role: "app_member"` (alias `guest`) needs a `scope` (`{"apps": {"<app key>": "<app
-         *     role>"}}`): accepting makes them an app member, who can open exactly those apps at those
+         *     role>"}}`, or a list of app roles for an app): accepting makes them an app member, who can open exactly those apps at those
          *     app roles and nothing else of the workspace; what they may do in an app is their app role.
          *     Inviting one needs, beside managing members, the right to maintain each app. A full member
          *     already reaches every app, so inviting one as an app member is a 409.
@@ -15859,7 +15859,8 @@ export interface paths {
          *     `allow`, the hosts beyond the box's base set — and `features`, what a runner administrator
          *     switched on for it (`apps/harness/box_features.py`). Root applies both on top of the box's
          *     own setting, never below it. `refresh_requested_at` is its last Refresh, which root answers by
-         *     checking the box's shared toolchain for updates. Any bad proof: one uniform 401.
+         *     checking the box's shared toolchain for updates. `broker_records` go to canopy-web's log, but for a
+         *     machine for sensitive data. Any bad proof: one uniform 401.
          */
         readonly post: operations["box_egress"];
         readonly delete?: never;
@@ -50738,7 +50739,15 @@ export interface components {
         };
         /** AppMemberAppIn */
         readonly AppMemberAppIn: {
-            /** App Role */
+            /**
+             * App Roles
+             * @default []
+             */
+            readonly app_roles: readonly string[];
+            /**
+             * App Role
+             * @default
+             */
             readonly app_role: string;
         };
         /** InviteOut */
@@ -55995,6 +56004,13 @@ export interface components {
         readonly BoxEgressIn: {
             /** Proof */
             readonly proof: string;
+            /**
+             * Broker Records
+             * @default []
+             */
+            readonly broker_records: readonly {
+                readonly [key: string]: unknown;
+            }[];
         };
         /**
          * RunnerPairedOut
@@ -61988,6 +62004,8 @@ export interface components {
              * @default
              */
             readonly capped_attempt: string;
+            /** Claimed At */
+            readonly claimed_at?: string | null;
         };
         /**
          * TurnCappedIn

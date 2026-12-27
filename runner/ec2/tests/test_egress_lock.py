@@ -28,16 +28,22 @@ class Recorder:
     """A fake `subprocess.run` that records argv and answers per a rule."""
 
     def __init__(self, fail=lambda argv: False, missing=lambda argv: False):
-        self.calls, self._fail, self._missing = [], fail, missing
+        self.calls, self.loads, self._fail, self._missing = [], [], fail, missing
 
     def __call__(self, argv, **kw):
         self.calls.append(list(argv))
+        if argv[0].endswith("-restore"):
+            self.loads.append((argv[0].removesuffix("-restore"), kw["input"].decode().splitlines()))
         if self._fail(argv):
             return subprocess.CompletedProcess(argv, 1, "", "denied")
         return subprocess.CompletedProcess(argv, 1 if self._missing(argv) else 0, "", "")
 
     def appended(self, tool="iptables"):
-        return [c[3:] for c in self.calls if c[:3] == [tool, "-A", "CANOPY-EGRESS"]]
+        """The rules of its last load, which has to replace the whole chain and nothing else."""
+        lines = [lines for t, lines in self.loads if t == tool][-1]
+        assert lines[:2] == ["*filter", ":CANOPY-EGRESS - [0:0]"] and lines[-1] == "COMMIT"
+        assert all(line.startswith("-A CANOPY-EGRESS ") for line in lines[2:-1])
+        return [line.split()[2:] for line in lines[2:-1]]
 
 
 # ---- the allowlist ------------------------------------------------------------------
@@ -77,7 +83,9 @@ def test_locked_each_runner_may_send_only_on_loopback_and_not_dns(cloud_runner, 
     monkeypatch.setattr(cloud_runner.shutil, "which", lambda t: None)    # no ip6tables
     run = Recorder(missing=lambda argv: argv[1] == "-C")
     assert cloud_runner.egress_rules(RUNNERS, locked=True, run=run) == ["iptables"]
-    assert ["iptables", "-F", "CANOPY-EGRESS"] in run.calls
+    # In one step, and what else is in the table stays; no command empties the chain by itself.
+    assert ["iptables-restore", "-w", "5", "--noflush"] in run.calls
+    assert not any(c[1] in ("-F", "-D", "-A") for c in run.calls)
     assert ["iptables", "-I", "OUTPUT", "1", "-j", "CANOPY-EGRESS"] in run.calls
     rules = run.appended()
     own = ["-m", "owner", "--uid-owner", "1001"]
@@ -107,8 +115,6 @@ def test_unlocked_the_chain_is_emptied(cloud_runner, monkeypatch):
     monkeypatch.setattr(cloud_runner.shutil, "which", lambda t: "/sbin/ip6tables")
     run = Recorder()
     assert cloud_runner.egress_rules(RUNNERS, locked=False, run=run) == ["iptables", "ip6tables"]
-    assert ["iptables", "-F", "CANOPY-EGRESS"] in run.calls
-    assert ["ip6tables", "-F", "CANOPY-EGRESS"] in run.calls
     assert run.appended() == [] and run.appended("ip6tables") == []
     # The jump already exists (-C succeeded): not inserted twice.
     assert not any(c[1] == "-I" for c in run.calls)
@@ -117,11 +123,11 @@ def test_unlocked_the_chain_is_emptied(cloud_runner, monkeypatch):
 def test_a_locked_box_whose_rules_are_refused_does_not_come_up_open(cloud_runner, monkeypatch):
     monkeypatch.setattr(cloud_runner.shutil, "which", lambda t: "/sbin/ip6tables")
     with pytest.raises(RuntimeError, match="egress rules"):
-        cloud_runner.egress_rules(RUNNERS, locked=True, run=Recorder(fail=lambda argv: argv[1] == "-A"))
+        cloud_runner.egress_rules(RUNNERS, locked=True, run=Recorder(fail=lambda argv: argv[0] == "iptables-restore"))
     # ip6tables too: a v6 path left open is a way out.
     with pytest.raises(RuntimeError, match="egress rules"):
         cloud_runner.egress_rules(RUNNERS, locked=True,
-                                  run=Recorder(fail=lambda argv: argv[0] == "ip6tables" and argv[1] == "-A"))
+                                  run=Recorder(fail=lambda argv: argv[0] == "ip6tables-restore"))
 
 
 # ---- the plan: the box's floor, sensitive-data mode, and canopy-web ------------------------
@@ -156,8 +162,8 @@ def test_the_box_reads_canopy_web_by_its_role(cloud_runner):
     got = cloud_runner.fetch_box_egress("https://canopy.dimagi.com", post=post, proof=lambda url: "PROOF")
     assert seen["url"] == "https://canopy.dimagi.com/api/harness/runners/box-egress"
     assert seen["body"] == {"proof": "PROOF"}
-    # An answer with no `features` (an older canopy-web) switches nothing on.
-    assert got == {"cloud-sensitive-1": {"locked": True, "allow": ["slack.com"], "features": {}, "refresh": ""}}
+    # An answer with no `features` says nothing of them, which is not "off".
+    assert got == {"cloud-sensitive-1": {"locked": True, "allow": ["slack.com"], "features": None, "refresh": ""}}
     assert cloud_runner.fetch_box_egress("https://x", post=lambda u, b: (401, {}), proof=lambda u: "P") is None
     assert cloud_runner.fetch_box_egress("https://x", post=post, proof=lambda u: "") is None
 
@@ -212,7 +218,7 @@ def test_nothing_locked_stops_the_proxy_and_opens_the_chain(cloud_runner, monkey
     applied, run = _apply(cloud_runner, tmp_path, boot=True, server={})
     assert applied == {"dimagi": False, "agent-eva": False}
     assert ["systemctl", "disable", "--now", "canopy-egress.service"] in run.calls
-    assert ["iptables", "-F", "CANOPY-EGRESS"] in run.calls and run.appended() == []
+    assert run.appended() == []
 
 
 def test_the_box_floor_locks_at_boot_with_no_canopy_web(cloud_runner, monkeypatch, tmp_path):

@@ -16,7 +16,7 @@ from broker_base import RUNNERS_FILE, Refused, bundle_code, logger, systemd_vers
 from turn_broker import BUNDLE, HERE, MIN_SYSTEMD, TurnBroker
 from turn_farm import SHARED_PREFIX, shared_env_module
 from turn_folders import agent_state, close_state, encode_project_dir, root_dirs
-from turn_names import RELAY, TURNS_ROOT, load_runners, turn_home
+from turn_names import RELAY, TURNS_ROOT, load_runners, runner_root, turn_home
 from turn_upkeep import reap_orphans
 from turn_users import egress_port, runner_locked
 
@@ -34,7 +34,7 @@ SELF_CHECK_SLUG = "turn-self-check"
 
 _PROBE = r'''
 import glob, json, os, socket, subprocess, sys
-home, other, runner_home, decoy, transcripts = sys.argv[1:6]
+home, other, runner_home, decoy, transcripts, farms = sys.argv[1:7]
 out = {"user": __import__("pwd").getpwuid(os.getuid()).pw_name, "home": os.environ.get("HOME"), "cwd": os.getcwd()}
 def can(fn):
     try:
@@ -71,6 +71,12 @@ out["runner_state"] = sorted(os.path.relpath(p, state) for p in held
                              if os.lstat(p).st_uid != os.getuid() or "device-key" in p)
 out["sees_other_agent"] = bool(other) and os.path.exists(os.path.join(runner_home, "agents", other))
 out["sees_other_state"] = can(lambda: os.listdir(decoy))
+out["sees_farms"] = can(lambda: os.listdir(farms))
+out["others_processes"] = 0
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    if can(lambda: os.stat("/proc/" + pid)) and os.stat("/proc/" + pid).st_uid != os.getuid():
+        out["others_processes"] += 1
+out["ipc"] = os.readlink("/proc/self/ns/ipc")
 def private(p):
     with os.fdopen(os.open(p, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f: f.write("probe")
 out["writes_transcript"] = can(lambda: private(os.path.join(transcripts, "probe.jsonl")))
@@ -275,7 +281,8 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
             reply = broker.spawn({"turn": turn, "slug": slug, "cwd": cwd, "stdin": False, "size": len(body),
                                       "argv": ["/usr/bin/python3", "-I", "-c", _PROBE, str(home),
                                                others[0] if others else "", str(home), str(decoy),
-                                               str(home / ".claude" / "projects" / transcripts)]}, body, runner)
+                                               str(home / ".claude" / "projects" / transcripts),
+                                               str(runner_root(root, runner_id) / "share")]}, body, runner)
         except Refused as exc:
             check(False, f"spawn: {exc}")
             return 1
@@ -319,6 +326,10 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         check(got["reads_login"] and got["logins"] == [login.name],
               "reads its own canopy login and sees no other turn's")
         check(not got["sees_other_state"], "cannot see another agent's adopted folders")
+        check(not got["sees_farms"], "sees its runner's plugins only where they are mounted")
+        check(not got["others_processes"],
+              f"cannot see another user's processes {got['others_processes'] or ''}".rstrip())
+        check(got["ipc"] != os.readlink("/proc/self/ns/ipc"), "has shared memory and queues of its own")
         check(got["commits"], f"commits in a worktree made after its clone was adopted {got['commit_err']}".rstrip())
         check(got["writes_beside"], "makes files beside what is mounted in its home (uv's tools)")
         kept = agent_state(root, runner_id, slug) / "tmp" / transcripts / "tmp" / "kept"

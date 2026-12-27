@@ -20,8 +20,9 @@ from django.conf import settings as django_settings
 from django.core import signing
 from django.core.mail import EmailMessage
 from django.db import transaction
-from django.db.models import Q
-from django.db.models.fields.json import KeyTransform
+from django.db.models import Q, TextField
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast
 from django.utils import timezone
 
 from apps.canopy_sessions import attachment_storage
@@ -1488,7 +1489,18 @@ def feed_xml(inst: AppInstallation, collection: str) -> str:
 ANONYMIZED = "(removed)"
 
 
-def _due(inst: AppInstallation, m: dict, rule: dict, now) -> list[AppRecord]:
+#: Records one rule handles per run: the oldest first, so the next run takes the ones after them.
+RETENTION_BATCH = 5000
+
+
+def _text_of(key: str):
+    """One field of a record as plain text, to compare and order on (a bare key of `data` compares as JSON)."""
+    return Cast(KeyTextTransform(key, "data"), TextField())
+
+
+def _due(inst: AppInstallation, m: dict, rule: dict, now):
+    """The records a rule is due on, oldest first (a queryset, whole: the caller takes its batch). Every
+    condition is the database's, so a record the rule already finished never takes a place in the batch."""
     days = rule.get("after_days")
     if rule.get("after_setting"):
         try:
@@ -1496,7 +1508,7 @@ def _due(inst: AppInstallation, m: dict, rule: dict, now) -> list[AppRecord]:
         except (TypeError, ValueError):
             days = 0
     if not days or days < 1:
-        return []  # a rule switched off (0 days) keeps everything
+        return AppRecord.objects.none()  # a rule switched off (0 days) keeps everything
     cutoff = now - timedelta(days=days)
     qs, key = _data_keys(AppRecord.objects.filter(installation=inst, space=LIVE, collection=rule["collection"]),
                          *rule["where"], *([rule["hold_field"]] if rule.get("hold_field") else []))
@@ -1510,29 +1522,29 @@ def _due(inst: AppInstallation, m: dict, rule: dict, now) -> list[AppRecord]:
             qs = qs.filter(**{key(k): v})
     if rule.get("hold_field"):
         qs = qs.exclude(**{key(rule["hold_field"]): True})
+    if rule.get("anonymize"):
+        qs = qs.alias(_done_by=_text_of("_anonymized")).filter(
+            Q(_done_by__isnull=True) | ~Q(_done_by=rule["name"]))
     df = rule["date_field"]
     if df in ("created_at", "updated_at"):
-        qs = qs.filter(**{f"{df}__lt": cutoff})
-        recs = list(qs[:5000])
-    else:
-        recs = [r for r in qs[:5000] if r.data.get(df) and str(r.data[df]) < cutoff.date().isoformat()]
-    if rule.get("anonymize"):
-        recs = [r for r in recs if r.data.get("_anonymized") != rule["name"]]
-    return recs
+        return qs.filter(**{f"{df}__lt": cutoff}).order_by(df, "id")
+    # A date is stored as YYYY-MM-DD text, which sorts as the days do.
+    return qs.alias(_day=_text_of(df)).filter(
+        _day__gt="", _day__lt=cutoff.date().isoformat()).order_by("_day", "id")
 
 
 def retention_preview(inst: AppInstallation, now=None) -> list[dict]:
-    """Per rule: how many records would be anonymized or deleted now, and a few
-    of them by title — what an admin looks at before the clock acts."""
+    """Per rule: how many records are due to be anonymized or deleted (all of them, however many runs that
+    takes), and a few of them by title — what an admin looks at before the clock acts."""
     now = now or timezone.now()
     m = manifest_for(inst, LIVE)
     out = []
     for rule in m.get("retention") or []:
-        recs = _due(inst, m, rule, now)
+        due = _due(inst, m, rule, now)
         title = m["collections"][rule["collection"]]["title_field"]
         out.append({"name": rule["name"], "label": rule["label"], "collection": rule["collection"],
-                    "does": "delete" if rule.get("delete") else "anonymize", "count": len(recs),
-                    "examples": [{"id": r.pk, "title": r.data.get(title)} for r in recs[:10]]})
+                    "does": "delete" if rule.get("delete") else "anonymize", "count": due.count(),
+                    "examples": [{"id": r.pk, "title": r.data.get(title)} for r in due[:10]]})
     return out
 
 
@@ -1546,7 +1558,7 @@ def retention_apply(inst: AppInstallation, now=None) -> dict:
     for rule in m.get("retention") or []:
         fields = m["collections"][rule["collection"]]["fields"]
         n = 0
-        for rec in _due(inst, m, rule, now):
+        for rec in list(_due(inst, m, rule, now)[:RETENTION_BATCH]):
             for c in rule.get("cascade") or []:
                 cc, _, cf = c.partition(".")
                 kids, key = _data_keys(AppRecord.objects.filter(installation=inst, space=LIVE, collection=cc), cf)

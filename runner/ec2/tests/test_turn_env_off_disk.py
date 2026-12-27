@@ -31,7 +31,7 @@ def off_disk(cloud_runner, monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_runner, "_canopy_cli_version", lambda **k: (0, 2, 736))
     monkeypatch.setattr(cloud_runner.pathlib.Path, "home", lambda: tmp_path / "home")
     monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(tmp_path / "agents"))
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     monkeypatch.setattr(cloud_runner, "_TURN_VALUES", {})
     return cloud_runner, root
 
@@ -491,7 +491,7 @@ def test_drain_inbox_probes_each_mailbox_in_its_agents_gog_home(cloud_runner, ru
     monkeypatch.setattr(cloud_runner, "_inbox_core", lambda: (_Inbox, _Due))
     monkeypatch.setattr(cloud_runner, "_agent_mailboxes", lambda: {
         "eva": {"account": "eva@x", "client": "canopy"}, "ace": {"account": "ace@x", "client": "canopy"}})
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     cloud_runner._INBOX_STAMPS.clear()
     cloud_runner._GOG_CLIENT_LIVE.clear()
     seen_env = []
@@ -605,7 +605,7 @@ def pem_turn(off_disk, monkeypatch):
     """The canopy CLI's answer for an agent holding a PEM and a name no variable can have."""
     mod, _ = off_disk
     logs = []
-    monkeypatch.setattr(mod, "_log", logs.append)
+    monkeypatch.setattr(mod, "_log", lambda m, **_k: logs.append(m))
     monkeypatch.setattr(mod, "_TURN_VALUE_GAPS", {})
     monkeypatch.setattr(mod, "_api", lambda *a, **k: (200, {}))
     monkeypatch.setattr(mod, "_cred_env_doc", lambda slug, turn_id, **k: {

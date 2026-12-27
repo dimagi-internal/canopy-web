@@ -116,3 +116,25 @@ def test_a_box_for_sensitive_data_keeps_everything_to_itself(box, monkeypatch):
     monkeypatch.setattr(box, "SENSITIVE_DATA_MODE", True)
     box._log("warn: x")
     assert not box._WARNINGS
+
+
+@pytest.mark.parametrize("line", [
+    "COULD NOT FINISH turn 1234 (failed here; canopy-web said 500)",
+    "turn 1234 NOT run — no login",
+    "WARNING: build-info.json names no sha",
+    "REFUSING to check it out: not a commit on main",
+])
+def test_an_emphatic_line_is_a_warning(box, line):
+    box._log(line)
+    assert len(box._WARNINGS) == 1
+
+
+@pytest.mark.parametrize("line", [
+    "POST /turns/1/events -> 503: b''",
+    "turn 1234 not finished yet (done here; canopy-web said 0) — the finish is kept",
+    "transcript POST turn=1234 batch=2 -> 503; retry 1/3",
+    "finished turn 1234: done",
+])
+def test_a_line_said_on_every_try_is_not(box, line):
+    box._log(line)
+    assert not box._WARNINGS
