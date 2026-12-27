@@ -412,7 +412,8 @@ Template pages draw what the workspace adds without knowing it (`FieldInputs` /
    made-up answers the template declares (`apps/workspace_apps/samples.py`: shape, limits, matching): a connected account and the
    tasks in the browser, behind the same declared-call and click rules as live
    (`frontend/src/workspaceApps/sampleAnswers.ts`), AI on the server (`ai.test_copy_answer`). No sample fits: a
-   sentence naming the one to add.
+   sentence naming the one to add. A date in made-up data may count from the day the copy was made (`$today+14`,
+   `relative_dates.py`), so it does not go stale.
 2. **Change** into the same draft by an agent the maintainer lets onto THIS draft
    (`AppVersion.helpers`: read the guide, add/remove ops, open the test copy, run checks;
    never publish, discard, roll back or start a draft; publishing or discarding ends

@@ -349,13 +349,13 @@ def check_rate(user) -> None:
         raise RateLimited(f"you have made {settings.APP_AI_PER_DAY} AI calls today; try again tomorrow")
 
 
-def test_copy_answer(raw, *, manifest: dict) -> dict:
-    """What a page on a test copy is told: the app's own made-up answer (`samples.ai`), never the model's.
+def test_copy_answer(raw, *, manifest: dict, made_up: dict) -> dict:
+    """What a page on a test copy is told: the app's own made-up answer (`made_up`, its `samples`), never the model's.
     The request is checked as a live one is, so a malformed one fails here too. Nothing is logged or counted."""
     if not manifest.get("ai"):
         raise Refused(403, "this app does not declare AI use (its manifest's \"ai\")")
     req = clean(raw)
-    answer = samples.ai_answer(manifest, req)
+    answer = samples.ai_answer(made_up, req)
     if answer is None:
         named = f" (feature '{req['feature']}')" if req["feature"] else ""
         raise Refused(409, "a test copy never asks the AI model, and this app declares no made-up answer for this "

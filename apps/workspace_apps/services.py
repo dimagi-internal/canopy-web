@@ -28,7 +28,7 @@ from django.utils import timezone
 
 from apps.canopy_sessions import attachment_storage
 
-from . import bundles, encrypted_records, paging, template_diff
+from . import bundles, encrypted_records, paging, relative_dates, template_diff
 from . import manifest as mf
 from . import overlay as ov
 from .app_email import control as email_control
@@ -38,6 +38,7 @@ from .models import (
     AppEmail,
     AppFile,
     AppInstallation,
+    AppPractice,
     AppRecord,
     AppRecordEvent,
     AppTemplate,
@@ -329,6 +330,19 @@ def manifest_for(inst: AppInstallation, space: str) -> dict:
     return effective(v)[0]
 
 
+def samples_for(inst: AppInstallation, space: str, m: dict) -> dict:
+    """The made-up answers of the test copy `space`, their dates counted from the day it was made."""
+    return relative_dates.resolve(m.get("samples") or {}, copy_day(inst, space))
+
+
+def copy_day(inst: AppInstallation, space: str) -> date:
+    if space.startswith("practice-"):
+        made = AppPractice.objects.get(installation=inst, pk=int(space.rpartition("-")[2]))
+    else:
+        made = draft_for_space(inst, space)
+    return relative_dates.day_of(made)
+
+
 def draft_for_space(inst: AppInstallation, space: str) -> AppVersion:
     m = re.fullmatch(r"draft-(\d+)", space or "")
     v = inst.versions.filter(pk=int(m.group(1)), status=AppVersion.DRAFT).first() if m else None
@@ -600,7 +614,7 @@ def check_version(*, workspace_id: str, user, manifest: dict, files: list | None
 
 
 def _run_scenario(inst, m, space, sc, saved):
-    for i, st in enumerate(sc["steps"], 1):
+    for i, st in enumerate(relative_dates.resolve(sc["steps"], timezone.localdate()), 1):
         if "act" in st:
             spec = m["actions"][st["act"]]
             role = st.get("as", spec["role"])
@@ -840,7 +854,8 @@ def seed(inst: AppInstallation, space: str, m: dict) -> dict:
     that takes: the manifest is stored as jsonb, which does not keep the order
     the template wrote its collections in (an offer may come before its opening)."""
     saved: dict[str, int] = {}
-    pending = [(coll, row) for coll, rows in (m.get("fixtures") or {}).items() if coll in m["collections"]
+    fixtures = relative_dates.resolve(m.get("fixtures") or {}, timezone.localdate())
+    pending = [(coll, row) for coll, rows in fixtures.items() if coll in m["collections"]
                for row in rows]
     while pending:
         later = []

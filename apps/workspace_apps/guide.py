@@ -206,11 +206,16 @@ what its pages are told instead, and the whole app can be tried before anyone ap
 "samples": {"connections": [{"provider": "salesforce", "method": "GET", "path": "query", "query": {"q":
 "*FROM Contact*"}, "answer": {"status": 200, "body": {…}}}, {"provider": "google", "method": "GET", "path":
 "files/*", "refuse": "You can't open this file."}], "ai": [{"feature": "summary", "contains": "renewal",
-"answer": {"text": "…"}}], "tasks": [{"title": "…", "due": "2026-05-01", "status": "todo"}]}. The first entry
+"answer": {"text": "…"}}], "tasks": [{"title": "…", "due": "$today+3", "status": "todo"}]}. The first entry
 that fits answers: `query` values take * for any text, `contains` is text in the body (or the AI request), and
 an AI answer is text, json or tool_use ({name, input}). A connection entry must be a call `connections`
 declares. A call nothing fits is refused in the page with a sentence naming the sample to add. Invent every
 name and number: never copy a real record into them. Live pages never see samples.
+
+DATES IN MADE-UP DATA: never write a fixed date that should look current; it goes stale. In `fixtures`, `samples` and
+`scenarios` a value that is, whole, "$today", "$today+14" or "$today-3" is that many days from the day the test copy
+was made (UTC), and "$today+1T09:00:00Z" a time on that day. Inside a longer sentence it stays as written, and a
+misspelt one ("$today + 1") is refused. A check may use it too: {"where": {"due": {"gte": "$today"}}}.
 
 PRACTICE MODE: "Practice" in the app's header opens the LIVE version on its `fixtures` and `samples` (or empty, to try
 real files), for one person alone, under a banner on every page; it is deleted on leaving or after 12 hours. So never
