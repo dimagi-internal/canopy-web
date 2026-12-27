@@ -63,3 +63,13 @@ def test_changing_it_needs_an_admin_only_when_it_runs_outside_the_workspace():
     for m in (old, new):
         m["pages"] = m["pages"][:1]
     assert template_diff.changes(old, new) == []
+
+
+@pytest.mark.django_db
+def test_a_practice_has_the_live_versions_and_a_drafts_test_copy_its_own(world):
+    admin, app = _client(world["admin"]), "/api/workspace-apps/dimagi/notes"
+    assert admin.post("/api/workspace-apps/dimagi/", {"manifest": APP}, content_type=J).status_code == 201
+    draft = admin.post(f"{app}/draft", {"manifest": _with(shared="function Tag(){return null}")}, content_type=J).json()["id"]
+    practice = admin.post(f"{app}/practice", {}, content_type=J).json()["id"]
+    assert admin.get(app, {"practice": practice, "code": "home"}).json()["shared"] == APP["shared"]
+    assert admin.get(app, {"draft": draft}).json()["shared"] == "function Tag(){return null}"

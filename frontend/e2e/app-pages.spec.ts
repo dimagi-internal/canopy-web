@@ -174,6 +174,11 @@ test('shared code, the dialog and money on a JSX page, and the theme on a bundle
       await expect(ledger.locator('#total')).toHaveText(total)
     }
 
+    // A practice draws the page with the same shared code, on records of its own.
+    const { id } = await api(page, 'POST', `/api/workspace-apps/dimagi/${key}/practice`, {}) as { id: number }
+    await page.goto(`/w/dimagi/apps/${key}/ledger?practice=${id}`)
+    await expect(ledger.locator('#total')).toHaveText('$0.00')
+
     await page.goto(`/w/dimagi/apps/${key}/themed`)
     const themed = page.frameLocator('iframe[title="Themed"]')
     await expect(themed.getByRole('button', { name: 'Connect' })).toBeVisible()
