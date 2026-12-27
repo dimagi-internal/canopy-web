@@ -108,6 +108,7 @@ from broker_base import (  # noqa: E402  (sibling files, installed beside this o
     bundle_code,
     install_daemon,
     listen,
+    logger,
     named,
     peer_turn,
     peer_uid,
@@ -172,8 +173,7 @@ _STS_BAD = re.compile(r"[^\w+=,.@-]")
 _NS = {"sts": "https://sts.amazonaws.com/doc/2011-06-15/"}
 
 
-def _log(msg: str) -> None:
-    print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} canopy-aws-broker: {msg}", flush=True)
+_log = logger("aws-broker")
 
 
 def sts_name(text: str) -> str:

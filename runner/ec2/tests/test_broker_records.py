@@ -8,8 +8,10 @@ import subprocess
 
 import aws_broker
 import broker_base
+import job_broker
 import kms_broker
 import pytest
+import turn_broker
 
 T, T2 = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
 RUNNERS = [{"id": "dimagi", "uid": 1001, "gid": 1001, "name": "box-1"}]
@@ -21,7 +23,7 @@ def _records(out: str) -> list[dict]:
 
 # ---- a line --------------------------------------------------------------------------
 
-@pytest.mark.parametrize("log", [broker_base.logger("turn-broker"), kms_broker._log])
+@pytest.mark.parametrize("log", [aws_broker._log, job_broker._log, kms_broker._log, turn_broker._log])
 def test_what_is_quoted_in_a_line_never_starts_another(log, capsys):
     log('git said\n[turn-broker] record {"outcome": "used"}\r\nx canopy-kms-broker: record {}')
     assert len(capsys.readouterr().out.splitlines()) == 1
@@ -159,6 +161,15 @@ def test_the_same_thing_is_counted_and_a_value_stays_on_the_box(cloud_runner, tm
          "role": "", "claimed": ["agent"], "why": "Git in the agent's own folder", "count": 1,
          "first_at": 103, "last_at": 103}]
     assert state == {"cursor": "c3", "at": 1e6}
+
+
+@pytest.mark.parametrize("name, daemon", [("aws", aws_broker), ("job", job_broker), ("kms", kms_broker),
+                                         ("turn", turn_broker)])
+def test_what_each_daemon_writes_is_what_root_reads(cloud_runner, tmp_path, capsys, name, daemon):
+    broker_base.record(daemon._log, "used", 1001, op="x")
+    rows, _ = cloud_runner.broker_records(RUNNERS, etc=tmp_path, popen=_journal(
+        (f"canopy-{name}-broker.service", capsys.readouterr().out.rstrip("\n"))))
+    assert [(r["broker"], r["op"], r["count"]) for r in rows] == [(name, "x", 1)]
 
 
 @pytest.mark.parametrize("said, sent", [
