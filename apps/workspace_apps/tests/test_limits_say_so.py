@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import copy
+import re
 
 import pytest
 
 from apps.workspace_apps import manifest as mf
-from apps.workspace_apps import overlay, services
+from apps.workspace_apps import guide, overlay, services
 from tests.fixtures.workspace_apps import BASE, J, _act, _client, _job
 
 VIEW = "function View() { return <p>hello</p> }"
@@ -139,4 +140,11 @@ def test_people_in_one_office_each_have_their_own_uploads(world, hiring, setting
 def test_too_large_a_request_says_the_limit_and_what_to_do(world, hiring, settings):
     settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 1000
     r = _client(world["admin"]).post(f"{BASE}/hiring/draft", {"note": "a" * 2000}, content_type=J)
-    assert r.status_code == 413 and "1,000 bytes" in r.json()["detail"] and "bundle-blobs" in r.json()["detail"]
+    assert r.status_code == 413 and "1,000 bytes" in r.json()["detail"]
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 2_621_440
+    # The address it sends a bundle's author to is one that takes files.
+    address = re.search(r"POST (/api/\S+?)\)", r.json()["detail"])[1]
+    assert address in guide.CONTRACT
+    sent = _client(world["admin"]).post(address.replace("{workspace}", "dimagi"),
+                                        {"files": [{"path": "a.txt", "text": "a"}]}, content_type=J)
+    assert sent.status_code == 201, sent.content
