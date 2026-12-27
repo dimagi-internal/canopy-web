@@ -26,7 +26,7 @@ from apps.harness.models import Turn, TurnEvent
 from apps.mcp_apps_host import mcp_apps_views
 
 from . import authorship, staleness, transcript_ingest
-from .models import Message, RunnerBinding, Session, SessionSeen
+from .models import Message, Session, SessionSeen
 from .transcript_noise import is_system_noise
 
 logger = logging.getLogger(__name__)
@@ -779,15 +779,13 @@ def _row(session, m, view: str, names: dict) -> dict:
 
 
 def repeated_rows(session: Session) -> set[int]:
-    """The `turn_index` of each row that is a second copy of an earlier one: a transcript
-    file stored again, whole, further up the same session.
+    """The `turn_index` of each row that is a second copy of an earlier one, however it got
+    there: a file stored again further up the session, a new file that opens with the old
+    one's history, or a file that repeats its own records.
 
     A tool call's id is unique, so one seen twice marks a copy and how far it sits from
     its original. A row is a copy only when the row that same distance back is identical
     (role, words, tool call), so the same words said twice are never one."""
-    # Only a session that opened an epoch can hold a file twice.
-    if not RunnerBinding.objects.filter(session=session, index_offset__gt=0).exists():
-        return set()
     first: dict[str, int] = {}
     marks: list[tuple[int, int]] = []       # (row, distance back to its original)
     for index, call in (session.messages.filter(role=Message.TOOL_USE).order_by("turn_index")

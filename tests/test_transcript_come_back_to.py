@@ -121,6 +121,24 @@ def test_a_file_already_held_twice_is_read_once(session):
     assert len(transcript_read.read(session).messages) == 22
 
 
+def test_a_new_file_that_opens_with_the_old_history_is_read_once(session):
+    """The file has a new name, so ingest cannot know it: its rows are stored, and read once."""
+    _ship(session, "a", 9)
+    transcript_ingest.record_transcript(session, _file("a", 12), transcript_id="c")
+    assert len(_texts(session)) == 21
+    got = transcript_read.read(session, skip_repeats=True)
+    assert [m["text"] for m in got.messages] == [f"a {n}" for n in range(12)]
+
+
+def test_a_file_that_repeats_its_own_records_is_read_once(session):
+    rows = _file("a", 9)
+    again = [{**r, "index": r["index"] + 9 * BLOCK_STRIDE} for r in rows]
+    transcript_ingest.record_transcript(session, rows + again, transcript_id="a")
+    assert _binding(session).index_offset == 0 and len(_texts(session)) == 18
+    got = transcript_read.read(session, skip_repeats=True)
+    assert [m["text"] for m in got.messages] == [f"a {n}" for n in range(9)]
+
+
 def test_a_read_that_ends_in_copies_got_past_them(session):
     _store_twice(session)
     Message.objects.filter(session=session, plaintext="a 9").delete()
