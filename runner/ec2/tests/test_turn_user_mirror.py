@@ -453,9 +453,7 @@ def test_a_mirror_spawn_mounts_the_agents_folders_and_its_files(tb, tmp_path, mo
     assert f"-{home / 'agents' / 'ada'}:{tb.CLONE_SOURCE}" in ro.split("=", 1)[1].split()
     written = json.loads((pathlib.Path(reply["attempt"]) / "env.json").read_text())
     assert written["HOME"] == str(home) and written["GIT_CONFIG_KEY_0"] == "safe.directory"
-    # Its own TMPDIR, inside that /tmp; Claude Code's scratchpad stays outside it, for the next turn.
-    assert (written["TMPDIR"], written["CLAUDE_CODE_TMPDIR"]) == (f"/tmp/turn-{T[:13]}", "/tmp")
-    assert (tmp / "tmp" / f"turn-{T[:13]}").stat().st_mode & 0o777 == 0o700
+    assert written["TMPDIR"] == "/tmp"
 
 
 def test_a_turn_user_owns_its_plugin_data_folders(tb, tmp_path):
@@ -591,37 +589,6 @@ def test_a_conversations_tmp_goes_when_idle(tb, tmp_path):
     assert turn_folders.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=calm) == ["ada/tmp/-plain"]
     assert turn_folders.gc_tmp(root, r, now=time.time() + 2 * day, disk_pct=full) == []       # a repo: longer
     assert turn_folders.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=full) == ["ada/tmp/-repo"]
-
-
-def test_a_turns_own_tmp_goes_with_it_and_the_conversations_stays(tb, tmp_path):
-    r, root, cwd = _runner(tmp_path), tmp_path / "turns", "/w/sessions/s1"
-    tmp = tb.agent_state(root, r["id"], "ada") / "tmp" / turn_folders.encode_project_dir(cwd) / "tmp"
-    tmp.mkdir(parents=True)
-    other = T.replace("0f3c", "1f3c")
-    mine = lambda turn: turn_folders.turn_tmp(root, r, "ada", cwd, turn, os.getuid(), os.getgid())  # noqa: E731
-    assert mine(T)["TMPDIR"] == f"/tmp/turn-{T[:13]}" == mine(T)["TMPDIR"]         # a second attempt has the same
-    mine(other)
-    (tmp / f"turn-{T[:13]}" / "x").write_text("x")
-    (tmp / "draft.md").write_text("kept")
-    quiet = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", "")  # noqa: E731
-    assert turn_upkeep.clear_turn(root, r["id"], T, run=quiet)
-    assert sorted(p.name for p in tmp.iterdir()) == ["draft.md", f"turn-{other[:13]}"]
-    (tmp / f"turn-{other[:13]}" / "clone" / ".git").mkdir(parents=True)            # maybe work nobody else has
-    turn_upkeep.clear_turn(root, r["id"], other, run=quiet)
-    assert (tmp / f"turn-{other[:13]}" / "clone").is_dir()
-
-
-def test_a_link_where_a_turns_tmp_goes_is_not_followed(tb, tmp_path):
-    r, root, cwd = _runner(tmp_path), tmp_path / "turns", "/w/sessions/s1"
-    tmp = tb.agent_state(root, r["id"], "ada") / "tmp" / turn_folders.encode_project_dir(cwd) / "tmp"
-    outside = tmp_path / "outside"
-    tmp.mkdir(parents=True)
-    outside.mkdir()
-    (outside / "f").write_text("x")
-    (tmp / f"turn-{T[:13]}").symlink_to(outside)
-    assert turn_folders.turn_tmp(root, r, "ada", cwd, T, os.getuid(), os.getgid())["TMPDIR"] == "/tmp"
-    turn_folders.clear_turn_tmp(root, r["id"], T)
-    assert (outside / "f").is_file()
 
 
 def test_a_turn_is_given_its_own_canopy_logins_and_no_other_turns(tb, tmp_path):

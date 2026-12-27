@@ -20,7 +20,6 @@ from turn_folders import (
     adopted_path,
     adopted_rel,
     agent_state,
-    clear_turn_tmp,
     close_state,
     gc_orphans,
     gc_tmp,
@@ -293,18 +292,15 @@ def maintain(root: pathlib.Path, runners, *, run=subprocess.run, now: float | No
 
 
 def clear_turn(root: pathlib.Path, runner_id: str, turn: str, *, run=subprocess.run) -> bool:
-    """Stop every attempt of a turn run as its agent's own user, and remove its folder
-    and its TMPDIR."""
+    """Stop every attempt of a turn run as its agent's own user, and remove its folder."""
     base = turn_dir(root, runner_id, turn)
     if not base.is_dir():
-        clear_turn_tmp(root, runner_id, turn)
         return True
     for a in base.glob("attempt-*"):
         n = a.name.partition("-")[2]
         if n.isdigit():
             run(["systemctl", "kill", "--signal=KILL", "--kill-whom=all", unit_name(turn, int(n))],
                 capture_output=True)
-    clear_turn_tmp(root, runner_id, turn)
     shutil.rmtree(base, ignore_errors=True)
     return not base.exists()
 
