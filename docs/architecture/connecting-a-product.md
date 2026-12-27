@@ -197,7 +197,12 @@ A product can send one plain-text message to one person, at once: a link to set 
 newsletters, HTML, attachments or several people. An owner or admin of its workspace turns it on in canopy, under
 **Settings › Email › Product mail** on the workspace's own domain, and names the address it sends from and its daily limit.
 
-`POST /mail`, signed like every other call, with exactly these fields; `GET /mail` checks the set-up:
+```python
+client.mail_ready()       # {"ready": true, "code": "", "from_address": "games@example.org", ...}: sends nothing
+client.send_mail("pat@example.org", "Set a new password", "Open this link: ...", idempotency_key="reset-81f2c0")
+```
+
+Or `POST /mail`, signed like every other call, with exactly these fields; `GET /mail` checks the set-up:
 
 ```json
 {"to": "pat@example.org", "subject": "Set a new password", "text": "Open this link: ...", "idempotency_key": "reset-81f2c0"}
