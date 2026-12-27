@@ -18,7 +18,7 @@ from django.utils.dateparse import parse_datetime
 
 #: Checks whose `warn` means the machine is stuck on something old, which nobody sees as an outage.
 #: Any other `warn` is a note (an account at its cap, a check still to run).
-STUCK_WHEN_AMBER = frozenset({"claude.version", "shared_env"})
+STUCK_WHEN_AMBER = frozenset({"claude.version", "shared_env", "acp_adapter"})
 FORGET_AFTER = timedelta(days=2)
 _DETAIL_MAX = 400
 

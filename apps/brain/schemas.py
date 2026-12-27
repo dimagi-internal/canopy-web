@@ -443,6 +443,19 @@ class BrainMarkIn(StrictModel):
     why: str = Field(min_length=5, max_length=600, description="What showed it, in a sentence.")
 
 
+class BrainLinkIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    output: int = Field(description="The finding, by the id `brain_emit` answered (also in `open_findings`).")
+    link: str = Field(max_length=500, pattern=r"^https://\S+$", description="The PR or task on it: its full https:// "
+                      "address.")
+
+
+class BrainLinkOut(StrictModel):
+    id: int
+    link: str
+
+
 class BrainMarkOut(StrictModel):
     id: int
     held: bool

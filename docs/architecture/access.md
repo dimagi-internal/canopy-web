@@ -48,7 +48,7 @@ runner roles and turn mode. The rest is split by subject:
 | **entry point** | A way work reaches an agent: the harness API, a canopy-web chat, Slack, email, a site's panel. Every one asks the rule. | `access-turn-context.md` § The rule (the decision table) |
 | **role** vs **source** | A role is what someone can do; a source is why they have it (`owner`, `admin`, `system`, `session`, `list:<line>`). Never the same word. | `Standing.agent_role`, `Standing.source` |
 | **team** | A closed space inside a workspace for named people and agents: nobody else sees into it, the workspace's owners included, and nothing of the workspace (roles, default lines, vaults, shares) reaches in. Stored as a `Workspace` of kind `team`. | `apps/workspaces/teams.py`, [teams.md](teams.md) |
-| **app member** | Belongs to one or more of a workspace's apps but not to the workspace; what they may do there is their APP ROLE (usually reading and writing, e.g. a family assistant ticking off chores). Role `app_member` to people and agents (`guest` accepted as an alias; stored as `guest`), plus a `scope` (`{"apps": {key: app role}}`). Not a workspace role: it holds no workspace permission and no workspace line matches it; only a line opening one entry names it (a person line, or an `app_role` line for an app role they hold). | `WorkspaceMembership.GUEST`, `apps/workspaces/guests.py`, § App members |
+| **app member** | Belongs to one or more of a workspace's apps but not to the workspace; what they may do there is their APP ROLE (usually reading and writing, e.g. a family assistant ticking off chores). Role `app_member` to people and agents (`guest` accepted as an alias; stored as `guest`), plus a `scope` (`{"apps": {key: app role, or a list of them}}`). Not a workspace role: it holds no workspace permission and no workspace line matches it; only a line opening one entry names it (a person line, or an `app_role` line for an app role they hold). | `WorkspaceMembership.GUEST`, `apps/workspaces/guests.py`, § App members |
 | **app maintainer** | Not a workspace role: one installed workspace app's `maintainer` grant, given by an admin to a member (a person or an agent's own login), at a level: `content` publishes versions that change nothing about who can see or do what; `permissions` may also publish ones that do (its connections, browser declaration, roles, public surfaces). | `apps/workspace_apps/access.py::may_widen`, [workspace-apps.md](workspace-apps.md) § Maintainers |
 | **contact** | Not a role. How canopy knows someone who is not a workspace member: an emailer, a Slack person outside the workspace, a widget visitor (who may have no address at all). A contact has an agent role only if a line names them; with no line they are refused. | `apps/contacts` |
 | **verified** | THIS message proves the sender's address: a signed-in request, mail that is DMARC-aligned or DKIM-signed by its own From: domain, a full member of our own Slack. An embedded site's visitor is never verified (the host vouches for them, not the human). | `caller_context.is_verified` |
@@ -136,8 +136,8 @@ the table does not make obvious:
 ## App members
 
 An **app member** belongs to one or more of a workspace's apps but not to the workspace: they are in it for what
-their `scope` names and nothing else, each app at one app role (`{"apps": {"home": "household"}}`), and what they may
-do in an app (often read AND write) is that app role. The relationship is explicit: listed on the members page
+their `scope` names and nothing else, each app at one or more app roles (`{"apps": {"home": "household", "stock":
+["counter", "buyer"]}}`), and what they may do in an app (often read AND write) is what those roles allow. The relationship is explicit: listed on the members page
 (`guests.describe`), invited and removed like any member.
 
 **The name.** People and agents see and send the role as `app_member` (`guests.PUBLIC_ROLE`; `guest` is accepted as
@@ -155,8 +155,8 @@ Below, "guest" is the code's word for an app member.
   treats a guest as outside, unchanged. `permissions.ROLES` leaves guest off the ladder (no permission, `is_role`
   false), and `MINIMUM_ROLE` never names it. A guest may sign in but not create a workspace
   (`login_gate.can_create_workspace`).
-* **Only code written for guests opts in:** `services.guest_scope` / `guest_app_role` / `guest_scopes`,
-  `workspace_apps.access.roles_for` (their scoped app role and `public`, never `member`, a capability role or a grant),
+* **Only code written for guests opts in:** `services.guest_scope` / `guest_app_roles` / `guest_scopes`,
+  `workspace_apps.access.roles_for` (their scoped app roles and `public`, never `member`, a capability role or a grant),
   the app routes that use an app (`workspace_apps/api.py::_installation`, `guest_ok`, gate label `app-guest`), the
   members list and `GET /api/workspaces/guest-of` (the shell shows a guest only their apps). For an agent bound to
   their app ([host-sites.md](host-sites.md) § App entries): a person line opening that one entry
@@ -177,11 +177,25 @@ Below, "guest" is the code's word for an app member.
   and `/home` (`apps/workspaces/services.py::app_landing`, carried on `/api/me/` as `MeOut.landing`; the shell's
   `RootRedirect` and `HomeRoute` follow it, never a copy of the rule). Anyone else lands on Home.
 * **One app at a time.** `PUT`/`DELETE /api/workspaces/{slug}/members/{user_id}/apps/{app_key}`
-  (`services.set_app_member_app`) puts an app member in one app at an app role, or takes them out of it, leaving
+  (`services.set_app_member_app`) puts an app member in one app at the app roles it names, or takes them out of it, leaving
   their other apps; the PUT needs the same rights as inviting. Out of their last app they are removed from the
   workspace (`remove_member`, its sweep). Nothing else to revoke: every reader of what they reach in an app reads
   the scope live. A full member is refused (422): their role already reaches every app, and inviting one as an app
   member is a 409 for the same reason.
+* **Several roles in one app.** A person holds the UNION of their roles there, and no role implies another. A full
+  member has always held several: what their workspace role opens, and each `AppRoleGrant` by name. For an app member:
+  - The scope lists them (one is stored as the bare name). Each role is one the app declares and may be given by name
+    (`access.app_member_roles`), and each is asked of `validate_guest_apps`: whoever gives the second needs the same
+    rights as for the first. One refused role refuses the whole request, and nothing changes.
+  - `PUT …/apps/{app_key}` names the whole set they are to hold there. A role left out is gone at the next request, with
+    their other roles untouched: everything that asks (`access.roles_for`, `app_role` lines, the pages shown) reads the
+    scope live. An empty set is refused; taking someone out of an app is the DELETE, said as such.
+  - Accepting an invite sets the roles it names in the apps it names, replacing any held there: an old invite never adds
+    to what somebody decided since.
+  - A role the app stops declaring opens nothing; the others go on.
+  - An encrypted app's key is for whoever holds ANY role that reads the data (`encrypted_records.people`). So a second
+    role that reads makes them wait to be let in, losing one of two that read changes nothing, and losing the last one
+    drops their copy from the current key and asks the holders to change it.
 * **An app going away.** Uninstalling an app first takes it out of every app member's scope and every outstanding
   app-member invite (`services.forget_app`): an app member left with no app is removed, an invite left with none is
   revoked. A scope therefore never names an app that is not installed, and reinstalling under the same key opens

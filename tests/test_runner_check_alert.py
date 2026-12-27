@@ -97,6 +97,17 @@ def test_everything_wrong_with_one_machine_is_one_alert(box):
     assert r.fingerprint == "claude.version|disk"
 
 
+def test_an_adapter_that_is_not_the_one_it_should_run_is_told(box):
+    """Its code can be current while the adapter its turns start is an older one."""
+    _beat(box, {"name": "acp_adapter", "status": "warn", "detail": "runs adapter 0.109.1; its code pins 0.119.2"})
+    _age(box["runner"], "acp_adapter", days=2)
+    (r,) = _raised()
+    assert r.title == "cloud-1: a problem with agent adapter updates for 2 days"
+    assert "0.109.1" in r.details and "0.119.2" in r.details
+    _beat(box, {"name": "acp_adapter", "status": "ok", "detail": "ACP adapter 0.119.2"})
+    assert _raised() == []
+
+
 def test_what_another_alert_tells_is_left_to_it(box):
     _beat(box, {"name": "refresh", "status": "fail", "detail": "x"},
           {"name": "claude.probe.token:1", "status": "fail",

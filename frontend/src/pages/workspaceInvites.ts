@@ -1,4 +1,5 @@
 import type { InviteOut } from '@/api/workspaces'
+import { rolesIn } from '@/lib/appRoles'
 
 // A dead invite (accepted/revoked/expired) still lives in the API's list —
 // this page only surfaces the ones a human might still act on. Pure + exported
@@ -61,5 +62,5 @@ export function inviteLink({ token }: { token?: string | null }): string {
 /** The outstanding invites that would make someone an app member of `appKey`. */
 export function appInvites(invites: readonly InviteOut[], appKey: string): InviteOut[] {
   return invites.filter((i) => i.role === 'app_member' && isInviteOutstanding(i)
-    && typeof (i.scope as { apps?: Record<string, string> } | undefined)?.apps?.[appKey] === 'string')
+    && rolesIn(i.scope, appKey).length > 0)
 }

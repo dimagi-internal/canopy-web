@@ -6,7 +6,7 @@ they may do in an app is the APP ROLE their scope names. People and agents see t
 code below the API still says "guest" for it. `guest` stays accepted as an input alias.
 
 An app member is a `WorkspaceMembership` with role `guest` and a `scope` naming what it opens,
-`{"apps": {"<app key>": "<app role>"}}`. The relationship is explicit (listed, invited and
+`{"apps": {"<app key>": "<app role>"}}`, or a list of app roles for one app. The relationship is explicit (listed, invited and
 removed like any member), but every reader in `services` answers None for a guest unless its
 caller opts in (`include_guests=True`), so the workspace's gates, access-list lines, mail
 routes and listings never see one. Only code written for guests opts in.
@@ -59,6 +59,18 @@ def register(kind: str, validate: Callable, describe: Callable | None = None) ->
     _VALIDATORS[kind] = validate
     if describe is not None:
         _DESCRIBERS[kind] = describe
+
+
+def app_roles(value) -> list[str]:
+    """The app roles one app's entry in a scope names. One role is stored as its bare name, as it always was;
+    several as a sorted list. Anything else names none."""
+    names = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    return sorted({r for r in names if isinstance(r, str) and r})
+
+
+def stored_roles(roles: list[str]) -> str | list[str]:
+    """`app_roles` the other way: what a scope stores for these roles."""
+    return roles[0] if len(roles) == 1 else sorted(roles)
 
 
 def parts(workspace: str, scope: dict | None) -> list[str]:

@@ -150,6 +150,9 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   source that raises from recorded events does the same.
 - **How far a runner is behind is one account** (`apps/harness/runner_behind.py::signal`: runner code in days, the canopy CLI in releases, since the beat that first showed it), read by the runner page, the runners table and `runner_behind`. That source raises only the canopy CLI, after a day on a cloud box and a week on a laptop; runner code behind stays `runner_code`'s.
 - **`runner_check` is the one alert for every health check that stays red** (`apps/harness/alerts/runner_check.py`): a day on a cloud box, a week on a laptop, counted by `apps/harness/runner_checks.py` in `Runner.checks_failing`. Everything wrong with one machine is one alert; an agent's GitHub access, the same answer on every machine, is one alert for the agent. What another source raises is left to it (`_told_elsewhere`), so a new health check needs no alert of its own. A sensitive-data machine that fails its check with made-up data (`drills.check_after_update`) is told at once.
+- **`nightly_red` puts a check of canopy-web's own code that keeps failing in front of the agent that keeps canopy
+  running** (`apps/harness/alerts/nightly_red.py`): any workflow with a `schedule:` whose last three scheduled runs on
+  main did not pass. The workflow's own GitHub issue is only the record; a new scheduled workflow joins `WORKFLOWS`.
 - **`unclaimable_turns`'s diagnosis is fleet-wide** and `actions()` runs per viewer
   per read, so it is memoised per process (`MEMO_TTL_S` in `unclaimable.py`);
   `perform` re-checks on a fresh read.

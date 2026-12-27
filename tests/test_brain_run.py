@@ -361,6 +361,19 @@ def test_an_output_carries_the_lineage_of_what_was_read_and_the_subject_sees_it(
     assert again["id"] == out["id"] and BrainOutput.objects.count() == 1
 
 
+def test_linking_a_fix_takes_an_https_address_and_a_finding_of_the_run(w):
+    _run, _turn, raw = _start(w)
+    assert "brain_link_fix" in _tools(raw)
+    with as_token(raw), pytest.raises(ToolError, match="nothing was written"):
+        _call("brain_link_fix", {"output": 1, "link": "https://example.org/x"})
+    with as_token(raw), pytest.raises(ToolError):
+        _call("brain_link_fix", {"output": 1, "link": "javascript:alert(1)"})
+    c = Client()
+    c.force_login(w["alice"])                                                    # nobody but a run's own turn
+    assert c.post("/api/brain/run/link", {"output": 1, "link": "https://example.org/x"},
+                  content_type="application/json").status_code == 404
+
+
 def test_an_emit_citing_an_unread_source_is_refused_and_writes_nothing(w):
     run, turn, raw = _start(w)
     page = _read_all(raw)

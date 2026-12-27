@@ -25,7 +25,7 @@ Three tiers act on the app itself, beside its own roles:
 
 A GUEST of the workspace (`WorkspaceMembership.GUEST`, docs/architecture/access.md § App members)
 is no member: `perms.can` answers no for them on every permission. `roles_for` opts in for them
-alone, and gives a guest exactly the app role their scope names for THIS app, beside `public`
+alone, and gives a guest exactly the app roles their scope names for THIS app, beside `public`
 — never `member`, never a capability role, never a grant, and nothing in any other app.
 `validate_guest_apps` is what a guest scope may name, registered with `workspaces.guests`.
 """
@@ -52,8 +52,7 @@ def roles_for(user, installation: AppInstallation, manifest: dict | None = None)
     held = {"public"}
     ws = installation.workspace_id
     if not perms.can(user, ws, perms.READ):
-        guest_role = guest_role_for(user, installation, manifest)
-        return held | ({guest_role} if guest_role else set())
+        return held | guest_roles_for(user, installation, manifest)
     held.add("member")
     for name, spec in ((manifest or installation.manifest).get("roles") or {}).items():
         cap = spec.get("capability")
@@ -177,20 +176,18 @@ def may_grant(user, workspace) -> bool:
     return perms.can(user, workspace, perms.MEMBERS_MANAGE)
 
 
-def guest_role_for(user, installation: AppInstallation, manifest: dict | None = None) -> str | None:
-    """The app role a GUEST of the app's workspace holds in this app — the one their scope
-    names, and only while the app still declares it — else None. A member is never a guest."""
+def guest_roles_for(user, installation: AppInstallation, manifest: dict | None = None) -> set[str]:
+    """The app roles a GUEST of the app's workspace holds in this app: the ones their scope names, each
+    only while the app still declares it. A member is never a guest."""
     if not getattr(user, "is_authenticated", False):
-        return None
-    role = wsvc.guest_app_role(user, installation.workspace_id, installation.key)
-    if role is None or role not in ((manifest or installation.manifest).get("roles") or {}):
-        return None
-    return role
+        return set()
+    return (set(wsvc.guest_app_roles(user, installation.workspace_id, installation.key))
+            & set((manifest or installation.manifest).get("roles") or {}))
 
 
 def is_guest_of(user, installation: AppInstallation) -> bool:
     """Does `user` reach this app ONLY as a guest of its workspace, with a role in it?"""
-    return guest_role_for(user, installation) is not None
+    return bool(guest_roles_for(user, installation))
 
 
 def app_member_roles(manifest: dict) -> list[str]:
@@ -201,20 +198,22 @@ def app_member_roles(manifest: dict) -> list[str]:
 
 def validate_guest_apps(workspace: str, entries: dict, by) -> dict:
     """What a guest scope's `apps` may name (`workspaces.guests.validate_scope`): each an app
-    installed here, at a role its manifest declares (never `maintainer`, `member` or
+    installed here, at one or more roles its manifest declares (never `maintainer`, `member` or
     `public`), and given by someone who may maintain that app."""
-    out: dict[str, str] = {}
-    for key, role in entries.items():
+    out: dict[str, str | list[str]] = {}
+    for key, asked in entries.items():
         inst = AppInstallation.objects.filter(workspace_id=workspace, key=key).first()
         if inst is None:
             raise guests.ScopeError(f"no app {key!r} in {workspace!r}")
         declared = inst.manifest.get("roles") or {}
-        if not isinstance(role, str) or role not in app_member_roles(inst.manifest):
-            raise guests.ScopeError(f"app {key!r} has no role {role!r} an app member can hold "
+        roles = guests.app_roles(asked)
+        bad = [r for r in (asked if isinstance(asked, list) else [asked]) if r not in app_member_roles(inst.manifest)]
+        if bad or not roles:
+            raise guests.ScopeError(f"app {key!r} has no role {(bad or [asked])[0]!r} an app member can hold "
                                     f"(it declares: {', '.join(sorted(declared)) or 'none'})")
         if by is None or not may_maintain(by, inst):
             raise guests.ScopeError(f"making someone an app member of {key!r} needs the right to maintain it", status=403)
-        out[key] = role
+        out[key] = guests.stored_roles(roles)
     return out
 
 
@@ -222,4 +221,4 @@ def describe_guest_apps(workspace: str, entries: dict) -> list[str]:
     """"Household (assistant)" for each app a guest scope names."""
     names = dict(AppInstallation.objects.filter(workspace_id=workspace, key__in=list(entries))
                  .values_list("key", "name"))
-    return [f"{names.get(key, key)} ({role})" for key, role in entries.items()]
+    return [f"{names.get(key, key)} ({', '.join(guests.app_roles(value))})" for key, value in entries.items()]

@@ -10216,7 +10216,8 @@ export interface paths {
         readonly head?: never;
         /**
          * Update a recurring schedule
-         * @description The create's rules apply to the fields sent (422).
+         * @description The create's rules apply to the fields sent (422). `paused_until` pauses a
+         *     repeating schedule until a date, when it resumes by itself; null ends the pause.
          */
         readonly patch: operations["update_schedule"];
         readonly trace?: never;
@@ -10291,7 +10292,8 @@ export interface paths {
          * Update a trigger
          * @description Its kind and its creator are fixed; the rest may change, by anyone who may
          *     set up the trigger both as it is and as it will be. The create's shape rules
-         *     apply to what changes (422).
+         *     apply to what changes (422). `paused_until` pauses a repeating schedule until a
+         *     date, when it resumes by itself; null ends the pause.
          */
         readonly patch: operations["update_trigger"];
         readonly trace?: never;
@@ -13329,9 +13331,9 @@ export interface paths {
         };
         readonly get?: never;
         /**
-         * Put an app member in one app at an app role (admin or owner)
-         * @description Adds the app to an app member's apps, or changes their app role in it; their other
-         *     apps are untouched. Like inviting one, it needs the right to maintain the app beside
+         * Put an app member in one app at one or more app roles (admin or owner)
+         * @description Adds the app to an app member's apps, or sets the roles they hold in it (`app_roles`, the whole set:
+         *     one left out is gone at once; `app_role` for a single one); their other apps are untouched. Like inviting one, it needs the right to maintain the app beside
          *     managing members. 422 for a full member: their workspace role already reaches every app.
          */
         readonly put: operations["set_app_member_app"];
@@ -13372,7 +13374,7 @@ export interface paths {
          *     invite and emails its link again (at most once a minute).
          *
          *     `role: "app_member"` (alias `guest`) needs a `scope` (`{"apps": {"<app key>": "<app
-         *     role>"}}`): accepting makes them an app member, who can open exactly those apps at those
+         *     role>"}}`, or a list of app roles for an app): accepting makes them an app member, who can open exactly those apps at those
          *     app roles and nothing else of the workspace; what they may do in an app is their app role.
          *     Inviting one needs, beside managing members, the right to maintain each app. A full member
          *     already reaches every app, so inviting one as an app member is a 409.
@@ -24755,6 +24757,29 @@ export interface paths {
          *     (`folded`). Past the run's budget of outputs a new one is refused (422). A `finding` needs its `judgment` (422).
          */
         readonly post: operations["brain_emit"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/run/link": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Link a finding of this run to the work on it
+         * @description For a turn in a learning run: put the pull request or task you made for a finding on it, by its id alone. Only a
+         *     finding this run emitted, or folded a repeat into, that no other run has seen since. Its words, sources and
+         *     judgment stay as they are and no sighting is counted. The ids are in this run's `open_findings`
+         *     (`who_is_asking`) if you no longer have them.
+         */
+        readonly post: operations["brain_link_fix"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -45678,6 +45703,8 @@ export interface components {
             readonly timezone: string;
             /** Enabled */
             readonly enabled: boolean;
+            /** Paused Until */
+            readonly paused_until?: string | null;
             /** Routing */
             readonly routing: string;
             /** Grace Minutes */
@@ -45804,6 +45831,11 @@ export interface components {
              */
             readonly enabled: boolean;
             /**
+             * Paused Until
+             * @description A repeating schedule fires nothing before this instant, then carries on with its own timing; what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. Null ends the pause.
+             */
+            readonly paused_until?: string | null;
+            /**
              * Routing
              * @default prefer_local
              */
@@ -45877,6 +45909,11 @@ export interface components {
             readonly timezone?: string | null;
             /** Enabled */
             readonly enabled?: boolean | null;
+            /**
+             * Paused Until
+             * @description A repeating schedule fires nothing before this instant, then carries on with its own timing; what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. Null ends the pause.
+             */
+            readonly paused_until?: string | null;
             /** Routing */
             readonly routing?: string | null;
             /** Grace Minutes */
@@ -45945,6 +45982,8 @@ export interface components {
             readonly timezone: string;
             /** Enabled */
             readonly enabled: boolean;
+            /** Paused Until */
+            readonly paused_until?: string | null;
             /** Routing */
             readonly routing: string;
             /** Grace Minutes */
@@ -46095,6 +46134,11 @@ export interface components {
              */
             readonly enabled: boolean;
             /**
+             * Paused Until
+             * @description A repeating schedule fires nothing before this instant, then carries on with its own timing; what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. Null ends the pause.
+             */
+            readonly paused_until?: string | null;
+            /**
              * Routing
              * @default prefer_local
              */
@@ -46150,6 +46194,11 @@ export interface components {
             readonly timezone?: string | null;
             /** Enabled */
             readonly enabled?: boolean | null;
+            /**
+             * Paused Until
+             * @description A repeating schedule fires nothing before this instant, then carries on with its own timing; what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. Null ends the pause.
+             */
+            readonly paused_until?: string | null;
             /** Routing */
             readonly routing?: string | null;
             /** Grace Minutes */
@@ -50541,7 +50590,15 @@ export interface components {
         };
         /** AppMemberAppIn */
         readonly AppMemberAppIn: {
-            /** App Role */
+            /**
+             * App Roles
+             * @default []
+             */
+            readonly app_roles: readonly string[];
+            /**
+             * App Role
+             * @default
+             */
             readonly app_role: string;
         };
         /** InviteOut */
@@ -69639,6 +69696,26 @@ export interface components {
              * @description The day it can be checked: after today, within 90 days.
              */
             readonly check_by: string;
+        };
+        /** BrainLinkOut */
+        readonly BrainLinkOut: {
+            /** Id */
+            readonly id: number;
+            /** Link */
+            readonly link: string;
+        };
+        /** BrainLinkIn */
+        readonly BrainLinkIn: {
+            /**
+             * Output
+             * @description The finding, by the id `brain_emit` answered (also in `open_findings`).
+             */
+            readonly output: number;
+            /**
+             * Link
+             * @description The PR or task on it: its full https:// address.
+             */
+            readonly link: string;
         };
         /** BrainMarkOut */
         readonly BrainMarkOut: {
@@ -106733,6 +106810,57 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainEmitOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly brain_link_fix: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainLinkIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainLinkOut"];
                 };
             };
             /** @description Forbidden */
