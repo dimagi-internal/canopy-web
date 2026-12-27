@@ -532,7 +532,7 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
                            "title": redact.redact_text(source.session.title or "")[0],
                            "started_at": source.session.created_at, "messages": got.messages,
                            "truncated": got.truncated, "next_index": got.next_after,
-                           "read_before": start if index is None else None,
+                           "read_before": start if index is None else None, "repeats": got.repeats,
                            "triage": ({"score": verdict.score, "reason": verdict.reason} if verdict is not None
                                       else None),
                            "projects": tied_to(run, source), "provenance": provenance.of(source.session),

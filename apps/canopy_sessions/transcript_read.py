@@ -756,7 +756,8 @@ def view_messages(session: Session, view: str) -> list:
 class ReadResult:
     """One page of a session in a view. `next_after` is the turn_index to pass
     back as `after` when `truncated`; None when the view is read to its end.
-    `through` is the last row the page got past, shown or skipped (None: no row)."""
+    `through` is the last row the page got past, shown or skipped (None: no row).
+    `repeats` is how many second copies it skipped (`read`'s `skip_repeats`)."""
 
     view: str
     messages: list
@@ -764,6 +765,7 @@ class ReadResult:
     chars: int
     next_after: int | None
     through: int | None = None
+    repeats: int = 0
 
 
 def _author(author) -> dict | None:
@@ -847,10 +849,12 @@ def read(session: Session, *, view: str = FULL, scrub: bool = False, after: int 
     (default: the length of its text). `skip_repeats` leaves out second copies (`repeated_rows`)."""
     out, chars, names = [], 0, {}
     last = through = None
+    skipped = 0
     repeats = repeated_rows(session) if skip_repeats else ()
     for m in view_rows(session, view, after=after):
         if m.turn_index in repeats:
             through = m.turn_index
+            skipped += 1
             continue
         row = _row(session, scrubbed(m) if scrub else m, view, names)
         if shape is not None:
@@ -858,11 +862,11 @@ def read(session: Session, *, view: str = FULL, scrub: bool = False, after: int 
         size = measure(row) if measure is not None else len(row["text"])
         if out and ((max_chars is not None and chars + size > max_chars)
                     or (limit is not None and len(out) >= limit)):
-            return ReadResult(view, out, True, chars, last, last)
+            return ReadResult(view, out, True, chars, last, last, skipped)
         out.append(row)
         chars += size
         last = through = m.turn_index
-    return ReadResult(view, out, False, chars, None, through)
+    return ReadResult(view, out, False, chars, None, through, skipped)
 
 
 # FALLBACK signal only: a binding whose runner cannot say what its engine is doing

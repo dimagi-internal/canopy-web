@@ -257,3 +257,14 @@ def test_a_read_that_ends_in_second_copies_leaves_nothing_due(w, monkeypatch):
     page = reading.read_next(run, source=src.pk)
     assert [m["index"] for m in page["sources"][0]["messages"]] == [0, 1] and page["next_index"] is None
     assert _row(run, src).through == 3
+    assert page["sources"][0]["repeats"] == 2
+
+
+def test_a_session_whose_new_rows_are_all_copies_says_so(w, monkeypatch):
+    """Served empty, it looks like a fault unless the page says the rows were copies."""
+    src = _chat(w, "all copies", 3)
+    monkeypatch.setattr(reading.transcript_read, "repeated_rows", lambda session: {0, 1, 2})
+    run = _run(w)
+    served = reading.read_next(run, source=src.pk)["sources"][0]
+    assert (served["messages"], served["repeats"], served["truncated"]) == ([], 3, False)
+    assert _row(run, src).through == 2
