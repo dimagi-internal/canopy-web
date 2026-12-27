@@ -103,6 +103,20 @@ def test_a_message_behind_a_running_one_is_not_stuck_and_its_wait_starts_when_th
     assert tick() == 1
 
 
+def test_a_message_behind_a_scheduled_run_counts_its_wait_from_when_that_run_ended(w):
+    """The run holds the conversation through `canopy_session`, not `chat_session`."""
+    run = Turn.objects.create(agent=w["agent"], canopy_session=w["anchor"], origin=Turn.ORIGIN_CANOPY_SCHEDULER,
+                              idempotency_key="run", status=Turn.RUNNING, claimed_by=w["box"],
+                              claimed_at=timezone.now() - 80 * M)
+    _mail(w, age=60)
+    assert tick() == 0
+    Turn.objects.filter(pk=run.pk).update(status=Turn.DONE, finished_at=timezone.now() - 1 * M)
+    assert tick() == 0   # about to be picked up, not 60 minutes stuck
+    Turn.objects.filter(pk=run.pk).update(finished_at=timezone.now() - 16 * M)
+    assert tick() == 1
+    assert "It has waited 16 minutes" in mail.outbox[0].body
+
+
 def test_each_stuck_conversation_is_one_alert_and_a_second_message_in_it_adds_none(w):
     _mail(w)
     _mail(w, key="again")   # behind the first, in the same conversation
@@ -135,9 +149,13 @@ def test_the_alert_closes_once_the_message_is_answered_by_a_newer_one(w):
 
 @pytest.mark.parametrize("fields", [
     {"origin": Turn.ORIGIN_CANOPY_SCHEDULER}, {"initiator_kind": "agent"}, {"initiator_user": None},
+    {"origin": Turn.ORIGIN_CANOPY_WEB_CHAT, "initiator_kind": "system", "initiator_via": "report_back"},
+    {"origin": Turn.ORIGIN_CANOPY_WEB_CHAT, "initiator_kind": "user", "initiator_via": "report_back"},
 ])
 def test_work_no_person_sent_tells_nobody(w, fields):
-    _mail(w, **fields)
+    turn = _mail(w, **fields)
+    assert tick() == 0
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.FAILED, finished_at=timezone.now() - 5 * M)
     assert tick() == 0
 
 
