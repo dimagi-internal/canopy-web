@@ -128,7 +128,10 @@ A new finding whose `link` is a pull request one of its cited sessions opened an
 that session was the fix. A repeat, or one that came back after being done, still takes such a link.
 
 A later run of the same learner, subject and workspace is told the predictions whose day has come (`predictions_due`) and
-marks each held or not with what showed it (`brain_mark_prediction`, `POST /api/brain/run/prediction`). A marked one is
+marks each held or not with what showed it (`brain_mark_prediction`, `POST /api/brain/run/prediction`) and `because`: what a
+miss was (a weak fix, a wrong cause, no fix yet, a claim that tested something else, ...) or what a success rests on (seen
+working, read in the code, not met). `GET /api/w/<ws>/brain/autonomy` counts the judged fixes by it (`reasons`); it never
+changes which fixes held. A marked one is
 kept with the confidence it was made at (`scored`), and the scorecard counts them per band of confidence. An open finding
 is said again by the people who may set its status, or an admin agent under the same rule
 (`POST /api/w/<ws>/brain/outputs/{id}/restate`): its judgment and its words, never its evidence, as an `output.restated`

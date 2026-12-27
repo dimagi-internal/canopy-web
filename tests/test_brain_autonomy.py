@@ -61,6 +61,22 @@ def test_a_fix_is_judged_after_two_weeks_and_held_only_if_the_problem_stayed_awa
     assert autonomy.fixes_judged(["acme"], days=autonomy.EARLY_DAYS) == (2, 4)      # the five-day-old one, looked at early
 
 
+def test_the_reasons_explain_every_judged_fix_and_never_change_the_count(w):
+    def checked(held, because, at=3):
+        scored = [{"held": held, "at": _days(at).isoformat(), **({"because": because} if because else {})}]
+        return fixed(w, 20, judgment={"confidence": 0.8, "stakes": "low", "route": "act", "scored": scored})
+    checked(False, "weak_fix")
+    checked(False, "bad_claim")                                                     # its own excuse is still a failure
+    checked(False, "")
+    checked(True, "seen_working")
+    checked(True, "not_met", at=25)                                                 # from before this fix: says nothing of it
+    fixed(w, 20)
+    got = {(r["held"], r["because"]): r["fixes"] for r in autonomy.reasons(["acme"])}
+    assert got == {(False, "weak_fix"): 1, (False, "bad_claim"): 1, (False, "not_said"): 1,
+                   (True, "seen_working"): 1, (True, "unchecked"): 2}
+    assert autonomy.fixes_judged(["acme"]) == (3, 6) and sum(got.values()) == 6
+
+
 @pytest.mark.parametrize(("held", "judged", "name"), [
     (0, 0, "Careful"), (19, 19, "Careful"), (9, 13, "Careful"), (0, 19, "Careful"),
     (18, 20, "Steady"), (12, 20, "Careful"), (39, 40, "Bold"), (32, 40, "Steady"), (400, 400, "Bold"),

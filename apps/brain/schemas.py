@@ -444,6 +444,13 @@ class BrainMarkIn(StrictModel):
     output: int = Field(description="The finding whose prediction it is (`predictions_due`).")
     held: bool = Field(description="Did what it claimed come true?")
     why: str = Field(min_length=5, max_length=600, description="What showed it, in a sentence.")
+    because: Literal["weak_fix", "wrong_cause", "no_fix", "not_a_problem", "bad_claim", "other_problem", "before_fix",
+                     "seen_working", "code_only", "not_met"] = Field(description=(
+        "Not held, one of: `weak_fix` (right problem and cause, but the fix does not stop it or covers part), `wrong_cause` "
+        "(the fix worked on the wrong thing), `no_fix` (nothing was live to stop it), `not_a_problem` (it was meant to work "
+        "that way), `bad_claim` (the claim tests something else than the fix), `other_problem` (what you saw is a different "
+        "one), `before_fix` (what you saw is from before the fix was live). Held, one of: `seen_working` (the situation came "
+        "up and went right), `code_only` (you read it in the code), `not_met` (it did not come up)."))
 
 
 class BrainLinkIn(StrictModel):
@@ -1319,6 +1326,15 @@ class BrainLatelyOut(StrictModel):
     fixing: BrainLatelyFixing
 
 
+class BrainFixReason(StrictModel):
+    """How many judged fixes held, or did not, for one reason."""
+
+    held: bool
+    because: str = Field(description="`brain_mark_prediction`'s reason; `not_said` for a check that gave none; `unchecked`: "
+                         "no check says so, the problem was only not seen again, or was seen again or reopened.")
+    fixes: int
+
+
 class BrainAutonomyOut(StrictModel):
     """What learning may fix with nobody asked, and the record that earned it (`apps/brain/autonomy.py`)."""
 
@@ -1335,6 +1351,8 @@ class BrainAutonomyOut(StrictModel):
     early_days: int = Field(description="A first look at the newest fixes is taken after this many days. It earns nothing.")
     early_judged: int = Field(description="Recent fixes that have had `early_days` to fail.")
     early_held: int = Field(description="Of those, the ones whose problem has not come back.")
+    reasons: list[BrainFixReason] = Field(description="The `judged` fixes by whether they held and what the last check of "
+                                          "each said.")
     levels: list[BrainAutonomyLevel] = Field(description="Every level, least first.")
     may_fix: list[BrainOutputOut] = Field(description="The open findings the level offers, best first, at most 200. "
                                           "No number of them a day: all of them are to be worked.")

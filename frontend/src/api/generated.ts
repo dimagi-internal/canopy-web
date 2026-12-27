@@ -25418,8 +25418,7 @@ export interface paths {
         readonly put?: never;
         /**
          * Mark whether a finding's prediction held
-         * @description For a turn in a learning run: say whether the prediction an earlier finding made came true, and what showed it.
-         *     Only a finding of this run's learner, subject and workspace whose prediction is still waiting (the ones due are
+         * @description For a turn in a learning run: say whether the prediction an earlier finding made came true, what showed it, and `because`: what a miss was, or what a success rests on. Only a finding of this run's learner, subject and workspace whose prediction is still waiting (the ones due are
          *     `predictions_due` in the run's context). How often each band of confidence is right is on its target's scorecard.
          */
         readonly post: operations["brain_mark_prediction"];
@@ -71423,6 +71422,12 @@ export interface components {
              * @description What showed it, in a sentence.
              */
             readonly why: string;
+            /**
+             * Because
+             * @description Not held, one of: `weak_fix` (right problem and cause, but the fix does not stop it or covers part), `wrong_cause` (the fix worked on the wrong thing), `no_fix` (nothing was live to stop it), `not_a_problem` (it was meant to work that way), `bad_claim` (the claim tests something else than the fix), `other_problem` (what you saw is a different one), `before_fix` (what you saw is from before the fix was live). Held, one of: `seen_working` (the situation came up and went right), `code_only` (you read it in the code), `not_met` (it did not come up).
+             * @enum {string}
+             */
+            readonly because: "weak_fix" | "wrong_cause" | "no_fix" | "not_a_problem" | "bad_claim" | "other_problem" | "before_fix" | "seen_working" | "code_only" | "not_met";
         };
         /** BrainReportOut */
         readonly BrainReportOut: {
@@ -71750,6 +71755,11 @@ export interface components {
              */
             readonly early_held: number;
             /**
+             * Reasons
+             * @description The `judged` fixes by whether they held and what the last check of each said.
+             */
+            readonly reasons: readonly components["schemas"]["BrainFixReason"][];
+            /**
              * Levels
              * @description Every level, least first.
              */
@@ -71759,6 +71769,21 @@ export interface components {
              * @description The open findings the level offers, best first, at most 200. No number of them a day: all of them are to be worked.
              */
             readonly may_fix: readonly components["schemas"]["BrainOutputOut"][];
+        };
+        /**
+         * BrainFixReason
+         * @description How many judged fixes held, or did not, for one reason.
+         */
+        readonly BrainFixReason: {
+            /** Held */
+            readonly held: boolean;
+            /**
+             * Because
+             * @description `brain_mark_prediction`'s reason; `not_said` for a check that gave none; `unchecked`: no check says so, the problem was only not seen again, or was seen again or reopened.
+             */
+            readonly because: string;
+            /** Fixes */
+            readonly fixes: number;
         };
         /**
          * BrainAuditOut

@@ -174,10 +174,10 @@ def test_a_later_run_is_told_what_is_due_marks_it_once_and_the_scorecard_counts_
     assert [p["id"] for p in doc["predictions_due"]] == [a.pk, b.pk]
     BrainRunContext.model_validate(doc)
     assert any("brain_mark_prediction" in line and "Predictions" in line for line in context.prompt_lines(nxt))
-    judgment.mark(nxt, a.pk, held=False, why="two sessions hit it again")
-    judgment.mark(nxt, b.pk, held=True, why="no session hit it")
+    judgment.mark(nxt, a.pk, held=False, why="two sessions hit it again", because="weak_fix")
+    judgment.mark(nxt, b.pk, held=True, why="no session hit it", because="not_met")
     with pytest.raises(judgment.JudgmentError):
-        judgment.mark(nxt, a.pk, held=True, why="changed my mind")
+        judgment.mark(nxt, a.pk, held=True, why="changed my mind", because="not_met")
     a.refresh_from_db()
     assert a.judgment["prediction"] is None and a.judgment["scored"][0]["held"] is False
     assert context.document(nxt)["predictions_due"] == []
@@ -191,7 +191,7 @@ def test_a_run_marks_only_its_own_learners_findings(w):
     out = _emit(run, src)
     BrainOutput.objects.filter(pk=out.pk).update(subject="other")
     with pytest.raises(judgment.JudgmentError):
-        judgment.mark(run, out.pk, held=True, why="not this run's to mark")
+        judgment.mark(run, out.pk, held=True, why="not this run's to mark", because="not_met")
 
 
 def _post(u, out, body):
@@ -292,9 +292,9 @@ def test_a_later_check_that_a_fix_did_not_hold_opens_the_finding_again(w):
     BrainOutput.objects.filter(pk__in=(old.pk, held.pk)).update(status_at=timezone.now() - dt.timedelta(days=5),
                                                                 last_seen_at=timezone.now() - dt.timedelta(days=60))
     nxt = _later(w, run)
-    judgment.mark(nxt, old.pk, held=False, why="two sessions hit it again")
-    judgment.mark(nxt, fresh.pk, held=False, why="seen just before the fix")
-    judgment.mark(nxt, held.pk, held=True, why="no session hit it")
+    judgment.mark(nxt, old.pk, held=False, why="two sessions hit it again", because="weak_fix")
+    judgment.mark(nxt, fresh.pk, held=False, why="seen just before the fix", because="weak_fix")
+    judgment.mark(nxt, held.pk, held=True, why="no session hit it", because="not_met")
     for o in (old, fresh, held):
         o.refresh_from_db()
     assert (old.status, fresh.status, held.status) == ("open", "done", "done")
@@ -318,3 +318,14 @@ def test_a_run_links_the_fix_of_a_finding_it_saw_last_by_id_alone(w):
     assert findings.add_link(run, first.pk, "https://github.com/x/y/pull/4") is None      # another run saw it since
     BrainOutput.objects.filter(pk=first.pk).update(state=BrainOutput.WITHDRAWN)
     assert findings.add_link(nxt, first.pk, "https://github.com/x/y/pull/5") is None
+
+
+@pytest.mark.parametrize(("held", "because"), [(False, "seen_working"), (True, "weak_fix"), (False, "")])
+def test_a_mark_says_why_in_words_that_fit_it_or_nothing_is_marked(w, held, because):
+    run, [src] = _run(w)
+    a = _emit(run, src, key="a")
+    _due(a)
+    nxt = _later(w, run)
+    with pytest.raises(judgment.JudgmentError, match="one of"):
+        judgment.mark(nxt, a.pk, held=held, why="what showed it", because=because)
+    assert [p["id"] for p in context.document(nxt)["predictions_due"]] == [a.pk]

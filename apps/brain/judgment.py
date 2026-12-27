@@ -8,7 +8,9 @@ true or false by `check_by`; and the `link` of the PR or task acting on it. High
 
 A prediction is marked `held` or not by a later run of the same learner and subject (`brain_mark_prediction`), which is
 told the ones due (`due_for`, in its context). A marked one moves to `scored` with the confidence it was made at, so the
-scorecard says how often each band of confidence is right (`bands`). A pending prediction outlives a repeat (`folded`):
+scorecard says how often each band of confidence is right (`bands`). A mark also says `because`: what a miss was (`MISSED`:
+the fix was too weak, the cause was wrong, there never was a fix, ...) or what a success rests on (`HELD`: seen going right,
+or only not met). It explains the record and never changes it: the learner's own word may not excuse a fix that failed. A pending prediction outlives a repeat (`folded`):
 a finding seen weekly would otherwise never be checked. `restate` is the people's (and an admin agent's) correction of
 an open finding's words and judgment, its evidence left alone, and its waiting prediction too unless a new one is given."""
 from __future__ import annotations
@@ -33,6 +35,11 @@ MAX_CHECK_DAYS = 90
 MAX_DUE_IN_CONTEXT = 20
 #: How many marked predictions an output keeps.
 SCORED_KEPT = 20
+#: Why a prediction did not come true. The first is what to do again, the second what to think again; from `bad_claim` on,
+#: the check says little about the fix.
+MISSED = ("weak_fix", "wrong_cause", "no_fix", "not_a_problem", "bad_claim", "other_problem", "before_fix")
+#: What a prediction that came true rests on: the situation came up and went right, the code was read, or it never came up.
+HELD = ("seen_working", "code_only", "not_met")
 #: The confidence bands of the scorecard, as (from, below).
 BANDS = ((0.0, 0.5), (0.5, 0.7), (0.7, 0.9), (0.9, 1.01))
 #: How fast what a learner was sure of stops being believed: half of it every this many days since the problem last
@@ -144,19 +151,22 @@ def due_for(run: BrainRun, *, limit: int = MAX_DUE_IN_CONTEXT, now=None) -> list
             for p, o in rows[:limit]]
 
 
-def mark(run: BrainRun, output_id: int, *, held: bool, why: str) -> BrainOutput:
+def mark(run: BrainRun, output_id: int, *, held: bool, why: str, because: str) -> BrainOutput:
     """Mark the pending prediction of one of this run's own findings as having held or not, and say what showed it. One
     that did not hold reopens a finding whose fix was in place: the problem did not stop (`findings.reopen`)."""
     from . import findings  # noqa: PLC0415 — cycle: findings -> judgment
     from .emit import _scrub  # noqa: PLC0415 — cycle: emit -> findings -> judgment
 
+    if because not in (HELD if held else MISSED):
+        raise JudgmentError(f"because, for one that {'held' if held else 'did not hold'}, is one of: "
+                            f"{', '.join(HELD if held else MISSED)}")
     with transaction.atomic():
         o = _pending(run).select_for_update(of=("self",)).filter(pk=output_id).first()
         p = (o.judgment or {}).get("prediction") if o is not None else None
         if not p:
             raise JudgmentError(f"output {output_id} has no prediction waiting to be marked here")
         now = timezone.now()
-        marked = {**p, "held": bool(held), "why": _scrub(why.strip())[:600], "at": now.isoformat(), "run": run.pk}
+        marked = {**p, "held": bool(held), "because": because, "why": _scrub(why.strip())[:600], "at": now.isoformat(), "run": run.pk}
         o.judgment = {**o.judgment, "prediction": None, "scored": [*(o.judgment.get("scored") or []), marked][-SCORED_KEPT:]}
         o.save(update_fields=["judgment", "updated_at"])
     facts.prediction_checked(o, held=held, confidence=marked.get("confidence"), at=now)
