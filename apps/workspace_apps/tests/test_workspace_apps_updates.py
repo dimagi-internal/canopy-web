@@ -117,6 +117,34 @@ def test_an_update_that_narrows_the_salesforce_calls_is_flagged_too():
     assert template_diff.changes(old, copy.deepcopy(old)) == []
 
 
+_G = {"provider": "google", "as": "viewer", "reads": [{"method": "GET", "path": "files"}], "writes": []}
+
+
+@pytest.mark.parametrize("before, after, says", [
+    ([], [_G], ["lets the app's pages read more from Google Drive than before"]),
+    ([], [{**_G, "reads": [{"method": "GET", "path": "gmail/profile"}, {"method": "GET", "path": "files"}]}],
+     ["lets the app's pages read more from Gmail and Google Drive than before"]),
+    ([_G], [{**_G, "writes": [{"method": "POST", "path": "gmail/drafts"}]}],
+     ["lets the app's pages change records in Gmail that they could not before"]),
+    ([_G], [], ["takes away some of the Google Drive calls the app's pages could make"]),
+    ([_SF_WRITE], [_SF_WRITE, _G], ["lets the app's pages read more from Google Drive than before"]),
+    ([_SF_WRITE], [{**_SF_WRITE, "as": "shared", "agent": "eva"}],
+     ["changes whose Salesforce connection the app's pages use"]),
+])
+def test_a_connection_change_names_the_service_it_reaches(before, after, says):
+    found = template_diff.changes(_with_connections(_hiring(), before), _with_connections(_hiring(), after))
+    assert found == says
+
+
+def test_release_notes_over_the_limit_are_refused_never_cut():
+    m = copy.deepcopy(services.bundled_manifest("hiring"))
+    m["changelog"] = "x" * mf.MAX_CHANGELOG
+    assert mf.validate(m)["changelog"] == m["changelog"]
+    m["changelog"] += "x"
+    with pytest.raises(ValueError, match="changelog: is 5,001 characters; at most 5,000.*only what this version"):
+        mf.validate(m)
+
+
 def test_an_overlay_cannot_add_a_connections_line_and_compose_validates():
     from apps.workspace_apps import overlay
 

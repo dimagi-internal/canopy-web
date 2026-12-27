@@ -7,6 +7,8 @@ docs/architecture/logging.md.
     scripts/logs.py slow [--where TEXT]       slow routes by total time, with their queries
     scripts/logs.py request <request id>      every line of one request
     scripts/logs.py runner <name>             warnings a runner sent, and its refused requests
+    scripts/logs.py broker [<name>]           what machines' root brokers did and refused; the name of
+                                              a runner, an agent or a turn's id
     scripts/logs.py volume                    which logger writes how much
 
 `--hours 24` sets how far back, `--where` keeps lines holding a text, `--query` prints the
@@ -57,6 +59,11 @@ def queries(what: str, name: str = "", where: str = "") -> list[tuple[str, str]]
             (f"what canopy refused {name}",
             f'filter logger = "django.request" and credential = "{runner_key}"{also} | stats count(*) as n, '
             "max(@timestamp) as last by request, status_code, refusal | sort n desc | limit 30")],
+        "broker": [("what the root brokers did and refused",
+            'filter logger = "canopy.broker"'
+            + (f' and (caller = "{name}" or agent = "{name}" or turn = "{name}")' if name else "")
+            + f"{also} | stats sum(count) as n, max(@timestamp) as last "
+            "by broker, outcome, caller, op, role, agent, turn, claimed, why | sort last desc | limit 100")],
         "volume": [("lines and characters per logger",
             f'filter ispresent(@message){also} | stats count(*) as n, sum(strlen(@message)) as chars by logger, severity '
             "| sort chars desc | limit 40")],
@@ -103,8 +110,8 @@ def show(rows: list[dict]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["errors", "refused", "slow", "request", "runner", "volume"])
-    p.add_argument("name", nargs="?", default="", help="the request id, or the runner's name")
+    p.add_argument("what", choices=["errors", "refused", "slow", "request", "runner", "broker", "volume"])
+    p.add_argument("name", nargs="?", default="", help="the request id, or the runner's name; for broker, see above")
     p.add_argument("--hours", type=float, default=24)
     p.add_argument("--where", default="")
     p.add_argument("--profile", default="")

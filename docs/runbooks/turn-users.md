@@ -13,12 +13,16 @@ queues it again.
 Read the runner's checks (`GET /api/harness/runners/{id}`). No shell is needed.
 
 - **`turn_users`** green: the box's self check passed, with how many of the last day's turns ran as their own user.
-  Amber: some turn could not, and why the last one could not. Red: the self check failed, naming each line.
+  `(no agent)` counts turns that work in a repo as no agent: they run as the runner.
+  Amber: some turn could not, and why the last one could not; or the last self check is more than 12 hours old (read
+  `systemctl status canopy-turn-self-check.service`); or the box has never read its settings from canopy-web (read
+  `journalctl -u canopy-egress-sync.service`). Red: the self check failed, naming each line.
 - **`shared_env`**: the toolchain's last build. Amber: the last one failed, or root has not looked for new versions
   for six hours; the tools in use are the ones before it. Refresh the runner to try again now.
 
 The self check (`turn_self_check.py`) makes a throwaway agent, starts a real turn as its user, and asks it what it
-can and can't do: see the runner's config, the key broker, another agent's folders or another home (no); write its
+can and can't do: see the runner's config, the key broker, another agent's folders, another user's processes or another
+home (no); write its
 own home, session and clone, commit there, load every plugin and its hooks (yes). Root runs it when anything it tests
 changed, every 6 hours, and every 30 minutes while it fails. By hand, as root on a box:
 
@@ -35,6 +39,7 @@ It prints a PASS or FAIL per property. A FAIL is a finding about that box (syste
 | That Claude login is a folder of the runner's | Give the runner its logins as tokens |
 | No plugins to give the turn | The runner has none installed: read its bootstrap log |
 | The turn broker isn't answering | `systemctl status canopy-turn-broker.service`; root reinstalls it within a minute when it is not this box's code |
+| Another agent on this machine has that user name | Rename the runner or the agent: their two names join into one that is taken |
 | Couldn't make the turn's folders | Read `journalctl -u canopy-turn-broker.service`: it names the folder |
 
 The runner's side is in `journalctl -u 'canopy-runner@*' | grep "own user"`. While a turn runs,
@@ -53,7 +58,7 @@ its turns run as the runner: `turn_broker.py --release <runner-id> <agent>`.
 
 ## Known limits
 
-- A confined or sensitive-data turn always runs as the runner.
+- A confined or sensitive-data turn always runs as the runner, and so does one with no agent.
 - A turn user has no `~/.config/gogcli` (the box's shared gog client).
 - A runner's own Playwright browsers are not replaced: the shared folder is read-only, so a turn that needs another
   version installs it in its own home.

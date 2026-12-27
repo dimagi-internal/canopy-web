@@ -281,6 +281,29 @@ class RunnerEgressIn(Schema):
 class BoxEgressIn(Schema):
     # An `X-Canopy-Aws-Proof` value for this URL: the box's instance role.
     proof: str
+    # What the box's root daemons did or refused since the last call, counted (`BrokerRecordIn`),
+    # for canopy-web's log. Each is read by itself: one that does not fit is left out, and the
+    # settings are answered all the same.
+    broker_records: list[dict] = []
+
+
+class BrokerRecordIn(Schema):
+    """One thing a root daemon did (`used`), would not do (`refused`) or could not (`failed`),
+    `count` times (`runner/ec2/cloud_runner.py::broker_records`). Ids and the daemon's own words."""
+
+    broker: Literal["kms", "aws", "turn", "job"]
+    outcome: Literal["used", "refused", "failed"]
+    caller: str = Field(max_length=100)  # the runner's name, or the machine's user
+    op: str = Field("", max_length=32)
+    agent: str = Field("", max_length=64)
+    turn: str = Field("", max_length=36)
+    role: str = Field("", max_length=64)
+    # The fields above that are only what the caller said; the others are the kernel's and root's word.
+    claimed: list[str] = Field(default=[], max_length=8)
+    why: str = Field("", max_length=200)
+    count: int = Field(1, ge=1, le=10**9)
+    first_at: int = 0  # epoch seconds, by the box's clock
+    last_at: int = 0
 
 
 class BoxEgressRunnerOut(Schema):

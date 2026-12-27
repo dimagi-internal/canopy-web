@@ -40,6 +40,7 @@ from .claim import DEFAULT_LEASE_SECONDS
 from .dispatch_approval import KEY as DISPATCH_APPROVAL_KEY
 from .ledger import append_events
 from .models import Runner, RunnerDrill, Turn, TurnEvent
+from .requeue import back_in_queue
 from .routing import EXECUTING, MIDTURN_FAILED
 from .session_ownership import NONE as NO_OWNER
 from .session_ownership import Declared
@@ -836,7 +837,8 @@ def mark_running(turn: Turn, *, session_id: str = "") -> Turn:
 
 
 def finish_turn(
-    turn: Turn, *, status: str, result_note: str = "", allow_queued: bool = False
+    turn: Turn, *, status: str, result_note: str = "", allow_queued: bool = False,
+    claimed_at: dt.datetime | None = None,
 ) -> Turn:
     """Transition CLAIMED|RUNNING|NEEDS_HUMAN -> DONE|FAILED|MISSED|CANCELLED. A
     no-op (no event, no field writes) if the turn is already terminal —
@@ -847,12 +849,18 @@ def finish_turn(
     `allow_queued=True` is the scheduler's opt-in — it is a different actor, and
     a slot nobody ever picked up is the textbook MISSED. Without it, supersede
     would silently skip queued occurrences and the board would accumulate them.
+
+    `claimed_at` names the claim being finished: every write below then holds only while
+    the turn is on that claim, so a late report never ends (or logs out) another run.
     """
+    claim = {"claimed_at": claimed_at} if claimed_at is not None else {}
     if status not in (Turn.DONE, Turn.FAILED, Turn.MISSED, Turn.CANCELLED):
         raise ValueError(f"finish status must be done|failed|missed|cancelled, got {status!r}")
     # Whatever happens below — terminal, or back to the queue — the turn stops
-    # executing on its runner, so the agent logins issued for it die now.
-    revoke_for_turn(turn.pk)
+    # executing on its runner, so the agent logins issued for it die now. A finish that
+    # names its claim revokes with the UPDATE that proves the claim is still that one.
+    if not claim:
+        revoke_for_turn(turn.pk)
     if sensitivity.is_sensitive(turn):
         result_note = sensitivity.withheld_note(result_note)  # every path below stores it
 
@@ -868,11 +876,12 @@ def finish_turn(
     # session and stays terminal, so it is never typed twice.
     if status == Turn.FAILED and turn.rides_turn_id and not turn.session_key:
         ref = {**(turn.origin_ref or {}), MIDTURN_FAILED: True}
-        waiting = Turn.objects.filter(
-            pk=turn.pk, status__in=[Turn.CLAIMED, Turn.RUNNING], session_key=""
-        ).update(status=Turn.QUEUED, claimed_by=None, claimed_at=None, lease_expires_at=None,
-                 started_at=None, rides_turn=None, origin_ref=ref, result_note=result_note,
-                 cli="")
+        with transaction.atomic():   # nobody claims it before its logins are revoked
+            waiting = Turn.objects.filter(
+                pk=turn.pk, status__in=[Turn.CLAIMED, Turn.RUNNING], session_key="", **claim,
+            ).update(**back_in_queue(rides_turn=None, origin_ref=ref, result_note=result_note))
+            if waiting and claim:
+                revoke_for_turn(turn.pk)
         turn.refresh_from_db()
         if waiting:
             append_events(turn, [{"kind": "status", "payload": {
@@ -927,20 +936,12 @@ def finish_turn(
         and turn.attempts < MAX_SESSIONLESS_RETRIES
         and not RunnerDrill.objects.filter(turn=turn).exists()
     ):
-        requeued = Turn.objects.filter(
-            pk=turn.pk, status__in=[Turn.CLAIMED, Turn.RUNNING], session_key=""
-        ).update(
-            status=Turn.QUEUED,
-            attempts=F("attempts") + 1,
-            claimed_by=None,
-            claimed_at=None,
-            lease_expires_at=None,
-            started_at=None,
-            result_note=result_note,
-            # Picked again at the next claim: no session was made, so nothing
-            # holds it to the CLI that failed to start (`clis.allowed`).
-            cli="",
-        )
+        with transaction.atomic():   # nobody claims it before its logins are revoked
+            requeued = Turn.objects.filter(
+                pk=turn.pk, status__in=[Turn.CLAIMED, Turn.RUNNING], session_key="", **claim,
+            ).update(**back_in_queue(attempts=F("attempts") + 1, result_note=result_note))
+            if requeued and claim:
+                revoke_for_turn(turn.pk)
         turn.refresh_from_db()
         if requeued:
             # Its riders were typed into a session it never reached; they do
@@ -1027,7 +1028,7 @@ def finish_turn(
 
     # close_turn also tells the debugger about a turn that really ENDED failed —
     # one requeued sessionless, or a rider sent back to wait, returned above.
-    if not close_turn(turn, status, result_note, from_states=from_states,
+    if not close_turn(turn, status, result_note, from_states=from_states, where=claim,
                       drill_summary=drill_summary):
         return turn
     if stop_ignored:
@@ -1140,9 +1141,8 @@ def requeue_capped_session(turn: Turn, *, attempt: str, note: str = "") -> bool:
     # Guarded on the finish this report is about, so a late one never moves another run.
     moved = Turn.objects.filter(
         pk=turn.pk, status=Turn.DONE, claimed_by=runner, finished_at=turn.finished_at,
-    ).update(status=Turn.QUEUED, claimed_by=None, claimed_at=None, lease_expires_at=None,
-             started_at=None, finished_at=None, session_key="", cli="", chat_session=None,
-             canopy_session=None, origin_ref=ref, result_note=note)
+    ).update(**back_in_queue(finished_at=None, session_key="", chat_session=None, canopy_session=None,
+                              origin_ref=ref, result_note=note))
     if not moved:
         return False
     turn.refresh_from_db()
@@ -1160,9 +1160,7 @@ def _back_in_queue(turn: Turn, runner: Runner, attempt: str, note: str) -> bool:
     # Guarded on the claim this report is about, so a late one never moves another run.
     moved = Turn.objects.filter(
         pk=turn.pk, status__in=list(EXECUTING), claimed_by=runner, claimed_at=turn.claimed_at,
-    ).update(status=Turn.QUEUED, claimed_by=None, claimed_at=None, lease_expires_at=None,
-             started_at=None, rides_turn=None, session_key="", cli="", origin_ref=ref,
-             result_note=note)
+    ).update(**back_in_queue(rides_turn=None, session_key="", origin_ref=ref, result_note=note))
     turn.refresh_from_db()
     if moved:
         append_events(turn, [{"kind": "status", "payload": {

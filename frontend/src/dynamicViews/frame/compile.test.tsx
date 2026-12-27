@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
-import { compile } from './compile'
+import { compile, transpile } from './compile'
 
 afterEach(cleanup)
 
@@ -28,5 +28,22 @@ describe('compile', () => {
   it('refuses code that defines no View, and reports a syntax error', () => {
     expect(() => compile('function Other() { return null }')).toThrow(/does not define/)
     expect(() => compile('function View( { return <div> }')).toThrow()
+  })
+
+  it('draws a tag written right after a keyword, as a minifier leaves it', () => {
+    const View = compile(`
+      const Row=({n})=>{switch(n){case 1:return<b>one</b>;default:return<><i>many</i></>}};
+      function*rows(){yield<Row n={1}/>;yield<Row n={2}/>}
+      function View(){if(typeof<b/>!=="object")return<p>no</p>;else return<div>{[...rows()].map((r,k)=><span key={k}>{r}</span>)}</div>}
+    `)
+    render(<View />)
+    expect(screen.getByText('one')).toBeTruthy()
+    expect(screen.getByText('many')).toBeTruthy()
+    expect(screen.queryByText('no')).toBeNull()
+  })
+
+  it('leaves names that only end in a keyword alone', () => {
+    expect(transpile('const myreturn = 1; x.return\n(<p/>)')).not.toMatch(/return React/)
+    expect(transpile('function View() { return <p/> }')).toContain('return React.createElement(')
   })
 })

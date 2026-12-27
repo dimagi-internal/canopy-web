@@ -54,7 +54,7 @@ def test_the_other_loaders_retry_too(cloud_runner, monkeypatch, loader, names):
 
 def test_a_failure_is_logged_once_not_every_call(cloud_runner, monkeypatch):
     logged = []
-    monkeypatch.setattr(cloud_runner, "_log", logged.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logged.append(m))
     _unimportable(monkeypatch, "canopy_transcript")
     for _ in range(5):
         assert cloud_runner._transcript_core() is None

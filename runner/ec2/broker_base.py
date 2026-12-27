@@ -31,8 +31,52 @@ HEAD_DEADLINE_SECONDS = 5.0
 
 def logger(name: str):
     def log(msg: str) -> None:
-        print(f"[{name}] {msg}", flush=True)
+        # One call, one journal line, whatever is quoted in it: only this daemon starts a line.
+        print(f"[{name}] {' '.join(str(msg).splitlines())}", flush=True)
     return log
+
+
+# ── the record of what a daemon did ─────────────────────────────────────────
+#
+# One `record {...}` line for each thing a daemon did for a caller (`used`), would not do (`refused`)
+# or could not (`failed`). Root reads them from the journal every minute and sends them to canopy-web
+# (`cloud_runner.broker_records`; docs/architecture/logging.md), so neither the caller nor its runner
+# has a hand in it. `uid`, and a `turn` from `peer_turn`, are the kernel's and root's word; the fields
+# listed in `claimed` are only what the request said.
+
+_TURN = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+_AGENT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+#: Where root starts an agent's turn as its own user (`turn_names.unit_name`). In system.slice, so not
+#: a unit a user made for itself.
+_TURN_UNIT = re.compile(rf"^0::/system\.slice/canopy-turn-({_TURN.pattern})-\d+\.service(?:/|$)", re.M)
+
+
+def record(log, outcome: str, uid: int, said: str = "", **facts) -> None:
+    doc = {"outcome": outcome, "uid": uid, **{k: v for k, v in facts.items() if v}}
+    log("record " + json.dumps({**doc, "said": said[:500]} if said else doc))
+
+
+def named(req, ops) -> dict:
+    """The operation, turn and agent a request names, when they are well formed: its word only."""
+    if not isinstance(req, dict):
+        return {}
+    op, turn, agent = req.get("op"), req.get("turn"), req.get("slug") or req.get("agent")
+    said = {"turn": turn if isinstance(turn, str) and _TURN.fullmatch(turn) else "",
+            "agent": agent if isinstance(agent, str) and _AGENT.fullmatch(agent) else ""}
+    return {"op": op if isinstance(op, str) and op in ops else "", **said, "claimed": [k for k, v in said.items() if v]}
+
+
+def peer_turn(sock: socket.socket, uid: int, proc: str = "/proc") -> str:
+    """The turn whose unit the connecting process runs in, from the kernel, or ""."""
+    try:
+        pid = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[0]
+        # Its uid again: a process that has gone may have left its pid to another user's.
+        if pid <= 0 or os.stat(f"{proc}/{pid}").st_uid != uid:
+            return ""
+        found = _TURN_UNIT.search(pathlib.Path(f"{proc}/{pid}/cgroup").read_text())
+    except (OSError, ValueError):
+        return ""
+    return found.group(1) if found else ""
 
 
 class Refused(Exception):
@@ -150,8 +194,10 @@ def read_body(sock, rest: bytes, size: int, deadline: float) -> bytes:
 
 class RunnerRequest(socketserver.BaseRequestHandler):
     """One request from a runner of this machine: a JSON line, answered with one. A daemon says who
-    may ask (`caller`) and what the answer is (`reply`)."""
+    may ask (`caller`) and what the answer is (`reply`). Each is recorded (`record`), but for a
+    `status`; a daemon that answers a request itself records it itself."""
     name = "broker"
+    ops: dict | tuple = ()   # the operations it knows, for the record
 
     def log(self, msg: str) -> None:
         raise NotImplementedError
@@ -171,25 +217,30 @@ class RunnerRequest(socketserver.BaseRequestHandler):
         except OSError:
             uid = -1
         line, rest = read_head(conn, time.monotonic() + HEAD_DEADLINE_SECONDS)
-        caller = self.caller(uid)
+        caller, req, outcome = self.caller(uid), None, "refused"
         if caller is None:
             reply = {"error": f"uid {uid} is not a runner on this machine"}
         elif line is None:
             reply = {"error": "No whole request arrived."}
         else:
             try:
-                reply = self.reply(json.loads(line.decode()), rest, caller)
+                req = json.loads(line.decode())
+                reply = self.reply(req, rest, caller)
             except ValueError:   # not JSON, not UTF-8
                 reply = {"error": "That isn't a request."}
             except Refused as exc:
                 reply = {"error": str(exc), **exc.extra}
             except Exception as exc:  # noqa: BLE001 - one request never takes the daemon down
                 self.log(f"uid {uid}: {type(exc).__name__}: {exc}")
+                outcome = "failed"
                 reply = {"error": f"The {self.name} hit an error."}
         if reply is None:
             return
+        what = named(req, self.ops)
         if "error" in reply:
-            self.log(f"uid {uid}: {reply['error']}")
+            record(self.log, outcome, uid, reply["error"], **what)
+        elif what.get("op") != "status":
+            record(self.log, "used", uid, **what)
         send_line(conn, reply)
 
 

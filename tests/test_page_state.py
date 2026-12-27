@@ -273,3 +273,23 @@ def test_origin_of_reads_only_a_string_resource():
     assert page_state.origin_of({}) == ""
     assert page_state.origin_of({"resource": " x://a?b "}) == "x://a"
     assert len(page_state.origin_of({"resource": "x://" + "a" * 900})) == 500
+
+
+def test_what_the_page_read_comes_back_as_the_tools_that_read_the_same():
+    """A page that declares no rows gave the agent an address and nothing else."""
+    from types import SimpleNamespace
+
+    from apps.mcp.tools.page import _page_out
+
+    out = _page_out(SimpleNamespace(id="s", page_state={"version": 3, "surface": "an agent", "reads": [
+        "/api/w/acme/agents/hal/?t=share-token", "/api/me/no-such-route/", 7]}))
+    assert out["state"]["reads"] == [{"tool": "get_agent", "args": {"slug": "hal", "workspace": "acme"}}]
+    # A page of a host site sends none, and nothing is made up for it.
+    assert "reads" not in _page_out(SimpleNamespace(id="s", page_state={"version": 1}))["state"]
+
+
+def test_a_reads_filters_come_back_as_the_tools_arguments():
+    from apps.mcp.api_tools import tool_call_for
+
+    call = tool_call_for("/api/tasks/?q=late%20ones&not_declared=1")
+    assert call["args"] == {"q": "late ones"}, call

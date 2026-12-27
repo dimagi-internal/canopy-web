@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 
+from .files import open_plain
 from .records import read_records
 from .rows import hands_back_to_human
 
@@ -57,7 +58,7 @@ def summarize_subagents(transcript: Path | None, cache: dict | None = None) -> l
         if not (entry.name.startswith("agent-") and entry.name.endswith(".jsonl")):
             continue
         try:
-            size = entry.stat().st_size
+            size = entry.stat(follow_symlinks=False).st_size
         except OSError:
             continue
         held = cache.get(entry.path) if cache is not None else None
@@ -145,7 +146,8 @@ def tool_summary(block: dict) -> str:
 
 def _meta(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text(errors="replace"))
+        with open_plain(path) as f:
+            data = json.loads(f.read().decode("utf-8", errors="replace"))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}

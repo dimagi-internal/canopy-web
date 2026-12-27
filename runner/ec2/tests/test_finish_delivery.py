@@ -9,6 +9,7 @@ finish was sent once. These pin both shut.
 from __future__ import annotations
 
 import http.client
+import io
 import socket
 
 import pytest
@@ -166,3 +167,104 @@ def test_every_finish_goes_through_the_kept_path():
     src = (pathlib.Path(__file__).resolve().parent.parent / "cloud_runner.py").read_text()
     sites = [line for line in src.splitlines() if "/finish\"" in line and "_api(" in line]
     assert len(sites) == 2, sites   # _post_finish's first send and its retry
+
+
+# ── a finish names the claim it ends ─────────────────────────────────────────
+
+FIRST, SECOND = "2030-01-01T10:00:00.000001Z", "2030-01-01T11:00:00.000002Z"
+
+
+def test_a_finish_and_its_replay_name_the_claim_they_end(cr, monkeypatch):
+    server = _Server(0, 200)
+    monkeypatch.setattr(cr, "_api", server)
+    cr._holds_claim({"id": "t1", "claimed_at": FIRST})
+    cr._post_finish("t1", {"status": "done"})
+    cr._holds_claim({"id": "t1", "claimed_at": SECOND})
+    cr._retry_pending_finishes(now=9e12)
+    assert [body["claimed_at"] for _m, _p, body in server.calls] == [FIRST, FIRST]
+
+
+def test_a_turn_with_no_known_claim_is_finished_as_it_is(cr, monkeypatch):
+    server = _Server(200, 200)
+    monkeypatch.setattr(cr, "_api", server)
+    cr._holds_claim({"id": "t1", "claimed_at": FIRST})
+    cr._post_finish("t2", {"status": "done"})
+    cr._holds_claim({"id": "t1"})
+    cr._post_finish("t1", {"status": "done"})
+    assert all("claimed_at" not in body for _m, _p, body in server.calls)
+
+
+def test_a_later_claims_kept_finish_outlives_the_earlier_ones_answer(cr, monkeypatch):
+    def api(method, path, body=None, **kw):
+        if body["claimed_at"] == FIRST and kw.get("quiet"):
+            # While the first claim's finish is being answered, the second's is kept.
+            cr._holds_claim({"id": "t1", "claimed_at": SECOND})
+            cr._post_finish("t1", {"status": "done"})
+            return 409, None
+        return 0, None
+
+    monkeypatch.setattr(cr, "_api", api)
+    cr._holds_claim({"id": "t1", "claimed_at": FIRST})
+    cr._post_finish("t1", {"status": "failed"})
+    cr._retry_pending_finishes(now=9e12)
+    assert cr._read_pending_finishes()["t1"]["body"] == {"status": "done", "claimed_at": SECOND}
+
+
+# ── what `_api` says of a turn, and of an error ──────────────────────────────
+
+class _Resp:
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return b"{}"
+
+
+@pytest.mark.parametrize("path, named", [
+    ("/turns/t-1/start", "t-1"), ("/turns/t-1/events", "t-1"),
+    ("/turns/t-1/transcript", "t-1"), ("/turns/t-1/live-text", "t-1"),
+    ("/turns/t-1/finish", None), ("/runners/r/claim", None), ("/runners/r/sessions", None),
+])
+def test_only_calls_that_add_to_a_turn_name_it_as_parent(cr, monkeypatch, path, named):
+    sent = []
+    monkeypatch.setattr(cr.urllib.request, "urlopen", lambda req, **k: sent.append(req) or _Resp())
+    cr._api("POST", path, {})
+    assert sent[0].get_header("X-canopy-parent-turn") == named
+
+
+def test_an_errors_reason_goes_only_to_the_caller_that_asks(cr, monkeypatch, capsys):
+    def refuse(req, **k):
+        raise cr.urllib.error.HTTPError(req.full_url, 409, "no", {}, io.BytesIO(b'{"error": "zk_wrap_missing"}'))
+
+    monkeypatch.setattr(cr.urllib.request, "urlopen", refuse)
+    assert cr._api("GET", "/x", quiet=True) == (409, None)
+    assert cr._api("GET", "/x", quiet=True, errors=True) == (409, {"error": "zk_wrap_missing"})
+    assert capsys.readouterr().out == ""
+
+
+def test_a_vault_this_box_has_no_key_for_fails_its_check(cr, monkeypatch, capsys):
+    reply = {"code": 409, "body": b'{"error": "zk_wrap_missing", "kv": 3, "detail": "private words"}'}
+
+    def answer(req, **k):
+        if reply["code"] != 200:
+            raise cr.urllib.error.HTTPError(req.full_url, reply["code"], "no", {}, io.BytesIO(reply["body"]))
+        return _Resp()
+
+    monkeypatch.setattr(cr.urllib.request, "urlopen", answer)
+    monkeypatch.setattr(cr, "_aws_proof_headers", lambda url: {"X-Proof": "p"})
+    monkeypatch.setattr(cr, "_VAULT_PROBE_AT", {})
+    cr._probe_agent_vault("hal")
+    assert cr._HEALTH["zk.hal"]["status"] == "fail"
+    reply["code"] = 403
+    cr._VAULT_PROBE_AT.clear()
+    cr._probe_agent_vault("hal")
+    assert "private words" not in capsys.readouterr().out
+    reply["code"] = 200
+    cr._VAULT_PROBE_AT.clear()
+    cr._probe_agent_vault("hal")
+    assert "zk.hal" not in cr._HEALTH
