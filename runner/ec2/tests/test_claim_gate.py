@@ -86,6 +86,67 @@ def test_a_burst_is_not_judged_on_memory_its_first_turns_will_take(box, monkeypa
     assert box.claim_gate()[0] is True
 
 
+_GIB = 1024 * 1024
+
+
+def _held(box, turn, *gib, minute=0):
+    """The running `turn` held each of `gib` in turn, a minute apart, the last one now."""
+    rec = box._TURN_MEMORY.setdefault(turn, {})
+    now = int(box.time.monotonic() // 60) - minute
+    rec["now_kb"] = int(gib[-1] * _GIB)
+    rec["recent"] = [(now - i, int(g * _GIB)) for i, g in enumerate(reversed(gib))][::-1]
+
+
+@pytest.fixture
+def big_box(box, monkeypatch):
+    """A fleet machine: 16 GB, its turns measured."""
+    monkeypatch.setattr(box, "MAX_CONCURRENT_TURNS", 30)
+    monkeypatch.setattr(box, "_TURN_MEMORY", {})
+    monkeypatch.setattr(box, "_memory_stalled", lambda: None)
+    box.free = lambda gib: monkeypatch.setattr(box, "_read_meminfo", lambda: (
+        f"MemTotal:       16077824 kB\nMemAvailable:    {int(gib * _GIB)} kB\n"))
+    return box
+
+
+def test_a_running_turns_next_test_run_is_left_room(big_box):
+    """Machines ran out of memory over half an hour after their last new turn: the turns running
+    there went between 0.4 and 2.5 GiB again and again, and were judged on the low moments."""
+    ids = [f"t{i}" for i in range(11)]
+    _in_flight(big_box, *ids)
+    for t in ids[1:]:
+        _held(big_box, t, 0.6, 0.6)
+    _held(big_box, ids[0], 0.6, 3.1, 0.6)
+    big_box.free(4.0)
+    claiming, reason, detail = big_box.claim_gate(now=1.0)
+    assert (claiming, reason) == (False, "memory")
+    assert "4.0 GiB free, 2.5 of it for a running turn that held that much more lately, < the 2.0 GiB" in detail
+    # While it holds that memory, the free figure says so already: it is not counted twice.
+    _held(big_box, ids[0], 0.6, 3.1)
+    assert big_box.claim_gate()[0] is True
+
+
+def test_what_a_turn_may_take_again_does_not_close_a_machine_with_room(big_box):
+    ids = [f"t{i}" for i in range(10)]
+    _in_flight(big_box, *ids)
+    # Ten turns, over 7 GB free, each of them after a heavy test run: one more fits.
+    for t in ids:
+        _held(big_box, t, 0.6, 4.0, 0.6)
+    big_box.free(7.0)
+    assert big_box.claim_gate()[0] is True
+    # A turn that once held 12 GiB is not expected to take more than a quarter of the machine.
+    _held(big_box, ids[0], 12.0, 0.6)
+    assert big_box.claim_gate()[0] is True
+
+
+def test_a_peak_long_past_and_a_turn_nobody_measured_hold_nothing_back(big_box):
+    _in_flight(big_box, "t0", "t1")
+    big_box._TURN_MEMORY["t1"] = {"pid": 7}
+    _held(big_box, "t0", 5.0, minute=big_box.GROW_BACK_MINUTES)
+    big_box._TURN_MEMORY["t0"]["now_kb"] = 0
+    big_box.free(2.1)
+    assert big_box.claim_gate()[0] is True
+
+
 def test_no_new_turn_while_work_waits_on_memory(box, monkeypatch, tmp_path):
     (tmp_path / "pressure").mkdir()
     reading = tmp_path / "pressure" / "memory"
