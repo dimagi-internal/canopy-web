@@ -213,7 +213,8 @@ def _vault(agent: Agent, settings: str, vh: dict | None = None, facts=None) -> d
     # one missing thing reported twice.
     vh = {**vh, "missing": [n for n in vh["missing"] if n != CANOPY_PAT_REF]}
     if vh["missing"]:
-        return _step("vault", title, TODO,
+        # A vault that holds values is there and in use: only what it lacks is left to do.
+        return _step("vault", "Add its missing secrets" if vh["stored"] else title, TODO,
                      f"It reads its secrets from canopy-web, but these are not stored anywhere: "
                      f"{', '.join(vh['missing'])}. Store each one here so its runners can read it.",
                      href=f"{settings}#credentials", action="Add the missing secrets")
