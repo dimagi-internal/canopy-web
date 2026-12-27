@@ -111,7 +111,8 @@ def list_sessions(
     `pr` (a PR it created or asked to merge — N, owner/name#N or a URL),
     `since` / `until` (last activity in [since, until)), `runner` (the runner it
     is on, by id or name — `?runner=<name>&state=active` is every open session on
-    a box, what `POST /transfer-all` moves), `of_user` (one person's own sessions,
+    a box, what `POST /transfer-all` moves; on a box that stopped responding, what its
+    last report named), `of_user` (one person's own sessions,
     by canopy user id: the chats they started and the runner sessions on their own
     boxes — how a coach lists the sessions of someone who let it review them),
     `slack_channel` (a Slack channel id: the sessions that live in it — how an agent

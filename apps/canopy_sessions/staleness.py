@@ -20,6 +20,7 @@ from django.db.models import (
     BooleanField,
     Case,
     CharField,
+    DateTimeField,
     Exists,
     ExpressionWrapper,
     F,
@@ -454,6 +455,18 @@ def active(sessions, *, unseen: Q | None = None):
     sessions", read by the session list and the per-runner count alike. `unseen`: an
     `unseen_q()` already built for this request, for a list that asks it once per organisation."""
     return sessions.filter(status="active").exclude(unseen_q() if unseen is None else unseen)
+
+
+def open_on_box(sessions, *, unseen: Q | None = None):
+    """Sessions already narrowed to ONE runner that are open on it: `active`, plus, when the box
+    has stopped reporting, those its last report still named. `active` drops them because nobody
+    can continue them there, but they are what emptying that box has to move. One closed before
+    the box went quiet had left its reports by then, so it is not among them."""
+    last_named = Q(runner_binding__live_seen_at__gte=ExpressionWrapper(
+        F("runner_binding__runner__sessions_reported_at") - SESSION_LIVE_WINDOW,
+        output_field=DateTimeField()))
+    unseen = unseen_q() if unseen is None else unseen
+    return sessions.filter(status="active").filter(~unseen | last_named)
 
 
 def archive_stale_sessions(session_model) -> int:

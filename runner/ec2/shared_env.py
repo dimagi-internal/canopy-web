@@ -524,8 +524,9 @@ def browser_system_packages(gen: pathlib.Path, versions: set[str], env: dict, *,
 
 
 #: What agents' own tools need from Ubuntu, besides the browsers' libraries. Java runs CommCare's
-#: command-line checker, which opens a released app the way a phone would.
-TOOL_PACKAGES = frozenset({"default-jre-headless"})
+#: command-line checker, which opens a released app the way a phone would. ffmpeg (with ffprobe) cuts,
+#: joins and samples the videos agents render; the one Playwright downloads only records a page.
+TOOL_PACKAGES = frozenset({"default-jre-headless", "ffmpeg"})
 
 
 def box_packages(conf: dict, gen: pathlib.Path, pins: set[str], env: dict, *, run=subprocess.run) -> set[str]:

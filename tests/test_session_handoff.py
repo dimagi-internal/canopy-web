@@ -580,6 +580,28 @@ def test_transfer_all_moves_each_session_and_says_what_happened(ctx):
     assert {d["session_key"] for d in _due(ctx)} == {"one", "two"}
 
 
+def test_a_box_that_stopped_reporting_is_emptied_of_what_was_open_on_it(ctx):
+    """The box most in need of emptying is the one that went away. What its last report
+    named is still found by `?runner=` and moved; a task closed before it went quiet is not."""
+    went = timezone.now() - dt.timedelta(hours=5)
+    open_, closed, archived = (_session(ctx, "open"), _session(ctx, "closed-long-ago"),
+                               _session(ctx, "archived"))
+    Runner.objects.filter(pk=ctx.source.pk).update(last_heartbeat_at=went, sessions_reported_at=went)
+    RunnerBinding.objects.filter(session__in=[open_, archived]).update(live_seen_at=went)
+    RunnerBinding.objects.filter(session=closed).update(live_seen_at=went - dt.timedelta(days=2))
+    Session.objects.filter(pk=archived.pk).update(status=Session.ARCHIVED)
+
+    listed = ctx.c.get("/api/canopy-sessions/", {"runner": "haldimagi-mbp-cdp"}).json()
+    assert {x["id"] for x in listed} == {str(open_.id)}
+    assert ctx.c.get("/api/canopy-sessions/").json() == [], "the plain list still leaves a quiet box out"
+    body = {"from_runner": "haldimagi-mbp-cdp", "to_runner": "jj-mbp-cdp", "dry_run": True}
+    for dry, status in ((True, "would_move"), (False, "moved")):
+        out = ctx.c.post("/api/canopy-sessions/transfer-all", data={**body, "dry_run": dry},
+                         content_type="application/json").json()
+        assert {x["session_key"]: x["status"] for x in out["results"]} == {"open": status}
+    assert RunnerBinding.objects.get(session=open_).runner_id == ctx.laptop.id
+
+
 def test_handoffs_route_reports_each_transfer(ctx):
     s = _session(ctx)
     session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
