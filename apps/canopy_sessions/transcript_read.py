@@ -783,15 +783,20 @@ def repeated_rows(session: Session) -> set[int]:
     there: a file stored again further up the session, a new file that opens with the old
     one's history, or a file that repeats its own records.
 
-    A tool call's id is unique, so one seen twice marks a copy and how far it sits from
-    its original. A row is a copy only when the row that same distance back is identical
-    (role, words, tool call), so the same words said twice are never one."""
-    first: dict[str, int] = {}
-    marks: list[tuple[int, int]] = []       # (row, distance back to its original)
+    A tool call's id is unique, so one seen again marks a copy and how far it sits from
+    each earlier one. A row is a copy only when the row one of those distances back is
+    identical (role, words, tool call), so the same words said twice are never one. Every
+    earlier one counts, not only the first: two files that share a history and take turns
+    each end their own way, and such an ending is found only in that file's own last copy."""
+    held: dict[str, list[int]] = {}         # tool call id -> the rows that hold it
+    marks: list[tuple[int, str]] = []       # (row, its call), for each call seen before
     for index, call in (session.messages.filter(role=Message.TOOL_USE).order_by("turn_index")
                         .values_list("turn_index", "content__id")):
-        if call and first.setdefault(call, index) != index:
-            marks.append((index, index - first[call]))
+        if not call:
+            continue
+        if call in held:
+            marks.append((index, call))
+        held.setdefault(call, []).append(index)
     if not marks:
         return set()
     rows = {index: key for index, *key in session.messages.order_by().values_list(
@@ -801,7 +806,8 @@ def repeated_rows(session: Session) -> set[int]:
     for index, key in rows.items():
         i = bisect.bisect_left(at, index)
         # The copy's marks on either side of the row: its first and last rows have one.
-        if any(rows.get(index - back) == key for _, back in marks[max(i - 1, 0):i + 1]):
+        if any(rows.get(index - (mark - earlier)) == key for mark, call in marks[max(i - 1, 0):i + 1]
+               for earlier in held[call][:bisect.bisect_left(held[call], mark)]):
             out.add(index)
     return out
 
