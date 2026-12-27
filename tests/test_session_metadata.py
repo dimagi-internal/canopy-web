@@ -168,6 +168,7 @@ def test_a_caller_sets_only_the_allowlisted_keys(member):
         k: meta[k] for k in ("source", "origin_key", "opp_slug", "opp_run_id", "opp_step_skill", "x_anything")}
 
 
+@pytest.mark.guard
 def test_no_app_reads_the_host_namespace():
     """`x_` is the host's own: if canopy ever read a key there, a caller could steer it."""
     import pathlib

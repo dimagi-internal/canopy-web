@@ -175,6 +175,7 @@ def test_a_contact_principal_never_becomes_a_user():
     assert "user=" not in contact_return
 
 
+@pytest.mark.guard
 def test_the_contact_surfaces_operation_ids_survived_its_move_to_contacts():
     """The routes moved from apps/tokens to apps/contacts; their operationIds are
     MCP tool names and `generated.ts` keys, so they keep the published label."""

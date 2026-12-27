@@ -318,6 +318,7 @@ def _calls_missing_initiator() -> list[str]:
     return missing
 
 
+@pytest.mark.guard
 def test_every_production_caller_says_who_asked():
     """A new channel that forgets to pass `initiator` would record its turns as
     `unknown` (or, via the chat fallback, a person with no assurance) — silently.

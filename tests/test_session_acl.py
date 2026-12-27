@@ -248,6 +248,7 @@ ALLOWED_GRANTERS = {
 }
 
 
+@pytest.mark.guard
 def test_only_explicit_acts_grant_participation():
     offenders = []
     for src in iter_app_sources(("apps",), exclude=ALLOWED_GRANTERS,

@@ -37,6 +37,7 @@ def _inside(tree: ast.AST, node: ast.AST, class_name: str, func_name: str) -> bo
     return False
 
 
+@pytest.mark.guard
 def test_fernet_is_used_only_for_the_app_client_secret():
     paths = list(APP_DIR.rglob("*.py"))
     assert paths

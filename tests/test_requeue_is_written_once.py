@@ -4,6 +4,8 @@ from __future__ import annotations
 import ast
 import pathlib
 
+import pytest
+
 APPS = pathlib.Path(__file__).resolve().parent.parent / "apps"
 
 
@@ -14,6 +16,7 @@ def _queues_by_hand(tree: ast.AST) -> list[int]:
                     for k in call.keywords)]
 
 
+@pytest.mark.guard
 def test_no_update_queues_a_turn_with_fields_of_its_own():
     found = [f"{path.relative_to(APPS.parent)}:{line}" for path in sorted(APPS.rglob("*.py"))
              if "migrations" not in path.parts for line in _queues_by_hand(ast.parse(path.read_text()))]

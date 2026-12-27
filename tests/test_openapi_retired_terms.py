@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from apps.api.api import api
 
 RETIRED = ("canopy-pat",)
@@ -29,6 +31,7 @@ def _texts(node, path=""):
             yield from _texts(value, f"{path}/{i}")
 
 
+@pytest.mark.guard
 def test_no_route_or_schema_text_uses_a_retired_credential_term():
     schema = json.loads(json.dumps(api.get_openapi_schema()))
     hits = [

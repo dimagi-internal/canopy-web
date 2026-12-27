@@ -223,6 +223,7 @@ def test_the_pinned_tenant_route_is_unchanged(insider, default_workspace):
     assert _memberships(user) == {default_workspace.slug}
 
 
+@pytest.mark.guard
 def test_ensure_member_is_no_longer_called_from_any_create_path():
     """The structural assertion, because five copies is how this happened.
 

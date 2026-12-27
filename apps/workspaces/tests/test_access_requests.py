@@ -327,6 +327,7 @@ def test_invite_defaults_to_viewer_and_accept_grants_the_stored_role(org):
 # ---- structural: nothing else creates a membership --------------------------
 
 
+@pytest.mark.guard
 def test_only_invite_acceptance_approval_and_creation_create_memberships():
     """Every call that can CREATE a WorkspaceMembership in app code lives in a
     named, deliberate path: `_grant` (invite acceptance + request approval),

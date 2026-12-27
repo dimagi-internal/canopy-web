@@ -8,6 +8,8 @@ on the interpreter alone.
 """
 from __future__ import annotations
 
+
+import pytest
 from http.client import responses as stdlib_phrases
 
 from apps.api.api import api
@@ -42,6 +44,7 @@ def test_a_pre_313_default_description_is_rewritten():
         **_RFC9110_PHRASES, 200: "OK", 409: "A route's own words"}
 
 
+@pytest.mark.guard
 def test_the_document_carries_no_pre_313_phrase():
     schema = api.get_openapi_schema()
     found = [

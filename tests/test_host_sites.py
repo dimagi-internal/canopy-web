@@ -405,6 +405,7 @@ def test_an_injected_second_directive_is_refused_on_update():
     assert AppCredential.objects.get(pk=app_id).allowed_frame_origins == [LABS]
 
 
+@pytest.mark.guard
 def test_no_management_command_registers_a_site_or_writes_what_it_may_do():
     """A command would skip `embed_apps`' validation and the settings audit; the
     routes above (and their MCP tools) are the only way in."""
@@ -418,6 +419,7 @@ def test_no_management_command_registers_a_site_or_writes_what_it_may_do():
     assert offenders == []
 
 
+@pytest.mark.guard
 def test_the_host_site_and_authorized_app_tools_have_their_own_names():
     """The workspace's host sites and a person's authorized apps no longer share view
     names, so each route is published under its own name, unqualified."""

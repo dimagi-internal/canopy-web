@@ -509,6 +509,7 @@ def test_a_read_grant_lists_vaults_but_makes_none(w):
     assert r.status_code == 403 and "read-only" in r.json()["detail"]
 
 
+@pytest.mark.guard
 def test_every_exclusion_names_a_real_route_family():
     """The list cannot rot: each entry still matches some route MCP serves (or the whole
     family has left MCP, in which case it is dropped from here)."""
@@ -532,6 +533,7 @@ def test_every_exclusion_names_a_real_route_family():
         assert matches(lambda s, p=pattern: re.search(p, s) is not None), pattern
 
 
+@pytest.mark.guard
 def test_every_route_only_the_person_may_call_is_excluded():
     """A view that calls `_the_person_themself` refuses an act-as token, so a permission must
     never be asked for it: it would be refused after the person's passkey."""

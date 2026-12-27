@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import ast
 
+import pytest
+
 from tests._source import iter_app_sources
 
 HELPER = "apps/common/client_ip.py"
@@ -43,6 +45,7 @@ def _production_files():
     return iter_app_sources(SCAN_DIRS, exclude=(HELPER, *ALLOWED))
 
 
+@pytest.mark.guard
 def test_only_the_helper_reads_x_forwarded_for():
     offenders = [
         f"{src.rel}:{line}"

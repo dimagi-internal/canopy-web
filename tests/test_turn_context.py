@@ -68,6 +68,7 @@ def test_nothing_of_the_old_rule_is_left_behind():
         assert not hasattr(access, name), name
 
 
+@pytest.mark.guard
 def test_nothing_compares_a_turn_context_to_the_old_word_for_refused():
     # `.access == "none"` would now be false for everyone, which reads as allowing them.
     from tests._source import ROOT

@@ -171,6 +171,7 @@ def test_nobody_signed_out_reaches_it(w):
 
 # ---- off MCP -------------------------------------------------------------------------------------
 
+@pytest.mark.guard
 def test_no_learning_route_is_an_mcp_tool():
     from apps.api.api import api
 

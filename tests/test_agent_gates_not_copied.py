@@ -15,6 +15,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = "apps.agents.api"
 
@@ -62,6 +64,7 @@ def _api_aliases(tree: ast.AST, here: str) -> set[str]:
     return names
 
 
+@pytest.mark.guard
 def test_no_module_imports_a_private_agents_api_helper():
     offenders = _offenders()
     assert not offenders, (

@@ -9,6 +9,8 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
 from apps.events.services import CLIENT_SOURCES, SERVER_SOURCES, server_owned
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +48,7 @@ def _sources(tree: ast.Module) -> set[str]:
     return found
 
 
+@pytest.mark.guard
 def test_every_source_the_server_records_under_is_reserved():
     found = {(rel, s) for rel, tree in _writers() for s in _sources(tree)}
     assert len(found) > 25, "the scan no longer finds the server's events"
@@ -55,5 +58,6 @@ def test_every_source_the_server_records_under_is_reserved():
     assert not unused, f"nothing records under {sorted(unused)}: drop it from SERVER_SOURCES"
 
 
+@pytest.mark.guard
 def test_no_client_source_is_one_the_server_uses():
     assert not CLIENT_SOURCES & {s for _, tree in _writers() for s in _sources(tree)}

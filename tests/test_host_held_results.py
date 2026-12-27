@@ -839,6 +839,7 @@ def test_the_frame_reaches_the_socket_and_ag_ui_carries_it():
     assert got == [frame]
 
 
+@pytest.mark.guard
 def test_the_view_and_host_routes_are_not_mcp_tools():
     from apps.api.api import api
     from apps.mcp import api_tools
@@ -1036,6 +1037,7 @@ def _turn_in(w):
                                initiator_kind="user", idempotency_key=uuid.uuid4().hex)
 
 
+@pytest.mark.guard
 def test_an_agents_credentials_cannot_reach_the_view_read_route(w, host):
     """Every credential an agent's turn holds is refused at the View routes, so no turn can
     make canopy issue a View's delegated read: a conversation's caller token (it reaches
