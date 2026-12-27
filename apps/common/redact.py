@@ -19,7 +19,8 @@ Each redaction substitutes a ``‹redacted:<kind>›`` marker and is counted.
 from __future__ import annotations
 
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 _MARK = "‹redacted:{kind}›"
 
@@ -37,6 +38,17 @@ def _keep_prefix(kind: str, group: int = 1) -> Callable[[re.Match], str]:
         return f"{m.group(group)}{marker}"
 
     return _sub
+
+
+#: A name that says its value is a secret, whatever its case. Atomic, so a long word that repeats `TOKEN` and is
+#: never assigned costs one pass: no other split of the same word is tried.
+_SECRET_NAME = (r"(?>[A-Za-z0-9_]*?(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY))"
+                r"[A-Za-z0-9_]*+(?:-KEY[A-Za-z0-9_]*+)?")
+
+
+def _assigned(m: re.Match) -> str:
+    """An assignment with its value replaced: the name, the operator and the quotes stay."""
+    return f"{m.group(1)}{m.group(2)}{_MARK.format(kind='secret')}{m.group(4)}"
 
 
 # (compiled pattern, substitution) — applied IN ORDER.
@@ -57,16 +69,24 @@ _PATTERNS: list[tuple[re.Pattern[str], Callable[[re.Match], str]]] = [
     # Sensitive KEY = value / KEY: value assignments. Keep the name + operator.
     # Tried only where a word starts: the name's leading `*` covers the rest of the word, and trying it again at every
     # character makes one long unbroken string (a hex or base64 blob) take minutes.
+    # A quote may be escaped (`\"`): a tool result often holds a file inside a JSON string.
     (
-        re.compile(
-            r"(?<![A-Za-z0-9_])((?:[A-Za-z0-9_]*"
-            r"(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|PRIVATE[_-]?KEY|"
-            r"ACCESS[_-]?KEY|CLIENT[_-]?SECRET)"
-            r"[A-Za-z0-9_]*)\s*[:=]\s*)"
-            r"(['\"]?)([^\s'\"]{6,})(\2)",
-            re.IGNORECASE,
-        ),
-        lambda m: f"{m.group(1)}{m.group(2)}{_MARK.format(kind='secret')}{m.group(4)}",
+        re.compile(r"(?<![A-Za-z0-9_])(" + _SECRET_NAME + r"\s*[:=]\s*)(\\{0,8}['\"]|)([^\s'\"]{6,})(\2)",
+                   re.IGNORECASE),
+        _assigned,
+    ),
+    # The same names quoted, as JSON writes them. The value must be quoted too: `"input_tokens": 1234567` is a count.
+    (
+        re.compile(r"(?<![A-Za-z0-9_])(" + _SECRET_NAME + r"\\{0,8}['\"]\s*:\s*)(\\{0,8}['\"])([^\s'\"]{6,})(\2)",
+                   re.IGNORECASE),
+        _assigned,
+    ),
+    # Any other setting named `..._KEY` in capitals (`INTERNAL_AUTH_KEY = "..."`), quoted or not. Most keys in code
+    # are not secrets (`cache_key`, `STORE_KEY = "app:view"`), so the value must be long and mix letters and digits.
+    (
+        re.compile(r"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]*+(?<=_KEY)(?:\\{0,8}['\"])?\s*[:=]\s*)(\\{0,8}['\"]|)"
+                   r"(?=[^\s'\"]{0,200}[0-9])(?=[^\s'\"]{0,200}[A-Za-z])([A-Za-z0-9+/=_.~!@#$%^&*-]{16,})(\2)"),
+        _assigned,
     ),
     # JWTs (three base64url segments).
     (
