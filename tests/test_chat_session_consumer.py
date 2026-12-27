@@ -6,6 +6,7 @@ everyone (the stub executes).
 """
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -496,10 +497,9 @@ async def test_heartbeat_renews_attach_count(monkeypatch):
     assert connected is True
     await _recv_match(comm, lambda f: f.get("event") == "session.state")
     await comm.send_json_to({"action": "presence.heartbeat", "data": {}})
-    # Give the consumer a tick to process, then assert renew fired for this session.
-    import asyncio
-    await asyncio.sleep(0.05)
-    assert str(session.id) in [str(s) for s in renewed]
+    async with asyncio.timeout(ARRIVES):
+        while str(session.id) not in [str(s) for s in renewed]:
+            await asyncio.sleep(0.01)
     await comm.disconnect()
 
 

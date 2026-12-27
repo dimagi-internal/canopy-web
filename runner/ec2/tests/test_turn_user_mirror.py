@@ -617,11 +617,12 @@ def test_an_agents_lent_logins_are_mounted_and_no_others(tb, tmp_path):
 
 
 def test_a_half_made_farm_is_cleared(tmp_path):
-    (tmp_path / ".abc.1.2").mkdir()
+    making = tmp_path / f".abc.{os.getpid()}.2"                       # its maker is running, here
+    making.mkdir()
     turn_farm.prune_farms(tmp_path)
-    assert (tmp_path / ".abc.1.2").is_dir()                       # one being made now
+    assert making.is_dir()                                        # one being made now
     turn_farm.prune_farms(tmp_path, now=time.time() + turn_farm.FARM_MAKING_SECONDS + 60)
-    assert not (tmp_path / ".abc.1.2").exists()
+    assert not making.exists()
 
 
 def test_old_farms_go_one_a_pass_and_never_the_last_used(tmp_path):
@@ -1195,7 +1196,13 @@ def test_a_turn_users_relay_leaves_its_state_readable_by_the_runner(cloud_runner
         assert (attempt / "host.json").stat().st_mode & 0o777 == 0o660
         import socket  # noqa: PLC0415
         s = socket.socket(socket.AF_UNIX)
-        s.connect(str(attempt / "in.sock"))
+        while True:   # its file is there a moment before it listens
+            try:
+                s.connect(str(attempt / "in.sock"))
+                break
+            except ConnectionRefusedError:
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
         s.sendall(b"ping\n\x00close\n")
         s.close()
         assert host.wait(timeout=20) == 0
