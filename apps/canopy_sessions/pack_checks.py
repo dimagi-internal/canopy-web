@@ -8,6 +8,9 @@ run ends by itself its session moves as an idle one does.
 
 Kept on the leave (`RunnerLeave.checks`), which the caller has locked. Only a runner whose code
 answers is asked (`capabilities["pack_check"]`); one that stays silent does not keep its run.
+
+The same question, marked `closed`, asks whether a CLOSED session of the machine holds work that is
+nowhere else. `closed_work.py` asks it and acts on the answer; there, silence counts as "maybe".
 """
 from __future__ import annotations
 
@@ -62,13 +65,16 @@ def due(runner) -> list[dict]:
     if not asked:
         return []
     return [{"id": str(b.session_id), "session_id": str(b.session_id), "session_key": b.session_key,
-             "project": b.emdash_project or b.session.emdash_project or "", "check": True}
+             "project": b.emdash_project or b.session.emdash_project or "", "check": True,
+             "closed": bool(checks[str(b.session_id)].get("closed"))}
             for b in RunnerBinding.objects.filter(session_id__in=asked, runner=runner).select_related("session")
             if b.session_key]
 
 
-def record(runner, session_id: str, *, ok: bool, why: str) -> bool:
-    """The machine's answer. False when nobody is asking."""
+def record(runner, session_id: str, *, ok: bool, why: str, work: bool | None = None, held: dict | None = None) -> bool:
+    """The machine's answer. False when nobody is asking. `work` and `held` are for a closed session:
+    whether it holds anything that is nowhere else (None: it could not tell), and what is in its
+    agent's held folder."""
     from . import runner_leave  # noqa: PLC0415 — cycle: runner_leave asks through this module
 
     with transaction.atomic():
@@ -77,7 +83,8 @@ def record(runner, session_id: str, *, ok: bool, why: str) -> bool:
         if not c or c.get("answered_at"):
             return False
         leave.checks[session_id] = {**c, "answered_at": timezone.now().isoformat(), "ok": ok,
-                                    "why": "" if ok else (why or "no reason given")}
+                                    "why": "" if ok else (why or "no reason given"),
+                                    **({"work": work if ok else None, "held": held or {}} if c.get("closed") else {})}
         leave.save(update_fields=["checks"])
     runner_leave.drain(runner.pk, session_ids=[session_id])
     return True

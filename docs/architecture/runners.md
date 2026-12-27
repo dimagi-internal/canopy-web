@@ -518,7 +518,16 @@ not break:
   it, and it owes no handoff — counted over every transfer off it, whenever it began
   (`runner_leave.owes`): a pack or close still due, or a task that kept the only copy of its work. So an
   old `KEPT` or close-pending handoff off the box keeps `done` false until it is resolved from its
-  `transfer_left_open` alert — on purpose: terminating the box would lose that work.
+  `transfer_left_open` alert — on purpose: terminating the box would lose that work. The one limit is a
+  CLOSED session's, below.
+- **Closed sessions are looked at too, before a cloud box is `done`** (`apps/canopy_sessions/closed_work.py`,
+  whose docstring is the procedure). The box says for each whether its folder, its clones or what it put in its
+  agent's held folder (`~/.<agent>/held/<name>`) is on no remote (`cloud_runner._check_closed`, `pack_check` 2).
+  Work found, an error, silence and an older runner are treated alike: the session makes a quiet move and stays
+  closed, its snapshot kept `handoff.KEPT_KEEP`, and its person is told (`attention_saved.py`). What cannot be
+  copied keeps the box and tells its person until when: at most `closed_work.HOLD_FOR` (72 hours), so the cost
+  is bounded at that long of one more machine, with the next replacement waiting behind it. Held work no
+  session answers for keeps the box as long, named to its owner (`held_left`).
 
 ## Retiring a runner (`apps/harness/retirement.py`)
 

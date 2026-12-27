@@ -20971,7 +20971,9 @@ export interface paths {
          * What is waiting on you
          * @description Everything waiting on the caller in scope — tasks asking you to decide or
          *     parked on you, requests to join a workspace you manage, sign-offs, sessions
-         *     handed to you to take over (`session_handoff`, until closed), a few yes-or-no
+         *     handed to you to take over (`session_handoff`, until closed), sessions an agent runs for you
+         *     that are blocked until somebody answers (`session_blocked`), work saved from a closed session
+         *     whose computer was replaced (`saved_work`), a few yes-or-no
          *     questions from learning that are yours to answer (`learning_question`) — as `now`
          *     (something happened in the last few days), `quiet` (nothing has for a while)
          *     and `hidden` (taken off your list by you; each returns when something new
@@ -22082,6 +22084,10 @@ export interface paths {
          *     stuck, rather than asking a person on this session's own page), `decided` (a call was
          *     made: say what and by whom) or `final` (the work is finished). Unsaid, `final: false`
          *     is `progress` and anything else `final`.
+         *
+         *     A `blocked` report keeps the session open until somebody writes in it, and puts it on the list of
+         *     the person behind the work. A closing summary or a `final` sent before that does not end the wait;
+         *     when the question settled itself, report `decided`, then `final`.
          *
          *     A managed child dispatched by a turn no person stands behind has nobody to post its report for:
          *     the answer's `status` is then `recorded` instead of `sent`. The child counts as having reported,
@@ -60339,6 +60345,16 @@ export interface components {
              */
             readonly pinned_turns: number;
             /**
+             * Closed To Check
+             * @default 0
+             */
+            readonly closed_to_check: number;
+            /**
+             * Held Left
+             * @default []
+             */
+            readonly held_left: readonly string[];
+            /**
              * Done
              * @default false
              */
@@ -62226,6 +62242,11 @@ export interface components {
              */
             readonly close_error: string;
             /**
+             * Closed
+             * @default false
+             */
+            readonly closed: boolean;
+            /**
              * Check
              * @default false
              */
@@ -62258,6 +62279,15 @@ export interface components {
              * @default
              */
             readonly why: string;
+            /** Work */
+            readonly work?: boolean | null;
+            /**
+             * Held
+             * @default {}
+             */
+            readonly held: {
+                readonly [key: string]: readonly string[];
+            };
         };
         /** HandoffPartOut */
         readonly HandoffPartOut: {

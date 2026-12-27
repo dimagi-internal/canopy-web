@@ -95,6 +95,12 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   person in the parent), `decided` (a call was made, and by whom) or `final`. Only `final` stamps
   `reported_back_at`. Unsaid, `final: false` is `progress` and anything else `final`
   (`lineage_api.report_kind`).
+* **A `blocked` report stands until somebody answers it** (`apps/canopy_sessions/blocked.py`,
+  `Session.blocked_at`). Somebody writing in the session answers it; so does the agent's own `decided`, for a
+  question that settled itself. Canopy's own news and a move to another machine do not, and a closing summary or a
+  `final` sent meanwhile reaches the parent as "not finished". No sweep closes the session until then. So that it
+  cannot wait unseen, the person behind it finds it in their attention list (`attention_blocked.py`) after an
+  hour, or at once when the managing conversation is closed, and it comes back up every two days.
 * **A `blocked` report moves the wait to the parent.** The child reads `working`, not your move, while that
   parent is open and unfinished (`session_state.prime_asked_parent`, `feed.ASKED_PARENT`), so one question
   reaches the person once. /ide and the supervisor fold a chain of managed sessions under its top one

@@ -17264,6 +17264,8 @@ def _act_on_handoffs(runner_id: str, hc, items: list) -> None:
                     _capture_handoff(runner_id, hc, item)
                 elif item.get("close"):
                     _close_handoff(runner_id, item)
+                elif item.get("check") and item.get("closed"):
+                    _check_closed(runner_id, hc, item)
                 elif item.get("check"):
                     _check_pack(runner_id, hc, item)
             except Exception as exc:  # noqa: BLE001 — tried again after HANDOFF_AGAIN_SECONDS
@@ -17465,6 +17467,38 @@ def _check_pack(runner_id: str, hc, item: dict) -> None:
     _while_away(lambda: _post_handoff(f"/runners/{runner_id}/pack-checks", {
         "session_id": item["session_id"], "ok": not why, "why": why[:300]}, "pack check"))
     _log(f"session {item['session_id'][:8]}: {'could be packed now' if not why else f'cannot be packed whole ({why})'}")
+
+
+def _check_closed(runner_id: str, hc, item: dict) -> None:
+    """Does this closed session hold work that is nowhere else? Asked before the machine goes, for every
+    closed session it ran. Nothing is sent but the answer; what cannot be looked at is said so, never "no"."""
+    log = _session_transcript_path(item.get("session_id") or "", item.get("session_key") or "",
+                                   item.get("project") or "")
+    wt = _handoff_workdir(item, log)
+    said: dict = {"session_id": item["session_id"], "ok": True, "why": "", "work": None}
+    try:
+        manifest: dict = {}
+        if _as_turn_user(wt):
+            there = os.path.lexists(wt)
+            try:
+                manifest = _capture_as_turn_user(hc, {**item, "id": str(uuid.uuid4())}, wt, log)[1]
+            finally:
+                # Tidied away before, and made again only to look. Only the link goes here: the turn
+                # broker keeps the folder itself a day, whoever may be in it by now.
+                if not there and _adopted_link(wt):
+                    _reap(wt)
+        elif wt.exists():
+            manifest = hc.capture(wt, session_log=log)[1]
+        elif hc.clones_with_work(wt, log):
+            manifest = {"clones": True}
+        said["work"] = hc.own_work(manifest)
+        said["held"] = {"mine": manifest.get("held") or [], "others": manifest.get("held_others") or []}
+    except Exception as exc:  # noqa: BLE001 — whatever went wrong, there may be work here
+        said.update(ok=False, why=hc.redact(str(exc))[:300] or type(exc).__name__)
+    _while_away(lambda: _post_handoff(f"/runners/{runner_id}/pack-checks", said, "closed session check"))
+    _log(f"closed session {item['session_id'][:8]}: " + (
+        f"could not be looked at ({said['why']})" if not said["ok"] else
+        "holds work that is nowhere else" if said["work"] else "nothing that is not saved elsewhere"))
 
 
 def _close_handoff(runner_id: str, item: dict) -> None:

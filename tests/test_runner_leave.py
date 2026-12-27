@@ -169,7 +169,9 @@ def test_a_session_the_settle_would_close_is_closed_not_moved(ctx, monkeypatch):
     out = _leave(ctx)
     assert (out["closed"], out["moved"]) == (1, 0)
     assert "turn-end settle" in out["sessions"][0]["why"]
-    assert not SessionHandoff.objects.exists()
+    # Closed, and its files are still looked at before the box goes (`closed_work`).
+    s.refresh_from_db()
+    assert s.status == Session.ARCHIVED and SessionHandoff.objects.get(session=s).closed_session
 
 
 def test_a_session_with_a_message_waiting_is_moved_not_closed(ctx, monkeypatch):
@@ -316,7 +318,9 @@ def test_a_session_no_longer_reported_but_with_a_message_waiting_is_moved(ctx):
     msg = _turn(quiet)
     out = _leave(ctx)
     assert out["moved"] == 1 and _bound_to(quiet) == ctx.new.id
-    assert _bound_to(gone) == ctx.old.id  # not open and nobody waiting: not the leave's
+    # Not open and nobody waiting: it is not moved as an open one, only its files are saved (`closed_work`).
+    assert str(gone.pk) not in {x["session_id"] for x in out["sessions"]}
+    assert SessionHandoff.objects.get(session=gone).closed_session
     msg.refresh_from_db()
     assert msg.status == Turn.QUEUED
 

@@ -87,6 +87,8 @@ const KIND_LABEL: Record<string, string> = {
   access_request: 'Access',
   sign_off: 'Sign-off',
   session_handoff: 'Session',
+  session_blocked: 'Blocked',
+  saved_work: 'Saved work',
   session_moved: 'Moved',
   learning_question: 'Yes/no',
 }
@@ -94,10 +96,10 @@ const KIND_LABEL: Record<string, string> = {
 /** Home's three kinds of attention row. Tasks are "Waiting on you" — the
  *  count in the header and the list it links to (`waiting=me`). Requests (to
  *  join a workspace you manage, sign-offs) are their own section and count. A
- *  session handed to you is a session: it is listed, and counted, in Sessions. */
+ *  session handed to you, or blocked until you answer, is a session: it is listed, and counted, in Sessions. */
 type Group = 'task' | 'request' | 'session'
 export function groupOf(i: Pick<AttentionRow, 'kind'>): Group {
-  return i.kind === 'task' ? 'task' : i.kind === 'session_handoff' ? 'session' : 'request'
+  return i.kind === 'task' ? 'task' : i.kind === 'session_handoff' || i.kind === 'session_blocked' ? 'session' : 'request'
 }
 
 /** /ide's "Started by me", with its other filters at their defaults. */

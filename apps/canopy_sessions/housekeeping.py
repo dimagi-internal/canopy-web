@@ -54,7 +54,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path
 
-from . import access, close_policy, control, judging, ownership, reaper, staleness, stopped_midwork, transcript_read
+from . import access, blocked, close_policy, control, judging, ownership, reaper, staleness, stopped_midwork, transcript_read
 from .models import BRAIN_RUN_METADATA_KEY, PullRequestWatch, Session, SessionOwnershipEvent, SessionSweepSwitch
 
 logger = logging.getLogger(__name__)
@@ -252,7 +252,7 @@ def quiet_candidates_q() -> Q:
     thread is not delivered) and not a learning run's own conversation."""
     no_dialog = Q(runner_binding__pending_question__isnull=True) | Q(runner_binding__pending_question={})
     to_themselves = Q(parent_session__isnull=True, parent_turn__isnull=True) & reaper.own_handoff_q()
-    return ((answers_to_nobody_q() | to_themselves)
+    return ((answers_to_nobody_q() | to_themselves) & ~blocked.unanswered_q()
             & (Q(close_when_finished__isnull=True) | Q(close_when_finished=True))
             & ~Q(status=Session.ARCHIVED) & ~Q(reap_state=ownership.NEEDS_JUDGMENT)
             & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
@@ -309,7 +309,7 @@ def candidates_q() -> Q:
     unattended = answers_to_nobody_q() & staleness.unattended_q()
     set_anew = Q(ownership=ownership.HANDOFF) & Q(reaped_at__lt=F("close_when_finished_at"))
     closes = Q(close_when_finished=True) & (Q(ownership__in=("", ownership.OWN)) | set_anew)
-    return (~Q(status=Session.ARCHIVED) & (Q(reap_state="") | Q(reap_state=ownership.SETTLED))
+    return (~Q(status=Session.ARCHIVED) & ~blocked.unanswered_q() & (Q(reap_state="") | Q(reap_state=ownership.SETTLED))
             & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
             & ~Q(PullRequestWatch.live_in_session()) & (unattended | closes))
 
@@ -320,6 +320,8 @@ def _why_not(session: Session) -> str:
         return "already closed"
     if session.ownership not in ("", ownership.OWN):
         return f"already {session.ownership}"
+    if blocked.is_unanswered(session):
+        return "it told its parent it is blocked, and nobody has answered"
     if not session.ownership and (session.parent_session_id or session.parent_turn_id):
         return "a child session nobody said who owns: take it over, or close it"
     if "slack_thread" in (session.metadata or {}):

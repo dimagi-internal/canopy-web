@@ -154,6 +154,9 @@ class Session(models.Model):
     #: `lineage_api.report_back`). A managed child that reported back after its last turn
     #: started is done, not orphaned (`reaper.orphans`, `reaper.reap`).
     reported_back_at = models.DateTimeField(null=True, blank=True)
+    #: When it last told its parent it is blocked. It waits for an answer until somebody writes in
+    #: it or its agent reports the decision (`blocked.py`); until then no sweep closes it.
+    blocked_at = models.DateTimeField(null=True, blank=True)
     #: What the agent said when it last handed the conversation back (`feed.attention`'s
     #: qualifier): `asks` (it needs an answer or a decision) or `finished` (it reports the
     #: work done), "" when it said nothing. Set by the agent itself (`POST /handback`), never
@@ -1270,6 +1273,11 @@ class SessionHandoff(models.Model):
     # enqueued when someone writes in the session (`handoff.wake`, which ends `quiet`).
     quiet = models.BooleanField(default=False, db_default=False)
     parked_at = models.DateTimeField(null=True, blank=True)
+    # The conversation was already closed when its machine left, and may hold work nobody pushed
+    # (`closed_work.py`). It stays closed; `work_of` is the person who is told.
+    closed_session = models.BooleanField(default=False, db_default=False)
+    work_of = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                related_name="+")
     # The target was told it has the conversation (a resumed transcript), not a summary.
     resume_planned = models.BooleanField(default=False)
 

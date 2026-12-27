@@ -445,6 +445,8 @@ def _tally(row: Row, report: dict) -> None:
 def _standing(fleet: RunnerFleet, row: Row, old: list[Runner], reports: list, now: dt.datetime) -> dict:
     """The sentence for a machine still being emptied, and what is wrong if a person must
     look. Another owner's runners are counted, never described."""
+    from apps.canopy_sessions import closed_work  # noqa: PLC0415 — canopy_sessions imports harness
+
     left = sum(rep["remaining"] for _r, rep in reports)
     refused = sum(rep["refused"] for _r, rep in reports)
     # What canopy is fetching by itself keeps the machine too, but asks nothing of a person yet.
@@ -452,6 +454,8 @@ def _standing(fleet: RunnerFleet, row: Row, old: list[Runner], reports: list, no
     kept = len(stuck)
     running = sum(rep["executing"] for _r, rep in reports)
     note = f"moving its sessions: {row.count(state='moved')} moved, {row.count(state='closed')} closed, {left} to go"
+    if unseen := sum(rep["closed_to_check"] for _r, rep in reports):
+        note += f"; checking {_n(unseen, 'closed session')} for work that was never pushed"
     problems = []
     if held := _held_work(old):
         problems.append(held)
@@ -464,6 +468,12 @@ def _standing(fleet: RunnerFleet, row: Row, old: list[Runner], reports: list, no
     if kept:
         problems.append(f"{_n(kept, 'moved session')} left work here that exists nowhere else"
                         + _which([w["session_id"] for rep, w in stuck if rep in mine]))
+    if held := sum(len(rep["held_left"]) for _r, rep in reports):
+        names = sorted(x for rep in mine for x in rep["held_left"])
+        problems.append(f"{_n(held, 'item')} in agents' held folders that no session here put there"
+                        + (f" ({', '.join(names[:5])}{' …' if len(names) > 5 else ''})" if names else "")
+                        + f": the machine goes {closed_work.HOLD_FOR // dt.timedelta(hours=1)} hours after it started emptying, "
+                        "and they go with it")
     ends = [rep["deadline"] for _r, rep in reports if rep.get("deadline")]
     if not problems and ends and now >= max(ends) + DRAIN_GRACE:
         problems.append(f"still not empty well past its time limit ({_n(running, 'run')} still going, {_n(left, 'session')} "
