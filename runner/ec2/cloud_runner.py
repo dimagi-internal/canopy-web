@@ -7873,7 +7873,9 @@ def _loaded_plugins_take(turn_id: str) -> dict | None:
 # `harness/memory_use.py` names the keys). The parts of /proc/<pid>/status it adds up are the
 # memory the box cannot take back (anonymous, shared, swapped), and any user may read them:
 # a turn run as its agent's own user is measured exactly as one run as this user, so the two
-# compare. A turn in a unit of its own also gets the kernel's peak for that unit.
+# compare. A turn in a unit of its own also gets the kernel's peak for that unit, and what it
+# left running (a test run whose shell was ended) counts as its own: such a process has no
+# parent in the turn's tree any more, but it is still in its unit.
 MEMORY_SAMPLE_SECONDS = float(os.environ.get("MEMORY_SAMPLE_SECONDS", "5"))
 #: A grown peak is written to the turn's state (so a restart keeps it) in steps this big.
 MEMORY_KEEP_STEP_KB = 64 * 1024
@@ -8021,15 +8023,51 @@ def _note_server_calls(turn_id: str, events) -> None:
         rec["calls"] = calls
 
 
-def _unit_peak_kb(pid: int) -> int | None:
-    """The kernel's peak for the unit `pid` runs in, when that unit is one turn's own."""
+def _turn_unit(pid: int) -> pathlib.Path | None:
+    """The cgroup folder of the unit `pid` runs in, when that unit is one turn's own."""
     try:
         path = (PROC_ROOT / str(pid) / "cgroup").read_text().strip().rpartition("::")[2]
-        if not re.fullmatch(r"canopy-turn-[0-9a-f-]{36}-\d+\.service", path.rpartition("/")[2]):
-            return None
-        return int((CGROUP_ROOT / path.lstrip("/") / "memory.peak").read_text()) // 1024
+    except OSError:
+        return None
+    if not re.fullmatch(r"canopy-turn-[0-9a-f-]{36}-\d+\.service", path.rpartition("/")[2]):
+        return None
+    return CGROUP_ROOT / path.lstrip("/")
+
+
+def _unit_peak_kb(unit: pathlib.Path) -> int | None:
+    """The kernel's peak for a turn's own unit. It counts files the kernel can take back."""
+    try:
+        return int((unit / "memory.peak").read_text()) // 1024
     except (OSError, ValueError):
         return None
+
+
+def _unit_pids(unit: pathlib.Path) -> set[int]:
+    try:
+        return {int(pid) for pid in (unit / "cgroup.procs").read_text().split()}
+    except (OSError, ValueError):
+        return set()
+
+
+def _unit_held_kb(unit: pathlib.Path) -> int | None:
+    """What a turn's own unit holds that cannot be taken back, as the kernel counts it: memory
+    several processes share (a test database's) counts once."""
+    try:
+        stat = dict(line.split() for line in (unit / "memory.stat").read_text().splitlines())
+        swapped = int((unit / "memory.swap.current").read_text())
+        return (int(stat["anon"]) + int(stat["shmem"]) + swapped) // 1024
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def _note_recent(rec: dict, kb: int) -> None:
+    """Keep the most a turn held in each of its last minutes, for `_may_grow_back_kb`."""
+    recent = rec.setdefault("recent", collections.deque(maxlen=GROW_BACK_MINUTES))
+    minute = int(time.monotonic() // 60)
+    if recent and recent[-1][0] == minute:
+        recent[-1] = (minute, max(kb, recent[-1][1]))
+    else:
+        recent.append((minute, kb))
 
 
 def _sample_turn_memory() -> None:
@@ -8054,9 +8092,14 @@ def _sample_turn_memory() -> None:
             todo.extend(children.get(pid, ()))
         if not tree:
             continue
+        own = _turn_unit(root)
+        if own is not None:
+            tree += sorted((_unit_pids(own) & procs.keys()) - set(tree))
         held.update(tree)
-        total = sum(procs[p][2] for p in tree)
-        unit = _unit_peak_kb(root)
+        total = _unit_held_kb(own) if own is not None else None
+        if total is None:
+            total = sum(procs[p][2] for p in tree)
+        unit = _unit_peak_kb(own) if own is not None else None
         servers = _servers_held(procs, children, tree)
         cpu, looked = _process_cpu(tree), time.monotonic()
         keep = None
@@ -8065,6 +8108,7 @@ def _sample_turn_memory() -> None:
             if rec is None:
                 continue  # it finished meanwhile
             rec["now_kb"] = total
+            _note_recent(rec, total)
             rec["samples"] = rec.get("samples", 0) + 1
             rec["sum_kb"] = rec.get("sum_kb", 0) + total
             if cpu:
@@ -8083,7 +8127,7 @@ def _sample_turn_memory() -> None:
             rec["unsaved"] = rec.get("unsaved") or not servers.keys() <= seen.keys()
             rec["servers"] = [[*k, max(servers.get(k, 0), seen.get(k, 0))] for k in sorted(seen.keys() | servers.keys())]
             if rec.pop("unsaved", False):
-                keep = {k: v for k, v in rec.items() if k not in ("pid", "now_kb", "cpu_seen", "cpu_at")}
+                keep = {k: v for k, v in rec.items() if k not in ("pid", "now_kb", "recent", "cpu_seen", "cpu_at")}
         # Only a turn that has a state already: writing one here would make a finished
         # turn's folder again, or one for a turn nothing will adopt.
         d = _turn_dir(turn_id) if keep else None
@@ -16234,7 +16278,8 @@ def _record_session_resume(runner_id: str, turn: dict, cli_session_id: str) -> N
 # 0.7 GB to 11 GB, so no number of turns is right. It starts one when the memory free now
 # holds that turn and still leaves the floor (`_claimable_kb`), and work is not already
 # waiting on memory (`_memory_stalled`). Both are read for the whole machine, so several
-# runners on one share it without agreeing on anything. A turn it does not take stays queued
+# runners on one share it without agreeing on anything. Not the memory free NOW alone: turns
+# admitted while one was between two test runs were there when the next one started. A turn it does not take stays queued
 # for a sibling, and grows the fleet. What a running turn then uses is not limited: a spike is
 # the kernel's to absorb (swap) or end (`OOMPolicy=continue`: the process, not the turn).
 #: What a new turn holds soon after it starts, before any work of its own.
@@ -16242,6 +16287,13 @@ NEW_TURN_KB = int(os.environ.get("NEW_TURN_KB", str(1024 * 1024)))
 #: A turn younger than this may not hold that yet, so what it still lacks counts as taken.
 #: Without it a burst of claims would all be judged on the same free memory.
 NEW_TURN_SECONDS = 90.0
+#: A running turn's memory comes and goes: a test run or a build takes it from about 0.6 GiB to
+#: several and back, over and over, long after the turn started. So the most it held in these last
+#: minutes is what it is expected to take again (`_may_grow_back_kb`).
+GROW_BACK_MINUTES = 30
+#: ... but never more than this part of the machine: 4 GiB of 16, which 19 turns in 20 stay under
+#: (`harness/capacity.py` ROOM_MB). One turn's rare 12 GiB must not close the machine to the rest.
+GROW_BACK_MOST = 1 / 4
 #: Left free beside a new turn, for the ones already running.
 CLAIM_MIN_AVAILABLE_KB = int(os.environ.get("CLAIM_MIN_AVAILABLE_KB", str(1024 * 1024)))
 #: No new turn while something waited on memory for this share (%) of the last 10 seconds.
@@ -16287,11 +16339,23 @@ def _still_growing_kb() -> int:
     return sum(max(0, NEW_TURN_KB - kb) for kb in held)
 
 
+def _may_grow_back_kb() -> int:
+    """What the running turn furthest below its own recent most may take again. One turn's, not
+    every turn's: they seldom peak together, and the sum would close a machine with room. A turn
+    nothing has measured counts as nothing."""
+    since = time.monotonic() // 60 - GROW_BACK_MINUTES
+    with _TURN_MEMORY_LOCK:
+        back = [max(kb for _, kb in recent) - rec.get("now_kb", 0) for rec in _TURN_MEMORY.values()
+                if (recent := [r for r in rec.get("recent") or () if r[0] > since])]
+    total = _meminfo_kb(_read_meminfo(), "MemTotal") or 0
+    return max(0, min(max(back, default=0), int(total * GROW_BACK_MOST)))
+
+
 def _claimable_kb() -> int | None:
-    """Memory a new turn could have: free now, less what turns that just started will still
-    take. None when it cannot be read."""
+    """Memory a new turn could have: free now, less what turns that just started, and one that
+    runs already, will still take. None when it cannot be read."""
     avail = _meminfo_kb(_read_meminfo(), "MemAvailable")
-    return None if avail is None else avail - _still_growing_kb()
+    return None if avail is None else avail - _still_growing_kb() - _may_grow_back_kb()
 
 
 def _memory_headroom_ok() -> bool:
@@ -16546,10 +16610,11 @@ def claim_gate(*, now: float | None = None) -> tuple[bool, str, str]:
         reason, why = "turn_cap", (f"at turn cap {len(in_flight)}/{MAX_CONCURRENT_TURNS} "
                                    f"(in flight: {', '.join(t[:8] for t in in_flight)})")
     elif not _memory_headroom_ok():
-        growing = _still_growing_kb()
+        growing, back = _still_growing_kb(), _may_grow_back_kb()
         reason, why = "memory", (
             f"{(avail or 0) / _GIB_KB:.1f} GiB free"
             + (f", {growing / _GIB_KB:.1f} of it for turns just started," if growing else "")
+            + (f", {back / _GIB_KB:.1f} of it for a running turn that held that much more lately," if back else "")
             + f" < the {(NEW_TURN_KB + CLAIM_MIN_AVAILABLE_KB) / _GIB_KB:.1f} GiB a new turn needs ({load})")
     elif (waited := _memory_stalled()) is not None:
         reason, why = "memory", (f"work here waited on memory {waited:.0f}% of the last 10s "
@@ -17925,8 +17990,12 @@ def profiles_supported(plugin_root: pathlib.Path | None = None) -> int:
 #: to, one that outlives it is killed: at Claude Code's own two minutes that ended ordinary test runs and
 #: builds, which were then run again. 270 s is the longest that keeps the prompt cache warm, the same limit as
 #: canopy's `sleep_cap_guard.py`, which reads this variable too.
+#: MCP_TIMEOUT is how long a tool server may take to start before Claude Code gives it up, and the session goes on
+#: without its tools. Its own limit is 30 s. A plugin's servers each start in a few seconds, but the first chat an
+#: agent has on a machine, or after a plugin's code changed, starts all of them in full: six such chats at once took
+#: up to 26 s on a machine with little else to do, and take longer on a busy one. The chat does not wait for them either way.
 ONE_SHOT_TURN_ENV = {"CANOPY_ONE_SHOT_TURN": "1", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
-                     "BASH_DEFAULT_TIMEOUT_MS": "270000"}
+                     "BASH_DEFAULT_TIMEOUT_MS": "270000", "MCP_TIMEOUT": "120000"}
 
 #: Built-in tools that only work by waking the session later. one_shot_turn_guard refuses each of them on every
 #: turn here, so the turn is started without them: an agent offered one loads it, writes a script for it, is

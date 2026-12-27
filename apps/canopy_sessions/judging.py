@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import re
 
-from apps.harness import sensitivity
+from apps.harness import initiator, sensitivity
 from apps.harness.models import Turn
+from apps.harness.turn_asker import CHILD_NEWS_VIAS
 
 from . import serializers, session_state, staleness, transcript_read
-from .models import Session
+from .models import Message, Session
 from .ownership import one_line
 
 #: What `classify` says of a session: clearly done, done but its last reply asks a person
@@ -36,8 +37,15 @@ _ASK_PHRASES = re.compile(
 )
 #: …unless the line says there is nothing: "Waiting on you: nothing", "Decisions: none".
 _NOTHING = re.compile(r"[:—-]\s*(?:nothing|none|n/?a|no(?:thing)? (?:pending|needed|open))\b|"
-                      r"\bnothing (?:needs|is waiting on) you\b|\bno (?:decisions?|approvals?) (?:needed|pending)\b",
+                      r"\bnothing (?:needs|is waiting on) you\b|\bno (?:decisions?|approvals?) (?:needed|pending)\b|"
+                      r"\bnothing (?:here )?needs your (?:decision|approval|input|ok|review)\b"
+                      r"(?! (?:except|but|until|unless)\b)",
                       re.IGNORECASE)
+#: The whole reply saying so ("Nothing here needs you."): then a line that only MENTIONS an approval or a
+#: decision ("Otto wrote it down as standing approval") reports one. A question, or a line that names
+#: what it wants of you (`_DIRECT`), still asks.
+_ALL_CLEAR = re.compile(r"\bnothing (?:here )?(?:needs|is waiting on) you\b(?!\W+(?:except|but|until|unless)\b)",
+                        re.IGNORECASE)
 
 
 def _asking_lines(text: str) -> list[str]:
@@ -54,6 +62,8 @@ def _asking_lines(text: str) -> list[str]:
             continue
         if "?" in ln or _ASK_PHRASES.search(ln):
             out.append(ln)
+    if _ALL_CLEAR.search(whole):
+        out = [ln for ln in out if "?" in ln or _STATUS_LINE.search(ln) or _DIRECT.search(ln)]
     return out
 
 
@@ -72,13 +82,36 @@ def _best_asking_line(lines: list[str]) -> str:
     return lines[-1]
 
 
+#: The line a turn report opens with when something waits on its person (agent-core/turn.md: "Needs you:").
+#: Read in the WHOLE reply: it is at the top, above what `ASK_TAIL` reaches.
+_NEEDS_YOU = re.compile(r"^[\W_]*needs you\b", re.IGNORECASE)
+_SAYS_NONE = re.compile(r"^[\W_]*(?:nothing|none|no one|n/?a)\b", re.IGNORECASE)
+
+
+def _needs_you(text: str) -> str:
+    """The "Needs you" line of a reply with what it names (the two lines under a bare heading), or ""."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    for i, ln in enumerate(lines):
+        found = _NEEDS_YOU.match(ln)
+        if found is None:
+            continue
+        said = ln[found.end():].lstrip(" *_:.\u2014-").rstrip(" *_")
+        named = said or " ".join(lines[i + 1:i + 3])
+        if named and not _SAYS_NONE.match(named):
+            return f"Needs you: {named}"
+    return ""
+
+
 def asks_something(text: str) -> bool:
-    return bool(_asking_lines(text))
+    return bool(_needs_you(text) or _asking_lines(text))
 
 
 def asking_line(text: str) -> str:
     """The line of a reply that asks — the last one with a question mark or a waiting-on-you
     phrase in its tail — as one line of at most `ownership.REASON_MAX`."""
+    needs = _needs_you(text)
+    if needs:
+        return one_line(needs)
     lines = _asking_lines(text)
     if not lines:
         return one_line((text or "")[-400:]) or "it asks you something"
@@ -162,6 +195,27 @@ def last_words(session: Session) -> tuple[str, bool]:
     return transcript_read.last_reply_of(rows.first() or session, getattr(session, "runner_binding", None))
 
 
+#: Replies read back past canopy's news of the sessions this one started.
+NEWS_BACK = 10
+
+
+def _asks_before_the_news(session: Session) -> list[str]:
+    """What the replies before the newest one still ask, oldest first, when the newest turns are only canopy's
+    news (a session it started reported back: `CHILD_NEWS_VIAS`). Nobody has answered since: the news made the
+    agent speak again, and its new last words say nothing of the question above them."""
+    out = []
+    for turn in staleness.driving_turns_of(session).order_by("-created_at")[:NEWS_BACK]:
+        if turn.initiator_kind != initiator.SYSTEM or turn.initiator_via not in CHILD_NEWS_VIAS:
+            break
+        if turn.claimed_at is None:
+            continue
+        before = (Message.objects.filter(session=session, role=Message.ASSISTANT, created_at__lt=turn.claimed_at)
+                  .exclude(plaintext="").order_by("-turn_index").values_list("plaintext", flat=True).first())
+        if before and asks_something(before):
+            out.append(asking_line(before))
+    return list(dict.fromkeys(reversed(out)))
+
+
 def classify(session: Session, *, empty_is_inert: bool = True) -> tuple[str, str]:
     """`(verdict, why)` for a session nobody is driving. INERT: nothing running or queued,
     no dialog waiting, its last turn finished cleanly, and its last reply (an agent's)
@@ -183,8 +237,9 @@ def classify(session: Session, *, empty_is_inert: bool = True) -> tuple[str, str
         return (ASKS, one_line(" / ".join(owners))) if owners else (INERT, f"its agent task is {task.status}")
     if not agent_last or not text:
         return UNSURE, "its last reply is not an agent's, or could not be read"
-    if asks_something(text):
-        return ASKS, asking_line(text)
+    asks = [*_asks_before_the_news(session), *([asking_line(text)] if asks_something(text) else [])]
+    if asks:
+        return ASKS, one_line(" / ".join(dict.fromkeys(asks)))
     return INERT, "its last turn is done and its last reply asks nothing"
 
 

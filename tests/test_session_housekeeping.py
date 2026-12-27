@@ -317,6 +317,34 @@ def test_a_question_is_handed_to_who_set_up_its_trigger(w):
     assert any(row["key"] == f"session_handoff:{s.pk}" for row in att["now"] + att["quiet"])
 
 
+def _report_comes_back(s, *, reply, index, via="report_back"):
+    """A session `s` started reports back: canopy's turn in `s`, claimed now, and the agent's reply to it."""
+    turn = Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="REPORT BACK",
+                               turn_mode="auto", status=Turn.DONE, initiator_kind="system", initiator_via=via,
+                               claimed_at=timezone.now(), idempotency_key=uuid.uuid4().hex)
+    Message.objects.create(session=s, role=Message.ASSISTANT, plaintext=reply, turn_index=index)
+    return turn
+
+
+def test_a_question_above_a_report_that_came_back_later_is_still_handed_over(w):
+    s, _ = _unattended(w, reply="Swept.\nMay a failing check block the merge?", schedule_by=w["mate"])
+    _report_comes_back(s, reply="The other session merged its fix. Nothing here needs you.", index=2)
+    _report_comes_back(s, reply="It also closed its card.", index=3)
+    assert [r.action for r in housekeeping.settle(dry_run=False)] == ["handed_off"]
+    s.refresh_from_db()
+    assert (s.handoff_to, s.handoff_reason) == (w["mate"], "May a failing check block the merge?")
+
+
+@pytest.mark.parametrize("earlier,via", [
+    ("Swept, all fine.", "report_back"),                       # nothing was asked
+    ("May a failing check block the merge?", "schedule:1"),    # a later run, not news: its own words decide
+])
+def test_a_report_that_came_back_to_finished_work_closes_it(w, earlier, via):
+    s, _ = _unattended(w, reply=earlier)
+    _report_comes_back(s, reply="All merged.", index=2, via=via)
+    assert [r.action for r in housekeeping.settle(dry_run=False)] == ["settled"]
+
+
 def test_a_question_with_no_trigger_goes_to_the_agents_owner(w):
     s, _ = _unattended(w, reply="Which repo did you mean?")
     housekeeping.settle(dry_run=False)
@@ -519,9 +547,42 @@ def test_a_reply_that_waits_on_a_person_asks_something(reply):
     "Turn complete.\n\nWaiting on you: nothing.\nDecisions: none",
     "✅ Session complete — safe to close. Nothing needs you.",
     "Posted the digest to #ds. No approvals pending.",
+    "It was already done, so nothing is left to do here and nothing needs your decision.",
+    "The change is merged. Nothing here needs you.\n\n- **Standing approval:** Otto wrote the setting down as "
+    "approval for this one action.\n- **Not tested yet:** the next update is the first real test.",
 ])
 def test_a_finished_report_asks_nothing(reply):
     assert not judging.asks_something(reply), reply
+
+
+_LONG = "\n- Fixed one more thing, merged and live." * 60
+
+
+@pytest.mark.parametrize("reply,why", [
+    (f"Done.\n\n**Needs you**\n1. Pick the budget rule for ACE.\n2. Name the reviewer.{_LONG}",
+     "Needs you: 1. Pick the budget rule for ACE. 2. Name the reviewer."),
+    (f"**Needs you:** the budget rule for ACE.{_LONG}", "Needs you: the budget rule for ACE."),
+])
+def test_a_needs_you_line_at_the_top_of_a_long_report_is_the_ask(reply, why):
+    assert judging.asks_something(reply)
+    assert judging.asking_line(reply) == why
+
+
+@pytest.mark.parametrize("reply", [
+    f"**Needs you:** nothing.{_LONG}", f"**Needs you**\nNothing today.{_LONG}", f"Needs you: none{_LONG}",
+])
+def test_a_needs_you_line_that_names_nothing_asks_nothing(reply):
+    assert not judging.asks_something(reply)
+
+
+@pytest.mark.parametrize("reply", [
+    "Nothing here needs you.\n\nShall I send it?",
+    "Nothing needs you today.\n\n- Fizzy needs your yes to push the fix.",
+    "Nothing needs you except this:\n- Approve the four CI nudges.",
+    "Nothing else needs you.\n- Approve the four CI nudges.",
+])
+def test_a_reply_that_says_nothing_needs_you_and_still_asks_is_an_ask(reply):
+    assert judging.asks_something(reply), reply
 
 
 def test_the_waiting_line_is_the_handoff_reason():
