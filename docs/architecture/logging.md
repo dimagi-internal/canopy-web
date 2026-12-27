@@ -7,6 +7,8 @@ lines are plain text (`base.py`).
 ## Reading them
 
 `scripts/logs.py` has a command per question. It needs AWS credentials that may query the group.
+An agent that holds the `labs-read` role runs `canopy aws profile --role labs-read` once per machine (a conversation
+that moved is on a new one); the script then finds that profile by itself, also when `--profile` names one this machine lacks.
 
 | Question | Command |
 |---|---|

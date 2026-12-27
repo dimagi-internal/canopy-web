@@ -31,3 +31,36 @@ def test_a_brokers_records_are_found_by_runner_agent_or_turn():
 def test_a_cut_value_says_it_was_cut_and_a_traceback_gets_room():
     text = logs.show([{"message": "m" * 400, "exc_info": "e" * 900, "@ptr": "p", "ms": "12.75"}])
     assert "m" * 300 + "…" in text and "e" * 900 in text and "ms=13" in text
+
+
+def _aws_with_profiles(monkeypatch, *here):
+    """An `aws` that knows only the profiles in `here`; returns the profiles it was asked with."""
+    asked = []
+
+    def run(cmd, **kwargs):
+        profile = cmd[cmd.index("--profile") + 1] if "--profile" in cmd else ""
+        asked.append(profile)
+        if profile not in here:
+            said = (f"The config profile ({profile}) could not be found" if profile
+                    else "An error occurred (NoCredentials): Unable to locate credentials.")
+            return logs.subprocess.CompletedProcess(cmd, 255, "", said)
+        out = '{"queryId": "q"}' if "start-query" in cmd else '{"status": "Complete", "results": []}'
+        return logs.subprocess.CompletedProcess(cmd, 0, out, "")
+
+    monkeypatch.setattr(logs.subprocess, "run", run)
+    return asked
+
+
+@pytest.mark.parametrize("args", [["--profile", "hal-read"], []])
+def test_a_machine_without_the_profile_reads_with_labs_read_and_says_so(monkeypatch, capsys, args):
+    asked = _aws_with_profiles(monkeypatch, "labs-read")
+    assert logs.main(["runner", "box-1", *args]) == 0
+    said = capsys.readouterr()
+    assert said.err.count("read with 'labs-read' instead") == 1 and "(nothing)" in said.out
+    assert asked.count("labs-read") == 4, "the second query goes straight to the profile that worked"
+
+
+def test_with_no_profile_at_all_it_names_the_command_that_adds_one(monkeypatch):
+    _aws_with_profiles(monkeypatch)
+    with pytest.raises(SystemExit, match="canopy aws profile --role labs-read"):
+        logs.main(["errors", "--profile", "hal-read"])

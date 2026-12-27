@@ -13,7 +13,8 @@ docs/architecture/logging.md.
 
 `--hours 24` sets how far back, `--where` keeps lines holding a text, `--query` prints the
 Logs Insights query instead of running it. Reads only; needs AWS credentials that may query
-the log group (`--profile`, or the usual AWS variables). A query over a day takes seconds and
+the log group (`--profile`, or the usual AWS variables); with none, or a profile this machine
+lacks, it uses the `labs-read` profile and says so. A query over a day takes seconds and
 costs well under a cent."""
 from __future__ import annotations
 
@@ -27,6 +28,9 @@ import time
 LOG_GROUP = "/ecs/labs-jj-canopy-web"
 REGION = "us-east-1"
 WAIT_SECONDS = 90
+#: The read-only profile `canopy aws profile` writes, tried when the one asked for is not here.
+READ_PROFILE = "labs-read"
+_NO_KEYS = re.compile(r"config profile .* could not be found|Unable to locate credentials")
 #: What may be put inside a query: enough for an id, a route, a runner's name, never a quote.
 _SAFE = re.compile(r"^[\w .:/<>@{}-]{1,200}$")
 
@@ -70,9 +74,15 @@ def queries(what: str, name: str = "", where: str = "") -> list[tuple[str, str]]
     }[what]
 
 
+class NoKeys(Exception):
+    """This machine lacks the AWS profile asked for, or has no AWS credentials at all."""
+
+
 def _aws(profile: str, *args: str) -> dict:
     cmd = ["aws", "logs", *args, "--region", REGION, "--output", "json", *(["--profile", profile] if profile else [])]
     done = subprocess.run(cmd, capture_output=True, text=True)
+    if done.returncode and _NO_KEYS.search(done.stderr):
+        raise NoKeys(done.stderr.strip()[-400:])
     if done.returncode:
         raise SystemExit(f"AWS said no: {done.stderr.strip()[-400:]}")
     return json.loads(done.stdout or "{}")
@@ -91,6 +101,24 @@ def ask(query: str, hours: float, profile: str) -> list[dict]:
             raise SystemExit(f"the query ended as {answer['status']}")
         time.sleep(1)
     raise SystemExit(f"no answer in {WAIT_SECONDS}s; ask for fewer hours")
+
+
+def ask_with_fallback(query: str, hours: float, profile: str) -> tuple[list[dict], str]:
+    """(rows, the profile that read them). A machine a conversation moved to lacks profiles made by hand."""
+    try:
+        return ask(query, hours, profile), profile
+    except NoKeys as exc:
+        missing = f"no AWS profile {profile!r} on this machine" if profile else "no AWS credentials here"
+        if profile != READ_PROFILE:
+            try:
+                rows = ask(query, hours, READ_PROFILE)
+            except NoKeys:
+                pass
+            else:
+                print(f"{missing}; read with {READ_PROFILE!r} instead", file=sys.stderr)
+                return rows, READ_PROFILE
+        raise SystemExit(f"{missing}. If you may read the logs, run `canopy aws profile --role {READ_PROFILE}` "
+                         "once, then this again") from exc
 
 
 def show(rows: list[dict]) -> str:
@@ -119,9 +147,14 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     if a.what in ("request", "runner") and not a.name:
         p.error(f"{a.what} needs a name")
+    profile = a.profile
     for heading, query in queries(a.what, a.name, a.where):
         print(f"== {heading}, last {a.hours:g}h")
-        print(query if a.query else show(ask(query, a.hours, a.profile)))
+        if a.query:
+            print(query)
+            continue
+        rows, profile = ask_with_fallback(query, a.hours, profile)
+        print(show(rows))
     return 0
 
 
