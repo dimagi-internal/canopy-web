@@ -153,6 +153,7 @@ export interface AppTaskFilters {
   recurring?: '' | 'true' | 'false'
   q?: string
   limit?: number
+  after?: string
 }
 
 /**

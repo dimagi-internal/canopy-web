@@ -18,7 +18,7 @@ from apps.agents import services as agent_services
 from apps.agents.models import Agent, AgentProject, AgentTask, AgentTaskAction, Label, TaskEvent
 from apps.harness.models import Turn
 from apps.workspace_apps import manifest as mf
-from apps.workspace_apps import services, template_diff
+from apps.workspace_apps import paging, services, template_diff
 from apps.workspace_apps import tasks as app_tasks
 from apps.workspace_apps.models import AppInstallation, AppRoleGrant
 from tests.fixtures.accounts import user_with_password as _user
@@ -243,6 +243,46 @@ def test_filters(chores):
     assert [x["title"] for x in _tasks(viewer, due_after="2026-11-01").json()] == ["trash"]
     assert [x["title"] for x in _tasks(viewer, q="dish").json()] == ["dishes"]
     assert _tasks(viewer, status="done").json() == []
+
+
+def test_every_task_is_read_a_page_at_a_time_however_many_share_a_day(chores):
+    viewer = _client(chores["viewer"])
+    row = {"project": chores["project"].address, "status": "todo", "assignee": ""}
+    for day in ("2026-11-10", "2026-11-11", None):
+        made = agent_services.create_tasks(None, [{**row, "title": f"{day} {i}"} for i in range(5)],
+                                           workspace="dimagi", by_user=chores["admin"])
+        # Half share a rank as well, so only the id tells them apart.
+        AgentTask.objects.filter(pk__in=[t.pk for t in made]).update(due=day)
+        AgentTask.objects.filter(pk__in=[t.pk for t in made[:3]]).update(rank=0.1 + 0.2)
+    whole = [t["key"] for t in _tasks(viewer).json()]
+    assert len(whole) == 17
+    seen, after = [], ""
+    while True:
+        r = _tasks(viewer, limit=2, after=after)
+        assert r.status_code == 200, r.content
+        seen += [t["key"] for t in r.json()]
+        if len(seen) == 4:  # work done and added behind the reader moves no later page
+            agent_services.create_tasks(None, [{**row, "title": "early", "due": "2026-11-01"}], workspace="dimagi",
+                                        by_user=chores["admin"])
+        if r[paging.MORE] == "false":
+            assert paging.NEXT not in r
+            break
+        after = r[paging.NEXT]
+    assert seen == whole
+    assert [t["due"] for t in _tasks(viewer).json()][-7:] == [None] * 7
+
+
+def test_a_made_up_place_is_refused_and_an_agents_read_pages_too(chores):
+    from apps.workspace_apps.agent_host import Host
+
+    records = paging._pack("-created_at", "2026-01-01", 1)
+    for after in ("x", records, paging._pack("due,rank", "2026-01-01 nan", 1), paging._pack("due,rank", 3, 1)):
+        r = _tasks(_client(chores["viewer"]), after=after)
+        assert r.status_code == 422 and "after" in r.json()["detail"], r.content
+    first = Host().tasks_query("dimagi", "chores", chores["viewer"], limit=1)
+    last = Host().tasks_query("dimagi", "chores", chores["viewer"], limit=1, after=first["next"])
+    assert (first["more"], last["more"], "next" in last) == (True, False, False)
+    assert {t["title"] for t in first["tasks"] + last["tasks"]} == {"trash", "dishes"}
 
 
 # --- the fields ------------------------------------------------------------------------------

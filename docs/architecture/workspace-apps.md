@@ -325,7 +325,7 @@ Pages call `app.tasks.query(filters)` and `app.tasks.act(name, {key, input})`; `
 says what exists (the data model's `_tasks`). A row is `tasks.task_out`; a query's rows also carry
 `done_by` (who last moved a done task to done, a person named over the agent acting for them) and
 `comments` (the newest `ROW_COMMENTS`, oldest first), read for the whole page in two queries
-(`tasks.annotate_activity`). An action's response leaves them null / empty.
+(`tasks.annotate_activity`). Reads page like a collection's (`paging.by_due`): `next`, given back as `after`. An action's response leaves them null / empty.
 
 ## Creating many records in one call (`services.create_many`)
 

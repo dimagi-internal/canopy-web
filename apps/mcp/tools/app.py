@@ -149,15 +149,17 @@ async def app_act(action: str, record: int | None = None, input: dict | None = N
 
 @mcp.tool(annotations={"readOnlyHint": True})
 async def app_tasks_query(status: str = "", category: str = "", due_after: str = "", due_before: str = "",
-                          template: str = "", recurring: str = "", q: str = "", limit: int = 100) -> dict:
+                          template: str = "", recurring: str = "", q: str = "", limit: int = 100,
+                          after: str = "") -> dict:
     """The tasks of the one project this app declares, that the person who asked may read.
 
     `status`, `category`: comma lists. `due_after` / `due_before`: dates (YYYY-MM-DD). `recurring=true` keeps
     the recurring templates; `template` (a task key) keeps one template's instances. At most `limit` tasks
-    (200 at most); `more` says whether others match: narrow the read by status or due dates to see them.
+    (200 at most), by due date with undated ones last; `more` says whether others match, and then `next`, given
+    back as `after` with the same filters, reads the next page.
     """
     filters = {"status": status, "category": category, "due_after": due_after, "due_before": due_before,
-               "template": template, "recurring": recurring, "q": q, "limit": limit}
+               "template": template, "recurring": recurring, "q": q, "limit": limit, "after": after}
     return await _run("app_tasks_query", f"status={status or '-'}",
                       lambda at: _host().tasks_query(at.workspace, at.key, at.user, **filters))
 

@@ -48,6 +48,21 @@ describe("a test copy's connections", () => {
   })
 })
 
+it("a test copy's tasks are all read a page at a time, however many share a day or have none", async () => {
+  const rows = Array.from({ length: 450 }, (_, i) => ({ key: `S-${i}`, title: 't', status: 'todo', due: i % 2 ? '2026-01-01' : null }))
+  const t = new SampleTasks(rows)
+  const seen: string[] = []
+  for (let after: string | null = ''; after !== null;) {
+    const page = await t.run({ op: 'tasks_query', filters: { limit: 200, after } }, { actions: {} }, [], 'Me') as { key: string }[] & { more: boolean; next: string | null }
+    seen.push(...page.map((r) => r.key))
+    expect(page.more).toBe(page.next !== null)
+    after = page.next
+  }
+  expect(seen).toHaveLength(450)
+  expect(new Set(seen).size).toBe(450)
+  expect(seen.slice(0, 2).concat(seen.slice(-1))).toEqual(['S-1', 'S-3', 'S-448'])
+})
+
 describe("a test copy's tasks", () => {
   const declared = { read: 'member', actions: {
     add: { role: 'member', do: 'create', fields: ['title', 'due'] }, finish: { role: 'member', do: 'done', fields: [] },
@@ -62,6 +77,9 @@ describe("a test copy's tasks", () => {
     const run = (op: Parameters<SampleTasks['run']>[0], roles = ['member']) => t.run(op, declared, roles, 'Me')
     expect(keys(await run({ op: 'tasks_query' }))).toEqual(['S-2', 'S-1'])
     expect(await run({ op: 'tasks_query', filters: { limit: 1 } })).toMatchObject({ length: 1, more: true })
+    const first = await run({ op: 'tasks_query', filters: { limit: 1 } }) as { next: string }
+    expect(keys(await run({ op: 'tasks_query', filters: { limit: 1, after: first.next } }))).toEqual(['S-1'])
+    await expect(run({ op: 'tasks_query', filters: { after: 'x' } })).rejects.toThrow('unchanged')
     expect(keys(await run({ op: 'tasks_query', filters: { status: 'todo', due_after: '2026-01-15' } }))).toEqual(['S-1'])
     expect(await run({ op: 'tasks_act', name: 'finish', key: 's-1' })).toMatchObject({ status: 'done', done_by: { name: 'Me' } })
     expect(await run({ op: 'tasks_act', name: 'say', key: 'S-1', input: { body: 'ok' } })).toMatchObject({ comments: [{ body: 'ok', by: 'Me' }] })

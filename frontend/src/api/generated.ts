@@ -4876,8 +4876,8 @@ export interface paths {
          * @description The tasks of the project the app is bound to, that you may read, for a holder of the
          *     app's task `read` role. `status`, `category`: comma lists. `recurring=true` keeps the
          *     recurring templates; `template` (a key) keeps one template's instances. At most `limit` tasks (200 at
-         *     most), saying beside them whether `more` match (over REST, the header `X-Canopy-More`): then narrow the
-         *     read, by status or due dates. 404 when the app
+         *     most), by due date with undated ones last, saying beside them whether `more` match, and `next`, which as
+         *     `after` (same filters) reads the next page (over REST: the headers `X-Canopy-More`, `X-Canopy-Next`). 404 when the app
          *     declares no tasks or its project is not there; 409 in a draft.
          */
         readonly get: operations["query_workspace_app_tasks"];
@@ -82563,6 +82563,7 @@ export interface operations {
                 readonly recurring?: "" | "true" | "false";
                 readonly q?: string;
                 readonly limit?: number;
+                readonly after?: string;
                 readonly draft?: number | null;
                 readonly practice?: number | null;
             };

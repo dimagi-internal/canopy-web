@@ -95,9 +95,9 @@ def task_out(t: AgentTask) -> dict:
 
 
 def query(inst: AppInstallation, user, *, status: str = "", category: str = "", due_after=None, due_before=None,
-          template: str = "", recurring: str = "", q: str = "", limit: int = 100) -> paging.Page:
+          template: str = "", recurring: str = "", q: str = "", limit: int = 100, after: str = "") -> paging.Page:
     """The bound project's tasks the caller may read, for a holder of the declaration's `read` role: at most
-    `MAX_QUERY`, saying whether more match. Tasks have no cursor: narrow the read (a status, a due range)."""
+    `MAX_QUERY`, saying whether more match and where the next page starts (`paging.by_due`)."""
     decl, project = _scope(inst, user)
     if decl["read"] not in access.roles_for(user, inst):
         raise Refused(f"reading this app's tasks needs the '{decl['read']}' role")
@@ -105,8 +105,9 @@ def query(inst: AppInstallation, user, *, status: str = "", category: str = "", 
                                     category=category, due_after=due_after, due_before=due_before, q=q,
                                     recurring=recurring, template=template)
     limit = max(1, min(int(limit), MAX_QUERY))
-    rows = list(recurrence.annotate_last_done(qs.order_by("due", "rank", "id")[:limit + 1]))
-    return paging.Page(rows=[task_out(t) for t in annotate_activity(rows[:limit])], more=len(rows) > limit)
+    rows, following = paging.by_due(qs, limit=limit, after=after)
+    return paging.Page(rows=[task_out(t) for t in annotate_activity(recurrence.annotate_last_done(rows))],
+                       more=following is not None, next=following)
 
 
 def _name(user=None, agent=None, fallback: str = "") -> str | None:
