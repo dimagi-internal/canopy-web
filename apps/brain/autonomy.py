@@ -21,7 +21,7 @@ sooner how the newest fixes are doing; it earns nothing."""
 from __future__ import annotations
 
 import datetime as dt
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from django.utils import timezone
@@ -78,6 +78,24 @@ def started_today(slugs, now=None) -> int:
 
 def fixes_judged(slugs, now=None, *, days: int = opinions.WATCH_DAYS) -> tuple[int, int]:
     """(held, judged) over the recent fixes in the workspaces `slugs` that have had `days` to fail."""
+    got = _judged(slugs, now, days)
+    return sum(held for *_, held in got), len(got)
+
+
+def reasons(slugs, now=None) -> list[dict]:
+    """The fixes `fixes_judged` counts, by whether each held and what the last check that agrees said (`judgment.MISSED`,
+    `HELD`). It explains the count and is no part of it."""
+    said = Counter()
+    for out, at, held in _judged(slugs, now, opinions.WATCH_DAYS):
+        checks = [s for s in (out.judgment or {}).get("scored") or [] if isinstance(s, dict) and s.get("at")
+                  and bool(s.get("held")) == held and dt.datetime.fromisoformat(s["at"]) > at]
+        said[held, (checks[-1].get("because") or "not_said") if checks else "unchecked"] += 1
+    return [{"held": held, "because": why, "fixes": n} for (held, why), n in
+            sorted(said.items(), key=lambda x: (x[0][0], -x[1], x[0][1]))]
+
+
+def _judged(slugs, now, days: int) -> list[tuple[BrainOutput, dt.datetime, bool]]:
+    """(the finding, when it was marked done, whether that fix held) per judged fix."""
     now = now or timezone.now()
     history: dict[int, list] = defaultdict(list)
     for kind, at, meta in (Activity.objects.filter(
@@ -90,7 +108,7 @@ def fixes_judged(slugs, now=None, *, days: int = opinions.WATCH_DAYS) -> tuple[i
         if o.fix_refs}
     reach = findings.breadth(outs.values())
     back = opinions.returned([o for o in outs.values() if o.status == findings.DONE])
-    held = judged = 0
+    got = []
     for pk, events in history.items():
         if pk not in outs or reach[pk]["sessions"] < 2:
             continue
@@ -100,9 +118,8 @@ def fixes_judged(slugs, now=None, *, days: int = opinions.WATCH_DAYS) -> tuple[i
             undone = next((then for k, then in events[i + 1:] if k == activity.BRAIN_FINDING_REOPENED), None)
             if undone is not None and undone <= at + GRACE:
                 continue
-            judged += 1
-            held += undone is None and outs[pk].status == findings.DONE and pk not in back
-    return held, judged
+            got.append((outs[pk], at, undone is None and outs[pk].status == findings.DONE and pk not in back))
+    return got
 
 
 def level(held: int, judged: int) -> Level:

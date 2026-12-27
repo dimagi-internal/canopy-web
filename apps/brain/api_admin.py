@@ -359,6 +359,7 @@ def autonomy_out(request: HttpRequest) -> dict:
             "can_choose": bool(ws) and actor is not None and actor.may_manage(ws),
             "started_today": autonomy.started_today(slugs),
             "early_days": autonomy.EARLY_DAYS, "early_held": early_held, "early_judged": early_judged,
+            "reasons": autonomy.reasons(slugs),
             "levels": [{**asdict(lv), "now": lv is at} for lv in (autonomy.STOPPED, *autonomy.LEVELS)],
             "may_fix": outputs_out(request.user, autonomy.may_fix(rows, at)[:200], as_person=as_person, acting=acting)}
 

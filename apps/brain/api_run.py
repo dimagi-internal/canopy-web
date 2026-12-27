@@ -166,12 +166,11 @@ def brain_link_fix(request: HttpRequest, payload: BrainLinkIn) -> dict:
              summary="Mark whether a finding's prediction held")
 @gate("caller-token", kind="action")  # the caller token of a turn in a brain run only, its own learner's findings
 def brain_mark_prediction(request: HttpRequest, payload: BrainMarkIn) -> dict:
-    """For a turn in a learning run: say whether the prediction an earlier finding made came true, and what showed it.
-    Only a finding of this run's learner, subject and workspace whose prediction is still waiting (the ones due are
+    """For a turn in a learning run: say whether the prediction an earlier finding made came true, what showed it, and `because`: what a miss was, or what a success rests on. Only a finding of this run's learner, subject and workspace whose prediction is still waiting (the ones due are
     `predictions_due` in the run's context). How often each band of confidence is right is on its target's scorecard."""
     run, _turn = _run_of(request)
     try:
-        out = judgment.mark(run, payload.output, held=payload.held, why=payload.why)
+        out = judgment.mark(run, payload.output, held=payload.held, why=payload.why, because=payload.because)
     except judgment.JudgmentError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return {"id": out.pk, "held": payload.held}

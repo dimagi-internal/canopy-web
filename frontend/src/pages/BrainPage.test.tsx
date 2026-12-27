@@ -171,7 +171,8 @@ function setup(owner = false, url = '/w/dimagi/brain?tab=setup') {
   getBrainLately.mockResolvedValue(LATELY)
   getBrainAutonomy.mockResolvedValue({ held: 9, judged: 13, level: 'Maximum', earned: 'Careful', chosen: 'Maximum',
     chosen_until: '2027-01-02T12:00:00Z', chosen_by: 'Olive', can_choose: owner, started_today: 2,
-    early_days: 5, early_held: 30, early_judged: 36, may_fix: [OUTPUTS[0]], levels: [
+    early_days: 5, early_held: 30, early_judged: 36, reasons: [
+      { held: false, because: 'weak_fix', fixes: 4 }, { held: true, because: 'unchecked', fixes: 9 }], may_fix: [OUTPUTS[0]], levels: [
     { name: 'Stopped', now: false, earned: true, judged: 20, held: 0, days: 0, sure: 1, sure_once: null },
     { name: 'Careful', now: false, earned: true, judged: 0, held: 0, days: 7, sure: 0.5, sure_once: null },
     { name: 'Bold', now: false, earned: true, judged: 40, held: 0.75, days: 30, sure: 0.4, sure_once: 0.7 },
@@ -409,6 +410,8 @@ describe('BrainPage', () => {
   it('says what learning may fix by itself, and the share of fixes that held that earned it', async () => {
     setup(false, '/w/dimagi/brain?tab=setup')
     expect(await screen.findByText(/9 of the last 13 fixes held\. Counting every fix at least 5 days old, 30 of 36 have held so far\. 1 open finding qualifies now, and 2 were started today\./)).toBeTruthy()
+    expect(screen.getByText('Did not hold: 4 the fix was too weak.')).toBeTruthy()
+    expect(screen.getByText('Held: 9 not seen again, never checked.')).toBeTruthy()
     const row = (name: string) => screen.getAllByRole('row').find((r) => r.textContent?.startsWith(name))?.textContent
     expect(row('Careful')).toContain('From the last 7 days, at least 50% sure, never one seen in a single session')
     expect(row('Bold')).toContain('75% or more hold, over 40 or more fixes')

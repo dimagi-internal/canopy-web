@@ -29,6 +29,19 @@ function earnedBy(l: Level): string {
   return l.judged ? `${percent(l.held)} or more hold, over ${l.judged} or more fixes` : 'Where it starts'
 }
 
+const REASONS: Record<string, string> = {
+  weak_fix: 'the fix was too weak', wrong_cause: 'the cause was wrong', no_fix: 'nothing was live to stop it',
+  not_a_problem: 'it was never a problem', bad_claim: 'the check tested something else', other_problem: 'the check saw a different problem',
+  before_fix: 'the check saw something from before the fix', seen_working: 'seen working', code_only: 'read in the code only',
+  not_met: 'the situation did not come up', not_said: 'the check gave no reason',
+}
+
+/** Why the judged fixes held or did not, most common first: "10 the fix was too weak, 1 the cause was wrong". */
+function reasonsFor(data: BrainAutonomy, held: boolean): string {
+  return data.reasons.filter((r) => r.held === held).map((r) => `${r.fixes} ${r.because === 'unchecked'
+    ? held ? 'not seen again, never checked' : 'seen again or reopened' : REASONS[r.because] ?? r.because}`).join(', ')
+}
+
 const day = (at: string) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 
 export function Autonomy({ ws }: { ws: string }): JSX.Element {
@@ -66,6 +79,9 @@ export function Autonomy({ ws }: { ws: string }): JSX.Element {
               `Counting every fix at least ${data.early_days} days old, ${data.early_held} of ${data.early_judged} have held so far. `}
             {(data.may_fix ?? []).length} open {(data.may_fix ?? []).length === 1 ? 'finding qualifies' : 'findings qualify'} now, and {data.started_today} {data.started_today === 1 ? 'was' : 'were'} started today.
           </p>
+          {([[false, 'Did not hold'], [true, 'Held']] as const).map(([held, label]) => reasonsFor(data, held) && (
+            <p key={label} className="text-[13px] text-foreground">{label}: {reasonsFor(data, held)}.</p>
+          ))}
           {data.chosen && data.chosen_until && (
             <p className="text-[13px] text-foreground">
               {data.chosen} was chosen{data.chosen_by ? ` by ${data.chosen_by}` : ''} until {day(data.chosen_until)}. After that it is
