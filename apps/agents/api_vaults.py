@@ -18,6 +18,7 @@ from ninja.errors import HttpError
 from apps.api.auth import session_auth
 from apps.api.errors import TYPE_CONFLICT, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
+from apps.harness import turn_asker
 from apps.harness.models import Runner, RunnerDeviceKey
 from apps.harness.runners import can_administer_runner, entries_by_secret, vault_values_written
 from apps.passkeys import stepup
@@ -339,11 +340,15 @@ def workspace_vault_log(request: HttpRequest, vault_id: uuid.UUID, limit: int = 
 @gate("vault-admin", step_up="zk1: ciphertext only, which canopy-web cannot open")
 def get_workspace_vault_zk(request: HttpRequest, vault_id: uuid.UUID, values: bool = False) -> ZkStateOut:
     """As `GET /api/agents/{slug}/vault/zk`: kv, wraps, pending targets, and with
-    `?values=true` the `zk1:` ciphertexts. `agent_id` is the vault's binding id."""
+    `?values=true` the `zk1:` ciphertexts, recording a read of each in the vault's log. `agent_id` is the vault's binding id."""
     v = _vault(request, vault_id)
     if not vault_members.manages(v, request.user):
         raise HttpError(403, "this action requires someone who manages this vault")
-    return ZkStateOut(**workspace_vaults.state(v, include_values=values), pins=vault_keeper.pins_of(v))
+    out = ZkStateOut(**workspace_vaults.state(v, include_values=values), pins=vault_keeper.pins_of(v))
+    if values and out.values:
+        vault_log.record_reads(v, out.values, user=request.user,
+                               turn_id=turn_asker.turn_id_of(getattr(request, "auth_credential", None)))
+    return out
 
 
 @router.put("/vaults/{vault_id}/zk/pins", response=VaultKeeperPinsOut,

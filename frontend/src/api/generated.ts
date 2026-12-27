@@ -1265,7 +1265,9 @@ export interface paths {
          * Record events (batch, coalescing)
          * @description Repeats of ``(workspace, source, key)`` coalesce onto one row with a
          *     count, so a permanently-stuck retry loop stays one row instead of one row
-         *     per tick. A blank key never coalesces.
+         *     per tick. A blank key never coalesces. A ``source`` canopy-web records under
+         *     itself (``agents.*``, ``harness.*``, ``slack``, …) is refused with a 422, and
+         *     nothing in the batch is recorded: name your own, like ``runner.stream``.
          */
         readonly post: operations["record_events"];
         readonly delete?: never;
@@ -16347,7 +16349,7 @@ export interface paths {
         /**
          * A workspace vault's zero-knowledge state
          * @description As `GET /api/agents/{slug}/vault/zk`: kv, wraps, pending targets, and with
-         *     `?values=true` the `zk1:` ciphertexts. `agent_id` is the vault's binding id.
+         *     `?values=true` the `zk1:` ciphertexts, recording a read of each in the vault's log. `agent_id` is the vault's binding id.
          */
         readonly get: operations["get_workspace_vault_zk"];
         readonly put?: never;
@@ -30086,6 +30088,16 @@ export interface components {
              * @default
              */
             readonly act_as_grant: string;
+            /**
+             * Turn Id
+             * @default
+             */
+            readonly turn_id: string;
+            /**
+             * Request Id
+             * @default
+             */
+            readonly request_id: string;
         };
         /** SettingChangeListOut */
         readonly SettingChangeListOut: {
@@ -52139,6 +52151,20 @@ export interface components {
             /** Runners Online */
             readonly runners_online: number;
         };
+        /**
+         * OpenStoredLoginOut
+         * @description An agent whose stored canopy login works without a machine's signature.
+         */
+        readonly OpenStoredLoginOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Uses 30D */
+            readonly uses_30d: number;
+        };
         /** VaultRefOut */
         readonly VaultRefOut: {
             /** Name */
@@ -52172,6 +52198,8 @@ export interface components {
             readonly agents: readonly components["schemas"]["AgentHealthOut"][];
             /** Runners */
             readonly runners: readonly components["schemas"]["TopologyRunnerOut"][];
+            /** Open Stored Logins */
+            readonly open_stored_logins: readonly components["schemas"]["OpenStoredLoginOut"][];
             readonly totals: components["schemas"]["HealthTotalsOut"];
         };
         /** AgentSetupHealthOut */

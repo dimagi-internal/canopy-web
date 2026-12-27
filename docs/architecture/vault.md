@@ -146,6 +146,8 @@ A workspace may keep any number of vaults (`Vault`, `kind=workspace`), always ze
 
 ## A runner's own vault
 
+Taking a workspace vault's ciphertexts out in the browser (`GET /api/vaults/{id}/zk?values=true`) leaves one `WorkspaceVaultRead` per value, shown in the vault's Log beside the reads by machines and turns (`credentials/vault_log.py`).
+
 A workspace vault can also serve one **cloud runner** (`VaultAttachment.runner`): it holds that box's long-lived Claude tokens and API keys. A secret's name comes from its credential-list entry (`RunnerLogin.vault_secret_name`); the name a person gave the token stays on the entry, and the vault's page shows it beside the secret from there (`runners.entries_by_secret`), never as a copy.
 
 - **Making one:** a runner admin (browser + step-up) gives the runner its OWN vault, its owner a direct admin member, attached to it (`workspace_vaults.create_for_runner`). Sharing is an explicit attach, by someone who manages the vault and administers the runner.

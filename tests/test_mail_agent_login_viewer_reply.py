@@ -83,6 +83,9 @@ def test_a_viewer_agent_login_replies_on_its_own_mailbox(client, w):
 def test_a_viewer_agents_confined_email_turn_replies_on_its_own_thread(client, w):
     r = _reply(client, w.ben_t, _caller_token(w, w.ben, w.ben_t))
     assert r.status_code == 200, r.content
+    # The sent message names its turn and request (`turn_asker.turn_id_of`).
+    sent = MailMessage.objects.get(thread=w.ben_t, direction=MailMessage.OUT)
+    assert (sent.turn_id, sent.request_id) == (str(Turn.objects.get().pk), r["X-Request-Id"])
     assert w.sent[0]["from_addr"] == "ben@dimagi.ai"
 
 

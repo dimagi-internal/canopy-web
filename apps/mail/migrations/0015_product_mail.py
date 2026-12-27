@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('mail', '0013_team_address'),
+        ('mail', '0014_mailmessage_request_id_mailmessage_turn_id'),
         ('products', '0014_area_items'),
     ]
 

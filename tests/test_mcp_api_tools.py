@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import uuid
 
 import pytest
 from asgiref.sync import async_to_sync
@@ -294,6 +295,19 @@ def test_a_write_changes_state_and_is_audited(tenancy):
     assert Agent.objects.get(slug="hal").turn_mode == "auto"
     row = MCPAuditLog.objects.filter(tool="set_turn_mode").latest("id")
     assert row.ok is True and row.user_id == tenancy["jj"].pk
+
+
+def test_a_call_names_the_request_that_carried_it(tenancy, monkeypatch):
+    """One id on the audit row, the in-process request and so its log lines; a turn a header claims is not recorded."""
+    from apps.events.models import SettingChange
+
+    monkeypatch.setattr(api_tools, "get_http_headers",
+                        lambda **_: {"x-canopy-turn-id": str(uuid.uuid4()), "x-canopy-parent-turn": str(uuid.uuid4())})
+    with as_user(tenancy["jj"]):
+        _call("set_turn_mode", {"slug": "hal", "turn_mode": "auto"})
+    row = MCPAuditLog.objects.filter(tool="set_turn_mode").latest("id")
+    assert row.request_id and row.request_id == SettingChange.objects.get(operation="set_turn_mode").request_id
+    assert row.turn_id == ""
 
 
 def test_a_setting_changed_through_mcp_is_in_the_settings_audit(tenancy):

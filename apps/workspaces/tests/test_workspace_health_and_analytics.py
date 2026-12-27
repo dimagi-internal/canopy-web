@@ -23,6 +23,7 @@ from apps.events.models import Activity, SessionUsage
 from apps.harness import initiator as _initiator
 from apps.harness import services
 from apps.harness.models import Turn
+from apps.tokens.models import AgentStoredLoginUse, PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_at as _user
 from tests.fixtures.built_once import built_once
@@ -54,6 +55,22 @@ def _turn(agent, key, user=None):
     turn, _ = services.enqueue_turn(initiator=who, agent=agent, origin=Turn.ORIGIN_API,
                                     idempotency_key=key, prompt="go", enqueued_by=user)
     return turn
+
+
+def test_health_names_the_agents_whose_stored_login_works_from_any_machine(tree, settings):
+    for slug in ("hal", "eva"):
+        login = _user(f"{slug}@dimagi-ai.com")
+        Agent.objects.filter(slug=slug).update(user=login)
+        _, token = PersonalToken.create_for_user(user=login, label="canopy-pat", ttl_days=1)
+        for n in (2, 3):
+            now = timezone.now()
+            AgentStoredLoginUse.objects.create(key=f"{slug}{n}", agent=tree[slug], token=token, day=now.date(),
+                                               method="GET", route="api/me/", first_seen=now, last_seen=now, count=n)
+    settings.CANOPY_STORED_LOGIN_NEEDS_MACHINE = ["eva"]
+    body = _get(tree["ceo"], "/api/workspaces/dimagi/health?setup=false").json()
+    assert body["open_stored_logins"] == [{"slug": "hal", "name": "Hal", "workspace": "connect", "uses_30d": 5}]
+    PersonalToken.objects.update(revoked_at=timezone.now())   # no live stored login opens anything
+    assert _get(tree["ceo"], "/api/workspaces/dimagi/health?setup=false").json()["open_stored_logins"] == []
 
 
 # ---- the vault verdict and the checklist read the same thing --------------------

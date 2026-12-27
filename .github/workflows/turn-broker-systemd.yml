@@ -14,6 +14,8 @@ on:
       - 'runner/ec2/turn_*.py'
       - 'runner/ec2/broker_base.py'
       - 'runner/ec2/agent_git.py'
+      - 'runner/ec2/shared_env.py'
+      - 'runner/ec2/prune_caches.py'
       - 'runner/ec2/cloud_runner.py'
       - 'runner/ec2/tests/turn_broker_on_systemd.py'
 
