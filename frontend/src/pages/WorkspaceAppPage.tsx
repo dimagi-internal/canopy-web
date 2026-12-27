@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Loading } from 'canopy-ui/ui'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { getInstalledApp, type InstalledApp } from '@/api/workspaceApps'
+import { endPractice, getInstalledApp, startPractice, type InstalledApp, type TestCopy } from '@/api/workspaceApps'
 import { inMenu, putInMenu, takeOutOfMenu, workspaceAppEntryId } from '@/api/accountMenu'
 import { refreshAccountMenu, setAccountMenu, useAccountMenu } from '@/components/AppLayout/accountMenuStore'
 import { useAuth } from '@/auth/AuthProvider'
@@ -12,6 +12,8 @@ import { AppFrame } from '@/workspaceApps/AppFrame'
 import { AppHeader } from '@/workspaceApps/AppHeader'
 import { readFolded, setAppChrome, useScrollAway, writeFolded } from '@/workspaceApps/appChrome'
 import { useOpenPage } from '@/workspaceApps/openPage'
+import { forgetPageVault, usePageVault } from '@/workspaceApps/pageVault'
+import { TestCopyBanner } from '@/workspaceApps/TestCopyBanner'
 import { SetupList } from '@/workspaceApps/SetupList'
 import { useAppEncryption } from '@/workspaceApps/useAppEncryption'
 import { useWorkspaceList } from '@/workspace/WorkspaceProvider'
@@ -27,6 +29,10 @@ import { useInlineLauncher } from '@/widget/assistant'
  * version of the app over sample records, where nothing is sent and nothing
  * touches live data — and its public pages are drawn here too, as a visitor
  * would see them, so the whole change is tried before it is published.
+ *
+ * `?practice=<id>` opens the viewer's own PRACTICE: the live version on made-up records, for anyone who may open the
+ * app. In both, an encrypted collection's records stay in this page (`pageVault.ts`), under test keys, so its locking
+ * screens can be tried with no role in the live app.
  *
  * `canopy.page.setParams` rewrites the query string in place (`history.replaceState`, keeping the
  * router's own state), so the router, and so the frame, never see it change: no reload, no new frame,
@@ -57,7 +63,13 @@ export default function WorkspaceAppPage() {
   const { user } = useAuth()
   const workspaceName = useWorkspaceList().find((w) => w.slug === workspace)?.display_name ?? workspace
   const draft = Number(search.get('draft')) || null
-  const [app, setApp] = useState<InstalledApp | null>(null)
+  const practice = (!draft && Number(search.get('practice'))) || null
+  const copy = useMemo<TestCopy | null>(() => (draft ? { draft } : practice ? { practice } : null), [draft, practice])
+  const copyParams = copy ? new URLSearchParams(Object.entries(copy).map(([k, v]) => [k, String(v)])).toString() : ''
+  // Kept with the copy it was loaded for: one copy's records must never be taken for the next one's.
+  const [loaded, setLoaded] = useState<{ copy: TestCopy | null; app: InstalledApp } | null>(null)
+  const app = loaded && loaded.copy === copy ? loaded.app : null
+  const setApp = (next: InstalledApp) => setLoaded({ copy, app: next })
   const [error, setError] = useState<string | null>(null)
   const [loads, setLoads] = useState(0)
   useInlineLauncher()
@@ -68,28 +80,29 @@ export default function WorkspaceAppPage() {
 
   useEffect(() => {
     let cancelled = false
-    setApp(null)
-    getInstalledApp(workspace, appKey, draft, openedAt.current).then(
-      (a) => !cancelled && setApp(a),
+    setLoaded(null)
+    setError(null)
+    getInstalledApp(workspace, appKey, copy, openedAt.current).then(
+      (a) => !cancelled && setLoaded({ copy, app: a }),
       (e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)),
     )
     return () => {
       cancelled = true
     }
-  }, [workspace, appKey, draft, loads])
+  }, [workspace, appKey, copy, loads])
 
   const memberPages = app?.pages.filter((p) => p.audience === 'member') ?? []
   const publicPages = app?.pages.filter((p) => p.audience === 'public') ?? []
   // In a test copy, public pages are tabs too (previewed as a visitor).
   const tabs = draft ? [...memberPages, ...publicPages] : memberPages
   const page = tabs.find((p) => p.slug === pageSlug) ?? tabs.find((p) => p.nav) ?? tabs[0]
-  const opening = useOpenPage(workspace, app, page, draft, setApp)
-  const fullBleed = !!app && !!page && page.layout === 'full' && page.audience === 'member' && !draft && app.enabled
+  const opening = useOpenPage(workspace, app, page, copy, setApp)
+  const fullBleed = !!app && !!page && page.layout === 'full' && page.audience === 'member' && !copy && app.enabled
     && !app.needs_key
 
   // Canopy's chrome around the page: collapsible only where the live page asks for it.
   const collapsible = !!app && !!page && page.chrome === 'collapsible' && page.audience === 'member'
-    && !draft && app.enabled && !fullBleed
+    && !copy && app.enabled && !fullBleed
   const [folded, setFolded] = useState(false)
   useEffect(() => { setFolded(collapsible && readFolded(workspace, appKey)) }, [collapsible, workspace, appKey])
   const away = useScrollAway(collapsible && !folded)
@@ -126,17 +139,45 @@ export default function WorkspaceAppPage() {
     return () => window.removeEventListener('resize', measure)
   }, [app, page?.slug, folded])
 
-  const encryption = useAppEncryption(workspace, app, !draft && page?.audience === 'member', () => setLoads((n) => n + 1))
+  // A test copy's encrypted records and keys are this page's own.
+  const copyId = copy ? `${workspace}/${appKey}?${copyParams}` : null
+  const pageVault = usePageVault(copyId, app)
+  const vault = page?.audience === 'member' ? pageVault.vault : null
+  const encryption = useAppEncryption(workspace, app, !draft || !!vault ? page?.audience === 'member' : false, () => setLoads((n) => n + 1), vault)
 
-  if (error) return <div className="p-6 text-sm text-destructive">Couldn’t load the app: {error}</div>
+  const [practising, setPractising] = useState(false)
+  const practise = (what: () => Promise<string>) => {
+    setPractising(true)
+    what().then((to) => navigate(to), (e: unknown) => setError(e instanceof Error ? e.message : String(e))).finally(() => setPractising(false))
+  }
+  const live = scoped(`/apps/${appKey}`)
+  const start = (empty: boolean) => practise(async () => {
+    if (copyId) forgetPageVault(copyId)
+    return scoped(`/apps/${appKey}${page?.audience === 'member' ? `/${page.slug}` : ''}?practice=${await startPractice(workspace, appKey, empty)}`)
+  })
+  const leave = () => practise(async () => {
+    if (copyId) forgetPageVault(copyId)
+    await endPractice(workspace, appKey, practice!)
+    return live
+  })
+
+  if (error) {
+    return (
+      <div className="space-y-2 p-6 text-sm">
+        <p className="m-0 text-destructive">Couldn’t load the app: {error}</p>
+        {practice && <Link className="underline" to={live} onClick={() => setError(null)}>Open the live app</Link>}
+      </div>
+    )
+  }
   if (!app) return <Loading rows={5} className="p-6" />
 
-  const unsent = app.needs_key && !draft
+  const unsent = app.needs_key || (!!practice && Object.keys(app.page_records ?? {}).length > 0)
   const params = Object.fromEntries([...search.entries(), ...(unsent ? new URLSearchParams(hash.slice(1)).entries() : [])]
-    .filter(([k]) => k !== 'draft'))
+    .filter(([k]) => k !== 'draft' && k !== 'practice'))
   const pathTo = (slug: string, p: Record<string, string>) => {
-    const qs = new URLSearchParams({ ...p, ...(draft ? { draft: String(draft) } : {}) }).toString()
-    return scoped(`/apps/${app.key}/${slug}${qs ? `${unsent ? '#' : '?'}${qs}` : ''}`)
+    const own = new URLSearchParams(p).toString()
+    const query = [copyParams, unsent ? '' : own].filter(Boolean).join('&')
+    return scoped(`/apps/${app.key}/${slug}${query ? `?${query}` : ''}${unsent && own ? `#${own}` : ''}`)
   }
   const go = (slug: string, p: Record<string, string>) => navigate(pathTo(slug, p))
   // A full URL for a page of this app (a bundle page opening one in a new tab).
@@ -144,15 +185,15 @@ export default function WorkspaceAppPage() {
   // The page's own state in the address bar: in place, with history.state kept so the router stays as it was.
   const setParams = (p: Record<string, string>) =>
     window.history.replaceState(window.history.state, '', (unsent ? withHashParams : withParams)(window.location.href, p))
-  const tabHref = (slug: string) => scoped(`/apps/${app.key}/${slug}${draft ? `?draft=${draft}` : ''}`)
+  const tabHref = (slug: string) => pathTo(slug, {})
 
   const frameFor = (p: NonNullable<typeof page>, fill = false) => opening.error ? (
     <div className="p-3 text-sm text-destructive">Couldn’t open this page: {opening.error}</div>
   ) : !opening.ready ? <Loading rows={5} className="p-3" /> : (
     <AppFrame
-      key={`${draft}:${p.slug}?${search.toString()}${unsent ? hash : ''}`}
+      key={`${copyParams}:${vault?.scenario ?? ''}:${p.slug}?${search.toString()}${unsent ? hash : ''}`}
       workspace={{ slug: workspace, name: workspaceName }}
-      app={{ key: app.key, name: app.name }}
+      app={{ key: app.key, name: app.name, samples: app.samples, practice: app.practice, vault: p.audience === 'member' ? vault : null }}
       version={app.live_version}
       page={p}
       roles={p.audience === 'public' ? ['public'] : [...app.my_roles]}
@@ -181,44 +222,37 @@ export default function WorkspaceAppPage() {
   const headerStyle: CSSProperties | undefined = collapsible
     ? { top: folded || away ? 0 : 'var(--canopy-header-h, 0px)' }
     : undefined
-  const notices = draft || (app.may_maintain && !draft) || !app.enabled
+  const notices = copy || app.may_maintain || !app.enabled
   return (
     <div style={chromeHeight === null ? undefined : ({ '--canopy-app-chrome': `${chromeHeight}px` } as CSSProperties)}>
       <AppHeader
         appName={app.name}
         appsHref={scoped('/apps')}
         pages={tabs.filter((p) => p.nav)}
-        menu={draft ? null : app.menu}
+        menu={copy ? null : app.menu}
         active={page?.slug}
         hrefFor={tabHref}
-        publicPages={!draft && publicPages.length > 0
+        publicPages={!copy && publicPages.length > 0
           ? { href: `${import.meta.env.BASE_URL.replace(/\/$/, '')}${scoped(`/app/${app.key}`)}`, live: app.public }
           : null}
-        customize={app.may_maintain && !draft
+        customize={app.may_maintain && !copy
           ? { href: scoped(`/apps/${app.key}/customize`), label: `Customize${app.has_draft ? ' (draft open)' : app.upgrade_available ? ' (update available)' : ''}` }
           : null}
-        connections={page?.audience === 'member' && !draft ? (app.connections as unknown as DeclaredConnection[] | undefined) : undefined}
+        practice={app.may_practice && !copy ? { onStart: () => start(false), busy: practising } : null}
+        connections={page?.audience === 'member' && !copy ? (app.connections as unknown as DeclaredConnection[] | undefined) : undefined}
         collapse={collapsible ? { folded, onToggle: toggleFolded } : null}
-        pin={!draft && app.enabled && menu !== null ? { pinned, onToggle: togglePin, busy: pinBusy } : null}
+        pin={!copy && app.enabled && menu !== null ? { pinned, onToggle: togglePin, busy: pinBusy } : null}
         style={headerStyle}
         className={collapsible ? 'sticky z-20 transition-[top] duration-200' : undefined}
       />
       {notices && (
         <div className="px-3 pt-3 sm:px-4">
-          {draft && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-warning bg-warning/10 px-4 py-2 text-sm">
-              <div>
-                <span className="font-semibold">TEST COPY</span> — draft v{app.draft?.number}
-                {app.draft?.origin === 'upgrade' ? ` (template ${app.draft?.template_version})` : app.draft?.origin === 'release' ? ` (the whole of version ${app.draft?.template_version})` : ''}. Made-up
-                data only; nothing you do here reaches the live app, a connected account or the AI model, or emails anyone.
-              </div>
-              <div className="flex gap-3">
-                <Link className="font-medium underline" to={scoped(`/apps/${app.key}/customize`)}>Back to the draft</Link>
-                <Link className="underline" to={scoped(`/apps/${app.key}`)}>Leave the test copy</Link>
-              </div>
-            </div>
+          {copy && (
+            <TestCopyBanner app={app} hrefs={{ live, customize: scoped(`/apps/${app.key}/customize`) }}
+              practice={practice ? { onRestart: start, onLeave: leave, busy: practising } : null}
+              locking={vault ? { scenario: vault.scenario, onStart: pageVault.start } : null} />
           )}
-          {app.may_maintain && !draft && <SetupList workspace={workspace} appKey={app.key} />}
+          {app.may_maintain && !copy && <SetupList workspace={workspace} appKey={app.key} />}
           {!app.enabled && (
             <div className="mb-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">This app is switched off: only those who manage apps can open it.</div>
           )}
@@ -227,8 +261,9 @@ export default function WorkspaceAppPage() {
       {/* A bundle page is its own UI and lays itself out edge to edge; a JSX page, drawn by canopy's
           kit with no margin of its own, gets a narrow gutter. Neither is boxed into a max width. */}
       <div ref={frameBox} className={page?.kind === 'bundle' ? '' : 'px-3 py-3 sm:px-4'}>
+        {pageVault.making && <Loading rows={3} />}
         {encryption.gate ?? encryption.bar}
-        {encryption.gate ? null : page ? frameFor(page) : (
+        {encryption.gate || pageVault.making ? null : page ? frameFor(page) : (
           <div className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
             This app has no page for your role here. Ask a workspace admin for one of its roles.
           </div>

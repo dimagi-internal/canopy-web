@@ -22,7 +22,8 @@ An app declares what it is, and can do nothing it did not declare:
   (the frame scrolls itself, so its ``position: fixed`` is the viewport's), or ``"chrome": "collapsible"``:
   canopy's top bar and the app's header fold away as the person scrolls down (`_chrome`).
 * ``settings`` — the knobs a workspace sets without code (careers intro, email
-  wording). ``fixtures`` seed a draft's test copy; ``scenarios`` are the
+  wording). ``fixtures`` seed a draft's test copy, and ``samples`` are the made-up answers it gives
+  where the live app asks Salesforce, Google, the AI model or the project's tasks (`samples.py`); ``scenarios`` are the
   plain-language checks a version must pass before it is published.
 * ``links`` — a private page for ONE record, opened from a signed link the app
   emails (a candidate picking an interview time, answering an offer). The
@@ -105,7 +106,7 @@ from apps.dynamic_views import catalog as dv_catalog
 from apps.dynamic_views import services as dv_services
 from apps.workspaces import permissions as perms
 
-from . import browser, bundles, scope
+from . import browser, bundles, samples, scope
 from .app_email.checks import SHORTENERS
 
 IDENT = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
@@ -1637,6 +1638,9 @@ def validate(raw) -> dict:
     email = _validate_email(raw.get("email"))
     if email is not None:  # likewise
         out["email"] = email
+    made_up = samples.validate(raw.get("samples"), connections=out["connections"], ai=ai, tasks=tasks)
+    if made_up is not None:  # likewise
+        out["samples"] = made_up
     menu = _validate_menu(raw.get("menu"), pages)
     if menu is not None:  # likewise
         out["menu"] = menu

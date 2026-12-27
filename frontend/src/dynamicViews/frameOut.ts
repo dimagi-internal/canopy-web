@@ -19,9 +19,10 @@ export function externalUrl(raw: unknown): string | null {
   return u.toString()
 }
 
-/** Page params a page may write into its URL: at most 30, names ≤ 64, values ≤ 2000, never `draft`. */
+/** Page params a page may write into its URL: at most 30, names ≤ 64, values ≤ 2000, never canopy's own. */
 export const MAX_PARAMS = 30
-export function cleanParams(raw: unknown, reserved: readonly string[] = ['draft']): Record<string, string> | string {
+const OWN_PARAMS = ['draft', 'practice'] as const
+export function cleanParams(raw: unknown, reserved: readonly string[] = OWN_PARAMS): Record<string, string> | string {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'setParams takes an object of names and values'
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
@@ -36,8 +37,8 @@ export function cleanParams(raw: unknown, reserved: readonly string[] = ['draft'
   return out
 }
 
-/** The URL of this page with these params, keeping canopy's own (`draft`) and the hash. */
-export function withParams(href: string, params: Record<string, string>, keep: readonly string[] = ['draft']): string {
+/** The URL of this page with these params, keeping canopy's own (`draft`, `practice`) and the hash. */
+export function withParams(href: string, params: Record<string, string>, keep: readonly string[] = OWN_PARAMS): string {
   const u = new URL(href)
   const kept = keep.map((k) => [k, u.searchParams.get(k)] as const).filter(([, v]) => v != null) as [string, string][]
   u.search = new URLSearchParams([...kept, ...Object.entries(params)]).toString()

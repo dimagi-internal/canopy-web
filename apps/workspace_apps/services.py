@@ -10,9 +10,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import re
 import uuid
 from datetime import date, timedelta
+from functools import partial
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -43,6 +45,8 @@ from .models import (
     AppVersion,
 )
 from .scope import Scope
+
+logger = logging.getLogger(__name__)
 
 BUNDLED_DIR = Path(__file__).parent / "bundled"
 MAX_QUERY_LIMIT = 2000
@@ -315,7 +319,7 @@ def _make_live(inst: AppInstallation, v: AppVersion) -> None:
 
 def manifest_for(inst: AppInstallation, space: str) -> dict:
     """The manifest a request in `space` runs: the live one, or a draft's."""
-    if space == LIVE:
+    if space == LIVE or space.startswith("practice-"):  # practice runs the live version (`practice.py`)
         return inst.manifest
     v = draft_for_space(inst, space)
     return effective(v)[0]
@@ -432,7 +436,19 @@ def _clear_space(inst: AppInstallation, space: str) -> None:
         raise ValueError("never clear the live space")
     AppRecordEvent.objects.filter(installation=inst, space=space).delete()
     AppRecord.objects.filter(installation=inst, space=space).delete()
-    AppFile.objects.filter(installation=inst, space=space).delete()
+    files = AppFile.objects.filter(installation=inst, space=space)
+    keys = [k for k in files.values_list("storage_key", flat=True) if k]
+    files.delete()
+    # The stored bytes go too, once the rows are gone for good. A failed delete must not undo the rest.
+    for key in keys:
+        transaction.on_commit(partial(_delete_bytes, key))
+
+
+def _delete_bytes(key: str) -> None:
+    try:
+        attachment_storage.delete(key)
+    except Exception:  # noqa: BLE001 — the row is gone, so nothing can reach the bytes; say so and go on
+        logger.exception("workspace apps: could not delete a test copy's file from storage")
 
 
 def _require_draft(v: AppVersion) -> None:
@@ -1123,7 +1139,8 @@ def _rate_limit(inst: AppInstallation, action: str, spec: dict, client_ip: str |
     if not client_ip:
         return
     since = timezone.now() - timedelta(hours=1)
-    n = AppRecordEvent.objects.filter(installation=inst, action=action, client_ip=client_ip, at__gte=since).count()
+    n = AppRecordEvent.objects.filter(installation=inst, space=LIVE, action=action, client_ip=client_ip,
+                                      at__gte=since).count()
     if n >= spec["per_hour"]:
         raise TooManyRequests()
 
@@ -1765,7 +1782,7 @@ def upload(inst: AppInstallation, *, space: str, name: str, content_type: str, b
     if space == LIVE and client_ip:
         since = timezone.now() - timedelta(hours=1)
         theirs = {"uploaded_by_label": label[:254]} if label else {"uploaded_by_label": "", "client_ip": client_ip}
-        if AppFile.objects.filter(installation=inst, created_at__gte=since, **theirs).count() >= UPLOADS_PER_HOUR:
+        if AppFile.objects.filter(installation=inst, space=LIVE, created_at__gte=since, **theirs).count() >= UPLOADS_PER_HOUR:
             raise TooManyRequests()
     f = AppFile(installation=inst, space=space, name=name, content_type=content_type or "application/octet-stream",
                 size=len(body), sha256=hashlib.sha256(body).hexdigest(), uploaded_by_label=label[:254],

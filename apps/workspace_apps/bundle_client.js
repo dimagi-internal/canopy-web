@@ -248,7 +248,7 @@
     var model = ctx.dataModel || {}
     return {
       key: ctx.key, name: ctx.name, page: ctx.page, params: ctx.params || {}, roles: ctx.roles || [],
-      dataModel: model, settings: ctx.settings || {}, draft: !!ctx.draft,
+      dataModel: model, settings: ctx.settings || {}, draft: !!ctx.draft, practice: !!ctx.practice,
       query: function (collection, opts) { return call(Object.assign({ op: 'query', collection: collection }, opts || {})) },
       act: function (action, opts) { return call(Object.assign({ op: 'act', action: action }, opts || {})) },
       bulk: function (action, opts) { return call(Object.assign({ op: 'bulk', action: action }, opts || {})) },

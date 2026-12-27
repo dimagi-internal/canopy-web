@@ -190,7 +190,7 @@ for a JSX page's `canopy` prop and a bundle's `window.canopy`:
 | `canopy.open(url)` (also `canopy.openExternal(url)`) → Promise | `frameOut.ts::externalUrl` (https, no credentials); a live click on the frame; opened `noopener,noreferrer` (in the extension's panel, through `canopy.browser`'s gate) |
 | `canopy.reload()` | `DynamicViewFrame.tsx` (`reload`): a bundle page is drawn again in a fresh frame. A page must never reload or navigate its own frame: canopy treats a second load of a frame as a replaced document and stops answering it |
 | `canopy.open(page, params, {newTab})`, `app.go(page, params, {newTab})` | the page is the app's; a new tab only from a live click, else this tab |
-| `canopy.page.setParams(params)` → Promise | `frameOut.ts::cleanParams` (≤ `MAX_PARAMS`, never `draft`); the host rewrites its own address (`WorkspaceAppPage.tsx`, `history.replaceState` keeping the router's state), so nothing reloads and the frame stays; `app.params` follows. The panel has no address bar |
+| `canopy.page.setParams(params)` → Promise | `frameOut.ts::cleanParams` (≤ `MAX_PARAMS`, never `draft` or `practice`); the host rewrites its own address (`WorkspaceAppPage.tsx`, `history.replaceState` keeping the router's state), so nothing reloads and the frame stays; `app.params` follows. The panel has no address bar |
 | `canopy.clipboard.write(text)` → Promise | a live click (or a believed gesture, below); ≤ `MAX_CLIPBOARD_CHARS` |
 | `canopy.download(name, mime, data)` → Promise | `frameOut.ts::checkDownload`: a plain file name, a type that never renders as a document (HTML, SVG, XML and script are saved as bytes, since the blob has canopy's origin), ≤ `MAX_DOWNLOAD_BYTES`; a click or a believed gesture |
 
@@ -293,8 +293,8 @@ allowlist (`TASK_FIELDS`: title, notes, due, priority, labels; a create also rec
   dynamic view's task actions), comment through `task_actions.act`; reopen and patch are field
   writes; create files with no agent assignee (a person assignee must hold the `read` role); spawn
   copies a template. Status moves only through done and reopen.
-- **Live work only.** A draft's test copy has no tasks: the routes refuse `?draft` (409), the page
-  host refuses there too, and a scenario names only the app's own actions.
+- **Live work only.** A draft's test copy has none of the project's tasks: the routes refuse `?draft` (409), its
+  pages get the manifest's made-up ones (`samples.tasks`), changed in the tab's memory only, and a scenario names only the app's own actions.
 - **An agent for a person.** `tasks.act_task(..., on_behalf_by_agent=)` runs as the asker's own app
   role and records "<agent> for <person>" (`TaskEvent.by_user` and `by_agent`). Its caller verifies
   the asker.
@@ -386,7 +386,11 @@ Template pages draw what the workspace adds without knowing it (`FieldInputs` /
 1. **Draft** starts as the live app with a **test copy** seeded from `fixtures`: never
    live data, nothing is emailed, the maintainer holds every app role. Its pages may be code nobody
    approved, so they reach nothing real: no connected account, AI model, task or live canopy read
-   (`AppFrame.tsx`, `connectionCalls.ts::usableSurface`, `api.py::_live_only`, `ai_complete_workspace_app`).
+   (`AppFrame.tsx`, `api.py::_live_only`). What they would ask is answered by the manifest's **`samples`**,
+   made-up answers the template declares (`apps/workspace_apps/samples.py`: shape, limits, matching): a connected account and the
+   tasks in the browser, behind the same declared-call and click rules as live
+   (`frontend/src/workspaceApps/sampleAnswers.ts`), AI on the server (`ai.test_copy_answer`). No sample fits: a
+   sentence naming the one to add.
 2. **Change** into the same draft by an agent the maintainer lets onto THIS draft
    (`AppVersion.helpers`: read the guide, add/remove ops, open the test copy, run checks;
    never publish, discard, roll back or start a draft; publishing or discarding ends
@@ -404,6 +408,12 @@ Template pages draw what the workspace adds without knowing it (`FieldInputs` /
    comparing the two template versions (`template_diff.changes`).
 5. **Restore** (`services.rollback`): an earlier version becomes live again as a new
    version; overlays only add, so it reads today's records. Judged like a publish.
+
+**Practice mode** (`practice.py`, `?practice=<id>`) needs no draft: anyone who may open the app gets the live version on
+made-up records of their own, in a third kind of space (`practice-<id>`), one per person and app. They act with their
+own roles; a maintainer has them all. Like a test copy it sends no email, starts no job, and answers connections, AI and
+tasks from `samples`; it makes no private link. Leaving, starting again or `practice.HOURS` deletes it, files included.
+It is offered when the app declares `fixtures` or `samples`, and always to a maintainer.
 
 A template update is taken as a draft (`upgrade=true`), and so is a whole new version (`manifest`), then the same steps.
 

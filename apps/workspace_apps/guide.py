@@ -188,6 +188,25 @@ json_schema, tools, web_search, feature}) from a member page: canopy calls its o
 viewer (aliases only, never a model id; logged and rate-limited per viewer) and answers
 {text, content, stop_reason, model, usage, json?}. Public and link pages cannot.
 
+MADE-UP ANSWERS ("samples", top level, template-only): a draft's test copy reaches nothing real, so declare
+what its pages are told instead, and the whole app can be tried before anyone approves it:
+"samples": {"connections": [{"provider": "salesforce", "method": "GET", "path": "query", "query": {"q":
+"*FROM Contact*"}, "answer": {"status": 200, "body": {…}}}, {"provider": "google", "method": "GET", "path":
+"files/*", "refuse": "You can't open this file."}], "ai": [{"feature": "summary", "contains": "renewal",
+"answer": {"text": "…"}}], "tasks": [{"title": "…", "due": "2026-05-01", "status": "todo"}]}. The first entry
+that fits answers: `query` values take * for any text, `contains` is text in the body (or the AI request), and
+an AI answer is text, json or tool_use ({name, input}). A connection entry must be a call `connections`
+declares. A call nothing fits is refused in the page with a sentence naming the sample to add. Invent every
+name and number: never copy a real record into them. Live pages never see samples.
+
+PRACTICE MODE: "Practice" in the app's header opens the LIVE version on its `fixtures` and `samples` (or empty, to try
+real files), for one person alone, under a banner on every page; it is deleted on leaving or after 12 hours. So never
+build a practice mode, demo switch or test records into an app: declare rich fixtures and samples. app.practice is true
+there and app.draft in a draft's test copy, only for a page that must word something differently. Fixtures of an
+encrypted collection, and what someone enters or drops in while practising, stay in their browser, and the banner's
+"Try its locking screens" plays set-up, unlock, a new version, letting someone in and changing the key with test keys.
+Over the API: start_workspace_app_practice, then pass its id as `practice` where a route takes `draft`.
+
 HOST EVENTS: a member page may be framed on another site (a host site the workspace registered,
 docs/architecture/embedding-app-pages.md). The template declares what the page may tell that site:
 top-level "host_events": [{"name": "start-run", "label": "Start a build run", "description": "…",
@@ -251,7 +270,8 @@ too, in a version or a draft: an action that deletes, emails people or writes re
 TRY IT FIRST: that is the normal way to release a whole version.
   1. start_workspace_app_draft with {manifest, note, files?} opens it as a draft, on a test copy of its
      `fixtures`, with its scenarios already run. Nothing live changes, and the test copy reaches no
-     Salesforce, Google, AI model, tasks or email. Sent again, it replaces that draft with a new one.
+     Salesforce, Google, AI model, tasks or email: it answers from the manifest's `samples`.
+     Sent again, it replaces that draft with a new one.
   2. Read the answer: `review.checks` (every scenario), `review.template_change.risks` (what the version
      changes about what the app reaches and who can see or do what; tell the person each one) and
      `review.quarantine` (the workspace's own changes that no longer fit). Open the pages with

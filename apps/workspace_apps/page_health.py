@@ -7,7 +7,7 @@
   draws it. Only a type on `TYPES` is kept (any other is "Error"), only a page the app has, only a version it has had,
   only a line the page's code has, and past `MAX_KINDS` different errors a day the rest count together. An app with
   encrypted collections keeps no line either: a page that can read them could spell something out in numbers.
-* **Live use only.** A draft's test copy, a preview as a visitor and a private link's page report nothing.
+* **Live use only.** A test copy (a draft's or practice), a preview as a visitor and a private link's page report nothing.
 * `failing` decides when a release is worth an alert (`alerts_failing.py`), once for each version.
 """
 from __future__ import annotations

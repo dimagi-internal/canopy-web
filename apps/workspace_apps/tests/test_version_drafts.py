@@ -5,9 +5,11 @@ import copy
 
 import pytest
 
-from apps.workspace_apps import ai, services
+from apps.workspace_apps import ai, services, template_diff
+from apps.workspace_apps import manifest as mf
 from apps.workspace_apps.models import (
     LIVE,
+    AppAiCall,
     AppInstallation,
     AppRecord,
     AppRoleGrant,
@@ -183,10 +185,69 @@ def test_a_test_copy_never_asks_the_real_model(world, sales, monkeypatch):
         raise AssertionError("the model was called")
     monkeypatch.setattr(ai, "_post", called)
     admin = _client(world["admin"])
-    d = _try(admin, _version("2", ai={"purpose": "Summarizes notes."})).json()
-    ask = {"messages": [{"role": "user", "content": "hi"}]}
-    r = admin.post(f"{S}/ai/complete?draft={d['id']}", ask, content_type=J)
-    assert r.status_code == 409 and "test copy" in r.json()["detail"]
+    made_up = {"ai": [
+        {"feature": "look", "answer": {"tool_use": {"name": "find", "input": {"q": "x"}}}},
+        {"feature": "look", "answer": {"text": "found it"}},
+        {"contains": "renewal", "answer": {"json": {"month": "May"}}}]}
+    d = _try(admin, _version("2", ai={"purpose": "Summarizes notes."}, samples=made_up)).json()
+
+    def ask(text, status=200, **more):
+        messages = text if isinstance(text, list) else [{"role": "user", "content": text}]
+        r = admin.post(f"{S}/ai/complete?draft={d['id']}", {"messages": messages, **more}, content_type=J)
+        assert r.status_code == status, r.content
+        return r.json()
+
+    assert "samples.ai" in ask("hi", 409, feature="other")["detail"]
+    assert ask("about the renewal", json_schema={"type": "object"})["json"] == {"month": "May"}
+    ask("hi", 422, model="gemini-x")  # checked as a live request is
+    first = ask("hi", feature="look", tools=[{"name": "find"}])
+    assert first["stop_reason"] == "tool_use" and first["content"][0]["name"] == "find"
+    said = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": first["content"]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "sample", "content": "1"}]}]
+    assert ask(said, feature="look", tools=[{"name": "find"}])["text"] == "found it"
+    assert not AppAiCall.objects.exists()
+
+
+def test_a_test_copys_pages_are_given_the_declared_samples_and_live_ones_are_not(world, sales):
+    admin = _client(world["admin"])
+    made_up = {"connections": [{"provider": "salesforce", "method": "get", "path": "query",
+                                "query": {"q": "*FROM Contact*"}, "answer": {"body": {"records": []}}}]}
+    d = _try(admin, _version("2", connections=SF, samples=made_up)).json()
+    got = admin.get(f"{S}?draft={d['id']}").json()["samples"]
+    assert got["connections"][0]["method"] == "GET" and got["connections"][0]["answer"]["status"] == 200
+    assert _publish(admin, d["digest"]).status_code == 200
+    assert admin.get(S).json()["samples"] is None
+
+
+SAMPLE = {"provider": "salesforce", "method": "GET", "path": "query", "answer": {"body": 1}}
+
+
+@pytest.mark.parametrize("samples, why", [
+    ({"pages": []}, "takes ai, connections, tasks"),
+    ({"connections": [{**SAMPLE, "path": "sobjects/Contact/1"}]}, "not a call this app declares"),
+    ({"connections": [{**SAMPLE, "provider": "google"}]}, "not a call this app declares"),
+    ({"connections": [{**SAMPLE, "refuse": "no"}]}, "one of them"),
+    ({"connections": [{**SAMPLE, "answer": {"status": "ok"}}]}, "HTTP status"),
+    ({"connections": [{**SAMPLE, "query": {"q": 1}}]}, "any text"),
+    ({"ai": [{"answer": {"text": "x"}}]}, "does not declare `ai`"),
+    ({"ai": [{"answer": {"text": "x", "json": 1}}]}, "one of text, json or tool_use"),
+    ({"tasks": [{"title": "x"}]}, "does not declare `tasks`"),
+    ({"tasks": [{"due": "2026-01-01"}]}, "needs a title"),
+])
+def test_samples_are_checked(samples, why):
+    with pytest.raises(ValueError, match=why):
+        mf.validate(_version("2", connections=SF, samples=samples))
+
+
+def test_samples_cover_what_a_declared_call_covers_and_change_no_access():
+    google = [{"provider": "google", "as": "viewer", "reads": [{"method": "GET", "path": "files/*"}], "writes": []}]
+    base = mf.validate(_version("2", connections=SF + google))
+    assert "samples" not in base
+    m = mf.validate(_version("2", connections=SF + google, samples={"connections": [
+        SAMPLE, {**SAMPLE, "path": "query/01g-2000"}, {**SAMPLE, "method": "POST", "path": "composite/batch"},
+        {**SAMPLE, "provider": "google", "path": "files/abc"}]}))
+    assert len(m["samples"]["connections"]) == 4 and mf.validate(m)["samples"] == m["samples"]
+    assert template_diff.changes(base, m) == []
 
 
 # --- removing an app nobody has installed ----------------------------------------------------
