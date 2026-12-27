@@ -208,6 +208,11 @@ class MailMessage(models.Model):
     auth_results = models.TextField(blank=True, default="")
     ses_message_id = models.CharField(max_length=128, blank=True, default="", db_index=True)
     delivery_status = models.CharField(max_length=12, blank=True, default="")
+    turn_id = models.CharField(max_length=36, blank=True, default="", db_default="")
+    """Outbound only: the turn that sent it, from the credential of the request that did
+    (`harness.turn_asker.turn_id_of`). Blank when a person or canopy sent it."""
+    request_id = models.CharField(max_length=128, blank=True, default="", db_default="")
+    """Outbound only: that request's id, on its log lines and its MCP call-log row."""
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

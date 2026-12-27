@@ -97,6 +97,8 @@ logger = logging.getLogger(__name__)
 
 router = Router(auth=session_auth, tags=["agents"])
 
+#: The event log's source for each issue: one row per set of keys handed out.
+EVENT_SOURCE = "agents.aws"
 #: STS's own limit for a role-chained session, and the role's MaxSessionDuration.
 SESSION_SECONDS = 3600
 #: STS's shortest session: a grant with less left than this vends nothing.
@@ -188,12 +190,12 @@ def agent_aws_credentials(request: HttpRequest, slug: str, payload: AwsCredentia
     if isinstance(expiration, dt.datetime):
         expiration = expiration.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
+        # No key: each issue is its own row, and `events.keep` (apps/agents/apps.py) keeps it.
         events.record(
             [{
-                "source": "agents.aws",
+                "source": EVENT_SOURCE,
                 "kind": "agent.aws.issued",
                 "level": "info",
-                "key": f"{agent.slug}:{payload.role}",
                 "summary": f"{agent.slug}: {duration // 60} minutes of AWS role {payload.role}"
                            + (f" (grant {grant.pk})" if grant else ""),
                 "payload": {"agent": agent.slug, "role": payload.role, "role_arn": role_arn,

@@ -51,7 +51,13 @@ def _out(ev: Event) -> dict:
 def record_events(request: HttpRequest, payload: EventBatchIn) -> dict:
     """Repeats of ``(workspace, source, key)`` coalesce onto one row with a
     count, so a permanently-stuck retry loop stays one row instead of one row
-    per tick. A blank key never coalesces."""
+    per tick. A blank key never coalesces. A ``source`` canopy-web records under
+    itself (``agents.*``, ``harness.*``, ``slack``, …) is refused with a 422, and
+    nothing in the batch is recorded: name your own, like ``runner.stream``."""
+    reserved = sorted({i.source for i in payload.items if services.server_owned(i.source)})
+    if reserved:
+        raise HttpError(422, f"only canopy-web records events under {', '.join(reserved)}: "
+                             "use a source of your own")
     pinned = getattr(request, "workspace_slug", None)
     # A box posting with its own runner token records in the runner's workspace
     # when nothing is pinned: its owner may belong to several, and a credential

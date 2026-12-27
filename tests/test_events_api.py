@@ -7,6 +7,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 
+from apps.events import services
 from apps.events.models import Event
 from apps.workspaces.models import Workspace
 from tests.fixtures.accounts import dimagi_of_user, jj_signs_up
@@ -27,7 +28,7 @@ def client(user, workspace):
 
 def _batch(**over):
     item = dict(
-        source="inbound.gmail",
+        source="poller.gmail",
         kind="gmail.push.missed",
         level="error",
         key="eva@dimagi-ai.com",
@@ -97,6 +98,24 @@ def test_a_sourceless_row_is_dropped_not_stored(client):
     assert Event.objects.count() == 0
 
 
+@pytest.mark.parametrize("source", ["agents.aws", "harness.act_as", "slack", " Agents.credentials ", "connections"])
+def test_a_client_cannot_record_or_replace_under_a_server_source(client, workspace, source):
+    services.record([{"source": source.strip().lower(), "kind": "real", "key": "k", "summary": "the server's"}],
+                    workspace=workspace)
+    body = {"items": [_batch()["items"][0], _batch(source=source, key="k", summary="forged")["items"][0]]}
+    r = client.post("/api/events/", body, content_type="application/json")
+    assert r.status_code == 422, r.content
+    assert "source of your own" in r.json()["detail"]
+    ev = Event.objects.get()  # the rest of the batch is refused with it
+    assert (ev.summary, ev.count) == ("the server's", 1)
+
+
+@pytest.mark.parametrize("source", ["runner.credential", "web.chat", "connections.connect", "agentsmith"])
+def test_what_runners_and_the_web_app_post_is_recorded(client, source):
+    r = client.post("/api/events/", _batch(source=source), content_type="application/json")
+    assert r.json() == {"created": 1, "coalesced": 0}
+
+
 def test_batch_is_atomic_and_multi(client):
     r = client.post(
         "/api/events/",
@@ -124,7 +143,7 @@ def test_list_hides_another_workspaces_rows(client, user):
     """The tenant FK is NOT NULL precisely so there is no fail-open leg here."""
     other_user = User.objects.create_user("other", "other@dimagi.com", "pw")
     other = Workspace.objects.create(slug="connect", display_name="Connect", created_by=other_user)
-    Event.objects.create(workspace=other, source="inbound.gmail", kind="gmail.push", key="x")
+    Event.objects.create(workspace=other, source="poller.gmail", kind="gmail.push", key="x")
 
     r = client.get("/api/events/")
     assert r.json()["items"] == []
@@ -138,7 +157,7 @@ def test_source_and_kind_filter_by_prefix(client):
         content_type="application/json",
     )
     assert len(client.get("/api/events/?source=runner").json()["items"]) == 1
-    assert len(client.get("/api/events/?source=inbound").json()["items"]) == 1
+    assert len(client.get("/api/events/?source=poller").json()["items"]) == 1
     assert len(client.get("/api/events/?kind=gmail").json()["items"]) == 1
     assert len(client.get("/api/events/").json()["items"]) == 2
 

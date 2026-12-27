@@ -27,6 +27,7 @@ reviews which uses are legitimate, so each one is recorded here as an `AgentStor
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import logging
 import re
@@ -34,7 +35,7 @@ import re
 from django.conf import settings
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import F
+from django.db.models import F, Sum
 from django.urls import Resolver404, resolve
 from django.utils import timezone
 
@@ -170,6 +171,28 @@ def note_request(request, response) -> None:
         )
     except Exception:  # noqa: BLE001 — recording must never fail or change the request
         logger.exception("stored-login: could not record a use")
+
+
+def held_by(user_ids: set[int]) -> set[int]:
+    """Which of these agent logins hold a live stored token (none issued to a turn or machine)."""
+    if not user_ids:
+        return set()
+    from apps.tokens.models import PersonalToken  # noqa: PLC0415 — models imports nothing from here
+
+    return set(PersonalToken.objects.filter(user_id__in=user_ids, revoked_at__isnull=True,
+                                            turn_grant__isnull=True, machine_grant__isnull=True)
+               .exclude(expires_at__lte=timezone.now()).values_list("user_id", flat=True))
+
+
+def uses_since(agent_ids: list[int], *, days: int) -> dict[int, int]:
+    """{agent id: how many times its stored login was used in the last `days`}."""
+    if not agent_ids:
+        return {}
+    from apps.tokens.models import AgentStoredLoginUse  # noqa: PLC0415 — models imports nothing from here
+
+    since = timezone.localdate() - dt.timedelta(days=days)
+    return dict(AgentStoredLoginUse.objects.filter(agent_id__in=agent_ids, day__gte=since)
+                .order_by().values("agent_id").annotate(n=Sum("count")).values_list("agent_id", "n"))
 
 
 def record(*, agent_id, token_id, method: str, route: str, via: str, client: str, ip: str,

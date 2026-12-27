@@ -332,6 +332,24 @@ def _is_person(user) -> bool:
                 and not Agent.objects.filter(user_id=user.pk).exists())
 
 
+def turn_id_of(credential: dict | None) -> str:
+    """The turn a request was made in, for a record of it: the one its credential was issued for
+    (a caller token, an act-as-you permission, a turn's login; for a session's login, that
+    session's newest turn). "" for any other credential. From the server's own record alone,
+    never from a header, and never a permission: it says nothing about the turn still running."""
+    cred = credential or {}
+    if cred.get("turn_id"):
+        return str(cred["turn_id"])
+    kind = kinds.kind_of(cred)
+    if kind is None or not kind.may_act_on_behalf or not cred.get("id"):
+        return ""
+    grant = TurnAgentToken.objects.select_related("turn").filter(token_id=cred["id"]).first()
+    if grant is None:
+        return ""
+    current = _current_turn(grant)
+    return str(current.pk if current is not None else grant.turn_id)
+
+
 def _current_turn(grant: TurnAgentToken) -> Turn | None:
     """The turn the login serves NOW: its own, or for a session login the session's newest
     turn — the person's latest message."""

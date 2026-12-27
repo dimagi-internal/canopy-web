@@ -12,6 +12,9 @@ class AgentsConfig(AppConfig):
         from apps.events import audit  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
 
         audit.register_workspace_resolver("agents", _audit_workspace)
+        from apps.events import services as events  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        events.keep("agents.aws", "who was given AWS keys, for which role and when (apps/agents/api_aws.py)")
 
         # Vault-key holders are told an approved device or new admin waits for a
         # zero-knowledge agent's key; the canopy-pat rotation and stale-proposal
