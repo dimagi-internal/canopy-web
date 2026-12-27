@@ -16,7 +16,8 @@ counting `seen`, taking the newer words, adding a sighting (`sightings`) and add
 removal of any session either run read still reaches it. A DISMISSED one takes a repeat the same way while it is within
 its target's cooldown (`budget.dismiss_cooldown_days`, from when it was dismissed) and stays dismissed: the people said
 it is not worth acting on, so seeing it again is a sighting, not news; after the cooldown a repeat is a new output. A
-DONE one never takes a repeat: a repeat of it is a new output that names it (`recurs_of`, `came_back_of`), the finding
+DONE one takes only a repeat that quotes nothing written since it was done (a sighting: the fixer's words and the status
+stay). Any other repeat of it is a new output that names it (`recurs_of`, `came_back_of`), the finding
 came back after it was acted on, which is how a learner's fixes are measured (`scorecard`). Done says a fix went out, not
 that the problem stopped (`opinions.after`); a later check that finds it still happening opens it again (`reopen`). A run is shown the open
 findings of its learner, subject and workspace (`open_for`, in its context) so it reuses their keys, and the ones
@@ -250,7 +251,8 @@ def breadth_label(out: BrainOutput, sessions: int) -> str:
 def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judged: dict | None = None) -> BrainOutput:
     """Take a repeat into `out`: one more sighting, the newer words, and lineage to what this run read. Its status is
     left as it is (a dismissed one stays dismissed), and so is a prediction still waiting to be marked. The run that
-    saw it last sending a new `link` only adds the link: no sighting, and the words stay."""
+    saw it last sending a new `link` only adds the link: no sighting, and the words stay. A `done` one keeps its words
+    and judgment whoever sends the repeat, and takes only the link and, from another run, the sighting."""
     from . import reviewing  # noqa: PLC0415 — cycle: reviewing -> findings
     from .emit import write_lineage  # noqa: PLC0415 — cycle: emit -> findings
 
@@ -260,20 +262,23 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
             return locked                                        # withdrawn meanwhile: nothing to fold into
         last = locked.sightings[-1] if locked.sightings else {}
         link = (judged or {}).get("link")
-        own_link = bool(link) and last.get("run") == run.pk
+        finished = locked.status == DONE
+        own_link = (bool(link) or finished) and last.get("run") == run.pk
         if not own_link:
             # this run saying it again with the link of its own fix is not another sighting
             locked.seen += 1
             locked.last_seen_at = timezone.now()
             locked.sightings = sighted(locked.sightings, run, locked.last_seen_at)
-        if not (own_link and link != (locked.judgment or {}).get("link")):
+        if not finished and not (own_link and link != (locked.judgment or {}).get("link")):
             # ... and a link that is new adds only itself: the finding keeps the words it has, however short the repeat
             if "merged_from" in (locked.body or {}) and isinstance(body, dict) and "merged_from" not in body:
                 body = {**body, "merged_from": locked.body["merged_from"]}
             if notes := [n for n in reviewing.notes(locked.body) if n["source"] not in cited]:
                 body = {**body, reviewing.UNCOUNTED: notes}
             locked.title, locked.body = title or locked.title, body
-        if judged:
+        if finished and link:
+            locked.judgment = {**(locked.judgment or {}), "link": link}
+        elif judged and not finished:
             locked.judgment = judgment.folded(judged, locked.judgment)
         locked.save(update_fields=["judgment", "seen", "last_seen_at", "sightings", "title", "body", "updated_at"])
         write_lineage(run, locked, cited=cited)
@@ -283,11 +288,12 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
 def add_link(run: BrainRun, output_id: int, link: str) -> BrainOutput | None:
     """Put `link`, the work on it, on a finding `run` itself was the last to see: what `fold` does with a repeat that
     brings only a link, by id alone, so a run whose client compacted its conversation needs neither its words nor its
-    sources. Nothing else of the finding changes. None when it is not one of those."""
+    sources. One marked done since is still that finding. Nothing else of it changes. None when it is not one of those."""
     from .emit import write_lineage  # noqa: PLC0415 — cycle: emit -> findings
 
     with transaction.atomic():
-        found = match_id(run, output_id, kind=FINDING, workspace=run.scope or None)
+        found = (match_id(run, output_id, kind=FINDING, workspace=run.scope or None)
+                 or _ours(run, run.scope or None).filter(pk=output_id, kind=FINDING, status=DONE).first())
         out = BrainOutput.objects.select_for_update().get(pk=found.pk) if found is not None else None
         last = out.sightings[-1] if out is not None and out.sightings else {}
         if out is None or out.state != BrainOutput.ACTIVE or last.get("run") != run.pk:
