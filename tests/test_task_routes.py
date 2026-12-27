@@ -312,6 +312,7 @@ def test_removed_routes_are_gone(c, path):
     assert client.get(path).status_code in (404, 405)
 
 
+@pytest.mark.guard
 def test_operation_ids_are_the_mcp_tool_names():
     from apps.api.api import api
 

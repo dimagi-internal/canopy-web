@@ -125,6 +125,7 @@ CREDENTIAL_ROUTES_ON_MCP: dict[str, str] = {
 }
 
 
+@pytest.mark.guard
 def test_credential_routes_are_excluded_or_argued(db):
     """Every route gated `kind="runner-protocol"` or `kind="ephemeral-credential"`
     hands out or acts on a credential: as a tool its answer lands in a model's
@@ -149,6 +150,7 @@ def test_credential_routes_are_excluded_or_argued(db):
     assert set(CREDENTIAL_ROUTES_ON_MCP) <= _operation_ids()
 
 
+@pytest.mark.guard
 def test_routes_a_machine_signs_are_not_tools(db):
     """These routes' credential is a signature made by a site, a cloud service or a box's own
     key, which an MCP call cannot carry, so as a tool each can only be refused. Worse, the
@@ -238,6 +240,7 @@ def test_the_lazy_provider_builds_once_on_first_use(db, monkeypatch):
     assert provider.built and built == [1]
 
 
+@pytest.mark.guard
 def test_the_openapi_document_is_built_once_and_handed_out_as_a_copy(db):
     first, second = api.get_openapi_schema(), api.get_openapi_schema()
     assert api.shared_openapi_schema() is api.shared_openapi_schema()
@@ -247,6 +250,7 @@ def test_the_openapi_document_is_built_once_and_handed_out_as_a_copy(db):
     assert second == api.shared_openapi_schema() != first
 
 
+@pytest.mark.guard
 def test_the_openapi_document_follows_the_script_prefix(db):
     from django.urls import get_script_prefix, set_script_prefix
 

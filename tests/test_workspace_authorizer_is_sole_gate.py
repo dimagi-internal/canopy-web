@@ -93,6 +93,7 @@ def _production_files():
     return iter_app_sources(SCAN_DIRS, exclude=(AUTHORIZER,))
 
 
+@pytest.mark.guard
 def test_only_the_authorizer_decides_workspace_access():
     """No production module outside `workspaces/services.py` may read a
     membership keyed by both a user and a workspace."""

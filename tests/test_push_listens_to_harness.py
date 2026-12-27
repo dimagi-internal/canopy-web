@@ -3,11 +3,14 @@ harness's turn and report paths never import apps.push (apps/push/signals.py).""
 
 import ast
 
+import pytest
+
 from tests._source import iter_app_sources
 
 NO_PUSH = {"apps/harness/services.py", "apps/harness/turn_close.py"}
 
 
+@pytest.mark.guard
 def test_harness_turn_paths_do_not_import_push():
     offenders = []
     for src in iter_app_sources(("apps/harness",)):

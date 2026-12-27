@@ -101,7 +101,8 @@ Declared in `pyproject.toml`:
 - `guard`: a structural check over the source tree, the docs, or a registry (every model, route
   or table must be listed somewhere). Every PR runs `-m "guard and not slow_guard"`, so a guard
   breaks the PR, not the merge queue behind it. A new test that walks the source, the model
-  registry or the route table is a guard: mark it (the function alone, in a file of DB tests).
+  registry or the route table is a guard: mark it (the function alone, in a file of DB tests);
+  `tests/test_guards_are_marked.py` fails if you don't.
 - `advisory`: a check on wording, docs or bookkeeping, whose failure hurts nobody using canopy
   (comment history, doc links and evidence, vocabulary, lazy-import counts; the frontend's are
   named `*.advisory.test.ts`). It blocks nothing and does not run on a PR, but for `DOC_CHECKS` in

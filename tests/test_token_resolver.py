@@ -123,6 +123,7 @@ def test_the_three_entry_points_resolve_bearers_only_through_the_resolver():
                              text), path
 
 
+@pytest.mark.guard
 def test_token_secrets_are_hashed_by_the_one_helper():
     """`apps.common.token_hash.hash_token` is how a token-shaped secret is stored."""
     offenders = []

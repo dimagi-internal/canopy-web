@@ -7,6 +7,8 @@ calling `services.send_message` directly would quietly skip part of it.
 
 import ast
 
+import pytest
+
 from tests._source import iter_app_sources
 
 ALLOWED = {
@@ -23,6 +25,7 @@ def _calls(tree, name):
                 yield node
 
 
+@pytest.mark.guard
 def test_only_send_paths_call_send_message():
     offenders = [f"{src.rel}:{call.lineno}"
                  for src in iter_app_sources(("apps", "config"), exclude=ALLOWED, mentioning=("send_message",))
@@ -32,6 +35,7 @@ def test_only_send_paths_call_send_message():
         + ", ".join(offenders))
 
 
+@pytest.mark.guard
 def test_every_send_path_is_declared():
     from apps.canopy_sessions import send_paths
 

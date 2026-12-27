@@ -454,6 +454,7 @@ def test_internal_with_no_allowed_domains_authorizes_nobody(lili, client_id, set
     assert _as(lili).get(AUTHORIZE, _params(client_id, challenge)).status_code == 200
 
 
+@pytest.mark.guard
 def test_the_audience_setting_is_read_in_one_place():
     """`HCP_SERVICE_AUDIENCE` is the one switch between internal and public; a second
     reader would be a second gate that can disagree with the first."""

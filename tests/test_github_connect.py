@@ -646,6 +646,7 @@ def test_the_endpoint_serializes_the_repositories(client, user, configured):
     }]
 
 
+@pytest.mark.guard
 def test_the_connection_kept_its_table_and_its_routes_when_it_got_its_own_app():
     """Moved out of apps/tokens with no data moved (state-only migrations), and
     still published where it was: the paths and operationIds are MCP tool names."""

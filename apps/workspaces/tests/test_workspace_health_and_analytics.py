@@ -202,6 +202,7 @@ def test_an_unknown_kind_is_refused_and_a_tenantless_fact_dropped(tree):
     assert activity.emit(activity.MCP_CALL, workspace="") is None
 
 
+@pytest.mark.guard
 def test_activity_has_one_writer():
     """Every fact goes through `activity.emit`, so every producer stamps the same
     who/where/what/when."""

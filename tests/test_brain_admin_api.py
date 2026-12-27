@@ -272,6 +272,7 @@ def test_nothing_signed_out_reads_outputs(w):
     assert Client().get("/api/brain/outputs/").status_code in (401, 403)
 
 
+@pytest.mark.guard
 def test_the_new_routes_are_mcp_tools_but_each_is_secured_in_the_route(w):
     from apps.api.api import api
 
