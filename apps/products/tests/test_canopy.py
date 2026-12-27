@@ -30,6 +30,7 @@ OWN = ROOT / ".canopy" / "product-areas.yaml"
 
 # ---- the manifest cannot rot ------------------------------------------------------------------------------------
 
+@pytest.mark.guard
 def test_canopys_manifest_parses_and_every_canopy_web_glob_matches_a_file():
     m = mf.parse(OWN.read_text())
     assert m.product == "canopy" and 5 <= len(m.areas) <= 30
@@ -38,12 +39,14 @@ def test_canopys_manifest_parses_and_every_canopy_web_glob_matches_a_file():
     assert missing == []
 
 
+@pytest.mark.guard
 def test_the_area_the_runners_report_their_errors_in_is_in_the_manifest():
     src = (ROOT / "runner" / "canopy_runner" / "canopy_runner" / "error_report.py").read_text()
     [area] = re.findall(r'^AREA = "(.+)"$', src, re.M)
     assert area in {a.key for a in mf.parse(OWN.read_text()).areas}
 
 
+@pytest.mark.guard
 def test_every_page_route_in_canopys_manifest_is_a_page():
     m = mf.parse(OWN.read_text())
     unserved = [(a.key, r) for a in m.areas for r in a.matchers.get("routes", [])
@@ -51,6 +54,7 @@ def test_every_page_route_in_canopys_manifest_is_a_page():
     assert unserved == []
 
 
+@pytest.mark.guard
 def test_the_page_list_is_the_spas_page_registry():
     src = (ROOT / "frontend" / "src" / "guide" / "surfaces.ts").read_text()
     assert set(re.findall(r"^\s*path: '([^']*)'", src, re.M)) == page_routes.PAGES
