@@ -19,6 +19,7 @@ from __future__ import annotations
 import uuid
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.http import HttpRequest
 from ninja import Router
 from ninja.errors import HttpError
@@ -56,7 +57,7 @@ def _investigation_or_404(request: HttpRequest, investigation_id: int) -> Failur
     inv = FailureInvestigation.objects.filter(pk=investigation_id).first()
     if inv is None or not (inv.workspace_id in _visible_slugs(request)
                            or (inv.is_product and auto_debug.is_investigator(inv, request.user))):
-        raise HttpError(404, "investigation not found")
+        raise HttpError(404, f"investigation {investigation_id} not found")
     return inv
 
 
@@ -156,13 +157,15 @@ def resolve_failure_investigation(request: HttpRequest, investigation_id: int,
     its own once the fix is live everywhere it failed. One handed to a person
     may be resolved by the debugger too, once it has checked their fix: say what
     you checked in `note`. For a product's problem, name the `pr` or `fix_commit` that fixes
-    it: until the product runs a new release the error is only counted, not reopened."""
-    inv = _investigation_or_404(request, investigation_id)
+    it: until the product runs a new release the error is only counted, not reopened.
+    When several have one cause, name the others in `also`; the answer is this one."""
+    same_cause = [_investigation_or_404(request, pk) for pk in dict.fromkeys([investigation_id, *payload.also])]
     try:
-        return auto_debug.resolve(inv, note=payload.note, by=request.user,
-                                  fix_commit=payload.fix_commit,
-                                  fix_committed_at=payload.fix_committed_at,
-                                  pr=payload.pr, merged=payload.merged)
+        with transaction.atomic():
+            return [auto_debug.resolve(inv, note=payload.note, by=request.user,
+                                       fix_commit=payload.fix_commit,
+                                       fix_committed_at=payload.fix_committed_at,
+                                       pr=payload.pr, merged=payload.merged) for inv in same_cause][0]
     except ValueError as exc:
         raise HttpError(409, str(exc)) from exc
 

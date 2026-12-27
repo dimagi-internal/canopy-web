@@ -1077,7 +1077,7 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
         "tells nobody. With a fix commit some runner does not run yet, the alert "
         "stays open quietly as 'fix pending deploy' and closes itself once every "
         "runner it hit runs the fix; until then a recurrence on a runner without "
-        "the fix only counts.",
+        "the fix only counts. Several with one cause: one call, naming the others in `also`.",
         f"- NEEDS A PERSON: POST {base}/api/harness/failure-investigations/<id>/hand-off "
         "(MCP `hand_off_failure_investigation`) with `ask`, `found` and `to`, the "
         "email of the person who can do it. A problem with the machine itself (a sign-in, "

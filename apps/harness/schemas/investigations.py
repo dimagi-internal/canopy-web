@@ -211,6 +211,9 @@ class ResolveInvestigationIn(Schema):
                                   "Lets canopy tell a runner whose code is newer than the fix.")
     pr: str = Field(default="", max_length=300, description="The PR that carries the fix.")
     merged: bool | None = Field(default=None, description="Is that PR merged?")
+    also: list[int] = Field(default_factory=list, max_length=50,
+                            description="Other investigations with the same cause: each is resolved with the same "
+                                        "note and fix. If one cannot be, none is.")
 
 
 class HandOffInvestigationIn(Schema):
