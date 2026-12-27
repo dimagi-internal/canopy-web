@@ -40,6 +40,7 @@ export const KIND_LABEL: Record<string, string> = {
   left_over: 'Left over',
   stuck_message: 'Stuck',
   unclaimable_turns: 'Stuck',
+  agents_out_of_usage: 'Stuck',
   agent_cant_run: 'Agent setup',
   agent_token_expiring: 'Agent setup',
   skill_catalog_empty: 'Agent setup',
