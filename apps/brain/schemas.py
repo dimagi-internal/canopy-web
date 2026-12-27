@@ -1267,6 +1267,58 @@ class BrainReviewOut(StrictModel):
     findings: list[BrainOutputOut]
 
 
+class BrainLatelyRun(StrictModel):
+    run: int
+    learner: str
+    scope: str = Field(description="The workspace it was started for.")
+    health: str = Field(description="How it went at reading: `health.verdict`.")
+    read: int = Field(description="Sessions it read.")
+    findings: int
+    minutes: int
+    minutes_after_reading: int = Field(description="Of those, the ones after its last session was served.")
+
+
+class BrainLatelyReading(StrictModel):
+    runs: int = Field(description="Learning runs that started in the window.")
+    running: int
+    unwell: int = Field(description="Runs that failed, could not read all they were served, or reported a problem.")
+    read: int = Field(description="Sessions read, once for each run that read them.")
+    findings: int = Field(description="Outputs those runs raised.")
+    minutes: int = Field(description="How long the runs took, added up.")
+    minutes_after_reading: int = Field(description="Of those, the ones after each run's last session was served.")
+    tokens: int = Field(description="Input and output tokens the machines reported for those runs.")
+    runs_without_tokens: int = Field(description="Finished runs no machine reported tokens for: unknown, never zero.")
+    slowest: list[BrainLatelyRun]
+
+
+class BrainLatelyFinding(StrictModel):
+    id: int
+    title: str
+    status: str
+    why: str = Field("", description="For a fix that did not hold, what the check saw.")
+
+
+class BrainLatelyFixing(StrictModel):
+    done: int = Field(description="System findings that became done in the window and still are.")
+    done_with_test: int = Field(description="Of those, the ones that name a regression test.")
+    done_without_link: int = Field(description="Of those, the ones that name nothing that fixed them.")
+    done_raised_since: int = Field(description="Of those, the ones also raised in the window.")
+    done_high_stakes: int = Field(description="Of those, the high-stakes ones, which only a person's decision may fix.")
+    unfinished: int = Field(description="Taken up in the window and not done.")
+    unfinished_named: list[BrainLatelyFinding] = Field(description="The newest of them.")
+    reopened: int = Field(description="Fixes from any time that a check in the window found did not hold.")
+    reopened_named: list[BrainLatelyFinding] = Field(description="The newest of them.")
+
+
+class BrainLatelyOut(StrictModel):
+    """How learning went over the last hours (`apps/brain/lately.py`)."""
+
+    since: dt.datetime
+    hours: int
+    reading: BrainLatelyReading
+    fixing: BrainLatelyFixing
+
+
 class BrainAutonomyOut(StrictModel):
     """What learning may fix with nobody asked, and the record that earned it (`apps/brain/autonomy.py`)."""
 

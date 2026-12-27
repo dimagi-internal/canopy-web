@@ -7,6 +7,7 @@ import { useLoad } from '@/hooks/useLoad'
 import { Autonomy } from './Autonomy'
 import { Flags } from './Flags'
 import { Groups } from './Groups'
+import { Lately } from './Lately'
 import { LearnerForm, LearningReadsSection } from './LearnerSettings'
 import { Empty, messageOf, Section, Table } from './parts'
 import { Runs, StoredLinks } from './RunsAndLinks'
@@ -54,6 +55,8 @@ function Setup({ ws, state, version, onChanged }: {
   return (
     <div className="space-y-4">
       {state.learning_reads && <LearningReadsSection ws={ws} reads={state.learning_reads} onChanged={onChanged} />}
+
+      <Lately ws={ws} version={version} />
 
       <Section
         title="Consent"

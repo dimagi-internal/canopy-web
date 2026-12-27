@@ -90,3 +90,41 @@ def test_a_sessions_subagents_count_as_its_own_spend(tmp_path):
     _write(projects / "-x-hal" / "s1" / "subagents" / "agent-b.jsonl", [_assistant("m3", "2026-10-02", 5)])
     reports, _ = scan_usage(projects, home=tmp_path, repos={"hal"}, seen=seen)
     assert [(d["day"], d["output_tokens"]) for d in reports[0]["days"]] == [("2026-10-01", 40), ("2026-10-02", 5)]
+
+
+def test_every_session_canopy_runs_on_a_cloud_box_is_reported(tmp_path):
+    """A cloud session's folder is named after the session (`<work>/sessions/<id>`,
+    `<work>/agents/hal-1a2b3c4d`), never after a repo: matching on repo names alone
+    reported none of them, and learning runs read as free."""
+    projects, work = tmp_path / ".claude" / "projects", tmp_path / "work"
+    for name, cwd in (("chat", work / "sessions" / "23d163be"), ("turn", work / "agents" / "hal-1a2b3c4d"),
+                      ("private", tmp_path / "personal"), ("near", tmp_path / "work-notes" / "x")):
+        _write(projects / name / f"{name}.jsonl", [{"type": "user", "cwd": str(cwd), "message": {"content": "go"}},
+                                                   _assistant("m1", "2026-10-01", 3)])
+    reports, _ = scan_usage(projects, home=tmp_path, repos={"hal"}, work=work)
+    assert {(r["claude_session"], r["repo"]) for r in reports} == {("chat", ""), ("turn", "")}
+
+
+def test_a_box_that_skipped_its_sessions_reports_them_once_it_knows_its_folder(tmp_path):
+    from canopy_transcript import send_usage_report
+
+    work = tmp_path / "work"
+    _write(tmp_path / ".claude" / "projects" / "a" / "s1.jsonl", [
+        {"type": "user", "cwd": str(work / "sessions" / "x"), "message": {"content": "go"}},
+        _assistant("m1", "2026-10-01", 3)])
+
+    def send(**kw):
+        return send_usage_report(lambda c: None, home=tmp_path, repos=["hal"], **kw)
+
+    assert send() == 0  # the old report: skipped, and remembered as seen
+    assert send(work=work) == 1
+    assert send(work=work) == 0
+
+
+def test_a_scan_out_of_time_leaves_the_rest_for_the_next(tmp_path):
+    projects = tmp_path / ".claude" / "projects"
+    _write(projects / "a" / "s1.jsonl", [{"type": "user", "cwd": "/x/hal", "message": {"content": "go"}},
+                                         _assistant("m1", "2026-10-01", 3)])
+    reports, seen = scan_usage(projects, home=tmp_path, repos={"hal"}, seconds=-1)
+    assert (reports, seen) == ([], {})
+    assert len(scan_usage(projects, home=tmp_path, repos={"hal"}, seen=seen)[0]) == 1

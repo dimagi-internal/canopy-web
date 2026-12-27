@@ -26023,6 +26023,29 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/lately": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * How learning went over the last hours: read, fixed, undone, and what it took
+         * @description The one read for "how was last night": the runs that started in the last `hours` (at most 336), what they read and
+         *     raised, how long they took and how much of that was after reading, and their tokens, with how many runs no machine
+         *     reported any for; then the findings that became done, those taken up and unfinished, and the fixes that did not hold,
+         *     each with what the check saw. For this workspace and the ones below it.
+         */
+        readonly get: operations["brain_lately"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/levels": {
         readonly parameters: {
             readonly query?: never;
@@ -73407,6 +73430,162 @@ export interface components {
                 readonly [key: string]: number;
             };
         };
+        /** BrainLatelyFinding */
+        readonly BrainLatelyFinding: {
+            /** Id */
+            readonly id: number;
+            /** Title */
+            readonly title: string;
+            /** Status */
+            readonly status: string;
+            /**
+             * Why
+             * @description For a fix that did not hold, what the check saw.
+             * @default
+             */
+            readonly why: string;
+        };
+        /** BrainLatelyFixing */
+        readonly BrainLatelyFixing: {
+            /**
+             * Done
+             * @description System findings that became done in the window and still are.
+             */
+            readonly done: number;
+            /**
+             * Done With Test
+             * @description Of those, the ones that name a regression test.
+             */
+            readonly done_with_test: number;
+            /**
+             * Done Without Link
+             * @description Of those, the ones that name nothing that fixed them.
+             */
+            readonly done_without_link: number;
+            /**
+             * Done Raised Since
+             * @description Of those, the ones also raised in the window.
+             */
+            readonly done_raised_since: number;
+            /**
+             * Done High Stakes
+             * @description Of those, the high-stakes ones, which only a person's decision may fix.
+             */
+            readonly done_high_stakes: number;
+            /**
+             * Unfinished
+             * @description Taken up in the window and not done.
+             */
+            readonly unfinished: number;
+            /**
+             * Unfinished Named
+             * @description The newest of them.
+             */
+            readonly unfinished_named: readonly components["schemas"]["BrainLatelyFinding"][];
+            /**
+             * Reopened
+             * @description Fixes from any time that a check in the window found did not hold.
+             */
+            readonly reopened: number;
+            /**
+             * Reopened Named
+             * @description The newest of them.
+             */
+            readonly reopened_named: readonly components["schemas"]["BrainLatelyFinding"][];
+        };
+        /**
+         * BrainLatelyOut
+         * @description How learning went over the last hours (`apps/brain/lately.py`).
+         */
+        readonly BrainLatelyOut: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            readonly since: string;
+            /** Hours */
+            readonly hours: number;
+            readonly reading: components["schemas"]["BrainLatelyReading"];
+            readonly fixing: components["schemas"]["BrainLatelyFixing"];
+        };
+        /** BrainLatelyReading */
+        readonly BrainLatelyReading: {
+            /**
+             * Runs
+             * @description Learning runs that started in the window.
+             */
+            readonly runs: number;
+            /** Running */
+            readonly running: number;
+            /**
+             * Unwell
+             * @description Runs that failed, could not read all they were served, or reported a problem.
+             */
+            readonly unwell: number;
+            /**
+             * Read
+             * @description Sessions read, once for each run that read them.
+             */
+            readonly read: number;
+            /**
+             * Findings
+             * @description Outputs those runs raised.
+             */
+            readonly findings: number;
+            /**
+             * Minutes
+             * @description How long the runs took, added up.
+             */
+            readonly minutes: number;
+            /**
+             * Minutes After Reading
+             * @description Of those, the ones after each run's last session was served.
+             */
+            readonly minutes_after_reading: number;
+            /**
+             * Tokens
+             * @description Input and output tokens the machines reported for those runs.
+             */
+            readonly tokens: number;
+            /**
+             * Runs Without Tokens
+             * @description Finished runs no machine reported tokens for: unknown, never zero.
+             */
+            readonly runs_without_tokens: number;
+            /** Slowest */
+            readonly slowest: readonly components["schemas"]["BrainLatelyRun"][];
+        };
+        /** BrainLatelyRun */
+        readonly BrainLatelyRun: {
+            /** Run */
+            readonly run: number;
+            /** Learner */
+            readonly learner: string;
+            /**
+             * Scope
+             * @description The workspace it was started for.
+             */
+            readonly scope: string;
+            /**
+             * Health
+             * @description How it went at reading: `health.verdict`.
+             */
+            readonly health: string;
+            /**
+             * Read
+             * @description Sessions it read.
+             */
+            readonly read: number;
+            /** Findings */
+            readonly findings: number;
+            /** Minutes */
+            readonly minutes: number;
+            /**
+             * Minutes After Reading
+             * @description Of those, the ones after its last session was served.
+             */
+            readonly minutes_after_reading: number;
+        };
         /** BrainLevel */
         readonly BrainLevel: {
             /**
@@ -110788,6 +110967,46 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainScorecardOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly brain_lately: {
+        readonly parameters: {
+            readonly query?: {
+                readonly hours?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainLatelyOut"];
                 };
             };
             /** @description Forbidden */

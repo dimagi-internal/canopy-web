@@ -17587,7 +17587,8 @@ def _maybe_report_usage(runner_id: str) -> None:
             raise RuntimeError(f"usage report refused: {code}")
 
     try:
-        n = ct.send_usage_report(post, home=pathlib.Path.home(), repos=scope.get("repos") or [])
+        n = ct.send_usage_report(post, home=pathlib.Path.home(), repos=scope.get("repos") or [],
+                                 work=pathlib.Path(WORK_DIR))
     except Exception as exc:  # noqa: BLE001
         _log(f"usage report failed, will retry: {exc}")
         return
