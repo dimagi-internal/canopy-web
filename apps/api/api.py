@@ -304,7 +304,7 @@ def _on_too_big(request: HttpRequest, exc: RequestDataTooBig) -> HttpResponse:
         status=413,
         detail="That is too much to send in one request: at most "
                f"{settings.DATA_UPLOAD_MAX_MEMORY_SIZE:,} bytes. An app's files go in batches "
-               "(POST /api/workspace-apps/{workspace}/bundle-blobs), each file at most about 1.9 MB.",
+               "(POST /api/workspace-app-bundles/{workspace}/blobs), each file at most about 1.9 MB.",
         instance=request.path,
     )
     return _problem_response(request, problem)
