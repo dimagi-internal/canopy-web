@@ -4791,8 +4791,9 @@ export interface paths {
          *     `next`, which as `after` (same `where` and `order`) reads the next page. `count=true` adds the total as
          *     `count`. (Over REST: the headers `X-Canopy-More`, `X-Canopy-Next`, `X-Canopy-Count`.)
          *
-         *     `where` is a JSON object: a field or `id` to a value, a list (any of; at most 200 values for a field), or a
-         *     range on a number, a date, `created_at` or `updated_at`: `{"due": {"gte": "2026-01-01", "lt": "2026-02-01"}}`.
+         *     `where` is a JSON object: a field or `id` to a value, a list (any of; at most 200 values for a field;
+         *     an empty one matches nothing), or a range on a number, a date, `created_at` or `updated_at`:
+         *     `{"due": {"gte": "2026-01-01", "lt": "2026-02-01"}}`.
          *     An encrypted collection matches only on `id` and its own times. Needs the
          *     collection's `read` role. `as_public` reads as a visitor would (a maintainer
          *     previewing a public page in a draft).
