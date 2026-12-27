@@ -12,7 +12,7 @@ end on made-up answers. Top level, optional, template-only (no overlay op reache
         {"provider": "salesforce", "method": "PATCH", "path": "sobjects/Contact/*", "answer": {"status": 204}},
         {"provider": "google", "method": "GET", "path": "files/*", "refuse": "You can't open this file."}],
       "ai": [{"feature": "summary", "contains": "renewal", "answer": {"text": "They renew in May."}}],
-      "tasks": [{"title": "Call the plumber", "due": "2026-05-01", "status": "todo"}]
+      "tasks": [{"title": "Call the plumber", "due": "$today+3", "status": "todo"}]
     }
 
 * The FIRST entry that fits answers. A connection entry fits on provider, method and path (`*` is one segment, as
@@ -25,10 +25,14 @@ end on made-up answers. Top level, optional, template-only (no overlay op reache
 
 Connections and tasks are answered in the browser (`frontend/src/workspaceApps/sampleAnswers.ts`), AI here
 (`ai_answer`). A template update that changes samples changes no access. Live pages never see them.
+
+A date may count from today (`relative_dates.py`): `$today+3`, or `$today+1T09:00:00Z`, as the whole of a text.
 """
 from __future__ import annotations
 
 import json
+
+from . import relative_dates
 
 MAX_CHARS = 500_000
 MAX_CONNECTIONS = 300
@@ -123,6 +127,7 @@ def _task(where: str, raw, i: int) -> dict:
     s = _known(where, raw, _TASK_KEYS)
     if not str(s.get("title") or "").strip():
         _fail(where, "needs a title")
+    relative_dates.check(f"samples{where}.due", s.get("due"), date_only=True)
     return {**s, "key": str(s.get("key") or f"SAMPLE-{i + 1}"), "status": str(s.get("status") or "todo")}
 
 
@@ -131,6 +136,7 @@ def validate(raw, *, connections: list, ai: dict | None, tasks: dict | None) -> 
     if raw in (None, {}):
         return None
     s = _known("", raw, {"connections", "ai", "tasks"})
+    relative_dates.check("samples", s)
     if len(json.dumps(s, default=str)) > MAX_CHARS:
         _fail("", f"is larger than {MAX_CHARS} characters")
     out = {
@@ -148,11 +154,11 @@ def validate(raw, *, connections: list, ai: dict | None, tasks: dict | None) -> 
     return {k: v for k, v in out.items() if v} or None
 
 
-def ai_answer(manifest: dict, req: dict) -> dict | None:
+def ai_answer(made_up: dict, req: dict) -> dict | None:
     """The declared answer to a checked request (`ai.clean`), in the shape `ai.complete` answers; None if none fits."""
     said = json.dumps([req["system"], req["messages"]], ensure_ascii=False, default=str)
     answered = any(b["type"] == "tool_result" for b in req["messages"][-1]["content"])
-    for s in (manifest.get("samples") or {}).get("ai") or []:
+    for s in made_up.get("ai") or []:
         a = s["answer"]
         if (s.get("feature", req["feature"]) != req["feature"] or s.get("contains", "") not in said
                 or ("tool_use" in a and (answered or not req["tools"]))):

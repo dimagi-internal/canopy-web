@@ -110,7 +110,7 @@ from apps.dynamic_views import catalog as dv_catalog
 from apps.dynamic_views import services as dv_services
 from apps.workspaces import permissions as perms
 
-from . import browser, bundles, samples, scope
+from . import browser, bundles, relative_dates, samples, scope
 from .app_email.checks import SHORTENERS
 
 IDENT = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
@@ -1191,6 +1191,10 @@ def _validate_fixtures(raw, collections: dict) -> dict:
     for c, rows in raw.items():
         if not isinstance(rows, list) or len(rows) > 200 or not all(isinstance(r, dict) for r in rows):
             _fail(f"fixtures.{c}", "must be a list of at most 200 objects")
+        fields = collections[c]["fields"]
+        for i, row in enumerate(rows):
+            for k, v in row.items():
+                relative_dates.check(f"fixtures.{c}[{i}].{k}", v, date_only=fields.get(k, {}).get("type") == "date")
     return raw
 
 
@@ -1209,6 +1213,7 @@ def _validate_scenarios(raw, roles: set[str], actions: dict, collections: dict) 
         steps = sc.get("steps")
         if not isinstance(steps, list) or not steps:
             _fail(f"{where}.steps", "must be a non-empty list")
+        relative_dates.check(f"{where}.steps", steps)
         for j, st in enumerate(steps):
             sw = f"{where}.steps[{j}]"
             if not isinstance(st, dict):

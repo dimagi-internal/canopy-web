@@ -50,7 +50,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace
 
-from . import access, bundles, encrypted_records, guide, page_health, paging, services
+from . import access, bundles, encrypted_records, guide, page_health, paging, relative_dates, services
 from . import ai as app_ai
 from . import manifest as mf
 from . import practice as app_practice
@@ -285,12 +285,13 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
                            draft=draft, connections=m.get("connections") or [],
                            manifest=m if maintain else None, agents=_offered_agents(inst, maintain),
                            host_events=m.get("host_events") or [],
-                           samples=None if space == LIVE else m.get("samples") or {},
+                           samples=None if space == LIVE else services.samples_for(inst, space, m),
                            practice=practice,
                            may_practice=maintain or bool(m.get("fixtures") or m.get("samples")),
                            # An encrypted collection's made-up records stay in the page of a test copy, as real ones do.
                            page_records=None if space == LIVE else {
-                               c: [] if practice and practice.empty else (m.get("fixtures") or {}).get(c) or []
+                               c: [] if practice and practice.empty else relative_dates.resolve(
+                                   (m.get("fixtures") or {}).get(c) or [], services.copy_day(inst, space))
                                for c in sealed},
                            app_member_roles=access.app_member_roles(m) if maintain else [],
                            email_on=space == LIVE and email_control.off(inst) is None,
@@ -1061,7 +1062,8 @@ def ai_complete_workspace_app(request: HttpRequest, workspace: str, key: str, pa
         space = _space(request, inst, draft, practice)
         m = services.manifest_for(inst, space)
         if space != LIVE:
-            return app_ai.test_copy_answer(payload.model_dump(by_alias=True), manifest=m)
+            return app_ai.test_copy_answer(payload.model_dump(by_alias=True), manifest=m,
+                                           made_up=services.samples_for(inst, space, m))
         return app_ai.complete(inst, request.user, payload.model_dump(by_alias=True), space=space, manifest=m)
     except app_ai.Refused as exc:
         raise HttpError(exc.status, str(exc)) from exc
