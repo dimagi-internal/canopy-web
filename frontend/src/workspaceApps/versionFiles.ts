@@ -1,8 +1,9 @@
 /**
  * A whole new version of an app, read from what a person picks on their computer: one `manifest.json`, or the
- * app's folder. In a folder, `pages/<slug>.jsx` is that page's code and `fixtures.json` / `scenarios.json` are
- * those parts of the manifest (the layout canopy's own apps use), unless the manifest already carries them;
- * every other file goes along as one of the app's bundle files, by its path beside the manifest.
+ * app's folder. In a folder, `pages/<slug>.jsx` (or `.tsx`) is that page's code, and `shared.jsx`, `fixtures.json`
+ * and `scenarios.json` are those parts of the manifest, unless the manifest already carries them. The app's bundle
+ * files are what its `bundle/` folder holds, by their path in it; without one, every other file beside the manifest.
+ * The same layout `canopy app` reads (canopy's `app_folder.py`).
  */
 export interface AppVersionFiles {
   manifest: Record<string, unknown>
@@ -38,17 +39,20 @@ export async function readVersionFiles(picked: readonly File[]): Promise<AppVers
   const files: AppVersionFiles['files'] = []
   const pages = Array.isArray(m.pages) ? m.pages : []
   const bundled = pages.some((p) => p.kind === 'bundle')
+  const own = picked.some((f) => pathOf(f).startsWith(`${root}bundle/`)) ? 'bundle/' : ''
   for (const f of picked) {
     if (f === main || !pathOf(f).startsWith(root)) continue
     const path = pathOf(f).slice(root.length)
     if (path.split('/').some((part) => part.startsWith('.'))) continue
-    const page = pages.find((p) => path === `pages/${String(p.slug)}.jsx`)
+    const page = pages.find((p) => path === `pages/${String(p.slug)}.jsx` || path === `pages/${String(p.slug)}.tsx`)
     if (page) {
       page.code ??= await f.text()
+    } else if (path === 'shared.jsx') {
+      m.shared ??= await f.text()
     } else if (path === 'fixtures.json' || path === 'scenarios.json') {
       m[path.slice(0, -5)] ??= await json(f)
-    } else if (bundled) {
-      files.push({ path, base64: await base64(f) })
+    } else if (bundled && path.startsWith(own)) {
+      files.push({ path: path.slice(own.length), base64: await base64(f) })
     }
   }
   return { manifest: m, files }

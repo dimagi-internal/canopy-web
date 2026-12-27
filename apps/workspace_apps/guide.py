@@ -294,6 +294,8 @@ TRY IT FIRST: that is the normal way to release a whole version.
   3. publish_workspace_app_draft with {digest}, the `digest` of the draft you tried. It publishes exactly
      that: a draft changed since is a 409. discard_workspace_app_draft leaves nothing behind.
 publish_workspace_app_version goes straight to live: use it for a build that has already been tried.
+For an app kept in a repo, `canopy app check | preview | publish <folder>` does all of this, with a picture of
+each page on a desktop and a phone and the errors it raised.
 
 ALWAYS: one change per request item; tell the person in plain words what you changed and that they
 should open the draft's test copy and try it before publishing. Never claim it is live. If you were

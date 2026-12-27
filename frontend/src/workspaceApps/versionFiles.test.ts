@@ -29,6 +29,16 @@ describe('a version read from what a person picks', () => {
     expect(v.files).toEqual([{ path: 'b/i.html', base64: btoa('hi') }, { path: 'b/manifest.json', base64: btoa('{}') }])
   })
 
+  it("takes shared code, and only the bundle folder's files when there is one", async () => {
+    const v = await readVersionFiles([
+      file('app/manifest.json', JSON.stringify({ key: 'a', pages: [{ slug: 'home' }, { slug: 'b', kind: 'bundle', entry: 'i.html' }] })),
+      file('app/pages/home.tsx', 'function View(){}'), file('app/shared.jsx', 'const a = 1'),
+      file('app/bundle/i.html', 'hi'), file('app/src/i.ts', 'source'), file('app/README.md', 'notes'),
+    ])
+    expect(v.manifest).toMatchObject({ shared: 'const a = 1', pages: [{ code: 'function View(){}' }, {}] })
+    expect(v.files).toEqual([{ path: 'i.html', base64: btoa('hi') }])
+  })
+
   it('says what is wrong', async () => {
     await expect(readVersionFiles([file('a/x.txt', ''), file('a/y.txt', '')])).rejects.toThrow("Choose the app's manifest.json")
     await expect(readVersionFiles([file('m.json', '{')])).rejects.toThrow('m.json is not valid JSON')
