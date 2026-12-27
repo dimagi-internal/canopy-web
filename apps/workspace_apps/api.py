@@ -49,7 +49,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace
 
-from . import access, bundles, encrypted_records, guide, services
+from . import access, bundles, encrypted_records, guide, paging, services
 from . import ai as app_ai
 from . import tasks as app_tasks
 from .app_email import control as email_control
@@ -75,10 +75,10 @@ from .schemas import (
     GuideOut,
     HelperIn,
     HelperOut,
-    InstallIn,
     InstallationOut,
     InstallationPatch,
     InstallationSummaryOut,
+    InstallIn,
     LinkOut,
     LinkPageOut,
     MaintainerIn,
@@ -772,23 +772,31 @@ def remove_workspace_app_maintainer(request: HttpRequest, workspace: str, key: s
 @router.get("/workspace-apps/{workspace}/{key}/query", response=list[dict],
             summary="Read records of one of an app's collections")
 @gate("member", "app-guest")
-def query_workspace_app(request: HttpRequest, workspace: str, key: str, collection: str, where: str = "",
-                        order: str = "-created_at", limit: int = 100, draft: int | None = None,
-                        as_public: bool = False) -> list[dict]:
-    """`where` is a JSON object of field equalities (plus `id`). Needs the
+def query_workspace_app(request: HttpRequest, response: HttpResponse, workspace: str, key: str, collection: str,
+                        where: str = "", order: str = "-created_at", limit: int = 100, draft: int | None = None,
+                        as_public: bool = False, after: str = "", count: bool = False) -> list[dict]:
+    """At most `limit` records (2,000 at most), saying beside them whether more match: `more`, and
+    `next`, which as `after` (same `where` and `order`) reads the next page. `count=true` adds the total as
+    `count`. (Over REST: the headers `X-Canopy-More`, `X-Canopy-Next`, `X-Canopy-Count`.)
+
+    `where` is a JSON object: a field or `id` to a value, a list (any of; at most 200 values for a field), or a
+    range on a number, a date, `created_at` or `updated_at`: `{"due": {"gte": "2026-01-01", "lt": "2026-02-01"}}`.
+    An encrypted collection matches only on `id` and its own times. Needs the
     collection's `read` role. `as_public` reads as a visitor would (a maintainer
     previewing a public page in a draft)."""
     inst = _installation(request, workspace, key, guest_ok=True)
     try:
         space = _space(request, inst, draft)
         m = services.manifest_for(inst, space)
-        return services.query(inst, roles=_roles(request, inst, space, m), collection=collection,
-                              where=_where(where), order=order, limit=limit, space=space, manifest=m,
-                              public=as_public, user=request.user)
+        page = services.read_page(inst, roles=_roles(request, inst, space, m), collection=collection,
+                                  where=_where(where), order=order, limit=limit, space=space, manifest=m,
+                                  public=as_public, user=request.user, after=after, count=count)
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
+    paging.answer_headers(response, page)
+    return page.rows
 
 
 @router.post("/workspace-apps/{workspace}/{key}/actions/{action}", response=dict,
@@ -830,22 +838,26 @@ def _live_only(draft: int | None) -> None:
 @router.get("/workspace-apps/{workspace}/{key}/tasks", response=list[dict],
             summary="Read the tasks of the one project an app declares")
 @gate("member", "app-guest")
-def query_workspace_app_tasks(request: HttpRequest, workspace: str, key: str, status: str = "",
-                              category: str = "", due_after: dt.date | None = None,
+def query_workspace_app_tasks(request: HttpRequest, response: HttpResponse, workspace: str, key: str,
+                              status: str = "", category: str = "", due_after: dt.date | None = None,
                               due_before: dt.date | None = None, template: str = "",
                               recurring: Literal["", "true", "false"] = "", q: str = "", limit: int = 100,
                               draft: int | None = None) -> list[dict]:
     """The tasks of the project the app is bound to, that you may read, for a holder of the
     app's task `read` role. `status`, `category`: comma lists. `recurring=true` keeps the
-    recurring templates; `template` (a key) keeps one template's instances. 404 when the app
+    recurring templates; `template` (a key) keeps one template's instances. At most `limit` tasks (200 at
+    most), saying beside them whether `more` match (over REST, the header `X-Canopy-More`): then narrow the
+    read, by status or due dates. 404 when the app
     declares no tasks or its project is not there; 409 in a draft."""
     inst = _installation(request, workspace, key, guest_ok=True)
     _live_only(draft)
     try:
-        return app_tasks.query(inst, request.user, status=status, category=category, due_after=due_after,
+        page = app_tasks.query(inst, request.user, status=status, category=category, due_after=due_after,
                                due_before=due_before, template=template, recurring=recurring, q=q, limit=limit)
     except services.Refused as exc:
         raise _refusal(exc) from exc
+    paging.answer_headers(response, page)
+    return page.rows
 
 
 @router.post("/workspace-apps/{workspace}/{key}/tasks/actions/{name}", response={200: dict, 201: dict},
@@ -1260,16 +1272,20 @@ def get_public_app(request: HttpRequest, workspace: str, key: str) -> PublicAppO
 @public_router.get("/public-apps/{workspace}/{key}/query", response=list[dict], auth=None,
                    summary="Read an app collection's public projection (anonymous)")
 @gate("anonymous")
-def query_public_app(request: HttpRequest, workspace: str, key: str, collection: str, where: str = "",
-                     order: str = "-created_at", limit: int = 100) -> list[dict]:
+def query_public_app(request: HttpRequest, response: HttpResponse, workspace: str, key: str, collection: str,
+                     where: str = "", order: str = "-created_at", limit: int = 100, after: str = "",
+                     count: bool = False) -> list[dict]:
+    """Paged and matched as `query_workspace_app` is, within the public projection."""
     inst = _public(workspace, key)
     try:
-        return services.query(inst, roles={"public"}, collection=collection, where=_where(where), order=order,
-                              limit=limit, public=True)
+        page = services.read_page(inst, roles={"public"}, collection=collection, where=_where(where), order=order,
+                                  limit=limit, public=True, after=after, count=count)
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
+    paging.answer_headers(response, page)
+    return page.rows
 
 
 @public_router.post("/public-apps/{workspace}/{key}/actions/{action}", response=dict, auth=None,

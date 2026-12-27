@@ -16,9 +16,11 @@ WHOLE history (every day), so the server simply replaces what it had.
 """
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
+from .files import is_plain, open_plain
 from .paths import parse_emdash_worktree
 from .rows import record_usage
 
@@ -46,7 +48,7 @@ def repo_for_cwd(cwd: str, *, home: Path, repos: set[str]) -> str:
 
 def _cwd(path: Path) -> str:
     try:
-        with path.open("r", encoding="utf-8", errors="replace") as f:
+        with io.TextIOWrapper(open_plain(path), encoding="utf-8", errors="replace") as f:
             for i, line in enumerate(f):
                 if i >= _CWD_PROBE_LINES:
                     break
@@ -85,7 +87,7 @@ def _read_usage(path: Path, by_message: dict, first_at: str, last_at: str) -> tu
     """Fold one transcript's model calls into `by_message` (one entry per call:
     a call's content blocks repeat its usage). Returns the widened time span."""
     try:
-        f = path.open("r", encoding="utf-8", errors="replace")
+        f = io.TextIOWrapper(open_plain(path), encoding="utf-8", errors="replace")
     except OSError:
         return first_at, last_at
     with f:
@@ -141,9 +143,11 @@ def scan(claude_home: Path, *, home: Path, repos: set[str],
     if not claude_home.is_dir() or not repos:
         return out, seen
     for path in sorted(claude_home.glob("*/*.jsonl")):
-        extra = subagent_transcripts(path)
+        if not is_plain(path):
+            continue
+        extra = [p for p in subagent_transcripts(path) if is_plain(p)]
         try:
-            stats = [p.stat() for p in [path, *extra]]
+            stats = [p.lstat() for p in [path, *extra]]
         except OSError:
             continue
         stamp = [stats[0].st_mtime, stats[0].st_size]

@@ -14,7 +14,7 @@ TURN = {"id": TID, "agent_slug": "eva"}
 def box(cloud_runner, monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_runner, "AGENT_TOKEN_ROOT", tmp_path / "agent-token")
     monkeypatch.setattr(cloud_runner, "_bearer", lambda min_life=0: "crt_box")
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     calls = []
 
     def answer(status, body):
@@ -84,7 +84,7 @@ def test_the_turn_login_wins_over_the_agents_stored_pat(cloud_runner, monkeypatc
     monkeypatch.setattr(mod, "secrets_off_disk", lambda: False)
     monkeypatch.setattr(mod, "_probe_agent_vault", lambda slug: None)
     monkeypatch.setattr(mod, "_stage_salesforce", lambda slug: None)
-    monkeypatch.setattr(mod, "_log", lambda m: None)
+    monkeypatch.setattr(mod, "_log", lambda m, **_k: None)
     mod._TURN_ENV.confined = None
     mod._TURN_ENV.extra = {}
     assert mod._agent_env("eva")["CANOPY_WEB_PAT"] == "stored-pat"  # no turn login: as before

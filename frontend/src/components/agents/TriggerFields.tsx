@@ -1,5 +1,5 @@
 import { Segmented, Chip } from 'canopy-ui/ui'
-import { PRESETS } from './triggerTime'
+import { PRESETS, tomorrowNineAm } from './triggerTime'
 
 // The two halves of the trigger form that differ by kind: a schedule's When and its next-runs preview, and a mail trigger's sender and subject. The form, its state and its save are `TriggerEditor`.
 
@@ -36,7 +36,8 @@ export function MailFields({ sender, setSender, subjectPattern, setSubjectPatter
 }
 
 export function ScheduleFields({
-  once, setOnce, cron, setCron, tz, setTz, runOnceAt, setRunOnceAt, preview, previewError,
+  once, setOnce, cron, setCron, tz, setTz, runOnceAt, setRunOnceAt, pausedUntil, setPausedUntil, preview,
+  previewError,
 }: {
   once: boolean
   setOnce: (v: boolean) => void
@@ -46,6 +47,8 @@ export function ScheduleFields({
   setTz: (v: string) => void
   runOnceAt: string
   setRunOnceAt: (v: string) => void
+  pausedUntil: string
+  setPausedUntil: (v: string) => void
   preview: string[]
   previewError: string
 }) {
@@ -88,6 +91,22 @@ export function ScheduleFields({
           />
         </div>
 
+        {!once && (
+          <>
+            <label htmlFor="trigger-paused-until" className="mb-1 block text-[11px] text-muted-foreground">
+              Paused until (optional)
+            </label>
+            <input
+              id="trigger-paused-until"
+              type="date"
+              min={tomorrowNineAm().slice(0, 10)}
+              value={pausedUntil}
+              onChange={(e) => setPausedUntil(e.target.value)}
+              className="mb-3 w-40"
+            />
+          </>
+        )}
+
         <div className="mb-3 rounded border border-border bg-muted/40 px-2 py-1.5">
           <p className="mb-0.5 text-[11px] text-muted-foreground">{once ? 'Runs once' : 'Next runs'}</p>
           {once ? (
@@ -96,6 +115,10 @@ export function ScheduleFields({
             </p>
           ) : previewError ? (
             <p className="text-[11px] text-destructive">{previewError}</p>
+          ) : pausedUntil ? (
+            <p className="text-[11px] text-foreground-secondary">
+              None before {pausedUntil}. Then it starts again by itself, at its usual times.
+            </p>
           ) : preview.length === 0 ? (
             <p className="text-[11px] text-foreground-subtle">—</p>
           ) : (

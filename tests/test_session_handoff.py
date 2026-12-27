@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import hashlib
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -21,9 +22,11 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
+from apps.agents.models import Agent
 from apps.canopy_sessions import handoff
 from apps.canopy_sessions import placement as session_placement
 from apps.canopy_sessions.models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff
+from apps.harness import initiator as who
 from apps.harness.models import Runner, Turn
 from apps.harness.session_sync import replace_reported_sessions
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -711,6 +714,76 @@ def test_the_recap_keeps_every_ask_and_drops_the_oldest_replies(ctx):
     assert len(recap) < handoff.RECAP_BUDGET + 60 * 60
 
 
+def test_the_recap_keeps_the_last_reply_whole(ctx):
+    """What is left to do is at the end of the last reply."""
+    s = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="last", created_by=ctx.user)
+    _say(s, 0, Message.USER, "migrate it")
+    _say(s, 1, Message.ASSISTANT, "EARLIER " + "a" * 4_000 + " EARLIER-END")
+    _say(s, 2, Message.ASSISTANT, "LAST " + "b" * 4_300 + " STILL TO DO: drop the old table")
+    recap = handoff.conversation_recap(s)
+    assert "STILL TO DO: drop the old table" in recap
+    assert "EARLIER " in recap and "EARLIER-END" not in recap
+
+
+def test_a_huge_last_reply_stays_within_the_budget(ctx):
+    s = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="huge", created_by=ctx.user)
+    for n in range(10):
+        _say(s, n, Message.USER, f"ASK-{n} " + "q" * 3_000)
+    _say(s, 10, Message.ASSISTANT, "LAST " + "b" * 90_000)
+    recap = handoff.conversation_recap(s)
+    assert "LAST " in recap and all(f"ASK-{n} " in recap for n in range(10))
+    assert len(recap) < handoff.RECAP_BUDGET + 60 * 20
+
+
+def _moved(ctx, s, *, assurance):
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user,
+                                       initiator=who.for_user(ctx.user, via="chat", assurance=assurance))
+    return handoff.settle(s.handoffs.get()).turn
+
+
+def test_the_call_the_recap_names_reads_what_it_cut_in_that_turn(ctx):
+    """Made exactly as named, with the credential the moved turn's session holds."""
+    from apps.harness import caller_tokens
+    from tests.token_helpers import bearer_headers
+
+    s = _session(ctx)
+    whole = "EARLIER " + "a" * 4_000 + " EARLIER-END"
+    _say(s, 200, Message.ASSISTANT, whole)
+    _say(s, 264, Message.ASSISTANT, "done")
+    turn = _moved(ctx, s, assurance="session")
+    assert "EARLIER-END" not in turn.prompt
+    session_id, before = re.search(r'list_messages\(session_id="([^"]+)", before=(\d+)\)', turn.prompt).groups()
+    assert caller_tokens.is_caller_scoped(turn)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING)
+    r = Client().get(f"/api/canopy-sessions/{session_id}/messages?before={before}",
+                     **bearer_headers(caller_tokens.mint(turn, scoped=True)))
+    assert r.status_code == 200 and whole in [m["plaintext"] for m in r.json()["messages"]]
+
+
+def test_no_call_is_named_to_a_turn_that_could_not_make_it(ctx):
+    """An unproven asker's session gets no token; an agent's own login cannot open a person's chat with it."""
+    s = _session(ctx)
+    _say(s, 200, Message.ASSISTANT, "a" * 4_000)
+    _say(s, 264, Message.ASSISTANT, "done")
+    assert "list_messages" not in _moved(ctx, s, assurance="").prompt
+
+    login = User.objects.create_user("hal", "hal@dimagi-ai.com", "pw")
+    WorkspaceMembership.objects.create(user=login, workspace=ctx.ws, role=WorkspaceMembership.EDITOR)
+    agent = Agent.objects.create(slug="hal", name="Hal", workspace=ctx.ws, owner=ctx.user, user=login)
+    chat = _session(ctx, task="agent-chat")
+    Session.objects.filter(pk=chat.pk).update(agent=agent, project="")
+    chat.refresh_from_db()
+    _say(chat, 200, Message.ASSISTANT, "a" * 4_000)
+    _say(chat, 264, Message.ASSISTANT, "done")
+    asker = who.for_user(ctx.user, via="chat", assurance="session")
+    assert "cut: " in handoff.conversation_recap(chat, initiator=asker)
+    assert "list_messages" not in handoff.conversation_recap(chat, initiator=asker)
+    # Its own work, which nobody started, it can.
+    Session.objects.filter(pk=chat.pk).update(created_by=None, origin=Session.ORIGIN_RUNNER)
+    chat.refresh_from_db()
+    assert "list_messages" in handoff.conversation_recap(chat, initiator=asker)
+
+
 def test_a_short_conversation_is_recapped_whole(ctx):
     s = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="short",
                                created_by=ctx.user)
@@ -1005,12 +1078,13 @@ def test_a_chat_nobody_writes_in_is_raised_before_it_is_history(ctx):
     assert "The next message you send in that chat brings it" in raised.body
 
 
-def test_a_machine_that_is_leaving_says_so_at_once(ctx):
+def test_a_machine_that_is_leaving_says_so_once_canopy_had_its_time(ctx):
     from apps.harness.models import RunnerLeave
 
     _missing_a_clone(ctx)
     RunnerLeave.objects.create(runner=ctx.source)
-    (raised,) = _alerts()
+    assert _alerts() == [], "canopy fetches it first"
+    (raised,) = _alerts(handoff.FETCH_WITHIN)
     assert "The next message you send in that chat brings it" in raised.body
 
 
@@ -1034,6 +1108,7 @@ def test_a_leaving_machine_fetches_a_finished_chats_clones_and_the_chat_is_close
     s, h = _leaving_with_a_clone(ctx)
     handoff.settle_overdue()
     handoff.settle_overdue()
+    assert _alerts() == [], "nobody is asked while it is being fetched"
     turn = _fetching(s).get()
     s.refresh_from_db()
     assert s.status == Session.ACTIVE and _offered(s) == [{"handoff": h.pk, "paths": [MISSED]}]
@@ -1051,9 +1126,10 @@ def test_fetching_clones_gives_up_after_its_tries_and_never_repeats_an_unanswere
     for n in range(1, handoff.LATE_CLONE_TRIES + 1):
         handoff.fetch_late_clones()
         assert _fetching(s).count() == n
+        assert _alerts() == []
         _fetching(s).update(status=Turn.DONE)
         handoff.fetch_late_clones()
-        assert _fetching(s).count() == n, "it said nothing: not sent again"
+        assert _fetching(s).count() == n and len(_alerts()) == 1, "it said nothing: a person is asked, not the chat again"
         h = _late_report(ctx, h, {"path": MISSED, "ok": False, "error": "no such commit"})
     handoff.fetch_late_clones()
     assert _fetching(s).count() == handoff.LATE_CLONE_TRIES and len(_alerts()) == 1

@@ -68,9 +68,9 @@ def agent_argv(user: str, home: pathlib.Path, runner_home: str, unit: str, comma
     binds = [(str(home), runner_home), *rw]
     props = [
         "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=tmpfs", "PrivateTmp=yes",
-        "PrivateNetwork=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes",
-        "ProtectControlGroups=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes", "UMask=0007",
-        "KillMode=control-group", f"RuntimeMaxSec={seconds}",
+        "PrivateNetwork=yes", "PrivateIPC=yes", "ProtectProc=invisible", "ProtectKernelTunables=yes",
+        "ProtectKernelModules=yes", "ProtectControlGroups=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes",
+        "UMask=0007", "KillMode=control-group", f"RuntimeMaxSec={seconds}",
         *(("Nice=19", "IOSchedulingClass=idle") if quiet else ()),
         "ReadWritePaths=" + " ".join(f"-{p}" for pair in binds for p in pair),
         "InaccessiblePaths=" + " ".join(f"-{p}" for p in HIDDEN),
@@ -278,6 +278,9 @@ def maintain(root: pathlib.Path, runners, *, run=subprocess.run, now: float | No
         share = runner_root(root, runner["id"]) / "share"
         with contextlib.suppress(OSError):
             if share.is_dir():
+                if os.geteuid() == 0:
+                    with contextlib.suppress(Refused):   # said by the next turn's start, which it refuses
+                        close_state(share, "", runner["user"], run)
                 prune_farms(share, now=now)
     with contextlib.suppress(OSError):
         keep_canopy_in_step(runners, run=run)

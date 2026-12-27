@@ -1265,7 +1265,9 @@ export interface paths {
          * Record events (batch, coalescing)
          * @description Repeats of ``(workspace, source, key)`` coalesce onto one row with a
          *     count, so a permanently-stuck retry loop stays one row instead of one row
-         *     per tick. A blank key never coalesces.
+         *     per tick. A blank key never coalesces. A ``source`` canopy-web records under
+         *     itself (``agents.*``, ``harness.*``, ``slack``, …) is refused with a 422, and
+         *     nothing in the batch is recorded: name your own, like ``runner.stream``.
          */
         readonly post: operations["record_events"];
         readonly delete?: never;
@@ -4657,7 +4659,13 @@ export interface paths {
         };
         /**
          * Read records of one of an app's collections
-         * @description `where` is a JSON object of field equalities (plus `id`). Needs the
+         * @description At most `limit` records (2,000 at most), saying beside them whether more match: `more`, and
+         *     `next`, which as `after` (same `where` and `order`) reads the next page. `count=true` adds the total as
+         *     `count`. (Over REST: the headers `X-Canopy-More`, `X-Canopy-Next`, `X-Canopy-Count`.)
+         *
+         *     `where` is a JSON object: a field or `id` to a value, a list (any of; at most 200 values for a field), or a
+         *     range on a number, a date, `created_at` or `updated_at`: `{"due": {"gte": "2026-01-01", "lt": "2026-02-01"}}`.
+         *     An encrypted collection matches only on `id` and its own times. Needs the
          *     collection's `read` role. `as_public` reads as a visitor would (a maintainer
          *     previewing a public page in a draft).
          */
@@ -4698,7 +4706,9 @@ export interface paths {
          * Read the tasks of the one project an app declares
          * @description The tasks of the project the app is bound to, that you may read, for a holder of the
          *     app's task `read` role. `status`, `category`: comma lists. `recurring=true` keeps the
-         *     recurring templates; `template` (a key) keeps one template's instances. 404 when the app
+         *     recurring templates; `template` (a key) keeps one template's instances. At most `limit` tasks (200 at
+         *     most), saying beside them whether `more` match (over REST, the header `X-Canopy-More`): then narrow the
+         *     read, by status or due dates. 404 when the app
          *     declares no tasks or its project is not there; 409 in a draft.
          */
         readonly get: operations["query_workspace_app_tasks"];
@@ -5231,7 +5241,10 @@ export interface paths {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** Read an app collection's public projection (anonymous) */
+        /**
+         * Read an app collection's public projection (anonymous)
+         * @description Paged and matched as `query_workspace_app` is, within the public projection.
+         */
         readonly get: operations["query_public_app"];
         readonly put?: never;
         readonly post?: never;
@@ -10380,7 +10393,8 @@ export interface paths {
         readonly head?: never;
         /**
          * Update a recurring schedule
-         * @description The create's rules apply to the fields sent (422).
+         * @description The create's rules apply to the fields sent (422). `paused_until` pauses a
+         *     repeating schedule until a date, when it resumes by itself; null ends the pause.
          */
         readonly patch: operations["update_schedule"];
         readonly trace?: never;
@@ -10455,7 +10469,8 @@ export interface paths {
          * Update a trigger
          * @description Its kind and its creator are fixed; the rest may change, by anyone who may
          *     set up the trigger both as it is and as it will be. The create's shape rules
-         *     apply to what changes (422).
+         *     apply to what changes (422). `paused_until` pauses a repeating schedule until a
+         *     date, when it resumes by itself; null ends the pause.
          */
         readonly patch: operations["update_trigger"];
         readonly trace?: never;
@@ -13493,9 +13508,9 @@ export interface paths {
         };
         readonly get?: never;
         /**
-         * Put an app member in one app at an app role (admin or owner)
-         * @description Adds the app to an app member's apps, or changes their app role in it; their other
-         *     apps are untouched. Like inviting one, it needs the right to maintain the app beside
+         * Put an app member in one app at one or more app roles (admin or owner)
+         * @description Adds the app to an app member's apps, or sets the roles they hold in it (`app_roles`, the whole set:
+         *     one left out is gone at once; `app_role` for a single one); their other apps are untouched. Like inviting one, it needs the right to maintain the app beside
          *     managing members. 422 for a full member: their workspace role already reaches every app.
          */
         readonly put: operations["set_app_member_app"];
@@ -13536,7 +13551,7 @@ export interface paths {
          *     invite and emails its link again (at most once a minute).
          *
          *     `role: "app_member"` (alias `guest`) needs a `scope` (`{"apps": {"<app key>": "<app
-         *     role>"}}`): accepting makes them an app member, who can open exactly those apps at those
+         *     role>"}}`, or a list of app roles for an app): accepting makes them an app member, who can open exactly those apps at those
          *     app roles and nothing else of the workspace; what they may do in an app is their app role.
          *     Inviting one needs, beside managing members, the right to maintain each app. A full member
          *     already reaches every app, so inviting one as an app member is a 409.
@@ -15935,7 +15950,8 @@ export interface paths {
          *     `allow`, the hosts beyond the box's base set — and `features`, what a runner administrator
          *     switched on for it (`apps/harness/box_features.py`). Root applies both on top of the box's
          *     own setting, never below it. `refresh_requested_at` is its last Refresh, which root answers by
-         *     checking the box's shared toolchain for updates. Any bad proof: one uniform 401.
+         *     checking the box's shared toolchain for updates. `broker_records` go to canopy-web's log, but for a
+         *     machine for sensitive data. Any bad proof: one uniform 401.
          */
         readonly post: operations["box_egress"];
         readonly delete?: never;
@@ -16425,7 +16441,7 @@ export interface paths {
         /**
          * A workspace vault's zero-knowledge state
          * @description As `GET /api/agents/{slug}/vault/zk`: kv, wraps, pending targets, and with
-         *     `?values=true` the `zk1:` ciphertexts. `agent_id` is the vault's binding id.
+         *     `?values=true` the `zk1:` ciphertexts, recording a read of each in the vault's log. `agent_id` is the vault's binding id.
          */
         readonly get: operations["get_workspace_vault_zk"];
         readonly put?: never;
@@ -21684,7 +21700,8 @@ export interface paths {
          *     is `progress` and anything else `final`.
          *
          *     409 for a session that was not started from another conversation, or whose
-         *     parent is closed; 403 for someone who may not write in the parent.
+         *     parent is closed, or for your own turn while canopy does not know its session yet (try
+         *     again shortly); 403 for someone who may not write in the parent.
          *     Naming no session (`turn_id` or `session_id`) is a 422.
          */
         readonly post: operations["report_back_to_parent"];
@@ -21717,7 +21734,8 @@ export interface paths {
          *
          *     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
          *     may do that for a turn it is running — or with `session_id` if you may write in it.
-         *     `kind: ""` clears it.
+         *     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
+         *     shortly.
          */
         readonly post: operations["set_handback"];
         readonly delete?: never;
@@ -24916,6 +24934,29 @@ export interface paths {
          *     (`folded`). Past the run's budget of outputs a new one is refused (422). A `finding` needs its `judgment` (422).
          */
         readonly post: operations["brain_emit"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/run/link": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Link a finding of this run to the work on it
+         * @description For a turn in a learning run: put the pull request or task you made for a finding on it, by its id alone. Only a
+         *     finding this run emitted, or folded a repeat into, that no other run has seen since. Its words, sources and
+         *     judgment stay as they are and no sighting is counted. The ids are in this run's `open_findings`
+         *     (`who_is_asking`) if you no longer have them.
+         */
+        readonly post: operations["brain_link_fix"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -30162,6 +30203,16 @@ export interface components {
              * @default
              */
             readonly act_as_grant: string;
+            /**
+             * Turn Id
+             * @default
+             */
+            readonly turn_id: string;
+            /**
+             * Request Id
+             * @default
+             */
+            readonly request_id: string;
         };
         /** SettingChangeListOut */
         readonly SettingChangeListOut: {
@@ -46120,6 +46171,8 @@ export interface components {
             readonly timezone: string;
             /** Enabled */
             readonly enabled: boolean;
+            /** Paused Until */
+            readonly paused_until?: string | null;
             /** Routing */
             readonly routing: string;
             /** Grace Minutes */
@@ -46246,6 +46299,11 @@ export interface components {
              */
             readonly enabled: boolean;
             /**
+             * Paused Until
+             * @description A repeating schedule fires nothing before this instant, then carries on with its own timing; what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. Null ends the pause.
+             */
+            readonly paused_until?: string | null;
+            /**
              * Routing
              * @default prefer_local
              */
@@ -46319,6 +46377,11 @@ export interface components {
             readonly timezone?: string | null;
             /** Enabled */
             readonly enabled?: boolean | null;
+            /**
+             * Paused Until
+             * @description A repeating schedule fires nothing before this instant, then carries on with its own timing; what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. Null ends the pause.
+             */
+            readonly paused_until?: string | null;
             /** Routing */
             readonly routing?: string | null;
             /** Grace Minutes */
@@ -46387,6 +46450,8 @@ export interface components {
             readonly timezone: string;
             /** Enabled */
             readonly enabled: boolean;
+            /** Paused Until */
+            readonly paused_until?: string | null;
             /** Routing */
             readonly routing: string;
             /** Grace Minutes */
@@ -46537,6 +46602,11 @@ export interface components {
              */
             readonly enabled: boolean;
             /**
+             * Paused Until
+             * @description A repeating schedule fires nothing before this instant, then carries on with its own timing; what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. Null ends the pause.
+             */
+            readonly paused_until?: string | null;
+            /**
              * Routing
              * @default prefer_local
              */
@@ -46592,6 +46662,11 @@ export interface components {
             readonly timezone?: string | null;
             /** Enabled */
             readonly enabled?: boolean | null;
+            /**
+             * Paused Until
+             * @description A repeating schedule fires nothing before this instant, then carries on with its own timing; what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. Null ends the pause.
+             */
+            readonly paused_until?: string | null;
             /** Routing */
             readonly routing?: string | null;
             /** Grace Minutes */
@@ -50983,7 +51058,15 @@ export interface components {
         };
         /** AppMemberAppIn */
         readonly AppMemberAppIn: {
-            /** App Role */
+            /**
+             * App Roles
+             * @default []
+             */
+            readonly app_roles: readonly string[];
+            /**
+             * App Role
+             * @default
+             */
             readonly app_role: string;
         };
         /** InviteOut */
@@ -52396,6 +52479,20 @@ export interface components {
             /** Runners Online */
             readonly runners_online: number;
         };
+        /**
+         * OpenStoredLoginOut
+         * @description An agent whose stored canopy login works without a machine's signature.
+         */
+        readonly OpenStoredLoginOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Uses 30D */
+            readonly uses_30d: number;
+        };
         /** VaultRefOut */
         readonly VaultRefOut: {
             /** Name */
@@ -52429,6 +52526,8 @@ export interface components {
             readonly agents: readonly components["schemas"]["AgentHealthOut"][];
             /** Runners */
             readonly runners: readonly components["schemas"]["TopologyRunnerOut"][];
+            /** Open Stored Logins */
+            readonly open_stored_logins: readonly components["schemas"]["OpenStoredLoginOut"][];
             readonly totals: components["schemas"]["HealthTotalsOut"];
         };
         /** AgentSetupHealthOut */
@@ -56224,6 +56323,13 @@ export interface components {
         readonly BoxEgressIn: {
             /** Proof */
             readonly proof: string;
+            /**
+             * Broker Records
+             * @default []
+             */
+            readonly broker_records: readonly {
+                readonly [key: string]: unknown;
+            }[];
         };
         /**
          * RunnerPairedOut
@@ -62217,6 +62323,8 @@ export interface components {
              * @default
              */
             readonly capped_attempt: string;
+            /** Claimed At */
+            readonly claimed_at?: string | null;
         };
         /**
          * TurnCappedIn
@@ -70056,6 +70164,26 @@ export interface components {
              * @description The day it can be checked: after today, within 90 days.
              */
             readonly check_by: string;
+        };
+        /** BrainLinkOut */
+        readonly BrainLinkOut: {
+            /** Id */
+            readonly id: number;
+            /** Link */
+            readonly link: string;
+        };
+        /** BrainLinkIn */
+        readonly BrainLinkIn: {
+            /**
+             * Output
+             * @description The finding, by the id `brain_emit` answered (also in `open_findings`).
+             */
+            readonly output: number;
+            /**
+             * Link
+             * @description The PR or task on it: its full https:// address.
+             */
+            readonly link: string;
         };
         /** BrainMarkOut */
         readonly BrainMarkOut: {
@@ -80917,6 +81045,8 @@ export interface operations {
                 readonly limit?: number;
                 readonly draft?: number | null;
                 readonly as_public?: boolean;
+                readonly after?: string;
+                readonly count?: boolean;
             };
             readonly header?: never;
             readonly path: {
@@ -81884,6 +82014,8 @@ export interface operations {
                 readonly where?: string;
                 readonly order?: string;
                 readonly limit?: number;
+                readonly after?: string;
+                readonly count?: boolean;
             };
             readonly header?: never;
             readonly path: {
@@ -107436,6 +107568,57 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainEmitOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly brain_link_fix: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainLinkIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainLinkOut"];
                 };
             };
             /** @description Forbidden */

@@ -58,6 +58,9 @@ logger = logging.getLogger(__name__)
 REPORT_VIA = "report_back"
 #: A managed child's close-out relayed to its parent because it did not report back itself.
 RELAY_VIA = "report_back_relay"
+#: Said only to the agent running the turn (`access.own_turn_awaits_session`).
+NOT_LINKED_YET = ("this turn's session is not linked to it in canopy yet: its runner links it shortly after "
+                  "the turn starts. Nothing was sent; try again shortly with the same turn_id")
 
 
 @router.post("/lineage/report-back", response={200: ReportBackOut, **declared_refusals(422)},
@@ -89,7 +92,8 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     is `progress` and anything else `final`.
 
     409 for a session that was not started from another conversation, or whose
-    parent is closed; 403 for someone who may not write in the parent.
+    parent is closed, or for your own turn while canopy does not know its session yet (try
+    again shortly); 403 for someone who may not write in the parent.
     Naming no session (`turn_id` or `session_id`) is a 422.
     """
     user = request.user
@@ -141,7 +145,8 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
 
     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
     may do that for a turn it is running — or with `session_id` if you may write in it.
-    `kind: ""` clears it.
+    `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
+    shortly.
     """
     session = access.own_turn_session(request.user, payload.turn_id) if payload.turn_id else None
     if session is None:
@@ -150,7 +155,7 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
     with transaction.atomic():
         Session.objects.filter(pk=session.pk).update(handback=payload.kind, handback_at=now)
         # The turn keeps it too: the session holds only the newest, brain_read counts the history.
-        turns = Turn.objects.filter(chat_session=session)
+        turns = Turn.objects.filter(sensitivity.turns_of_q(session.pk))
         turn = (turns.filter(pk=payload.turn_id) if payload.turn_id
                 else turns.filter(pk__in=turns.order_by("-created_at").values("pk")[:1]))
         turn.update(handback=payload.kind)
@@ -344,10 +349,12 @@ def _session_by(request: HttpRequest, *, turn_id: str, session_id: str):
         target = session_id
     elif turn_id:
         try:
-            target = Turn.objects.filter(pk=uuid.UUID(str(turn_id))).values_list(
-                "chat_session_id", flat=True).first()
+            turn = Turn.objects.filter(pk=uuid.UUID(str(turn_id))).first()
         except ValueError:
-            target = None
+            turn = None
+        target = (turn.chat_session_id or turn.canopy_session_id) if turn is not None else None
+        if target is None and access.own_turn_awaits_session(request.user, turn_id):
+            raise HttpError(409, NOT_LINKED_YET)
     else:
         raise HttpError(422, "name the session: turn_id or session_id")
     try:

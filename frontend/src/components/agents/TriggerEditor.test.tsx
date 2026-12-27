@@ -6,9 +6,10 @@ import type * as SchedulesApi from '@/api/schedules'
 import { partial } from '@/testing/partial'
 
 const createTrigger = vi.fn<typeof TriggersApi.createTrigger>(() => Promise.resolve(partial({})))
+const updateTrigger = vi.fn<typeof TriggersApi.updateTrigger>(() => Promise.resolve(partial({})))
 vi.mock(import('@/api/triggers'), () => ({
   createTrigger,
-  updateTrigger: vi.fn<typeof TriggersApi.updateTrigger>(),
+  updateTrigger,
   deleteTrigger: vi.fn<typeof TriggersApi.deleteTrigger>(),
 }))
 vi.mock(import('@/api/schedules'), () => ({
@@ -140,5 +141,37 @@ describe('TriggerEditor plain job', () => {
     render(<TriggerEditor agentSlug="hal" agentName="Hal" canSetJob trigger={existing} onClose={vi.fn()} onSaved={vi.fn()} />)
     expect((screen.getByLabelText('Which repo') as HTMLInputElement).value).toBe('hal-jobs')
     expect((screen.getByLabelText('Which job') as HTMLInputElement).value).toBe('sync-leads')
+  })
+})
+
+describe('TriggerEditor paused until', () => {
+  const open = (over: Record<string, unknown> = {}) =>
+    render(<TriggerEditor agentSlug="hal" onClose={vi.fn()} onSaved={vi.fn()} trigger={{
+      id: 7, kind: 'cron', name: 'Daily', prompt: '/hal:turn', cron: '0 9 * * *', timezone: 'America/Denver',
+      cli: '', run_once_at: null, paused_until: null, ...over,
+    } as never} />)
+  const saved = async () => {
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(updateTrigger).toHaveBeenCalled())
+    return updateTrigger.mock.calls[0][2]
+  }
+
+  it('saves the day picked, and says nothing starts before it', async () => {
+    open()
+    fireEvent.change(screen.getByLabelText('Paused until (optional)'), { target: { value: '2031-01-05' } })
+    expect(screen.getByText(/None before 2031-01-05/)).toBeTruthy()
+    expect(await saved()).toMatchObject({ cron: '0 9 * * *', paused_until: '2031-01-05' })
+  })
+
+  it('shows the day in the schedule\'s timezone, and leaves an unchanged one out', async () => {
+    open({ paused_until: '2031-01-05T07:00:00Z' })
+    expect((screen.getByLabelText('Paused until (optional)') as HTMLInputElement).value).toBe('2031-01-05')
+    expect(await saved()).not.toHaveProperty('paused_until')
+  })
+
+  it('ends the pause when the day is cleared', async () => {
+    open({ paused_until: '2031-01-05T07:00:00Z' })
+    fireEvent.change(screen.getByLabelText('Paused until (optional)'), { target: { value: '' } })
+    expect(await saved()).toMatchObject({ paused_until: null })
   })
 })

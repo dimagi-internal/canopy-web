@@ -140,6 +140,8 @@ MAX_FILE_MB = 10
 DEFAULT_JSON_KB, MAX_JSON_KB = 64, 256
 DEFAULT_PUBLIC_PER_HOUR = 10
 MAX_AI_PURPOSE = 300
+#: One version's release notes.
+MAX_CHANGELOG = 5000
 #: `host_events`: how many an app declares, what a name looks like, and the most a payload schema may be.
 MAX_HOST_EVENTS = 10
 HOST_EVENT_NAME = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
@@ -1546,9 +1548,13 @@ def validate(raw) -> dict:
         feed = (c.get("public") or {}).get("feed")
         if feed and not any(p["slug"] == feed["page"] and p["audience"] == "public" for p in pages):
             _fail(f"collections.{cname}.public.feed.page", f"'{feed['page']}' must be a public page")
+    changelog = str(raw.get("changelog") or "")
+    if len(changelog) > MAX_CHANGELOG:
+        _fail("changelog", f"is {len(changelog):,} characters; at most {MAX_CHANGELOG:,}. Say only what this version "
+                           "changes: every earlier version keeps its own notes")
     out = {
         "key": key, "name": name[:120], "description": str(raw.get("description") or "")[:2000],
-        "version": str(raw.get("version") or "")[:40], "changelog": str(raw.get("changelog") or "")[:5000],
+        "version": str(raw.get("version") or "")[:40], "changelog": changelog,
         "roles": roles, "settings": settings, "collections": collections, "actions": actions, "pages": pages,
         "links": links, "connections": _validate_connections(raw.get("connections")),
         "retention": _validate_retention(raw.get("retention"), collections, settings),

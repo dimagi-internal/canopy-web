@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
-import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 
 const api = vi.hoisted(() => ({
   listMembers: vi.fn<typeof WorkspacesApi.listMembers>(),
@@ -55,18 +55,26 @@ describe('App members of one app', () => {
     render(<AppMembers workspace="marshellis" app={app} />)
     await screen.findByText('Savannah')
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'amy@example.com' } })
-    fireEvent.change(screen.getByLabelText('App role'), { target: { value: 'family' } })
+    const roles = within(screen.getByRole('group', { name: 'App roles' }))
+    expect((roles.getByLabelText('family') as HTMLInputElement).disabled).toBe(true) // at least one stays
+    fireEvent.click(roles.getByLabelText('household'))
     fireEvent.click(screen.getByRole('button', { name: 'Invite to Home' }))
     await waitFor(() => expect(api.createInvite).toHaveBeenCalledWith('marshellis', 'amy@example.com', 'app_member',
-      { home: 'family' }))
+      { home: ['family', 'household'] }))
     expect(await screen.findByText(/Emailed the invite to amy@example.com/)).toBeTruthy()
   })
 
-  it('changes an app role and takes someone out of the app, warning when it is their only one', async () => {
+  it('gives a second app role, takes one away, and takes someone out of the app, warning when it is their only one', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<AppMembers workspace="marshellis" app={app} />)
-    fireEvent.change(await screen.findByLabelText('App role for sav@example.com'), { target: { value: 'family' } })
-    await waitFor(() => expect(api.setAppMemberApp).toHaveBeenCalledWith('marshellis', 9, 'home', 'family'))
+    const held = async () => within(await screen.findByRole('group', { name: 'App roles for sav@example.com' }))
+    api.listMembers.mockResolvedValue(partial([{ user_id: 9, email: 'sav@example.com', display_name: 'Savannah', role: 'app_member',
+      scope: { apps: { home: ['family', 'household'] } }, label: '', joined_at: '' }]))
+    fireEvent.click((await held()).getByLabelText('family'))
+    await waitFor(() => expect(api.setAppMemberApp).toHaveBeenCalledWith('marshellis', 9, 'home', ['family', 'household']))
+    await waitFor(async () => expect(((await held()).getByLabelText('household') as HTMLInputElement).disabled).toBe(false))
+    fireEvent.click((await held()).getByLabelText('household'))
+    await waitFor(() => expect(api.setAppMemberApp).toHaveBeenLastCalledWith('marshellis', 9, 'home', ['family']))
     fireEvent.click(screen.getByRole('button', { name: 'Remove from Home' }))
     expect(confirm.mock.calls[0][0]).toMatch(/only app, so they leave the workspace/)
     await waitFor(() => expect(api.removeAppMemberApp).toHaveBeenCalledWith('marshellis', 9, 'home'))

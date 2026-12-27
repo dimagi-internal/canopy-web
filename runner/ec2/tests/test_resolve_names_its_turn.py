@@ -10,7 +10,7 @@ from __future__ import annotations
 def _capture(cloud_runner, monkeypatch):
     seen = []
 
-    def api(method, path, body=None, *, prefix="/api/harness", headers=None):
+    def api(method, path, body=None, *, prefix="/api/harness", headers=None, **_k):
         seen.append((path, dict(headers or {})))
         return 200, {"zk": True}
 

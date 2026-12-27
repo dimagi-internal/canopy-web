@@ -68,6 +68,51 @@ def test_what_the_frontend_reads_outside_itself_runs_the_frontend():
     assert [path for path in sorted(read) if "frontend" not in _runs(path)] == []
 
 
+def test_what_the_runner_and_package_tests_read_of_the_docs_runs_them():
+    skipped = [f for f in ci_scope._tracked() if ci_scope.is_doc(f) and "packages" not in _runs(f)]
+    assert "docs/architecture/testing.md" in skipped
+    readers = ci_scope.doc_readers(skipped)
+    readers.pop(".")
+    assert readers == {}, "add the doc they read to the packages' exceptions in CANNOT_AFFECT"
+
+
+@pytest.mark.parametrize("doc, suite, reader", [
+    ("docs/architecture/runner-jobs.md", "runner/ec2", "tests/test_plain_jobs.py"),
+    ("docs/vault/zk-v3/zk_v3_reference.py", "runner/ec2", "tests/test_aws_broker_sealed.py"),
+    ("docs/vault/chat-v3/chat_v3_vectors.json", ".", "tests/test_crypto_agility.py"),
+    ("CLAUDE.md", ".", "tests/test_embedding_doc_is_true.py"),
+])
+def test_a_changed_doc_names_the_tests_that_read_it(doc, suite, reader):
+    assert reader in ci_scope.doc_readers([doc, "apps/agents/models.py"]).get(suite, [])
+
+
+def test_only_the_tests_that_name_a_changed_doc_are_picked():
+    assert ci_scope.doc_readers(["apps/agents/models.py", "runner/ec2/cloud_runner.py"]) == {}
+    assert ci_scope.doc_readers(["docs/architecture/pulse.md"]) == {}
+    # A bare README.md in a test's temporary folder is not this one.
+    assert "runner/ec2" not in ci_scope.doc_readers(["runner/ec2/README.md"])
+
+
+def test_a_doc_change_answers_with_its_checks_and_readers(monkeypatch, tmp_path):
+    out = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    ci_scope.docs_main(["docs/architecture/runner-jobs.md"])
+    said = dict(line.split("=", 1) for line in out.read_text().splitlines())
+    assert said["checks"].split() == list(ci_scope.DOC_CHECKS)
+    assert said["others"] == "runner/ec2 tests/test_plain_jobs.py"
+    out.unlink()
+    ci_scope.docs_main(["apps/agents/models.py"])
+    assert out.read_text() == "checks=\nbackend=\nothers=\n"
+
+
+def test_a_pr_runs_what_was_picked_for_its_docs():
+    steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["pr-fast-checks"]["steps"]
+    assert any("ci_scope.py --docs" in step.get("run", "") for step in steps)
+    text = str(steps)
+    assert all(f"steps.docs.outputs.{name}" in text for name in ("checks", "backend", "others"))
+    assert [f for f in ci_scope.DOC_CHECKS if not (ROOT / f).is_file()] == []
+
+
 def test_every_place_named_exists():
     named = {p for places, exceptions in ci_scope.CANNOT_AFFECT.values() for p in (*places, *exceptions)}
     assert [p for p in sorted(named) if not (ROOT / p).exists()] == []

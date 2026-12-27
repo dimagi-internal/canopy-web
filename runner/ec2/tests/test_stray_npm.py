@@ -163,7 +163,7 @@ def test_what_a_bootstrap_leaves_in_its_process_group_dies_with_it(cloud_runner,
 
 def test_a_clean_exit_with_nothing_left_sweeps_quietly(cloud_runner, monkeypatch):
     logged = []
-    monkeypatch.setattr(cloud_runner, "_log", logged.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logged.append(m))
     assert cloud_runner._run_teed(["true"], env=dict(os.environ), timeout=30) == (0, [])
     assert logged == []
 

@@ -256,3 +256,44 @@ def test_files_of_an_anonymized_candidate_are_deleted(world, hiring, settings):
     services.retention_apply(hiring)
     assert not AppFile.objects.filter(pk=f.pk).exists()
     assert "resume" not in AppRecord.objects.get(pk=cand).data
+
+
+# --- a retention rule with more records than one run takes ----------------------------------
+
+_KEPT = {"key": "kept", "name": "Kept", "version": "1",
+         "collections": {"row": {"fields": {"title": {"type": "text"}, "day": {"type": "date"}}}},
+         "pages": [{"slug": "home", "title": "Home", "code": "function View() { return null }"}]}
+
+
+def _kept(world, monkeypatch, **rule):
+    monkeypatch.setattr(services, "RETENTION_BATCH", 2)
+    inst = services.install(workspace_id="dimagi", user=world["admin"], manifest={**_KEPT, "retention": [
+        {"name": "old", "collection": "row", "after_days": 30, **rule}]})
+    return inst, timezone.now()
+
+
+@pytest.mark.parametrize("date_field", ["updated_at", "day"])
+def test_finished_records_never_hold_up_the_rest(world, monkeypatch, date_field):
+    inst, now = _kept(world, monkeypatch, anonymize=["title"], date_field=date_field)
+    ids = []
+    for age in (90, 80, 70, 60, 50, 5):
+        when = now - dt.timedelta(days=age)
+        r = AppRecord.objects.create(installation=inst, space="live", collection="row",
+                                     data={"title": f"t{age}", "day": when.date().isoformat()})
+        AppRecord.objects.filter(pk=r.pk).update(updated_at=when)
+        ids.append(r.pk)
+    AppRecord.objects.create(installation=inst, space="live", collection="row", data={"title": "no day"})
+    assert services.retention_preview(inst, now)[0]["count"] == 5  # all of them, not one run's
+    left = []
+    for _ in range(4):
+        services.retention_apply(inst, now)
+        left.append([t for t in ids if "title" in AppRecord.objects.get(pk=t).data])
+    assert left == [ids[2:], ids[4:], ids[5:], ids[5:]]  # the oldest two each run, then nothing more
+
+
+def test_a_record_another_rule_anonymized_is_still_due(world, monkeypatch):
+    inst, now = _kept(world, monkeypatch, anonymize=["title"])
+    r = AppRecord.objects.create(installation=inst, space="live", collection="row",
+                                 data={"title": "x", "_anonymized": "another"})
+    AppRecord.objects.filter(pk=r.pk).update(updated_at=now - dt.timedelta(days=40))
+    assert services.retention_apply(inst, now) == {"old": 1}

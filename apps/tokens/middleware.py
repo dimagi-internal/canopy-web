@@ -139,8 +139,7 @@ class BearerTokenAuthMiddleware:
             request.auth_method = found.auth_method
             request.auth_credential = found.credential
             request._dont_enforce_csrf_checks = True
-            _apply_acting_cap(request)
-            return None
+            return _apply_acting_cap(request)
 
         # An HCP service access token (apps/contacts/hcp_oauth.py): an app canopy
         # does not operate, acting under ONE person's grant. It is no canopy user,
@@ -195,7 +194,9 @@ class BearerTokenAuthMiddleware:
             request.auth_method = found.auth_method
             request.auth_credential = found.credential
             request._dont_enforce_csrf_checks = True
-            _apply_acting_cap(request)
+            uncapped = _apply_acting_cap(request)
+            if uncapped is not None:
+                return uncapped
             # A turn's own login works for the person who started that turn: canopy-web
             # works them out here, on every request, so no agent has to remember to say
             # so (apps/harness/turn_asker.py). `X-Canopy-On-Behalf-Of` only asserts it:
@@ -359,16 +360,11 @@ def _authenticate_mcp_call(request: HttpRequest) -> bool | HttpResponse | None:
     # The same acting cap as the caller's REST call: the client's own
     # `X-Canopy-Acts-As` / `X-Canopy-Turn-Id` (forwarded by the MCP server), and a
     # caller token's own turn — so a capped turn cannot shed its cap through MCP.
-    _apply_acting_cap(request)
+    uncapped = _apply_acting_cap(request, turn_id=(cred or {}).get("turn_id"))
+    if uncapped is not None:
+        return uncapped
     if user is not None and cred and kinds.kind_of(cred) is kinds.KINDS[kinds.CALLER_TOKEN]:
         _limit_caller_reach(user, cred)
-    if cred and cred.get("turn_id") and getattr(request, "user", None) is not None:
-        try:
-            from apps.workspaces import role_cap
-
-            role_cap.apply(request.user, role_cap.turn_cap(cred["turn_id"], request.user))
-        except Exception:  # noqa: BLE001 — a cap only narrows; never deny on a hiccup
-            logger.exception("acting cap lookup failed")
     return True
 
 
@@ -430,13 +426,9 @@ def _authenticate_act_as_token(request: HttpRequest, raw: str) -> HttpResponse |
     request.auth_credential = act_as.credential(grant)
     request.act_as_grant = grant
     request._dont_enforce_csrf_checks = True
-    _apply_acting_cap(request)
-    try:
-        from apps.workspaces import role_cap  # noqa: PLC0415 — only an act-as request pays for it
-
-        role_cap.apply(request.user, role_cap.turn_cap(str(grant.turn_id), request.user))
-    except Exception:  # noqa: BLE001 — a cap only narrows; never deny on a hiccup
-        logger.exception("acting cap lookup failed")
+    uncapped = _apply_acting_cap(request, turn_id=grant.turn_id)
+    if uncapped is not None:
+        return uncapped
     act_as.touch(grant)
     return None
 
@@ -519,17 +511,13 @@ def _authenticate_caller_token(request: HttpRequest, raw: str) -> HttpResponse |
     request.auth_credential = {"type": kinds.CALLER_TOKEN, "id": grant.token_id,
                                "label": f"turn:{turn_id}", "turn_id": turn_id}
     request._dont_enforce_csrf_checks = True
-    _apply_acting_cap(request)
+    uncapped = _apply_acting_cap(request, turn_id=turn_id)
+    if uncapped is not None:
+        return uncapped
     # How far this token reads, as the asker (the same call on MCP, below).
     from apps.canopy_sessions import access as session_access  # noqa: PLC0415 — only a caller-token request pays for it, like the file's other route-specific imports
 
     session_access.limit_reach(request.user, session_access.turn_reach(grant.turn))
-    try:
-        from apps.workspaces import role_cap  # noqa: PLC0415 — only a caller-token request pays for it, like the file's other route-specific imports
-
-        role_cap.apply(request.user, role_cap.turn_cap(turn_id, request.user))
-    except Exception:  # noqa: BLE001 — a cap only narrows; never deny on a hiccup
-        logger.exception("acting cap lookup failed")
     return None
 
 
@@ -600,13 +588,26 @@ def issued_for_a_turn_or_machine(request: HttpRequest) -> bool:
         or MachineAgentToken.objects.filter(token_id=token_id).exists())
 
 
-def _apply_acting_cap(request: HttpRequest) -> None:
+def _apply_acting_cap(request: HttpRequest, *, turn_id=None) -> HttpResponse | None:
     """Lower `request.user` to the role the client or its turn acts as
-    (`apps/workspaces/role_cap.py`). Fails open to no cap: a cap only ever narrows,
-    so a lookup hiccup must not deny the request — it just runs as the person."""
-    try:
-        from apps.workspaces import role_cap
+    (`apps/workspaces/role_cap.py`). `turn_id`: the turn the credential itself was issued for.
 
+    When that cannot be worked out, a request that says it acts lower, or that names a turn
+    (which may), is refused with a 503 to try again: it must not run at the person's full
+    role. A request that does neither carries no cap and goes on."""
+    from apps.workspaces import role_cap  # noqa: PLC0415 — the bearer route's imports stay inside it, like the file's others
+
+    try:
         role_cap.apply_to_request(request)
-    except Exception:  # noqa: BLE001
+        if turn_id:
+            role_cap.apply(request.user, role_cap.turn_cap(turn_id, request.user))
+    except Exception:  # noqa: BLE001 — answered below, as a refusal or as no cap
         logger.exception("acting cap lookup failed")
+        if turn_id or role_cap.may_be_capped(request):
+            from apps.api.errors import problem_response  # noqa: PLC0415 — only a refusal pays for it, like the file's others
+
+            refused = problem_response(503, title="Acting role unavailable", detail=(
+                "canopy could not work out the role this request acts as, so it was not run. Try again."))
+            refused["Retry-After"] = "2"
+            return refused
+    return None

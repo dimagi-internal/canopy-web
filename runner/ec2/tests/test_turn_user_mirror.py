@@ -10,11 +10,13 @@ import importlib.util
 import json
 import os
 import pathlib
+import pwd
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import types
 
 import pytest
 import turn_farm
@@ -245,32 +247,173 @@ def test_a_locked_runners_turn_user_reaches_only_its_proxy():
                      ["-m", "owner", "--uid-owner", "64001", "-j", "REJECT"]]
 
 
-def test_sync_turn_egress_puts_its_rules_in_its_own_chain(tb, monkeypatch):
+class _Tables:
+    """iptables with the turn users' chain in it: `-S` prints it, and a load changes all of it or none."""
+
+    def __init__(self, rules=(), refuse=lambda argv: False):
+        self.rules, self.refuse, self.ran = list(rules), refuse, []
+
+    def __call__(self, argv, **kw):
+        self.ran.append(argv)
+        out, code = "", 0
+        chain = turn_users.TURN_EGRESS_CHAIN
+        if self.refuse(argv):
+            code = 1
+        elif argv[1] == "-S":
+            out = "\n".join([f"-N {chain}", *(f"-A {chain} {r}" for r in self.rules)]) + "\n"
+        elif argv[1] == "-C":
+            code = 1
+        elif argv[0] == "iptables-restore":
+            assert "--noflush" in argv
+            first, *lines, last = kw["input"].splitlines()
+            assert (first, last) == ("*filter", "COMMIT")
+            rules = list(self.rules)
+            for line in lines:
+                flag, name, rule = line.split(" ", 2)
+                assert name == chain
+                if flag == "-A":
+                    rules.append(rule)
+                elif rule in rules:
+                    rules.remove(rule)
+                else:
+                    code = 1
+            if not code:
+                self.rules = rules
+        return subprocess.CompletedProcess(argv, code, out, "")
+
+
+THEIRS = "-m owner --uid-owner 64002 -j REJECT --reject-with icmp-port-unreachable"
+#: As iptables prints a rule, which is not word for word how it was given.
+STORED = "-o lo -p tcp -m owner --uid-owner 64001 -m tcp --dport 20001 -j RETURN"
+
+
+def test_a_turn_users_rules_are_replaced_in_one_step_and_no_one_elses(tb, monkeypatch):
     monkeypatch.setattr(tb.shutil, "which", lambda name: None)       # no ip6tables
-    ran = []
-
-    def run(argv, **kw):
-        ran.append(argv)
-        out = ""
-        if argv[1:2] == ["-S"]:
-            chain = turn_users.TURN_EGRESS_CHAIN
-            out = f"-N {chain}\n-A {chain} -m owner --uid-owner 64001 -j REJECT\n"
-        return subprocess.CompletedProcess(argv, 0 if argv[1] != "-C" else 1, out, "")
-    tb.sync_turn_egress(64001, 1001, True, run=run)
-    assert ["iptables", "-I", "OUTPUT", "1", "-j", turn_users.TURN_EGRESS_CHAIN] in ran
-    assert ["iptables", "-D", turn_users.TURN_EGRESS_CHAIN,
-            "-m", "owner", "--uid-owner", "64001", "-j", "REJECT"] in ran
-    adds = [a for a in ran if a[1] == "-A"]
-    assert [a[3:] for a in adds] == turn_users.turn_egress_rules(64001, 1001, True)
+    box = _Tables([STORED, THEIRS])
+    tb.sync_turn_egress(64001, 1001, True, run=box)
+    assert ["iptables", "-I", "OUTPUT", "1", "-j", turn_users.TURN_EGRESS_CHAIN] in box.ran
+    want = [" ".join(r) for r in turn_users.turn_egress_rules(64001, 1001, True)]
+    assert box.rules == [THEIRS, *want]
+    assert not any(a[1] in ("-D", "-A", "-F") for a in box.ran)
+    box.ran.clear()
+    tb.sync_turn_egress(64001, 1001, True, run=box)                 # as they must be: nothing to load
+    assert not any(a[0] == "iptables-restore" for a in box.ran)
+    tb.sync_turn_egress(64001, 1001, False, run=box)
+    assert box.rules == [THEIRS]
 
 
-def test_a_rule_that_wont_go_in_refuses_a_locked_turn(tb, monkeypatch):
+@pytest.mark.parametrize("refused", [
+    lambda argv: argv[0] == "iptables-restore", lambda argv: argv[1] == "-S",
+    lambda argv: argv[1] in ("-I", "-C")], ids=["load", "list", "jump"])
+def test_a_rule_that_wont_go_in_refuses_a_locked_turn_and_leaves_the_old(tb, monkeypatch, refused):
     monkeypatch.setattr(tb.shutil, "which", lambda name: None)
+    box = _Tables([STORED, THEIRS], refused)
+    with pytest.raises(tb.Refused):
+        tb.sync_turn_egress(64001, 1001, True, run=box)
+    assert box.rules == [STORED, THEIRS]
+
+
+def test_a_chain_changed_between_list_and_load_is_read_again(tb, monkeypatch):
+    monkeypatch.setattr(tb.shutil, "which", lambda name: None)
+    box, moved = _Tables([STORED]), []
 
     def run(argv, **kw):
-        return subprocess.CompletedProcess(argv, 1 if argv[1] in ("-A", "-I", "-C") else 0, "", "")
-    with pytest.raises(tb.Refused):
-        tb.sync_turn_egress(64001, 1001, True, run=run)
+        if argv[0] == "iptables-restore" and not moved:
+            moved.append(box.rules.pop())
+        return box(argv, **kw)
+    tb.sync_turn_egress(64001, 1001, True, run=run)
+    assert box.rules == [" ".join(r) for r in turn_users.turn_egress_rules(64001, 1001, True)]
+
+
+# ── an agent's user is its own ───────────────────────────────────────────────
+
+def test_an_agent_never_gets_a_user_another_agent_has(tb, monkeypatch):
+    """Runner `x`'s agent `y-z` and runner `x-y`'s agent `z` have one name; the first made keeps it."""
+    assert tb.turn_user("x", "y-z") == tb.turn_user("x-y", "z")
+    users = {}
+
+    def getpwnam(name):
+        return users[name]
+
+    def run(argv, **kw):
+        assert argv[0] == "useradd"
+        users[argv[-1]] = types.SimpleNamespace(pw_uid=64001, pw_gid=64001, pw_dir=argv[argv.index("--home-dir") + 1])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    monkeypatch.setattr(turn_users.pwd, "getpwnam", getpwnam)
+    root = pathlib.Path("/var/lib/canopy-turns")
+    first = tb.turn_home(root, "x", "y-z")
+    for _ in range(2):
+        assert tb.ensure_user(tb.turn_user("x", "y-z"), first, run) == (64001, 64001)
+    with pytest.raises(tb.Refused, match="has that user name"):
+        tb.ensure_user(tb.turn_user("x-y", "z"), tb.turn_home(root, "x-y", "z"), run)
+
+
+# ── sharing a folder a turn can write ────────────────────────────────────────
+
+@pytest.fixture
+def shared_tree(tmp_path):
+    """A turn's tree, with links in it to what is outside."""
+    tree, outside = tmp_path / "tree", tmp_path / "outside"
+    (tree / "sub").mkdir(parents=True)
+    outside.mkdir()
+    for f in (tree / "a", tree / "sub" / "b", outside / "secret", outside / "named-twice"):
+        f.write_text("x")
+        f.chmod(0o600)
+    (tree / "link").symlink_to(outside / "secret")
+    (tree / "sub" / "folder-link").symlink_to(outside)
+    os.mkfifo(tree / "pipe")
+    os.link(outside / "named-twice", tree / "hard")
+    return tree
+
+
+def _granted(tree, owners, during=lambda: None):
+    """{path: the entries it was given} of one `grant_both`, by the files `setfacl` was handed."""
+    seen = {}
+
+    def run(argv, **kw):
+        assert argv[:2] == ["setfacl", "-m"] and "-R" not in argv
+        for path in argv[argv.index("--") + 1:]:
+            assert path.startswith("/proc/self/fd/") and int(path.rpartition("/")[2]) in kw["pass_fds"]
+            seen[os.readlink(path)] = argv[2]
+        during()
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    turn_folders.grant_both(tree, "ct-dimagi-ada", "cu-dimagi", run, owners=owners)
+    return seen
+
+
+def test_a_tree_is_shared_by_the_files_in_it_and_no_link_is_followed(shared_tree):
+    seen = _granted(shared_tree, (os.getuid() + 1, os.getuid()))
+    assert set(seen) == {str(shared_tree), str(shared_tree / "sub"), str(shared_tree / "a"),
+                         str(shared_tree / "sub" / "b")}
+    assert "d:u:ct-dimagi-ada:rwX" in seen[str(shared_tree)] and "d:" not in seen[str(shared_tree / "a")]
+    # A file with a second name is the turn's to share only when the file is its own.
+    assert str(shared_tree / "hard") in _granted(shared_tree, (os.getuid(), os.getuid() + 1))
+
+
+def test_a_folder_swapped_for_a_link_meanwhile_is_not_followed(shared_tree, monkeypatch):
+    monkeypatch.setattr(turn_folders, "GRANT_BATCH", 1)
+    outside = shared_tree.parent / "outside"
+
+    def swap():
+        if not (shared_tree / "sub").is_symlink():
+            (shared_tree / "sub").rename(shared_tree / "was-sub")
+            (shared_tree / "sub").symlink_to(outside)
+    assert not any(p.startswith(str(outside)) for p in _granted(shared_tree, (os.getuid(), 0), swap))
+
+
+def test_only_the_turns_and_the_runners_files_are_shared(shared_tree):
+    with pytest.raises(turn_folders.Refused, match="agent's"):
+        _granted(shared_tree, (os.getuid() + 1, os.getuid() + 2))
+
+
+@pytest.mark.skipif(not shutil.which("setfacl"), reason="no setfacl here")
+def test_the_real_setfacl_shares_what_it_is_handed(shared_tree):
+    me = pwd.getpwuid(os.getuid()).pw_name
+    turn_folders.grant_both(shared_tree, me, me)
+    acl = "system.posix_acl_access"
+    assert os.getxattr(shared_tree / "sub" / "b", acl) and os.getxattr(shared_tree, "system.posix_acl_default")
+    assert acl not in os.listxattr(shared_tree.parent / "outside" / "secret")
+    assert (shared_tree / "a").stat().st_mode & 0o070 == 0o070       # the mask: both read and write it
 
 
 # ── through the broker ───────────────────────────────────────────────────────
@@ -1062,3 +1205,35 @@ def test_a_turn_users_relay_leaves_its_state_readable_by_the_runner(cloud_runner
     assert (attempt / "exit.json").stat().st_mode & 0o777 == 0o660
     assert "o\techo:ping" in (attempt / "wire.log").read_text()
     assert not (attempt / "env.json").exists()
+
+
+def test_a_turn_with_no_agent_is_counted_as_the_runners(cloud_runner, monkeypatch, tmp_path):
+    record = cloud_runner.TurnUserRecord(tmp_path / "record.json")
+    monkeypatch.setattr(cloud_runner, "TURN_USER_RECORD", record)
+    monkeypatch.setattr(cloud_runner, "_cli_refusal", lambda turn: "not here")      # it goes no further
+    monkeypatch.setattr(cloud_runner, "_post_finish", lambda *a, **k: None)
+    for on in (False, True):
+        monkeypatch.setattr(cloud_runner, "TURN_USERS", on)
+        cloud_runner._run_turn("r", {"id": T, "project": "some-repo"})
+    assert record.tally() == f"as the runner by design: {cloud_runner.NO_AGENT} 1"
+
+
+def test_opening_files_to_the_other_user_follows_no_link(cloud_runner, monkeypatch, tmp_path):
+    """The folder swapped for a link while it is walked, too."""
+    tree, outside = tmp_path / "t", tmp_path / "outside"
+    (tree / "sub").mkdir(parents=True)
+    outside.mkdir()
+    for f in (tree / "sub" / "f", outside / "f"):
+        f.write_text("x")
+        f.chmod(0o600)
+    (tree / "link").symlink_to(outside / "f")
+    real = os.chmod
+
+    def chmod(path, mode, **kw):
+        real(path, mode, **kw)
+        if not (tree / "sub").is_symlink():
+            (tree / "sub").rename(tmp_path / "was-sub")
+            (tree / "sub").symlink_to(outside)
+    monkeypatch.setattr(cloud_runner.os, "chmod", chmod)
+    cloud_runner.open_to_runner(tree)
+    assert (outside / "f").stat().st_mode & 0o777 == 0o600

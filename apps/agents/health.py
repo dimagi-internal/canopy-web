@@ -21,6 +21,7 @@ from apps.canopy_sessions import transcript_read as session_transcript_read
 from apps.canopy_sessions.models import Session
 from apps.events import analytics
 from apps.harness import device_keys, topology
+from apps.tokens import stored_login
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
@@ -181,6 +182,16 @@ def _sessions(agents: list[Agent], viewer) -> dict[int, dict]:
     return out
 
 
+def open_stored_logins(agents: list[Agent]) -> list[dict]:
+    """The agents whose stored canopy login works without a machine's signature
+    (`stored_login.needs_machine`), and how often each one's was used in 30 days."""
+    held = stored_login.held_by({a.user_id for a in agents if a.user_id})
+    exempt = [a for a in agents if a.user_id in held and not stored_login.needs_machine(a.slug)]
+    uses = stored_login.uses_since([a.pk for a in exempt], days=30)
+    return [{"slug": a.slug, "name": a.name, "workspace": a.workspace_id, "uses_30d": uses.get(a.pk, 0)}
+            for a in exempt]
+
+
 def build(root: Workspace, viewer, visible: Callable[[str], bool] = lambda _s: True,
           setup: bool = True) -> dict:
     """The tree's health. `setup=False` leaves out each agent's checklist and
@@ -210,6 +221,7 @@ def build(root: Workspace, viewer, visible: Callable[[str], bool] = lambda _s: T
         } for ws, depth in tree],
         "agents": rows,
         "runners": runners,
+        "open_stored_logins": open_stored_logins(agents),
         "totals": {
             "agents": len(rows),
             "used_30d": sum(1 for r in rows if r["turns_30d"] or r["people_30d"]),

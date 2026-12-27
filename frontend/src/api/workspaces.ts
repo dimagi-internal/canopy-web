@@ -215,13 +215,13 @@ export async function setMemberRole(slug: string, userId: number, role: MemberRo
   return res.data as unknown as MemberOut
 }
 
-/** Put an app member in one app at an app role (adds the app, or changes their role in it). */
-export async function setAppMemberApp(slug: string, userId: number, appKey: string, appRole: string): Promise<MemberOut> {
+/** Put an app member in one app at exactly these app roles (adds the app, or replaces the roles they had in it). */
+export async function setAppMemberApp(slug: string, userId: number, appKey: string, appRoles: string[]): Promise<MemberOut> {
   const res = await apiV2.PUT('/api/workspaces/{slug}/members/{user_id}/apps/{app_key}', {
     params: { path: { slug, user_id: userId, app_key: appKey } },
-    body: { app_role: appRole },
+    body: { app_roles: appRoles, app_role: '' },
   })
-  ensureOk(res, 'Failed to change their app role')
+  ensureOk(res, 'Failed to change their app roles')
   return res.data as unknown as MemberOut
 }
 
@@ -242,9 +242,9 @@ export async function listInvites(slug: string): Promise<InviteOut[]> {
   return res.data as unknown as InviteOut[]
 }
 
-/** An app member's invite names its apps, `{ "<app key>": "<app role>" }`; any other role names none. */
+/** An app member's invite names its apps, `{ "<app key>": app role or roles }`; any other role names none. */
 export async function createInvite(
-  slug: string, email: string, role: InviteRole, apps?: Record<string, string>,
+  slug: string, email: string, role: InviteRole, apps?: Record<string, string | string[]>,
 ): Promise<InviteOut> {
   const res = await apiV2.POST('/api/workspaces/{slug}/invites/', {
     params: { path: { slug } },

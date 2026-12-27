@@ -19,16 +19,16 @@ from xml.sax.saxutils import escape
 from django.conf import settings as django_settings
 from django.core import signing
 from django.db import transaction
-from django.db.models import Q
-from django.db.models.fields.json import KeyTransform
+from django.db.models import Q, TextField
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast
 from django.utils import timezone
 
 from apps.canopy_sessions import attachment_storage
 
-from . import bundles
+from . import bundles, encrypted_records, paging, template_diff
 from . import manifest as mf
 from . import overlay as ov
-from . import encrypted_records, template_diff
 from .app_email import control as email_control
 from .app_email import outbox
 from .models import (
@@ -758,10 +758,15 @@ def _matches(data: dict, where: dict) -> bool:
     return True
 
 
-def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dict | None = None,
-          order: str = "-created_at", limit: int = 100, public: bool = False, space: str = LIVE,
-          manifest: dict | None = None, user=None) -> list[dict]:
-    """Records of one collection the caller may read. `public=True` is the
+def query(inst: AppInstallation, **kwargs) -> list[dict]:
+    """The rows of `read_page`, for a caller inside canopy that needs no more than them."""
+    return read_page(inst, **kwargs).rows
+
+
+def read_page(inst: AppInstallation, *, roles: set[str], collection: str, where: dict | None = None,
+              order: str = "-created_at", limit: int = 100, public: bool = False, space: str = LIVE,
+              manifest: dict | None = None, user=None, after: str = "", count: bool = False) -> paging.Page:
+    """Records of one collection the caller may read, a page at a time (`paging.py`). `public=True` is the
     anonymous public page: the collection's public projection, its `where` always
     applied on top of the caller's and only its fields returned."""
     m = manifest or manifest_for(inst, space)
@@ -775,15 +780,17 @@ def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dic
             raise Refused(f"'{collection}' is not public", status=404)
         # Both apply: a caller asking for what the projection excludes gets nothing.
         if any(k in where and where[k] != v for k, v in pub["where"].items()):
-            return []
+            return paging.Page(count=0 if count else None)
         where.update(pub["where"])
         projection = pub["fields"]
     elif not may_read(spec, roles):
         raise Refused(f"reading '{collection}' needs the '{spec['read']}' role")
     else:
         projection = readable(spec, roles)
+    limit = max(1, min(int(limit or 100), MAX_QUERY_LIMIT))
     if space == LIVE and spec.get("encrypted"):
-        return encrypted_records.query(inst, collection, where=where, order=order, limit=limit)
+        return encrypted_records.read_page(inst, collection, where=where, order=order, limit=limit, after=after,
+                                           count=count)
     fields = spec["fields"]
     qs = _own(AppRecord.objects.filter(installation=inst, space=space, collection=collection), spec, user)
     qs, key = _data_keys(qs, *(k for k in [*where, order.lstrip("-")] if k in fields))
@@ -795,6 +802,9 @@ def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dic
         if k == "id":
             qs = qs.filter(pk__in=v) if isinstance(v, list) else qs.filter(pk=v)
             continue
+        if k in paging.OWN_TIMES and isinstance(v, dict):
+            qs = qs.filter(paging.in_range(k, "time", k, v))
+            continue
         if k not in fields:
             raise ValueError(f"'{k}' is not a field of '{collection}'")
         if fields[k]["type"] == "json":
@@ -802,22 +812,25 @@ def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dic
         if k not in projection and not (public and k in spec["public"]["where"]):
             raise ValueError(f"'{k}' is not a field you may read on '{collection}'")
         if isinstance(v, list):
-            q = Q()
-            for one in v[:50]:
-                q |= Q(**{key(k): one})
-            qs = qs.filter(q)
+            paging.check_list(k, v)
+            qs = qs.filter(paging.any_of(key(k), v))
+        elif isinstance(v, dict):
+            qs = qs.filter(paging.in_range(k, fields[k]["type"], key(k), v))
         else:
             qs = qs.filter(**{key(k): v})
-    desc = order.startswith("-")
     name = order.lstrip("-")
-    if name in ("created_at", "updated_at"):
-        qs = qs.order_by(order, "-id")
+    if name in paging.OWN_TIMES:
+        column = name
     elif name in fields and name in projection and fields[name]["type"] != "json":
-        qs = qs.order_by((f"-{key(name)}" if desc else key(name)), "-id")
+        column = key(name)
     else:
         raise ValueError(f"cannot order by '{order}'")
-    limit = max(1, min(int(limit or 100), MAX_QUERY_LIMIT))
-    return [_row(r, projection) for r in qs[:limit]]
+    return paging.page(qs, column=column, order=order, limit=limit, after=after, count=count,
+                       row=lambda r: _row(r, projection), value_of=lambda r: _sort_value(r, name))
+
+
+def _sort_value(rec: AppRecord, name: str):
+    return getattr(rec, name).isoformat() if name in paging.OWN_TIMES else rec.data.get(name)
 
 
 def history(inst: AppInstallation, *, roles: set[str], record_id: int, space: str = LIVE, user=None) -> list[dict]:
@@ -1365,7 +1378,18 @@ def feed_xml(inst: AppInstallation, collection: str) -> str:
 ANONYMIZED = "(removed)"
 
 
-def _due(inst: AppInstallation, m: dict, rule: dict, now) -> list[AppRecord]:
+#: Records one rule handles per run: the oldest first, so the next run takes the ones after them.
+RETENTION_BATCH = 5000
+
+
+def _text_of(key: str):
+    """One field of a record as plain text, to compare and order on (a bare key of `data` compares as JSON)."""
+    return Cast(KeyTextTransform(key, "data"), TextField())
+
+
+def _due(inst: AppInstallation, m: dict, rule: dict, now):
+    """The records a rule is due on, oldest first (a queryset, whole: the caller takes its batch). Every
+    condition is the database's, so a record the rule already finished never takes a place in the batch."""
     days = rule.get("after_days")
     if rule.get("after_setting"):
         try:
@@ -1373,7 +1397,7 @@ def _due(inst: AppInstallation, m: dict, rule: dict, now) -> list[AppRecord]:
         except (TypeError, ValueError):
             days = 0
     if not days or days < 1:
-        return []  # a rule switched off (0 days) keeps everything
+        return AppRecord.objects.none()  # a rule switched off (0 days) keeps everything
     cutoff = now - timedelta(days=days)
     qs, key = _data_keys(AppRecord.objects.filter(installation=inst, space=LIVE, collection=rule["collection"]),
                          *rule["where"], *([rule["hold_field"]] if rule.get("hold_field") else []))
@@ -1387,29 +1411,29 @@ def _due(inst: AppInstallation, m: dict, rule: dict, now) -> list[AppRecord]:
             qs = qs.filter(**{key(k): v})
     if rule.get("hold_field"):
         qs = qs.exclude(**{key(rule["hold_field"]): True})
+    if rule.get("anonymize"):
+        qs = qs.alias(_done_by=_text_of("_anonymized")).filter(
+            Q(_done_by__isnull=True) | ~Q(_done_by=rule["name"]))
     df = rule["date_field"]
     if df in ("created_at", "updated_at"):
-        qs = qs.filter(**{f"{df}__lt": cutoff})
-        recs = list(qs[:5000])
-    else:
-        recs = [r for r in qs[:5000] if r.data.get(df) and str(r.data[df]) < cutoff.date().isoformat()]
-    if rule.get("anonymize"):
-        recs = [r for r in recs if r.data.get("_anonymized") != rule["name"]]
-    return recs
+        return qs.filter(**{f"{df}__lt": cutoff}).order_by(df, "id")
+    # A date is stored as YYYY-MM-DD text, which sorts as the days do.
+    return qs.alias(_day=_text_of(df)).filter(
+        _day__gt="", _day__lt=cutoff.date().isoformat()).order_by("_day", "id")
 
 
 def retention_preview(inst: AppInstallation, now=None) -> list[dict]:
-    """Per rule: how many records would be anonymized or deleted now, and a few
-    of them by title — what an admin looks at before the clock acts."""
+    """Per rule: how many records are due to be anonymized or deleted (all of them, however many runs that
+    takes), and a few of them by title — what an admin looks at before the clock acts."""
     now = now or timezone.now()
     m = manifest_for(inst, LIVE)
     out = []
     for rule in m.get("retention") or []:
-        recs = _due(inst, m, rule, now)
+        due = _due(inst, m, rule, now)
         title = m["collections"][rule["collection"]]["title_field"]
         out.append({"name": rule["name"], "label": rule["label"], "collection": rule["collection"],
-                    "does": "delete" if rule.get("delete") else "anonymize", "count": len(recs),
-                    "examples": [{"id": r.pk, "title": r.data.get(title)} for r in recs[:10]]})
+                    "does": "delete" if rule.get("delete") else "anonymize", "count": due.count(),
+                    "examples": [{"id": r.pk, "title": r.data.get(title)} for r in due[:10]]})
     return out
 
 
@@ -1437,7 +1461,7 @@ def retention_apply(inst: AppInstallation, now=None) -> dict:
     for rule in m.get("retention") or []:
         fields = m["collections"][rule["collection"]]["fields"]
         n = 0
-        for rec in _due(inst, m, rule, now):
+        for rec in list(_due(inst, m, rule, now)[:RETENTION_BATCH]):
             for c in rule.get("cascade") or []:
                 cc, _, cf = c.partition(".")
                 kids, key = _data_keys(AppRecord.objects.filter(installation=inst, space=LIVE, collection=cc), cf)

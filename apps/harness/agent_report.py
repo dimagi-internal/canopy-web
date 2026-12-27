@@ -112,18 +112,20 @@ def upsert_turn(agent: Agent, data, initiator=None) -> Turn:
             # A report is the agent's words about what it read: a sensitive turn
             # keeps that there was one, never what it says.
             fields.update(report_title="", report_summary="", share_token="", session_slug="")
-        for key, value in fields.items():
-            setattr(turn, key, value)
         if extra_ref:
-            turn.origin_ref = {**(turn.origin_ref or {}), **extra_ref}
+            fields["origin_ref"] = {**(turn.origin_ref or {}), **extra_ref}
         # The agent's own timings are better than the runner's: `started_at` from
         # the harness is when the SESSION was created, `ended_at` only the agent
         # knows. Never overwrite a known dispatch time with a null.
         if _aware(data.started_at):
-            turn.started_at = _aware(data.started_at)
+            fields["started_at"] = _aware(data.started_at)
         if _aware(data.ended_at):
-            turn.finished_at = _aware(data.ended_at)
-        turn.save()
+            fields["finished_at"] = _aware(data.ended_at)
+        for key, value in fields.items():
+            setattr(turn, key, value)
+        # Only what a report says: the turn's finish may land at the same moment, and its
+        # status, note and claim are the harness's.
+        turn.save(update_fields=[*fields])
         return turn
 
     return Turn.objects.create(

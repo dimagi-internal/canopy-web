@@ -57,8 +57,11 @@ a private link, or an action with `then`, `set`, `when`, effects, a job or param
 an action's role could write what it cannot read. One key opens all of an app's encrypted collections, so the same
 roles must read each of them. A retention rule may only delete it, by age.
 
-The page does the rest itself, from the same declarations: types, required fields, defaults, `where`, `order`. One read
-takes at most 2,000 records, so matching or ordering on a field is refused above that. An update names the
+The page does the rest itself, from the same declarations: types, required fields, defaults, `where`, `order`.
+canopy-web can page, count and match an encrypted collection only by what it can read: the records' ids and their own
+times (`encrypted_records.read_page`). A match or an order on a field, and a count of such a match, are worked out in
+the browser (`frontend/src/workspaceApps/sealedCalls.ts`), which reads the whole collection to do it and refuses above
+`MAX_SEARCH` records. Such a page's cursor holds a field's value, so it stays in the browser. An update names the
 `updated_at` it read and is refused if the record changed since, since the server cannot merge what it cannot read.
 
 A draft's test copy, its fixtures and its scenarios hold sample data and are stored as they are. A page shown on a host

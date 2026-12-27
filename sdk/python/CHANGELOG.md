@@ -2,6 +2,12 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.55.2 — 2026-12-26
+
+**The error reporter leaves out Sentry's own log lines.**
+
+- A failed Sentry upload, logged by `sentry_sdk` itself, is not counted as an error of the product.
+
 ## 0.55.1 — 2026-12-25
 
 **`built_once` and a class's or module's own transaction no longer meet.**

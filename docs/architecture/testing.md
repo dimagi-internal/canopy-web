@@ -104,8 +104,9 @@ Declared in `pyproject.toml`:
   registry or the route table is a guard: mark it (the function alone, in a file of DB tests).
 - `advisory`: a check on wording, docs or bookkeeping, whose failure hurts nobody using canopy
   (comment history, doc links and evidence, vocabulary, lazy-import counts; the frontend's are
-  named `*.advisory.test.ts`). It never blocks and does not run on a PR, which would only wait for
-  it: run it yourself when you touch such text. `nightly-walks.yml` keeps one `advisory-checks` issue listing what is off on
+  named `*.advisory.test.ts`). It blocks nothing and does not run on a PR, but for one case: a PR that
+  changes a doc must pass `DOC_CHECKS` in `scripts/ci_scope.py` (what a doc cites exists, its links
+  land, it holds no history, CLAUDE.md stays an index). Run the others yourself when you touch such text. `nightly-walks.yml` keeps one `advisory-checks` issue listing what is off on
   main. A check on access, tenancy, secrets, a published contract or what breaks a page is a
   `guard`, never this.
 - `slow_guard`: a guard too slow for every PR (a tenancy sweep over every route). It runs in the
@@ -161,6 +162,11 @@ from nothing, which proves the whole migration graph applies. That push also sav
 once a day, the bytecode the suite compiles to (`.github/actions/python-bytecode`), so a job starts
 its tests about 15 seconds sooner. The PR's `PR fast checks` runs the
 test files the PR changed on the same database, up to 60 of them; a wider sweep is left to the queue.
+
+**A PR that changes a doc runs the tests that read it**, the runner's and the packages' included:
+`scripts/ci_scope.py --docs` finds the tests whose code names the doc by its path, its file name or
+a pattern. To see them: `echo docs/architecture/runner-jobs.md | python3 scripts/ci_scope.py --docs`.
+A test that walks every doc is marked `guard`, so it runs on every PR.
 
 Each file weighs the median of its per-run seconds over the runs that ran it, so one slow run
 does not move the plan. The job's `--durations` lists what holds a shard up.
@@ -434,4 +440,4 @@ E2E_IGNORE='(chat-runner|vault-new-key|agent-connect|bundle-pages)\.spec\.ts' \
   CI=1 npx playwright test --project=desktop --project=mobile                     # the app shard, as CI runs it
 ```
 
-Playwright starts the API (`frontend/e2e/backend.sh`) and the dev server itself. The API runs on Postgres: a throwaway `pgvector/pgvector` container when Docker is up, or `E2E_DATABASE_URL`; SQLite is the last resort (its tables are built from the models, `config/settings/e2e_sqlite.py`), and on it the browser's reads and the runner's writes collide ("database is locked"), so a failure there is not evidence of a flake.
+Playwright starts the API (`frontend/e2e/backend.sh`) and the dev server itself. An app page's sandbox is the built one, served by Django from the `dist/` that script builds (`e2e/app-pages.spec.ts`). The API runs on Postgres: a throwaway `pgvector/pgvector` container when Docker is up, or `E2E_DATABASE_URL`; SQLite is the last resort (its tables are built from the models, `config/settings/e2e_sqlite.py`), and on it the browser's reads and the runner's writes collide ("database is locked"), so a failure there is not evidence of a flake.

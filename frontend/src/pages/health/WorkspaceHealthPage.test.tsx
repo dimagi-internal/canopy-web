@@ -44,6 +44,7 @@ const HEALTH: WorkspaceHealthOut = {
     status_note: 'emdash CDP unreachable on :9223', remedy: 'open Emdash CDP', code_sha: 'aaaa1111', expected_code_sha: 'bbbb2222',
     agents: [{ slug: 'hal', name: 'Hal', workspace: 'connect' }],
     problems: [{ name: 'disk', status: 'warn', detail: '90% full' }] }],
+  open_stored_logins: [{ slug: 'echo', name: 'Echo', workspace: 'connect', uses_30d: 7 }],
   totals: { agents: 3, set_up: 1, needs_setup: 2, used_30d: 1, vault_complete: 1, vault_missing: 2, runners: 1, runners_online: 1 },
 }
 
@@ -119,6 +120,14 @@ describe('WorkspaceHealthPage', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Secrets missing' }))
     expect(screen.queryByText('ADA')).toBeNull()
     expect(screen.getByText('HAL')).toBeTruthy()
+  })
+
+  it('names the agents whose stored login works from any machine, with its uses', async () => {
+    await renderLoaded()
+    const named = screen.getByTestId('open-stored-logins')
+    expect(named.textContent).toContain('Echo 7')
+    expect(within(named).getByRole('link', { name: 'Echo' }).getAttribute('href'))
+      .toBe('/w/connect/agents/echo/settings#canopy-login')
   })
 
   it('links an agent’s projects and open tasks, and says who can use it in words', async () => {

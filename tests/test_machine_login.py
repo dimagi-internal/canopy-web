@@ -17,6 +17,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentCredentialRead
+from apps.common import ticks
 from apps.harness import device_keys, machine_logins, retirement, turn_asker
 from apps.harness.models import MachineAgentToken, Runner, RunnerAssignment, RunnerDeviceKey
 from apps.tokens import principal
@@ -152,6 +153,25 @@ def test_retiring_the_machine_ends_its_logins(world):
     raw = world.login()
     retirement._remove([world.box.pk])
     assert _me(raw) == 401
+
+
+def test_a_machine_that_no_longer_stands_for_the_agent_loses_its_login(world):
+    """The off-request sweep asks what the issue asked: an approved key, on a runner that serves the agent."""
+    raw = world.login()
+    _, key2, row2 = world.machine("box-2", serves=True)
+    unapproved = world.trade(key=key2).json()["token"]
+    box3, key3, _ = world.machine("box-3", serves=True)
+    unrouted = world.trade(key=key3).json()["token"]
+    assert machine_logins.revoke_stale() == 0
+    RunnerDeviceKey.objects.filter(pk=row2.pk).update(status=RunnerDeviceKey.PENDING)
+    RunnerAssignment.objects.filter(runner=box3).delete()
+    assert machine_logins.revoke_stale() == 2
+    assert (_me(raw), _me(unapproved), _me(unrouted)) == (200, 401, 401)
+    assert machine_logins.revoke_stale() == 0
+
+
+def test_the_sweep_runs_on_the_off_request_clock():
+    assert ticks.jobs()["harness.machine_logins"].interval() == 60
 
 
 # ---- what canopy says about it ---------------------------------------------------------

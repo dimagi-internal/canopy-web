@@ -227,7 +227,7 @@ def test_out_of_credit_is_not_mailed_where_the_alert_covers_it(box):
 
 
 def test_other_kinds_do_not_mail(box):
-    _post(box, {"items": [{"source": "inbound.gmail", "kind": "gmail.push.missed",
+    _post(box, {"items": [{"source": "poller.gmail", "kind": "gmail.push.missed",
                            "level": "error", "key": "eva@dimagi-ai.com", "summary": "x"}]})
     assert Event.objects.count() == 1
     assert mail.outbox == []

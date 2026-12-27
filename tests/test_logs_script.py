@@ -22,6 +22,12 @@ def test_a_runner_is_looked_up_by_the_name_its_key_is_logged_under():
     assert 'credential = "runner_key:box-1"' in logs.queries("runner", "box-1")[1][1]
 
 
+def test_a_brokers_records_are_found_by_runner_agent_or_turn():
+    [(_, query)] = logs.queries("broker", "box-1")
+    assert 'caller = "box-1" or agent = "box-1" or turn = "box-1"' in query
+    assert "caller =" not in logs.queries("broker")[0][1]
+
+
 def test_a_cut_value_says_it_was_cut_and_a_traceback_gets_room():
     text = logs.show([{"message": "m" * 400, "exc_info": "e" * 900, "@ptr": "p", "ms": "12.75"}])
     assert "m" * 300 + "…" in text and "e" * 900 in text and "ms=13" in text

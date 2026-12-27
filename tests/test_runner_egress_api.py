@@ -113,13 +113,13 @@ def test_a_box_reporting_sensitive_mode_counts_as_sensitive(w):
 
 # ---- the box reads it ---------------------------------------------------------------
 
-def _box_read(monkeypatch, role=ROLE, fail=False):
+def _box_read(monkeypatch, role=ROLE, fail=False, **body):
     def verify(proof, request):
         if fail:
             raise aws_iam_proof.AwsProofError("bad signature")
         return role
     monkeypatch.setattr(aws_iam_proof, "verify_caller", verify)
-    return Client().post("/api/harness/runners/box-egress", data={"proof": "p"},
+    return Client().post("/api/harness/runners/box-egress", data={"proof": "p", **body},
                          content_type="application/json")
 
 
@@ -154,3 +154,33 @@ def test_a_bad_proof_is_one_uniform_401(w, monkeypatch):
 def test_a_role_with_no_runners_reads_nothing(w, monkeypatch):
     r = _box_read(monkeypatch, role="arn:aws:iam::858923557655:role/nobody")
     assert r.status_code == 200 and r.json() == {"runners": []}
+
+
+# ---- and says what its root daemons did ----------------------------------------------
+
+USED = {"broker": "aws", "outcome": "used", "caller": "ct-cloud-1-eva", "op": "session", "agent": "eva",
+        "role": "cost", "turn": "11111111-1111-1111-1111-111111111111", "count": 3}
+REFUSED = {"broker": "kms", "outcome": "refused", "caller": "nobody", "op": "derive", "claimed": ["agent"],
+           "why": "uid 5 is not a runner on this machine"}
+
+
+def test_what_its_brokers_did_is_logged_under_the_machine_that_proved_itself(w, monkeypatch, caplog):
+    caplog.set_level("INFO", "canopy.broker")
+    r = _box_read(monkeypatch, broker_records=[USED, {"broker": "x", "why": "no such thing"}, REFUSED])
+    assert r.json()["runners"], "a record that does not fit never costs the settings"
+    lines = [rec for rec in caplog.records if rec.name == "canopy.broker"]
+    assert [x.levelname for x in lines] == ["INFO", "WARNING", "WARNING"]
+    assert {x.machine for x in lines} == {ROLE.partition("/")[2]}
+    assert (lines[0].turn, lines[0].count, lines[0].caller) == (USED["turn"], 3, "ct-cloud-1-eva")
+    assert lines[2].claimed == "agent" and "not a runner" in lines[2].getMessage()
+    assert "no such thing" not in caplog.text
+
+
+@pytest.mark.parametrize("how", ["sensitive", "no proof", "no runners"])
+def test_nothing_is_logged_for_a_sensitive_box_or_a_stranger(w, monkeypatch, caplog, how):
+    caplog.set_level("INFO", "canopy.broker")
+    if how == "sensitive":
+        _sensitive(w["box"])
+    role = "arn:aws:iam::858923557655:role/nobody" if how == "no runners" else ROLE
+    _box_read(monkeypatch, role=role, fail=how == "no proof", broker_records=[USED])
+    assert not [rec for rec in caplog.records if rec.name == "canopy.broker"]

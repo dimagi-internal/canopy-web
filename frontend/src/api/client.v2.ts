@@ -5,6 +5,7 @@ import { currentNext, loginHref } from "../auth/loginHref";
 import { isScopedViewerPath } from "../lib/scopedLinks";
 import { canonicalPath } from "../lib/teamPaths";
 import { stepUpMiddleware } from "../auth/stepUp";
+import { noteRead } from "../widget/pageReads";
 
 // A lapsed session should bounce the user through OAuth exactly ONCE. The guard
 // below is what makes that a bounce and not a loop: if we land back here still
@@ -242,6 +243,18 @@ apiV2.use({
     const rel = url.pathname.slice(API_BASE.length);
     if (WS_SCOPED_API_PREFIXES.some((p) => rel.startsWith(p))) {
       return rewriteForWorkspace(request, ws);
+    }
+    return request;
+  },
+});
+
+// What the page on screen reads, for the agent asked about it (../widget/pageReads). After the
+// workspace rewrite, so the address says which workspace was read.
+apiV2.use({
+  async onRequest({ request }) {
+    if (request.method === "GET") {
+      const url = new URL(request.url);
+      noteRead(url.pathname.slice(API_BASE.length) + url.search);
     }
     return request;
   },

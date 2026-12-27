@@ -16,6 +16,7 @@ import logging
 from asgiref.sync import sync_to_async
 from fastmcp.server.dependencies import get_access_token
 
+from apps.common import request_context
 from apps.workspaces import teams
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,30 @@ def current_user_id() -> int | None:
     return None
 
 
+def credential_of(claims: dict) -> dict:
+    """The credential an MCP access token's claims name, as REST records one (`request.auth_credential`)."""
+    credential = {
+        "type": claims.get("credential_type") or claims.get("auth_method") or "pat",
+        "id": claims.get("token_id"),
+        "label": claims.get("token_label") or "",
+    }
+    if claims.get("turn_id"):
+        credential["turn_id"] = str(claims["turn_id"])
+    return credential
+
+
+def _calling_turn() -> str:
+    """The turn the call in flight was made in ("" for none): from the HTTP request's credential,
+    else the MCP session's."""
+    from apps.harness import turn_asker  # noqa: PLC0415 — models: imported before apps load
+
+    credential = request_context.current().get("credential")
+    if credential is None:
+        token = get_access_token()
+        credential = credential_of(token.claims or {}) if token is not None else None
+    return turn_asker.turn_id_of(credential)
+
+
 def _attributed_workspace(user_id: int | None, workspace: str | None) -> str:
     """The workspace a call is filed under: the one it named when the caller is a
     member there, else the caller's sole workspace, else none."""
@@ -63,7 +88,7 @@ def _attributed_workspace(user_id: int | None, workspace: str | None) -> str:
 def _write_audit_sync(
     *, user_id: int | None, tool: str, args_summary: str, ok: bool, error: str,
     workspace: str | None = None, acting_agent: str = "", act_as_grant: str = "",
-    via_mcp: bool = True,
+    via_mcp: bool = True, turn_id: str | None = None, request_id: str = "",
 ) -> None:
     from django.contrib.auth import get_user_model
 
@@ -84,6 +109,8 @@ def _write_audit_sync(
         error=(error or "")[:500],
         acting_agent=(acting_agent or "")[:64],
         act_as_grant=(act_as_grant or "")[:36],
+        turn_id=(_calling_turn() if turn_id is None else turn_id)[:36],
+        request_id=(request_id or request_context.request_id())[:128],
     )
     if row.workspace_slug and via_mcp:
         # A call attributed to no workspace (a flat call by someone in several)
@@ -103,6 +130,7 @@ async def write_audit(
     workspace: str | None = None,
     acting_agent: str = "",
     act_as_grant: str = "",
+    request_id: str = "",
 ) -> None:
     try:
         await sync_to_async(_write_audit_sync, thread_sensitive=True)(
@@ -114,6 +142,7 @@ async def write_audit(
             workspace=workspace,
             acting_agent=acting_agent,
             act_as_grant=act_as_grant,
+            request_id=request_id,
         )
     except Exception:  # noqa: BLE001 — audit must never break a tool
         logger.exception("Failed to write MCP audit log for tool=%s", tool)
@@ -137,5 +166,7 @@ def log_act_as_rest_call(request, grant, status: int) -> None:
         workspace=getattr(request, "workspace_slug", None),
         acting_agent=act_as.actor(grant),
         act_as_grant=str(grant.pk),
+        turn_id=str(grant.turn_id),
+        request_id=getattr(request, "request_id", ""),
         via_mcp=False,  # the analytics fact is an MCP call's; a REST request is not one
     )

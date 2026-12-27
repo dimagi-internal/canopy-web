@@ -117,6 +117,9 @@ class AgentSchedule(models.Model):
     )
     timezone = models.CharField(max_length=64, default="UTC", help_text="IANA tz, e.g. America/New_York")
     enabled = models.BooleanField(default=True, help_text="Pause without deleting.")
+    # Paused until this instant, then back on its own timing with nobody touching it: no slot
+    # before it is ever owed (`schedule_turns.fire_after_of`). A repeating schedule's only.
+    paused_until = models.DateTimeField(null=True, blank=True)
     routing = models.CharField(max_length=15, choices=Turn.ROUTING_CHOICES, default=Turn.PREFER_LOCAL)
     grace_minutes = models.PositiveIntegerField(
         default=120,

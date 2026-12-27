@@ -14,7 +14,7 @@ the surfaces where a mistake exposes data or hands out power:
 * acting — an action's role and who it names (`actor_field`), a role's first write to a collection,
   a delete, a follow-on step (`then`, written as the app), an action that asks for a job;
 * email — an action that starts to send one, who it goes to, and what holds it back;
-* Salesforce — the calls an app's pages may make, and as whom (`connections`);
+* connections — the Salesforce and Google calls an app's pages may make, and as whom (`connections`);
 * the browser — which tabs the extension's panel shows a page on, what it may
   read there, and above all what it may change there (`browser`, the adapters' `acts`);
 * AI — the app's pages starting to send what they show to canopy's model (`ai`);
@@ -266,9 +266,8 @@ def changes(old: dict, new: dict) -> list[str]:
     # Private links.
     if (old.get("links") or {}) != (new.get("links") or {}):
         out.append("changes the private links the app sends (what their holders see or do)")
-    # Salesforce calls the app's pages may make: any change either way is for an admin to see.
-    if (old.get("connections") or []) != (new.get("connections") or []):
-        out.append(_connection_change(old.get("connections") or [], new.get("connections") or []))
+    # Calls to Salesforce or Google the app's pages may make: any change either way is for an admin to see.
+    out += _connection_changes(old.get("connections") or [], new.get("connections") or [])
     # The browser extension: which tabs a page is offered on, and what it may read or hear there.
     # Home entries are left out: a page opened from the panel's list reaches no tab, and a member
     # page is already theirs on canopy, so offering it in the panel widens nothing.
@@ -310,21 +309,56 @@ def _bound_default(m: dict):
     return ((m.get("settings") or {}).get(key) or {}).get("value") if key else None
 
 
+#: What a Google path reaches, by its first segment, in the words the person knows it by; a Drive path has none.
+_GOOGLE = {"gmail": "Gmail", "calendar": "Google Calendar", "sheets": "Google Sheets", "docs": "Google Docs"}
+_PROVIDERS = {"salesforce": "Salesforce", "google": "Google"}
+
+
+def _provider(name) -> str:
+    return _PROVIDERS.get(name, str(name).capitalize())
+
+
+def _service(call: tuple) -> str:
+    """The service one declared call reaches: "Salesforce", "Google Drive", "Gmail"."""
+    provider, path = call[0], call[-1]
+    return _GOOGLE.get(path.split("/")[0], "Google Drive") if provider == "google" else _provider(provider)
+
+
+def _named(calls) -> str:
+    names = sorted({_service(c) for c in calls})
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def _calls(connections: list) -> set[tuple]:
-    return {(e.get("provider"), e.get("as"), e.get("agent"), kind, ln["method"], ln["path"])
+    return {(e.get("provider"), kind, ln["method"], ln["path"])
             for e in connections for kind in ("reads", "writes") for ln in e.get(kind) or []}
 
 
-def _connection_change(old: list, new: list) -> str:
+def _identities(connections: list) -> dict:
+    """Whose connection each call uses."""
+    out: dict = {}
+    for e in connections:
+        for c in _calls([e]):
+            out.setdefault(c, set()).add((e.get("as"), e.get("agent")))
+    return out
+
+
+def _connection_changes(old: list, new: list) -> list[str]:
+    """One sentence per kind of change, naming the service it reaches. Never empty when the two differ."""
+    if old == new:
+        return []
     a, b = _calls(old), _calls(new)
-    wrote = any(c[3] == "writes" for c in b - a)
-    if b - a and wrote:
-        return "lets the app's pages change records in Salesforce that they could not before"
-    if b - a:
-        return "lets the app's pages read more from Salesforce than before"
+    out = []
+    if wrote := [c for c in b - a if c[1] == "writes"]:
+        out.append(f"lets the app's pages change records in {_named(wrote)} that they could not before")
+    if read := [c for c in b - a if c[1] == "reads"]:
+        out.append(f"lets the app's pages read more from {_named(read)} than before")
     if a - b:
-        return "takes away some of the Salesforce calls the app's pages could make"
-    return "changes whose Salesforce connection the app's pages use"
+        out.append(f"takes away some of the {_named(a - b)} calls the app's pages could make")
+    ia, ib = _identities(old), _identities(new)
+    if moved := [c for c in a & b if ia[c] != ib[c]]:
+        out.append(f"changes whose {_named(moved)} connection the app's pages use")
+    return out or ["changes how the app's pages declare their connections"]
 
 
 def _readers(c: dict) -> str:

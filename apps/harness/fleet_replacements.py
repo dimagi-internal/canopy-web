@@ -447,7 +447,9 @@ def _standing(fleet: RunnerFleet, row: Row, old: list[Runner], reports: list, no
     look. Another owner's runners are counted, never described."""
     left = sum(rep["remaining"] for _r, rep in reports)
     refused = sum(rep["refused"] for _r, rep in reports)
-    kept = sum(len(rep["work_left"]) for _r, rep in reports)
+    # What canopy is fetching by itself keeps the machine too, but asks nothing of a person yet.
+    stuck = [(rep, w) for _r, rep in reports for w in rep["work_left"] if not w["fetching"]]
+    kept = len(stuck)
     running = sum(rep["executing"] for _r, rep in reports)
     note = f"moving its sessions: {row.count(state='moved')} moved, {row.count(state='closed')} closed, {left} to go"
     problems = []
@@ -461,7 +463,7 @@ def _standing(fleet: RunnerFleet, row: Row, old: list[Runner], reports: list, no
             + (f": {'; '.join(sorted(whys))}" if whys else ""))
     if kept:
         problems.append(f"{_n(kept, 'moved session')} left work here that exists nowhere else"
-                        + _which([w["session_id"] for rep in mine for w in rep["work_left"]]))
+                        + _which([w["session_id"] for rep, w in stuck if rep in mine]))
     ends = [rep["deadline"] for _r, rep in reports if rep.get("deadline")]
     if not problems and ends and now >= max(ends) + DRAIN_GRACE:
         problems.append(f"still not empty well past its time limit ({_n(running, 'run')} still going, {_n(left, 'session')} "

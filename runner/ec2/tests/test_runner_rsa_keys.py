@@ -287,7 +287,7 @@ def _enroll(cloud_runner, monkeypatch, *, ecdh_kind="aws-kms", reply_rsa_kid=Non
     monkeypatch.setattr(cloud_runner, "_aws_instance_credentials", lambda: CREDS)
     monkeypatch.setattr(cloud_runner, "_aws_role_arn", lambda creds: ROLE)
     logs: list[str] = []
-    monkeypatch.setattr(cloud_runner, "_log", logs.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logs.append(m))
     monkeypatch.setattr(cloud_runner, "_ecdh_public_key", lambda: {"jwk": ECDH_JWK, "jkt": "K", "kind": ecdh_kind})
     posts = []
 

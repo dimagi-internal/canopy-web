@@ -55,15 +55,24 @@ pages x-…, so a template update can never collide with them)
 
 CODE (fill_slot, add_page, fork_page) runs in canopy's sandbox: the dynamic-view kit (Card, Table,
 Stat, Badge, Form, Input, TextArea, Select, Button, FieldInputs, FieldValues, Slot …), props
-{data, app, scope}; app.query(collection, {where, order, limit}) (a where value may be a list: any
-of), app.act(action, {record, input, params}), app.bulk(action, {records, input, params}) for an
+{data, app, scope}; app.query(collection, {where, order, limit, after, count}) → the records (see ROWS), app.act(action, {record, input, params}), app.bulk(action, {records, input, params}) for an
 action the template marks bulk, app.link(link, record) → {url} for a record's private link,
 app.go(page, params). When the manifest declares `tasks`: app.tasks.query({status, category,
-due_after, due_before, template, recurring, q, limit}) reads the ONE bound project's tasks (each row:
+due_after, due_before, template, recurring, q, limit}) (rows.more says it was cut: ask for less, by status or due) reads the ONE bound project's tasks (each row:
 key, title, notes, status, category, due, priority, labels, assignee, recurrence, template, last_done,
 done_by {name, at} or null, comments [{body, by, at}] the last 3 oldest first, url), and
 app.tasks.act(name, {key, input}) runs a declared task action as the viewer (app.tasks.declared lists
 them); never in a draft's test copy (tasks are live work). A slot fill is `function Fill({ record, app, ...slotProps })`. Never <form>.
+
+ROWS: a read gives at most `limit` records (100 unless you say, 2,000 at most) and says when it was cut:
+rows.more is true and rows.next is where the next page starts. Never show a cut list as if it were all of
+it: page on with app.query(c, {...same, after: rows.next}) until rows.more is false, or say there is more.
+{count: true} puts how many match on rows.count. A source's rows (data.<alias>) carry more and next too.
+Copying the array (map, filter, spread) loses them, so read them first. where matches a value, a list of
+up to 200 values (any of; more is refused), or a range on a number, a date, created_at or updated_at:
+{size: {gte: 10, lt: 20}}. Order by created_at to see each record once while people add and edit.
+In an ENCRYPTED collection the server sees only ids and times, so pages by created_at or updated_at are quick;
+a match, a count with a match, or an order on a field makes the page read and open everything, up to 20,000 records.
 
 SALESFORCE: when the manifest declares `connections`, a page calls
 canopy.connection.request({provider: "salesforce", method, path, query?, body?}) ->
@@ -82,7 +91,7 @@ e.connect_url: a button that calls canopy.navigate(e.connect_url) asks the viewe
 tab. Only on a member's page, never a public one and never a draft's test copy.
 GOOGLE DRIVE: the same calls with provider "google" reach the VIEWER's own Drive (as "viewer" only),
 relative to https://www.googleapis.com/drive/v3/: reads GET files, GET files/<id>, GET
-files/<id>/listLabels, and GET files/<id>/content, a file's bytes: body {base64, size}, at most 5 MB (a
+files/<id>/listLabels, and GET files/<id>/content, a file's bytes: body {base64, size}, at most 10 MB (a
 native Google Doc or Sheet has none: use docs/ or sheets/); write POST files/<id>/modifyLabels (a click, as any write). Declare paths
 with * for the id (files/*/modifyLabels). Query names are limited to Drive's listing ones (q,
 pageSize, pageToken, fields, orderBy, spaces, corpora, driveId, supportsAllDrives,
@@ -148,12 +157,12 @@ the reason): canopy.open("https://…") opens an https address in a new tab, fro
 the app in a tab, from a click; canopy.page.setParams({board: "7"}) rewrites this page's URL
 parameters in canopy's address bar with no reload (app.params follows; "draft" is canopy's own);
 canopy.clipboard.write(text) copies, from a click; canopy.download(name, mime, data) saves a file
-(text, ArrayBuffer, Uint8Array or Blob, up to 25 MB), from a click. On a JSX page
+(text, ArrayBuffer, Uint8Array or Blob, up to 25 MB), from a click.
 canopy.pdf.text(data, {password?}) reads a PDF (ArrayBuffer or Uint8Array, 10 MB, 300 pages) inside the
 page, sent nowhere -> {scanned, pages: [{number, width, height, lines: [{y, text, cells: [{x, right,
 text}]}]}]}: points from the top left, a cell being text with no wide gap in it, so a column's value;
 `scanned` means pictures only, no text. Rejects with e.code needs_password, wrong_password, too_large,
-too_many_pages or unreadable. A member page may declare
+too_many_pages or unreadable (a bundle page also: unavailable). A member page may declare
 "layout": "full" to be drawn at the whole viewport with no canopy header, its frame scrolling itself,
 or "chrome": "collapsible" to keep canopy's header but let it fold away as the person scrolls down
 (back on scroll up, or from the header's toggle, remembered per app). An app with many pages may
@@ -207,7 +216,8 @@ A WHOLE NEW VERSION: changes never reach an app's `connections`, `browser` or `h
 workspace installed from its own manifest, a maintainer (a person or an agent an admin named on
 …/maintainers) publishes the whole manifest, pages included, as a new version: POST
 /api/workspace-apps/{workspace}/{key}/versions (tool `publish_workspace_app_version`) with
-{manifest, note}. It is validated like an install, must pass its scenarios, and goes live at once
+{manifest, note}. The manifest's `changelog` says what THIS version changes (at most 5,000 characters;
+longer is refused). It is validated like an install, must pass its scenarios, and goes live at once
 (any earlier version can be restored). A maintainer at the `content` level gets a 403 naming each
 change to who can see or do what; that needs the `permissions` level or an admin. A NEW thing counts
 too, in a version or a draft: an action that deletes, emails people or writes records after itself

@@ -362,6 +362,25 @@ def _no_live_canopy_release(_for_the_whole_run):
 
 
 @pytest.fixture(autouse=True, scope="session")
+def _no_live_scheduled_runs(_for_the_whole_run):
+    """No test reaches GitHub for how canopy-web's scheduled workflows went
+    (apps/harness/alerts/nightly_red.py), which the alert clock asks. Here none has run."""
+    try:
+        from apps.harness.alerts import nightly_red
+    except Exception:
+        return
+
+    class _NoRuns:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"workflow_runs": []}
+
+    _for_the_whole_run.setattr(nightly_red, "_raw_get", lambda workflow: _NoRuns())
+
+
+@pytest.fixture(autouse=True, scope="session")
 def _site_calls_do_not_wait_for_a_passkey(_for_the_whole_run):
     """A `site_tools` / `site_call` whose page permission waits for the person's passkey
     holds its request open while they are asked (`host_gateway.resolve_waiting`). No test
