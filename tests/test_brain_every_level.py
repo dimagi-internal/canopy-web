@@ -154,6 +154,21 @@ def test_what_one_of_them_read_is_not_read_again_by_the_other(w):
         assert targets.has_new(then) is False
 
 
+def test_a_session_the_other_one_read_meanwhile_is_refused_saying_so(w):
+    """Two runs open at once: what one learns stops being due for the other, which is told it was read, not lost."""
+    agree(w["jj"], "system")
+    whole = targets.add(w["system"], workspace=w["dimagi"], by=w["jj"])
+    one = targets.add(w["system"], workspace=w["dimagi"], agent=w["ada"], by=w["jj"])
+    src = _unattended(w["ada"], w["dimagi"])
+    Message.objects.create(session=src.session, role=Message.ASSISTANT, turn_index=1, plaintext="done")
+    slow, _ = targets.start(whole, accountable=w["jj"])
+    quick, _ = targets.start(one, accountable=w["jj"])
+    read_page(quick)
+    runs.finish(quick, ok=True)
+    with pytest.raises(reading.NotDueError, match="another run of this learner has read it"):
+        reading.read_next(slow, source=src.pk)
+
+
 def test_a_read_for_another_workspace_does_not_count_here(w):
     """What a run finds is seen in its own workspace and above, so the one below still learns from its session."""
     agree(w["jj"], "system")

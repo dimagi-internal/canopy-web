@@ -4,14 +4,13 @@ and folds a repeat into one (by key or `same_as`); two findings that are one pro
 re-saw fades."""
 from __future__ import annotations
 
-
 import pytest
 from canopy_transcript import BLOCK_STRIDE
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from apps.brain import context, emit, findings, reading, runs, sources, targets
-from apps.brain.models import BrainOutput, BrainRunRead, BrainTriage, OutputLineage
+from apps.brain.models import BrainOutput, BrainRun, BrainRunRead, BrainTriage, OutputLineage
 from apps.canopy_sessions.models import Message, Session
 from apps.events.models import Event
 from tests.fixtures.brain_world import ago as _ago, read_page, start_target as _start
@@ -70,6 +69,19 @@ def test_newest_activity_first_not_oldest_id(w):
                            author={"user_id": w["alice"].pk})           # the oldest session is the latest active
     run = _start(w)
     assert _titles(reading.read_next(run, limit=5)) == ["a", "b", "c"]
+
+
+def test_a_session_due_when_a_run_began_stays_due_while_it_reads(w):
+    """The window is counted from the run's start: a session at its edge does not slide out of a long run."""
+    _chat(w["ws"], w["alice"], "edge", age={"days": 13, "hours": 23})
+    run = _start(w)
+    BrainRun.objects.filter(pk=run.pk).update(created_at=_ago(hours=2))
+    s = Session.objects.get(title="edge")
+    edge = _ago(days=14, hours=1)                       # an hour past the window now, inside it when the run began
+    Session.objects.filter(pk=s.pk).update(created_at=edge)
+    Message.objects.filter(session=s).update(created_at=edge)
+    run.refresh_from_db()
+    assert _titles(reading.read_next(run, limit=5)) == ["edge"]
 
 
 def test_the_window_is_the_target_s_and_its_managers_set_it(w):
