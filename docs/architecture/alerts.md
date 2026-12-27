@@ -157,6 +157,9 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   source that raises from recorded events does the same.
 - **How far a runner is behind is one account** (`apps/harness/runner_behind.py::signal`: runner code in days, the canopy CLI in releases, since the beat that first showed it), read by the runner page, the runners table and `runner_behind`. That source raises only the canopy CLI, after a day on a cloud box and a week on a laptop; runner code behind stays `runner_code`'s.
 - **`runner_check` is the one alert for every health check that stays red** (`apps/harness/alerts/runner_check.py`): a day on a cloud box, a week on a laptop, counted by `apps/harness/runner_checks.py` in `Runner.checks_failing`. Everything wrong with one machine is one alert; an agent's GitHub access, the same answer on every machine, is one alert for the agent. What another source raises is left to it (`_told_elsewhere`), so a new health check needs no alert of its own. A sensitive-data machine that fails its check with made-up data (`drills.check_after_update`) is told at once.
+- **`agents_out_of_usage` says that agents wait for a computer's usage limit to reset** (`apps/harness/alerts/out_of_usage.py`):
+  every computer they may use is down and at least one paused itself at its Claude usage cap. One alert per computer, the
+  one that is back first, naming the agents and the time, for whoever administers it.
 - **`nightly_red` puts a check of canopy-web's own code that keeps failing in front of the agent that keeps canopy
   running** (`apps/harness/alerts/nightly_red.py`): any workflow with a `schedule:` whose last three scheduled runs on
   main did not pass. The workflow's own GitHub issue is only the record; a new scheduled workflow joins `WORKFLOWS`.
@@ -176,7 +179,8 @@ Home must not become a list people learn to ignore. Each rule is code or a test:
 - **One alert per problem**, not per occurrence (identity `(kind, subject)`).
 - **Raise bar.** Only what a person can resolve; transient, self-recovering
   conditions (a runner dark for an hour, a capped credential) stay facts on
-  their own pages. Configuration is a raise condition, liveness is not.
+  their own pages, unless a cap leaves an agent nothing to run on
+  (`agents_out_of_usage`). Configuration is a raise condition, liveness is not.
 - **Shared dismiss sticks** until the source's fingerprint for that subject
   changes (a new fact, not a repeat).
 - **Visibility** = member of the alert workspace's organisation tree AND at

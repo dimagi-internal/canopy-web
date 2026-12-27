@@ -77,6 +77,7 @@ SOURCES: list[str] = [
     "apps.harness.alerts.runner_check",
     "apps.harness.alerts.runner_fleet",
     "apps.harness.alerts.agent_routing",
+    "apps.harness.alerts.out_of_usage",
     "apps.harness.alerts.project_opt_in",
     "apps.harness.alerts.trigger",
     "apps.harness.alerts.nightly_red",
