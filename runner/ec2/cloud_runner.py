@@ -17990,8 +17990,12 @@ def profiles_supported(plugin_root: pathlib.Path | None = None) -> int:
 #: to, one that outlives it is killed: at Claude Code's own two minutes that ended ordinary test runs and
 #: builds, which were then run again. 270 s is the longest that keeps the prompt cache warm, the same limit as
 #: canopy's `sleep_cap_guard.py`, which reads this variable too.
+#: MCP_TIMEOUT is how long a tool server may take to start before Claude Code gives it up, and the session goes on
+#: without its tools. Its own limit is 30 s. A plugin's servers each start in a few seconds, but the first chat an
+#: agent has on a machine, or after a plugin's code changed, starts all of them in full: six such chats at once took
+#: up to 26 s on a machine with little else to do, and take longer on a busy one. The chat does not wait for them either way.
 ONE_SHOT_TURN_ENV = {"CANOPY_ONE_SHOT_TURN": "1", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
-                     "BASH_DEFAULT_TIMEOUT_MS": "270000"}
+                     "BASH_DEFAULT_TIMEOUT_MS": "270000", "MCP_TIMEOUT": "120000"}
 
 #: Built-in tools that only work by waking the session later. one_shot_turn_guard refuses each of them on every
 #: turn here, so the turn is started without them: an agent offered one loads it, writes a script for it, is
