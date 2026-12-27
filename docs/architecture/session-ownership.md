@@ -83,7 +83,8 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   a turn in the parent, accountable to the person behind the dispatching turn
   (`lineage_api.report_person`), so the parent's agent says it wherever the parent lives (its
   Slack thread, via `slack.relay`). A final report stamps `Session.reported_back_at`; the result of a managed agent task is one. The child
-  knows it must: the caller envelope's `managed_child` block (`caller_context._managed_child`).
+  knows it must: the caller envelope's `managed_child` block (`caller_context._managed_child`), read
+  from the turn's own declaration until its runner has made the session, so its first turn is told too.
   When its agent closes out a turn (`POST /api/agents/{slug}/turns/`) without having reported back
   since that turn started, canopy relays the close-out's title and summary (none for a sensitive
   conversation) as a final report, once per turn (`lineage_api.relay_closeout`).

@@ -61,19 +61,28 @@ def _sync_turn_egress(turn_uid: int, want: list, locked: bool, run) -> None:
             if run([tool, "-C", "OUTPUT", "-j", TURN_EGRESS_CHAIN], capture_output=True).returncode != 0:
                 if run([tool, "-I", "OUTPUT", "1", "-j", TURN_EGRESS_CHAIN], capture_output=True).returncode != 0:
                     raise Refused(f"{tool} would not take the turn users' chain.")
-            listed = run([tool, "-S", TURN_EGRESS_CHAIN], capture_output=True, text=True).stdout or ""
-            mine = [line.split()[2:] for line in listed.splitlines()
-                    if line.startswith(f"-A {TURN_EGRESS_CHAIN} ") and f"--uid-owner {turn_uid} " in line + " "]
-            if mine == want:
-                continue
-            for rule in mine:
-                run([tool, "-D", TURN_EGRESS_CHAIN, *rule], capture_output=True)
-            for rule in want:
-                if run([tool, "-A", TURN_EGRESS_CHAIN, *rule], capture_output=True).returncode != 0:
-                    raise Refused(f"{tool} refused a turn user's egress rule.")
+            # Twice: the self check, a process of its own, may change the chain between list and load.
+            if not any(_replace_turn_rules(tool, turn_uid, want, run) for _ in range(2)):
+                raise Refused(f"{tool} refused a turn user's egress rules.")
         except OSError as exc:
             if locked:
                 raise Refused(f"Couldn't set the turn user's egress ({exc}).") from None
+
+
+def _replace_turn_rules(tool: str, turn_uid: int, want: list, run) -> bool:
+    """This user's rules in the chain become `want`, in one step: the user is never without the old
+    ones or the new, and a refusal leaves the old. Other users' rules are left alone."""
+    listed = run([tool, "-S", TURN_EGRESS_CHAIN], capture_output=True, text=True)
+    if listed.returncode != 0:
+        return False
+    mine = [line.split()[2:] for line in (listed.stdout or "").splitlines()
+            if line.startswith(f"-A {TURN_EGRESS_CHAIN} ") and f"--uid-owner {turn_uid} " in line + " "]
+    if mine == want:
+        return True
+    lines = [f"{flag} {TURN_EGRESS_CHAIN} {' '.join(rule)}" for flag, rules in (("-D", mine), ("-A", want))
+             for rule in rules]
+    return run([f"{tool}-restore", "-w", "5", "--noflush"], input="\n".join(["*filter", *lines, "COMMIT", ""]),
+               capture_output=True, text=True).returncode == 0
 
 
 def uid_running(uid: int, *, proc: pathlib.Path = pathlib.Path("/proc")) -> bool:
@@ -95,6 +104,8 @@ _USERADD_LOCK = threading.Lock()   # useradd refuses while another holds /etc/pa
 
 
 def ensure_user(user: str, home: pathlib.Path, run=subprocess.run) -> tuple:
+    """The agent's user, made if it isn't there. Two agents never share one: a user of this name whose
+    home is not this agent's is another's (`x`'s agent `y-z` and `x-y`'s agent `z` read alike)."""
     try:
         pw = pwd.getpwnam(user)
     except KeyError:
@@ -105,7 +116,22 @@ def ensure_user(user: str, home: pathlib.Path, run=subprocess.run) -> tuple:
         if res.returncode not in (0, 9):
             raise Refused(f"Couldn't make the turn user ({res.stderr.strip()[:200]}).")
         pw = pwd.getpwnam(user)
+    if os.path.normpath(pw.pw_dir) != os.path.normpath(home):
+        raise Refused("Another agent on this machine has that user name: rename the runner or the agent.")
     return pw.pw_uid, pw.pw_gid
+
+
+def close_state(folder: pathlib.Path, turn_user_name: str, runner_user: str, run=subprocess.run) -> None:
+    """Only this agent's turn user ("" for none) and its runner may pass into a folder of root's: an
+    agent's adopted folders, or a runner's plugin farms. What is in one was private because the
+    runner's home is; much of it is 0755 itself, so without this every other turn user could read it
+    here. A turn it is mounted in needs no way through it. Set in one step: a chmod first would shut
+    out the turns running in it until the ACL was back."""
+    users = [f"u:{u}:r-x" for u in (turn_user_name, runner_user) if u]
+    spec = ",".join(["u::rwx", "g::---", "o::---", *users, "m::r-x"])
+    res = run(["setfacl", "--set", spec, str(folder)], capture_output=True, text=True)
+    if res.returncode != 0:
+        raise Refused(f"Couldn't close the folder to others ({(res.stderr or '').strip()[:200]}).")
 
 
 def grant_runner(path: pathlib.Path, runner_user: str, run=subprocess.run) -> None:

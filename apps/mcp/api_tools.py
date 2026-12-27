@@ -40,7 +40,7 @@ import logging
 import re
 import threading
 from typing import Any
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import httpx2
 from asgiref.sync import sync_to_async
@@ -352,6 +352,40 @@ def tool_operation(method: str, path: str) -> str | None:
     flat = "/api" + tenant.group("rest") if tenant else path
     method = method.upper()
     return next((op for m, pattern, op in _tool_operations() if m == method and pattern.match(flat)), None)
+
+
+@functools.cache
+def _tool_reads() -> tuple[tuple[re.Pattern, tuple[str, ...], frozenset[str], str], ...]:
+    """(path pattern, path argument names, query argument names, operationId) for every GET tool."""
+    out = []
+    for path, item in tool_spec(api_schema())["paths"].items():
+        op = item.get("get")
+        if op is None:
+            continue
+        pattern = re.compile("^" + "([^/]+)".join(re.escape(part) for part in _PATH_PARAM.split(path)) + "$")
+        query = frozenset(p["name"] for p in [*item.get("parameters", ()), *op.get("parameters", ())]
+                          if p.get("in") == "query")
+        names = tuple(m.group(0).strip("{}") for m in _PATH_PARAM.finditer(path))
+        out.append((pattern, names, query, op.get("operationId", "")))
+    return tuple(out)
+
+
+def tool_call_for(address: str) -> dict | None:
+    """The tool call that reads what a GET of `address` (`/api/…?…`) read: `{tool, args}`, or None when no
+    tool does. Only arguments the operation declares are kept, so a share token in the address never is."""
+    parts = urlsplit(address)
+    tenant = _TENANT_PATH.match(parts.path)
+    flat = "/api" + tenant.group("rest") if tenant else parts.path
+    for pattern, names, query, tool in _tool_reads():
+        if m := pattern.match(flat):
+            args = dict(zip(names, (unquote(v) for v in m.groups()), strict=True))
+            for name, values in parse_qs(parts.query).items():
+                if name in query:
+                    args[name] = values if len(values) > 1 else values[0]
+            if tenant:
+                args["workspace"] = unquote(parts.path.split("/")[3])
+            return {"tool": tool, "args": args}
+    return None
 
 
 @functools.cache

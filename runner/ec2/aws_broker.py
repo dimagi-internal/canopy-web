@@ -108,7 +108,10 @@ from broker_base import (  # noqa: E402  (sibling files, installed beside this o
     bundle_code,
     install_daemon,
     listen,
+    named,
+    peer_turn,
     peer_uid,
+    record,
     runner_rows,
     send_line,
     turn_user,
@@ -178,22 +181,31 @@ def sts_name(text: str) -> str:
     return out if len(out) >= 2 else (out + "--")[:2]
 
 
-def user_name(uid: int) -> str:
+def turn_account(uid: int) -> tuple[str, str]:
+    """(name, home) of a user of this machine, both "" when there is none."""
     import pwd
 
     try:
-        return pwd.getpwuid(uid).pw_name
+        found = pwd.getpwuid(uid)
     except (KeyError, OverflowError):
-        return ""
+        return "", ""
+    return found.pw_name, found.pw_dir
 
 
-def turn_caller(uid: int, runners: dict[int, dict], user_of=user_name) -> tuple[dict, str] | None:
+def _is_turn_user(account: tuple[str, str], runner_id: str, agent: str) -> bool:
+    """Is this the user of `agent`'s turns on that runner? Its home says so with its name, which
+    another runner's agent can read alike (`x`'s `y-z`, `x-y`'s `z`). Both are root's to set."""
+    name, home = account
+    return name == turn_user(runner_id, agent) and home.endswith(f"/{runner_id}/home/{agent}")
+
+
+def turn_caller(uid: int, runners: dict[int, dict], user_of=turn_account) -> tuple[dict, str] | None:
     """(tree runner, agent) when `uid` is the turn user of an agent in `ROLES` on a tree runner
     here, else None. From the kernel's uid and root's files only."""
     if uid <= 0 or uid in runners:
         return None
-    name = user_of(uid)
-    if not name.startswith("ct-"):
+    account = user_of(uid)
+    if not account[0].startswith("ct-"):
         return None
     agents = set().union(*(a for _, a in ROLES.values()))
     for runner in runners.values():
@@ -201,7 +213,7 @@ def turn_caller(uid: int, runners: dict[int, dict], user_of=user_name) -> tuple[
         if runner.get("kind") != "tree" or not rid:
             continue
         for agent in sorted(agents):
-            if turn_user(rid, agent) == name:
+            if _is_turn_user(account, rid, agent):
                 return runner, agent
     return None
 
@@ -521,22 +533,22 @@ def open_session(value: str, binding: str, runner: dict, kms) -> dict:
     return {"Version": 1, **{k: doc[k] for k in _SESSION_KEYS}}
 
 
-def session_caller(uid: int, agent: str, runners: dict[int, dict], user_of=user_name) -> dict | None:
+def session_caller(uid: int, agent: str, runners: dict[int, dict], user_of=turn_account) -> dict | None:
     """The tree runner here whose turn user for `agent` is `uid`, else None. The request only says
-    which agent to check: the uid's name, which only root gives out, must be that agent's."""
+    which agent to check: the uid's name and home, which only root gives out, must be that agent's."""
     if uid <= 0 or uid in runners or not _SLUG.fullmatch(agent):
         return None
-    name = user_of(uid)
-    if not name.startswith("ct-"):
+    account = user_of(uid)
+    if not account[0].startswith("ct-"):
         return None
     for runner in runners.values():
         rid = str(runner.get("id") or "")
-        if rid and runner.get("kind") == "tree" and turn_user(rid, agent) == name:
+        if rid and runner.get("kind") == "tree" and _is_turn_user(account, rid, agent):
             return runner
     return None
 
 
-def answer_open_session(req: dict, uid: int, runners: dict[int, dict], sts, kms, user_of=user_name) -> dict:
+def answer_open_session(req: dict, uid: int, runners: dict[int, dict], sts, kms, user_of=turn_account) -> dict:
     """`open_session`: an approved session, only to the turn user of the agent AWS says it is for."""
     agent, role = str(req.get("agent") or ""), str(req.get("role") or "")
     runner = session_caller(uid, agent, runners, user_of)
@@ -570,7 +582,7 @@ def answer_open_session(req: dict, uid: int, runners: dict[int, dict], sts, kms,
 
 
 def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, kms,
-           now: float | None = None, user_of=user_name) -> dict:
+           now: float | None = None, user_of=turn_account) -> dict:
     """The reply to ONE request line from `uid`. Never raises."""
     try:
         first = json.loads(line.decode() or "{}")
@@ -636,6 +648,23 @@ def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, k
     return out
 
 
+def _record(line: bytes | None, uid: int, reply: dict, turn: str) -> None:
+    """The record of one answer (`broker_base.record`). `turn` is the kernel's word, so never the request's."""
+    try:
+        req = json.loads(line or b"")
+    except (ValueError, RecursionError):
+        req = None
+    what = named(req, ("open_session",))
+    role = req.get("role") if isinstance(req, dict) else ""
+    facts = {"op": what.get("op") or "session", "turn": turn, "agent": what.get("agent"),
+             "role": role if isinstance(role, str) and role in {**ROLES, **SEALED_ROLES} else ""}
+    if "error" in reply:
+        facts["claimed"] = [k for k in ("agent", "role") if facts[k]]
+        record(_log, "refused" if reply.get("refused") else "failed", uid, reply["error"], **facts)
+    elif not reply.get("ready"):   # answered: the agent and role it named are the ones checked
+        record(_log, "used", uid, **facts)
+
+
 class Broker(Server):
     def __init__(self, path: str, sts, kms, runners_loader=runner_rows, uid_of=peer_uid):
         self.sts, self.kms, self.runners_loader = sts, kms, runners_loader
@@ -651,6 +680,7 @@ class _Handler(socketserver.BaseRequestHandler):
             uid = server.uid_of(self.request)
         except OSError:
             uid = -1
+        turn = peer_turn(self.request, uid)
         try:
             line = read_request(self.request, deadline, MAX_REQUEST)
         except ConnectionDeadline:
@@ -658,8 +688,7 @@ class _Handler(socketserver.BaseRequestHandler):
         reply = ({"error": "request too long"} if line is None
                  else answer(line.strip(), uid, server.runners_loader(), server.sts, server.cache,
                              server.kms))
-        if "error" in reply:
-            _log(f"uid {uid}: {reply['error']}")
+        _record(line, uid, reply, turn)
         send_line(self.request, reply, max(0.5, deadline - time.monotonic()))
 
 

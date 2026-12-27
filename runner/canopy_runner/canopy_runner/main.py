@@ -755,7 +755,7 @@ def run_once(cfg: Config, client: Client) -> str:
         # ("what can this runner do right now"), same tick. The degraded and paused
         # heartbeats below deliberately omit it: omission is a no-op server-side,
         # and a runner that isn't claiming has no use for a refreshed list.
-        active, projects = _active_turn_ids(), sessions.reported_projects(cfg)
+        active, projects = _leased_turn_ids(client), sessions.reported_projects(cfg)
         readable, health = mailbox_probe.readable(), _laptop_health(cfg)
         key = ("healthy", _ready, _rnote, tuple(sorted(active)), _frozen(projects),
                _frozen(readable),
@@ -770,7 +770,7 @@ def run_once(cfg: Config, client: Client) -> str:
         # A degraded heartbeat — the machine-readable surface signal the control plane +
         # menu-bar app read ("alive but can't execute") — at once on the transition and
         # then on the heartbeat cadence, like a healthy one.
-        active, readable = _active_turn_ids(), mailbox_probe.readable()
+        active, readable = _leased_turn_ids(client), mailbox_probe.readable()
         key = ("degraded", tuple(sorted(active)), _frozen(readable))
         me, fresh = _send_beat(cfg, client, key, now, active, degraded=True,
                                note=f"emdash CDP unreachable on :{cfg.cdp_port} — not claiming",
@@ -822,6 +822,7 @@ def run_once(cfg: Config, client: Client) -> str:
     # every tick rather than on the report's cadence: the report is gated on hooks
     # ARRIVING, which is the very thing a drifted config stops.
     _step("hook config", hooks.ensure_hook_config)
+    _step("kept finishes", getattr(client, "retry_finishes", lambda: None))
     _step("chat pump", chat_pump.pump_chat_bridges, cfg, client)
     # Before the session report, so a session stopped this tick is reported idle
     # rather than working — otherwise the very next report re-asserts `working`
@@ -843,6 +844,12 @@ def _active_turn_ids() -> list[str]:
     """Every turn this box is still carrying, for lease renewal: bridged emdash
     chat replies, and desktop turns still being followed (desktop.py)."""
     return sorted(set(chat_bridge.IN_FLIGHT) | set(desktop.in_flight()))
+
+
+def _leased_turn_ids(client) -> list[str]:
+    """What the heartbeat renews the lease of: those, and turns that ended here whose finish
+    canopy-web has yet to take. Those are on disk, so they do not hold a restart up."""
+    return sorted({*_active_turn_ids(), *getattr(client, "unfinished_ids", list)()})
 
 
 def _step(name: str, fn, *args, **kwargs) -> None:
@@ -1724,6 +1731,10 @@ def main() -> None:
     # Signs in with this machine's device key; the PAT is only the fallback.
     credential = RunnerCredential.for_config(cfg)
     client = Client(cfg.base_url, credential)
+    if cfg.state_path:
+        from .finish_outbox import FinishOutbox
+
+        client.finish_box = FinishOutbox(Path(cfg.state_path).with_name("pending-finishes.json"))
     if cfg.report_errors:
         # ClientError is canopy's answer or a network fault: the server counts its own.
         error_report.install(functools.partial(client.post_errors, cfg.runner_id), release=provenance.code_sha(),

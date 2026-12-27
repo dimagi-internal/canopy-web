@@ -76,8 +76,10 @@ from broker_base import (
     install_daemon,
     listen,
     logger,
+    named,
     peer_uid,
     read_body,
+    record,
     runner_rows,
     systemd_version,
 )
@@ -680,6 +682,7 @@ class JobBroker(Server):
                 raise
         try:
             self._feed_export(job, rest, conn, req["size"])
+            record(_log, "used", uid, **named(req, _OPS))
             conn.settimeout(SEND_TIMEOUT_SECONDS)
             try:
                 conn.sendall(b'{"ok": true}\n')
@@ -750,6 +753,7 @@ class JobBroker(Server):
                     stalled.set()   # a timeout leaves half a frame: nothing more can be sent
 
         def refuse(sentence):
+            record(_log, "refused", uid, sentence, **named(req, _OPS))
             send(b"X", json.dumps({"error": sentence}).encode())
 
         turn, timeout = req["turn"], req["timeout_seconds"]
@@ -770,7 +774,7 @@ class JobBroker(Server):
             except OSError as exc:
                 return refuse(f"The job couldn't start ({type(exc).__name__}).")
         started = time.monotonic()
-        _log(f"uid {uid}: started {unit_name(turn)}")
+        record(_log, "used", uid, **named(req, _OPS))
 
         def pump():
             # Always drained, past a stalled reader too: a full pipe would only hold the unit up.
@@ -816,7 +820,7 @@ class JobBroker(Server):
 
 
 class JobRequest(RunnerRequest):
-    name, log = "job broker", staticmethod(_log)
+    name, log, ops = "job broker", staticmethod(_log), _OPS
 
     def caller(self, uid: int) -> int | None:
         return uid if uid in self.server.runner_uids() else None

@@ -651,22 +651,22 @@ _APP_MEMBER_APP_ERROR_MESSAGES = {
 
 
 @router.put("/{slug}/members/{user_id}/apps/{app_key}", response=MemberOut,
-            summary="Put an app member in one app at an app role (admin or owner)")
+            summary="Put an app member in one app at one or more app roles (admin or owner)")
 @gate("members.manage", setting=True)  # + the right to maintain the app (guests.validate_scope)
 def set_app_member_app(request: HttpRequest, slug: str, user_id: int, app_key: str,
                        payload: AppMemberAppIn) -> MemberOut:
-    """Adds the app to an app member's apps, or changes their app role in it; their other
-    apps are untouched. Like inviting one, it needs the right to maintain the app beside
+    """Adds the app to an app member's apps, or sets the roles they hold in it (`app_roles`, the whole set:
+    one left out is gone at once; `app_role` for a single one); their other apps are untouched. Like inviting one, it needs the right to maintain the app beside
     managing members. 422 for a full member: their workspace role already reaches every app."""
     m = _require(request.user, slug, perms.MEMBERS_MANAGE)
     _require_may_manage(m, _target_role(slug, user_id))
     try:
-        scope = guests.validate_scope(slug, {"apps": {app_key: payload.app_role}}, by=request.user)
+        scope = guests.validate_scope(slug, {"apps": {app_key: payload.app_roles or payload.app_role}}, by=request.user)
     except guests.ScopeError as exc:
         raise HttpError(exc.status, str(exc)) from exc
     try:
         updated = services.set_app_member_app(workspace=m.workspace, user_id=user_id, app_key=app_key,
-                                              app_role=scope["apps"][app_key], by=request.user)
+                                              app_roles=guests.app_roles(scope["apps"][app_key]), by=request.user)
     except services.MemberError as exc:
         raise HttpError(_MEMBER_ERROR_STATUS[exc.code], _APP_MEMBER_APP_ERROR_MESSAGES[exc.code])
     return _member_out(updated)
@@ -682,7 +682,7 @@ def remove_app_member_app(request: HttpRequest, slug: str, user_id: int, app_key
     _require_may_manage(m, _target_role(slug, user_id))
     try:
         updated = services.set_app_member_app(workspace=m.workspace, user_id=user_id, app_key=app_key,
-                                              app_role=None, by=request.user)
+                                              app_roles=None, by=request.user)
     except services.MemberError as exc:
         raise HttpError(_MEMBER_ERROR_STATUS[exc.code], _APP_MEMBER_APP_ERROR_MESSAGES[exc.code])
     return Status(204, None) if updated is None else Status(200, _member_out(updated))
@@ -701,7 +701,7 @@ def create_invite(request: HttpRequest, slug: str, payload: InviteCreateIn) -> S
     invite and emails its link again (at most once a minute).
 
     `role: "app_member"` (alias `guest`) needs a `scope` (`{"apps": {"<app key>": "<app
-    role>"}}`): accepting makes them an app member, who can open exactly those apps at those
+    role>"}}`, or a list of app roles for an app): accepting makes them an app member, who can open exactly those apps at those
     app roles and nothing else of the workspace; what they may do in an app is their app role.
     Inviting one needs, beside managing members, the right to maintain each app. A full member
     already reaches every app, so inviting one as an app member is a 409."""

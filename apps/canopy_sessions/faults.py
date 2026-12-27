@@ -276,6 +276,7 @@ def retry(session, turn: Turn | None, kind: str, now: dt.datetime) -> bool:
     or have a new turn carry on from it when it was cut off. Once only (`RETRIED`), soon after
     it ended, never a job, a debug turn, a drill or a turn somebody asked to stop."""
     from apps.harness.ledger import append_events  # noqa: PLC0415 — ledger imports the services stack
+    from apps.harness.requeue import back_in_queue  # noqa: PLC0415 — as above
 
     how = retry_plan(session, turn, kind, now)
     if not how:
@@ -285,9 +286,8 @@ def retry(session, turn: Turn | None, kind: str, now: dt.datetime) -> bool:
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     with transaction.atomic():
         moved = Turn.objects.filter(pk=turn.pk, status=turn.status, finished_at=turn.finished_at).update(
-            status=Turn.QUEUED, attempts=F("attempts") + 1, claimed_by=None, claimed_at=None,
-            lease_expires_at=None, started_at=None, finished_at=None, cli="", result_note="",
-            origin_ref={**ref, RETRIED: how})
+            **back_in_queue(attempts=F("attempts") + 1, finished_at=None, result_note="",
+                            origin_ref={**ref, RETRIED: how}))
         if not moved:
             return False
         turn.refresh_from_db()

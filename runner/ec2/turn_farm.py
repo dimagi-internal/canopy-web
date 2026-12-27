@@ -9,6 +9,7 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -16,6 +17,7 @@ import time
 
 from broker_base import Refused, logger
 from turn_names import runner_root
+from turn_users import close_state
 
 _log = logger("turn-broker")
 
@@ -143,7 +145,7 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
         share.mkdir(parents=True, exist_ok=True)
         if os.geteuid() == 0:
             os.chown(share, 0, 0)
-        os.chmod(share, 0o755)
+            close_state(share, "", runner["user"], run)
         if (farm / ".done").exists():
             # Its time is when it was last used: `maintain` removes the ones long unused. Never here:
             # a farm is 100,000 files, and the turn, its lock held, would wait for them to go.
@@ -321,7 +323,14 @@ def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid
             if res.returncode != 0:
                 _log(f"runner {runner_id}: no plugin farm ({(res.stderr or '').strip()[:200]})")
                 return False
-            if not rel.startswith("f:"):
+            if rel.startswith("f:"):
+                # Root reads this one, may write another in its place, and mounts it: the folder it is
+                # in stops being the runner's first.
+                os.chown(dest, os.geteuid(), os.getegid())
+                if not stat.S_ISREG(os.lstat(to).st_mode):
+                    _log(f"runner {runner_id}: no plugin farm ({rel[2:]} isn't a plain file)")
+                    return False
+            else:
                 # What is shared here is for every turn, and an installer may leave its folder 0700
                 # (ACE's packages, made with mktemp: its servers died at start). A copied folder is
                 # the farm's own, unlike a file, so this leaves the runner's as it was.

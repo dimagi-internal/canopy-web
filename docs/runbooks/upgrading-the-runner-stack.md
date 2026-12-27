@@ -43,7 +43,7 @@ Then the usual PR. Tests fail if the mirrored constants and `versions.json` disa
   runner/canopy_acp/tests/test_adapter_contract.py`, under a minute): the real adapter and Claude Code
   against a scripted API, so it needs no sign-in and works in an agent's shell. Run it on the old version
   too: what fails only on the new one is the bump's. `test_live_adapter.py` does the same against the
-  real model, where a signed-in `claude` is available.
+  real model: set `ACP_LIVE=1` where a signed-in `claude` is available.
 - Node / Python: edit `versions.json` by hand, copying each sha256 from the upstream checksum file.
 
 ## How the fleet picks it up
