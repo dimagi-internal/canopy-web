@@ -9689,8 +9689,9 @@ def _agent_token_env(runner_id: str, turn: dict) -> dict:
     token = str(body.get("token") or "") if status == 200 else ""
     if not token or body.get("agent_slug") != slug:
         _log(f"turn {turn_id[:8]}: no turn-scoped login (HTTP {status}) — {slug} acts "
-             f"with its stored canopy-pat", level="warning")
-        return {LOGIN_FALLBACK_ENV: _login_fallback_reason(status)}
+             f"with its stored canopy-pat {_login_problem_env(status, body).get(LOGIN_PROBLEM_ENV, '')}".rstrip(),
+             level="warning")
+        return {LOGIN_FALLBACK_ENV: _login_fallback_reason(status), **_login_problem_env(status, body)}
     d = AGENT_TOKEN_ROOT / "turn"
     try:
         _write_private_text(d / f"{turn_id}.token", token)
@@ -9706,7 +9707,32 @@ def _agent_token_env(runner_id: str, turn: dict) -> dict:
         _log(f"warn: could not leave turn {turn_id[:8]}'s login for its MCP helper: {exc}")
     _log(f"turn {turn_id[:8]}: {slug} acts with a turn-scoped canopy login "
          f"(expires {body.get('expires_at') or '?'})")
-    return {"CANOPY_WEB_PAT": token, LOGIN_FALLBACK_ENV: ""}
+    return {"CANOPY_WEB_PAT": token, LOGIN_FALLBACK_ENV: "",
+            **(_canopy_git_env() if _turn_says_stored(turn) else {})}
+
+
+def _canopy_git_env() -> dict:
+    """git's sign-in for canopy's own host, for a stored agent's turn that has its own login:
+    its repo is canopy's, and a plain `git fetch` there had nothing to answer the prompt with.
+    The CLI answers with the login the turn already acts with (`canopy agent definition
+    credential`), when git asks and for that host only, so nothing new is handed out and
+    canopy-web still decides what that login may read or push. A stored agent's turn has no
+    GitHub helper (`_github_turn_env`), so these are its only GIT_CONFIG_* entries."""
+    parts = urllib.parse.urlsplit(BASE_URL)
+    key = f"credential.{parts.scheme}://{parts.netloc}.helper"
+    return {"GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": key, "GIT_CONFIG_VALUE_0": "",
+            "GIT_CONFIG_KEY_1": key, "GIT_CONFIG_VALUE_1": "!canopy agent definition credential"}
+
+
+#: canopy-web's words for why this turn has no canopy login (its agent was never given one, or
+#: it is deactivated), so the agent and its tools can say that instead of blaming the machine.
+LOGIN_PROBLEM_ENV = "CANOPY_LOGIN_PROBLEM"
+
+
+def _login_problem_env(status, body: dict) -> dict:
+    problem = " ".join(str(body.get("detail") or "").split())[:400] if status == 409 else ""
+    return {LOGIN_PROBLEM_ENV: problem} if problem else {}
 
 
 #: Why a turn acts with its agent's STORED canopy login rather than its own: the canopy CLI

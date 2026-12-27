@@ -26,6 +26,7 @@ from django.utils import timezone
 from . import capacity, claim
 from .ledger import append_events
 from .models import FleetHold, Turn, TurnEvent
+from .routing_orders import STARVED_HOLD_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,11 @@ def _runner_phrase(runner, turn: Turn, now: datetime) -> str:
         what = (f"is running {why.cap} of {why.cap} turns" if why.cap
                 else f"is short of {'disk space' if why.by == capacity.DISK else why.by}")
         return f"{runner.name} is online ({seen}) but full: it {what}. It takes this turn when there is room."
+    if (runner.fleet_id is not None and turn.pinned_runner_id is None
+            and now - turn.created_at < timedelta(seconds=STARVED_HOLD_SECONDS)
+            and capacity.room_of(runner).starved):
+        return (f"{runner.name} is online ({seen}) but very short of processors: it may leave a new turn to a "
+                f"machine with room for up to {STARVED_HOLD_SECONDS // 60} minutes, then takes it itself.")
     quiet = now - polled
     held = _claim_held(runner) if quiet > STALE_POLL else ""
     if held:

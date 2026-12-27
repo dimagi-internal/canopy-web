@@ -2,7 +2,9 @@
 token, preferred over the agent's stored canopy-pat, and any refusal falls back to that PAT."""
 from __future__ import annotations
 
+import os
 import stat
+import subprocess
 
 import pytest
 
@@ -93,3 +95,38 @@ def test_the_turn_login_wins_over_the_agents_stored_pat(cloud_runner, monkeypatc
         assert mod._agent_env("eva")["CANOPY_WEB_PAT"] == "turn-tok"
     finally:
         mod._TURN_ENV.extra = {}
+
+
+def test_a_turn_without_a_login_is_told_canopy_webs_reason(box):
+    why = "eva has no canopy login of its own (Settings \u2192 Security \u2192 Canopy login)"
+    box.answer(409, {"title": "No agent login for this turn", "detail": why})
+    assert box._agent_token_env("rid", TURN) == {
+        "CANOPY_LOGIN_FALLBACK": "turn-token-refused-409", "CANOPY_LOGIN_PROBLEM": why}
+
+
+def _git_password(env, url, tmp_path):
+    """What git would send to `url`, with a stand-in `canopy` that answers as the CLI does."""
+    fake = tmp_path / "bin" / "canopy"
+    fake.parent.mkdir(exist_ok=True)
+    fake.write_text('#!/bin/sh\n[ "$*" = "agent definition credential get" ] || exit 1\n'
+                    'echo username=canopy; echo "password=$CANOPY_WEB_PAT"\n')
+    fake.chmod(0o755)
+    out = subprocess.run(["git", "credential", "fill"], input=f"url={url}\n\n", text=True,
+                         capture_output=True, cwd=tmp_path,
+                         env={"PATH": f"{fake.parent}:{os.environ['PATH']}", "HOME": str(tmp_path),
+                              "GIT_TERMINAL_PROMPT": "0", **env})
+    return next((ln[9:] for ln in out.stdout.splitlines() if ln.startswith("password=")), None)
+
+
+def test_a_stored_agents_git_signs_in_to_canopy_as_the_turn_and_nowhere_else(box, monkeypatch, tmp_path):
+    monkeypatch.setattr(box, "BASE_URL", "https://canopy.example.org")
+    box.answer(200, {"token": "turn-tok", "agent_slug": "eva", "turn_id": TID})
+    env = box._agent_token_env("rid", {**TURN, "definition": {"source": "stored", "revision": 1}})
+    assert _git_password(env, "https://canopy.example.org/git/ws/eva.git", tmp_path) == "turn-tok"
+    assert _git_password(env, "https://github.com/o/r.git", tmp_path) is None
+
+
+def test_a_stored_agents_turn_with_no_login_gets_no_git_sign_in(box):
+    box.answer(409, {"detail": "no login"})
+    env = box._agent_token_env("rid", {**TURN, "definition": {"source": "stored", "revision": 1}})
+    assert not [k for k in env if k.startswith("GIT_CONFIG")]

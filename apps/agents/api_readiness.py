@@ -37,18 +37,22 @@ def agent_readiness(request: HttpRequest, slug: str) -> list[BootstrapReportOut]
 
     `mailbox_ok` can be true while an email turn blocks at preflight, because
     the box verifies the client whose token AUTHENTICATES while a turn presents
-    the client its config DECLARES. Read `turn_ready` for "can this agent run a
-    turn"; `mailbox_ok` only says some client works.
+    the client its config DECLARES. Read `turn_ready` for "can a turn use the mailbox";
+    `mailbox_ok` only says some client works. Neither speaks of the agent's code, its
+    canopy login or the report's age: read `problems` for those before calling a box ready.
     """
     agent = agent_for_read(request, slug)
+    reports = services.bootstrap_reports(agent)
+    problems = services.report_problems(agent, reports)
     return [
         BootstrapReportOut(
             runner_name=r.runner_name, client_creds_ok=r.client_creds_ok,
             mailbox_ok=r.mailbox_ok, gog_client=r.gog_client,
             turn_client=r.turn_client, turn_ready=r.turn_ready,
             env_ok=r.env_ok, detail=r.detail, reported_at=r.reported_at,
+            problems=problems[r.pk],
         )
-        for r in services.bootstrap_reports(agent)
+        for r in reports
     ]
 
 
@@ -103,4 +107,5 @@ def post_bootstrap_report(request: HttpRequest, slug: str,
         mailbox_ok=r.mailbox_ok, gog_client=r.gog_client,
         turn_client=r.turn_client, turn_ready=r.turn_ready,
         env_ok=r.env_ok, detail=r.detail, reported_at=r.reported_at,
+        problems=services.report_problems(agent, [r])[r.pk],
     )

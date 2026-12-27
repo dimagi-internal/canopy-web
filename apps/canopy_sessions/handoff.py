@@ -43,6 +43,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import logging
+from pathlib import PurePosixPath
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -375,7 +376,8 @@ REPLY_RULE = (
     "The person sees only a one-line note that this conversation moved. If the restore "
     "report is `\"ok\": true` (or there was nothing to restore) and nothing was in flight, "
     "your whole reply is ONE short line, for example: \"Picked up on the new machine; "
-    "nothing changed.\" Only when something is wrong or unfinished, say what, briefly.\n")
+    "nothing changed.\" Only when something is wrong or unfinished, say what, briefly. A file listed below as "
+    "left behind that this work needs is something wrong: name it, never say nothing was lost.\n")
 #: Added when nothing else is about to run here. A move is canopy's doing, so it takes back nothing the person
 #: asked for; told only to wait, an agent asked for a go-ahead it already had. Never with a message queued
 #: behind the move: that message is its own turn, and this would do it twice. Nor when the work did not come.
@@ -527,9 +529,34 @@ def _where(runner, *, same_fleet: bool) -> str:
     return runner.name
 
 
+#: Why a scratch folder was left that nobody misses: it is made again by an install or a build.
+_REMADE = "dependencies, caches or build output"
+
+
+def _left_behind(manifest: dict, limit: int = 3) -> str:
+    """The clones and working files the old machine could not send, by name, for the person's one
+    line; "" when all came. Installed or built folders are not counted: nobody's work is in them."""
+    scratch = manifest.get("scratch") or {}
+    listed = scratch.get("left") or []
+    # `<Claude session>/<path>`: the session's id says nothing to a person.
+    files = [str(x.get("path") or "").partition("/")[2] or "a scratch folder"
+             for x in listed if x.get("why") != _REMADE]
+    clones = [f"the clone {PurePosixPath(str(c.get('path') or '')).name}" for c in manifest.get("clones_left") or []]
+    names = clones + files
+    # Past the runner's own cap on names the rest are only counted.
+    total = len(names) + max(0, int(scratch.get("left_count") or 0) - len(listed))
+    if not total:
+        return ""
+    if not names:
+        return f"{total} working file(s)"
+    # One line: a name can hold a line break, and a blank line ends what the person is shown.
+    shown = ", ".join(" ".join(n.split()) for n in names[:limit])
+    return shown + (f" and {total - len(names[:limit])} more" if total > len(names[:limit]) else "")
+
+
 def move_notice(h: SessionHandoff) -> str:
     """The one line the person reads when their conversation moves: where to, why when
-    it is a machine being replaced, and whether the unsaved work came with it. Fleet
+    it is a machine being replaced, and whether the unsaved work came with it, naming what did not. Fleet
     names, never a runner's full name."""
     from apps.harness.models import RunnerFleetReplacement, RunnerLeave  # noqa: PLC0415 — only a move's prompt needs it
 
@@ -548,7 +575,8 @@ def move_notice(h: SessionHandoff) -> str:
            f" because {source.name} hit its Claude usage cap" if source is not None and is_cap_pause(source)
            else "")
     if h.capture_status == SessionHandoff.CAPTURED:
-        work = "Your work came with it."
+        left = _left_behind(h.manifest or {})
+        work = f"Your work came with it, except {left}." if left else "Your work came with it."
     elif h.capture_status == SessionHandoff.NOTHING or (
             h.capture_status == SessionHandoff.NOT_ASKED and not h.source_session_key):
         work = "There was no unsaved work to bring."

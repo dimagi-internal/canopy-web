@@ -68,6 +68,24 @@ def test_keeps_the_installed_version_and_the_newest_one_other(tmp_path):
     assert _left(cache, "ace/ace") == {"a", "b"}, "under the margin: nothing to prune"
 
 
+def test_a_version_a_live_session_uses_is_kept(tmp_path):
+    """canopy releases several times a day: a turn can be three versions behind the installed one."""
+    mod = _prune()
+    cache = _cache(tmp_path, {"canopy/canopy": [f"v{n}" for n in range(6)]}, {"canopy/canopy": "v5"})
+    me = os.getpid()
+    started = pathlib.Path(f"/proc/{me}/stat")
+    if not started.exists():
+        pytest.skip("needs /proc")
+    start = started.read_text().rsplit(")", 1)[1].split()[19]
+    for version, pid, said in (("v0", me, start), ("v1", 999999999, start), ("v2", me, "1")):
+        mark = cache / "canopy/canopy" / version / ".in_use" / str(pid)
+        mark.parent.mkdir()
+        mark.write_text(json.dumps({"pid": pid, "procStart": said}))
+        os.utime(mark.parent.parent, (1_000_000, 1_000_000))
+    mod.main(["--home", str(tmp_path), "--npm-max-mb", "999999"])
+    assert _left(cache, "canopy/canopy") == {"v0", "v4", "v5"}, "v1's session ended; v2's pid is another process"
+
+
 def test_an_unreadable_install_record_prunes_nothing(tmp_path):
     """Guessing what is installed is how a prune deletes the plugin a turn loads."""
     mod = _prune()
