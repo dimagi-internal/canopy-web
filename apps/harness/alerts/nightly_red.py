@@ -36,8 +36,8 @@ CLOSING_ACTION_IDS = ("dismiss",)
 REPO = "dimagi-internal/canopy-web"
 WORKFLOWS = (
     "ci.yml", "codeql-actions.yml", "codeql-js.yml", "codeql-python.yml", "contract-nightly.yml",
-    "dependency-caps.yml", "hcp-spec-probe.yml", "job-broker-systemd.yml", "nightly-walks.yml",
-    "runner-release-retry.yml", "runner-windows.yml", "turn-broker-systemd.yml",
+    "dependency-caps.yml", "hcp-spec-probe.yml", "job-broker-systemd.yml", "live-dialog.yml",
+    "nightly-walks.yml", "runner-release-retry.yml", "runner-windows.yml", "turn-broker-systemd.yml",
 )
 RED_RUNS = 3
 #: GitHub allows 60 requests an hour without a login, and one reading takes one per workflow.

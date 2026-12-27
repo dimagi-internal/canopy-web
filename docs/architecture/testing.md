@@ -116,6 +116,8 @@ Declared in `pyproject.toml`:
 - `needs_migrations`: walks the real migration history. CI runs these in `Migrations and packages`,
   outside the sharded job.
 - `nightly`: an exhaustive walk run by `nightly-walks.yml`, not the merge queue.
+- `CANOPY_LIVE_DIALOG=1`, not a marker: `runner/canopy_runner/tests/test_live_dialog.py` has the real Claude Code draw a question
+  dialog and the runner answer it. `live-dialog.yml` runs it every night on Claude Code's newest release.
 - `explicit_opt_in`: the test sees the real `ProjectOptIn` default instead of the conftest's
   opt-in for runner owners.
 

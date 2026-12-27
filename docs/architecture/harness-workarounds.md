@@ -15,6 +15,7 @@ they behave can become useless, or wrong, without anything failing. This is the 
 | Writes file rules as `Edit(path)`, never `Write(path)` | ignores a `Write(path)` rule | `runner/canopy_runner/canopy_runner/native_permissions.py` | a `Write(path)` deny: does Write still write there? | 2.1.287 |
 | Names denied MCP servers in `deniedMcpServers` as well | starts a server whose tools are all denied | same | does a denied server's process still start? | 2.1.287 |
 | Strips every plugin but canopy's from a lean page turn | loads 60-85k tokens before the first message otherwise | `runner/ec2/cloud_runner.py` `_lean_session_meta` | compare first-message tokens with and without it | 2.1.330, adapter 0.109.1 |
+| Reads a question dialog off the terminal and presses the answer | shows it only as drawn text on a laptop, and redraws it without notice | `runner/canopy_runner/canopy_runner/menu.py` | `test_live_dialog.py`, nightly in `live-dialog.yml` | 2.1.358 |
 | Reads the folder-trust dialog and offers Yes | asks before the first turn in an untrusted folder | `runner/canopy_runner/canopy_runner/claude_trust.py`, `startup_watch.py` | their docstrings name the exact checks and wording | 2.1.332 to 2.1.350 |
 
 ## The monthly check
