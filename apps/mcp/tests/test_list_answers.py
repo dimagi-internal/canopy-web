@@ -151,7 +151,7 @@ def test_a_page_of_messages_that_fits_is_untouched():
 
 
 @pytest.mark.parametrize("name", ["read_turn_events", "get_session_info", "list_messages", "list_machines",
-                                  "get_machine", "get_workspace_project"])
+                                  "get_machine", "get_workspace_project", "get_autonomy", "set_autonomy"])
 def test_the_shortened_single_reads_are_real_tools(name):
     from apps.api.api import api
 
@@ -225,6 +225,19 @@ def test_a_project_s_page_keeps_every_list_and_cuts_only_the_longest():
     assert _len(got) <= list_answers.MAX_LIST_CHARS
     assert got["handle"] == "p" and len(got["tasks"]) == 6 and got["milestones"] == page["milestones"]
     assert f"`draft_updates` has only its first {len(got['draft_updates'])} of 500" in got["shortened"]
+
+
+@pytest.mark.parametrize("tool", ["get_autonomy", "set_autonomy"])
+def test_what_learning_may_fix_fits_and_keeps_its_level(tool):
+    answer = {"level": "careful", "judged": 9, "levels": [{"level": "careful", "fixes": 3}],
+              "may_fix": [{"id": i, "title": f"Finding {i}", "body": {"what_happened": "word " * 300,
+                                                                      "evidence": [{"quote": "q" * 90}] * 9}}
+                          for i in range(200)]}
+    got = list_answers.ONE_THING[tool](answer)
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    assert got["level"] == "careful" and got["judged"] == 9 and got["levels"] == answer["levels"]
+    assert got["may_fix"][0]["id"] == 0 and got["may_fix"][0]["title"] == "Finding 0"
+    assert "shortened" in got
 
 
 @pytest.mark.parametrize("tool", ["list_machines", "get_machine", "get_workspace_project"])

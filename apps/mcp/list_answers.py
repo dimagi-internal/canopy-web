@@ -43,6 +43,8 @@ MESSAGES_TOOL = "list_messages"
 EVENTS_TOOL, INFO_TOOL = "read_turn_events", "get_session_info"
 #: The cloud machines with their history, one of them, and a project's page.
 MACHINES_TOOL, MACHINE_TOOL, PROJECT_TOOL = "list_machines", "get_machine", "get_workspace_project"
+#: What learning may fix with nobody asked: a few numbers beside up to 200 whole findings.
+AUTONOMY_TOOLS = ("get_autonomy", "set_autonomy")
 #: The least the machines' histories may take of an answer, however long the rest is.
 MIN_POINTS_CHARS = 13_000
 _TOOL_ROLES = ("tool_use", "tool_result")
@@ -286,4 +288,5 @@ def shorten_machines(answer: dict) -> dict | None:
 
 #: What is not one list and is still shortened, by tool.
 ONE_THING = {EVENTS_TOOL: shorten_events, INFO_TOOL: shorten_info, MESSAGES_TOOL: shorten_messages,
-             MACHINES_TOOL: shorten_machines, MACHINE_TOOL: shorten_machines, PROJECT_TOOL: shorten_parts}
+             MACHINES_TOOL: shorten_machines, MACHINE_TOOL: shorten_machines, PROJECT_TOOL: shorten_parts,
+             **dict.fromkeys(AUTONOMY_TOOLS, shorten_parts)}
