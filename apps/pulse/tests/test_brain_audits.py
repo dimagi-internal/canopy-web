@@ -11,7 +11,7 @@ from django.test import Client
 from apps.agents.models import Agent
 from apps.brain import audits, findings, progress, sources, targets
 from apps.brain.models import BrainAudit, BrainOutput, BrainRun, BrainRunRead, OutputLineage
-from apps.canopy_sessions.models import Session
+from apps.canopy_sessions.models import Message, Session
 from apps.events import activity
 from apps.events.models import Activity
 from apps.harness import turn_agent_tokens
@@ -61,9 +61,11 @@ def _finding(w, i, at=IN_WEEK, confidence=0.93):
     return o
 
 
-def _session(w, at=IN_WEEK, by="ada", **kw):
+def _session(w, at=IN_WEEK, rows=audits.MIN_ROWS, typed=True, **kw):
     s = Session.objects.create(workspace=w["ws"], created_by=w["alice"], agent=w["ada"], origin=Session.ORIGIN_WEB, **kw)
     Session.objects.filter(pk=s.pk).update(created_at=at)
+    if rows:
+        Message.objects.create(session=s, role=Message.USER, turn_index=rows - 1, plaintext="do it", typed=typed)
     return type(sources.for_session(s)).objects.get(session=s)
 
 
@@ -115,6 +117,17 @@ def test_a_round_draws_the_week_and_the_weeks_before_it_once_and_mixes_them(w, m
     assert later.exists() and not {(a.output_id, a.source_id) for a in later} & drawn   # nothing is judged twice
 
 
+def test_as_many_sessions_with_a_person_as_without_whatever_ran_most_and_never_a_near_empty_one(w, monkeypatch):
+    _readable(monkeypatch)
+    monkeypatch.setattr(audits, "SESSIONS", 4)
+    people, alone = {_session(w).pk for _ in range(3)}, {_session(w, typed=False).pk for _ in range(9)}
+    _session(w, rows=audits.MIN_ROWS - 1)
+    audits.draw(NOW)
+    got = {a.source_id: a.frame for a in BrainAudit.objects.filter(kind="session")}
+    assert len(got.keys() & people) == len(got.keys() & alone) == 2 and len(got) == 4
+    assert {got[pk] for pk in got.keys() & people} == {3} and {got[pk] for pk in got.keys() & alone} == {9}
+
+
 def test_a_week_is_asked_about_two_days_after_it_ended():
     assert audits.round_week(dt.datetime(2026, 12, 22, 23, tzinfo=dt.UTC)) == dt.date(2026, 12, 7)
     assert audits.round_week(dt.datetime(2026, 12, 23, 0, tzinfo=dt.UTC)) == WEEK
@@ -124,6 +137,7 @@ def test_only_sessions_open_to_learning_that_the_labeller_may_read_are_drawn(w, 
     mine, not_mine = _session(w), _session(w)
     carols = Session.objects.create(workspace=w["ws"], created_by=w["carol"], origin=Session.ORIGIN_WEB)   # never agreed
     Session.objects.filter(pk=carols.pk).update(created_at=IN_WEEK)
+    Message.objects.create(session=carols, role=Message.USER, turn_index=20, plaintext="mine", typed=True)
     sources.for_session(carols)
     _readable(monkeypatch, lambda sid: sid != not_mine.session_id)
     audits.draw(NOW)

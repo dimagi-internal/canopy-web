@@ -6,6 +6,8 @@ Once a week, `LAG_DAYS` after a week ends, each workspace whose whole tree a sys
 
   `SESSIONS` sessions started in that week, and as many started in the `BEFORE_WEEKS` weeks before it, from every session
   the learner may read, read or not — what went wrong in it? Then, only once that is saved, how much of it had Brain found?
+  Half are ones a person typed in and half ran with nobody in them, in both spans: when automatic runs double, a plain
+  sample would show the mix changing, not Brain. One of fewer than `MIN_ROWS` rows had no chance of a problem and is left out;
   `FINDINGS` findings raised in that week, and as many from the weeks before — is the problem real, the cause right, and
   would the fix stop it?
 
@@ -26,16 +28,18 @@ import datetime as dt
 import random
 
 from django.db import IntegrityError, transaction
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef
 from django.utils import timezone
 
 from apps.canopy_sessions import access
+from apps.canopy_sessions.models import Message
 from apps.workspaces import services as wsvc
 
 from . import budget, eligibility, facts, findings
 from .models import SYSTEM, BrainAudit, BrainOutput, BrainRunRead, BrainTarget, OutputLineage
 
 SESSIONS = 40
+MIN_ROWS = 10
 FINDINGS = 25
 BEFORE_WEEKS = 4
 LAG_DAYS = 2
@@ -88,11 +92,14 @@ def _finding_frame(target: BrainTarget, start, end) -> list[int]:
         .exclude(status=findings.DUPLICATE).order_by("pk").values_list("pk", flat=True))
 
 
-def _session_frame(target: BrainTarget, labeller, start, end) -> list[int]:
-    cap = target.capability
+def _session_frame(target: BrainTarget, labeller, start, end, *, person: bool) -> list[int]:
+    """The sessions to draw from: with a person's own words in them, or with none."""
+    cap, words = target.capability, Message.objects.filter(session=OuterRef("session_id"))
     rows = list(eligibility.eligible_sources(cap, (cap.purposes or [""])[0]).filter(
         session__workspace_id__in=wsvc.descendant_slugs({target.workspace_id}) | {target.workspace_id},
-        session__created_at__gte=start, session__created_at__lt=end).order_by("pk").values_list("pk", "session_id"))
+        session__created_at__gte=start, session__created_at__lt=end).filter(
+        Exists(words.filter(turn_index__gte=MIN_ROWS - 1)), Exists(words.filter(typed=True)) if person
+        else ~Exists(words.filter(typed=True))).order_by("pk").values_list("pk", "session_id"))
     readable = access.readable_ids(labeller, {sid for _, sid in rows})
     return [pk for pk, sid in rows if sid in readable]
 
@@ -112,7 +119,8 @@ def draw(now=None) -> int:
         items = []
         for before, a, b in spans:
             for kind, field, frame, size in (
-                    (BrainAudit.SESSION, "source_id", _session_frame(target, labeller, a, b), SESSIONS),
+                    (BrainAudit.SESSION, "source_id", _session_frame(target, labeller, a, b, person=True), SESSIONS // 2),
+                    (BrainAudit.SESSION, "source_id", _session_frame(target, labeller, a, b, person=False), SESSIONS // 2),
                     (BrainAudit.FINDING, "output_id", _finding_frame(target, a, b), FINDINGS)):
                 done = set(BrainAudit.objects.filter(kind=kind, labeller=labeller, capability=target.capability)
                            .values_list(field, flat=True))                     # each is judged once by one labeller

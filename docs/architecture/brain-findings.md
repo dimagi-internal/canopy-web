@@ -243,7 +243,8 @@ decided and done facts from the status change their workspace logged (who acted,
 Precision measured on the findings people chose to decide flatters a learner, and a count of findings says how busy it was.
 So once a week `audits.draw` makes a **round** for each workspace a system learner covers whole, two days after the week
 ends: `SESSIONS` sessions started in that week and as many from the four weeks before, drawn uniformly from every session
-the learner may read (read or not), and `FINDINGS` findings raised in each span. The learner's operator agent judges them
+the learner may read (read or not), half with a person's words in them and half with none so that more automatic runs do
+not look like fewer problems, and `FINDINGS` findings raised in each span. The learner's operator agent judges them
 in its own turn (`GET /api/brain/audits`, `POST …/{id}/label`), through a fresh agent that knows nothing else:
 
 * a finding: is the problem real, is the cause right, would the fix stop it;
