@@ -22277,6 +22277,56 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/pull-request-watches": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * End your turn and be started again when a pull request is settled
+         * @description Instead of holding your turn open for a merge queue or a deploy: set this, then end your turn. canopy starts
+         *     your next turn in this same conversation when the pull request merges, is closed, conflicts, fails a check or
+         *     leaves the merge queue unmerged, with `until: deployed` when a deploy that began after the merge finished, and at
+         *     the latest after `hours`. The message says which, with the link. You are started once; setting it again for the
+         *     same pull request changes the wait you have.
+         *
+         *     For an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise): the conversation
+         *     is that turn's own. The next turn answers to the person this one is for, as a schedule you set up for them would,
+         *     and 403 says why when you could not set one up. Public repositories only (422). 409 while canopy does not know
+         *     the turn's conversation yet, or when it already waits for ten.
+         */
+        readonly post: operations["watch_pull_request"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/pull-request-watches/stop": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Take back your conversation's wait for a pull request
+         * @description canopy no longer starts this conversation for that pull request. For an agent, from inside its running turn.
+         *     `stopped: false` when it was not waiting for it.
+         */
+        readonly post: operations["stop_watching_pull_request"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/": {
         readonly parameters: {
             readonly query?: never;
@@ -66239,6 +66289,72 @@ export interface components {
             readonly dry_run: boolean;
         };
         /**
+         * PullRequestWatchOut
+         * @description `watching: true`: end your turn, and canopy starts this conversation's next one. `false`: there is nothing to
+         *     wait for, and `outcome` says how it stands (merged | closed | conflict).
+         */
+        readonly PullRequestWatchOut: {
+            /** Watching */
+            readonly watching: boolean;
+            /**
+             * Outcome
+             * @default
+             */
+            readonly outcome: string;
+            /** Link */
+            readonly link: string;
+            /** Until */
+            readonly until: string;
+            /** Expires At */
+            readonly expires_at?: string | null;
+            /** Note */
+            readonly note: string;
+        };
+        /** PullRequestWatchIn */
+        readonly PullRequestWatchIn: {
+            /**
+             * Repo
+             * @description owner/name; a public repository
+             */
+            readonly repo: string;
+            /** Number */
+            readonly number: number;
+            /**
+             * Until
+             * @description `deployed` goes on after the merge, until a deploy that began later finished
+             * @default merged
+             * @enum {string}
+             */
+            readonly until: "merged" | "deployed";
+            /**
+             * Workflow
+             * @description The deploy workflow's file name, for `deployed`
+             * @default deploy-labs.yml
+             */
+            readonly workflow: string;
+            /**
+             * Hours
+             * @description Start the conversation again after this long whatever happened
+             * @default 6
+             */
+            readonly hours: number;
+        };
+        /** PullRequestWatchStoppedOut */
+        readonly PullRequestWatchStoppedOut: {
+            /** Stopped */
+            readonly stopped: boolean;
+        };
+        /** PullRequestIn */
+        readonly PullRequestIn: {
+            /**
+             * Repo
+             * @description owner/name; a public repository
+             */
+            readonly repo: string;
+            /** Number */
+            readonly number: number;
+        };
+        /**
          * ConversationKeyIn
          * @description A key pair for this conversation, made in your browser: its public half, and its
          *     private half wrapped to YOUR current vault key (info `canopy-chat/v1/wrap|<conversation>|<your
@@ -105204,6 +105320,54 @@ export interface operations {
                 };
                 content: {
                     readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly watch_pull_request: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PullRequestWatchIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PullRequestWatchOut"];
+                };
+            };
+        };
+    };
+    readonly stop_watching_pull_request: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PullRequestIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PullRequestWatchStoppedOut"];
                 };
             };
         };

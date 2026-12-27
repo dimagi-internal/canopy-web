@@ -1,0 +1,478 @@
+"""A conversation that ended its turn to wait for a pull request is started again when the wait is over.
+
+A turn that waits for a merge queue or a deploy holds a machine for up to hours. Instead the agent sets a watch from
+inside its running turn (`register`) and ends the turn. When the pull request merges, conflicts, is closed, fails a
+check or leaves the merge queue unmerged, when its deploy finishes, or when the time given runs out, canopy sends the
+conversation ONE message saying which, with the link (`_end`). The same conversation goes on, not a new run.
+
+**Authority.** The woken turn is what a one-off schedule set in that same turn would be: a SYSTEM turn accountable to
+the person the work is for, else to the agent's own login (`_accountable`), bounded by them (`turn_mode`), and started
+only while they could still set such a schedule (`triggers.refusal`) and, in somebody's chat, write in it. Nothing the agent
+or GitHub wrote is in the message, only the pull request's address and canopy's own words.
+
+**Reading GitHub.** canopy-web receives no GitHub webhook and holds no credential, so it reads public repositories
+only (`common.github_public`), on a clock (`tick`). One request answers for every watched pull request of a repository
+(its events: merged, closed, queued, dropped). A pull request's own page and checks are read less often, for a
+conflict or a failed check. `PER_HOUR` bounds it all: with many watches each is read later, never more.
+
+While a watch is live its conversation is not finished: the turn-end settle, the orphan reaper and the "it went
+quiet" message to a managing conversation leave it alone (`PullRequestWatch.live_in_session`).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import re
+from dataclasses import dataclass
+
+from django.core.cache import cache
+from django.db import transaction
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+from apps.common import github_public
+from apps.events import services as events
+from apps.harness import initiator as who
+from apps.harness import sensitivity, triggers, turn_asker
+from apps.harness.caller_context import acting_cap
+from apps.harness.models import AgentSchedule
+
+from . import access, caller_conversation, ownership, send_paths
+from .models import PullRequestWatch, Session
+
+logger = logging.getLogger(__name__)
+
+VIA = "pr_watch"
+MERGED, CLOSED, CONFLICT, LEFT_QUEUE = "merged", "closed", "conflict", "left_queue"
+CHECK_FAILED, DEPLOYED, DEPLOY_FAILED, NO_DEPLOY, TIMED_OUT = (
+    "check_failed", "deployed", "deploy_failed", "no_deploy", "timed_out")
+#: Ended with nobody to wake: the conversation was closed, or its agent took the watch back.
+SESSION_CLOSED, STOPPED = "session_closed", "stopped"
+
+#: Under the reaper's `SESSION_ORPHAN_TTL`, and a wait longer than a day is a question for a person.
+MAX_HOURS = 24
+MAX_LIVE = 10
+#: A pull request moving between auto-merge and the queue is briefly in neither.
+QUEUE_GRACE = dt.timedelta(minutes=3)
+#: How long after the merge (or the watch) a deploy may still be about to be started.
+DEPLOY_GRACE = dt.timedelta(minutes=15)
+#: A wake that keeps failing on canopy's side is given up this long after the watch ran out.
+GIVE_UP_AFTER = dt.timedelta(hours=1)
+
+EVENTS_EVERY_S, DEPLOYS_EVERY_S, PAGE_EVERY_S = 3 * 60, 3 * 60, 12 * 60
+#: Of the 60 requests an hour GitHub gives, the most this spends, and the most at once.
+PER_HOUR, BURST = 40, 6
+_ALLOWANCE = "pr-watch:allowance"
+
+_REPO = re.compile(r"[\w.-]+/[\w.-]+")
+_WORKFLOW = re.compile(r"[\w.-]+\.ya?ml")
+_FAILED = {"failure", "timed_out", "cancelled", "startup_failure", "action_required"}
+_QUEUE_EVENTS = {"added_to_merge_queue", "removed_from_merge_queue", "auto_merge_enabled", "auto_merge_disabled"}
+
+
+class WatchRefused(Exception):
+    """A watch that cannot be set: `status` is the HTTP status that says why."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class End:
+    outcome: str
+    link: str = ""
+
+
+def link(watch: PullRequestWatch) -> str:
+    return f"https://github.com/{watch.repo}/pull/{watch.number}"
+
+
+# -- setting one -------------------------------------------------------------------
+
+def _serving(user, credential):
+    """(the turn the caller is running in, its conversation). Both from the login canopy issued for that turn, never
+    from anything the caller says."""
+    served = turn_asker.serving(user, credential)
+    if served is None:
+        raise WatchRefused(403, "only an agent's own running turn waits for a pull request, with the login canopy "
+                                "gave that turn")
+    turn, session_id = served
+    session = (Session.objects.select_related("agent").filter(pk=session_id).first() if session_id
+               else sensitivity.conversation_of(turn))
+    if session is None:
+        raise WatchRefused(409, "this turn's conversation is not known in canopy yet: its runner links it shortly "
+                                "after the turn starts. Try again shortly")
+    return turn, session
+
+
+def _accountable(turn, login):
+    """Whose authority the woken turn has: the person `turn` answers to, else the agent itself when nobody is behind
+    the turn, as for a schedule it sets up (`schedule_services._creator`). None when someone is behind it whom canopy
+    cannot vouch for, or who is gone: the agent's own authority may be more than theirs."""
+    person = turn_asker.accountable_person(turn)
+    if person is not None:
+        if turn.initiator_user_id == person.pk:
+            acting_cap(turn)  # their own turn's acts_as holds here too
+            return turn.initiator_user
+        return person
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    if ref.get("on_behalf_of") or ref.get(turn_asker.READS_FOR):
+        return None
+    if turn.initiator_kind == who.AGENT:
+        return login
+    if turn.initiator_kind == who.SYSTEM and turn.initiator_user_id in (None, login.pk):
+        return login
+    return None
+
+
+def refusal(session: Session, person) -> str | None:
+    """Why canopy may not start `session`'s next turn for `person`, or None. Asked when the watch is set and again
+    when it ends."""
+    if session.status == Session.ARCHIVED or access.is_content_deleted(session):
+        return "this conversation is closed"
+    if session.agent_id is None:
+        return "this conversation has no agent"
+    if person is None:
+        return "canopy cannot tell who this turn works for, so it may not start another one for them"
+    if (sensitivity.is_sensitive(session) or caller_conversation.is_confined(session)
+            or access.is_brain_conversation(session) or access.is_review_conversation(session)):
+        return "canopy starts no turn of its own in this kind of conversation"
+    why = triggers.refusal(AgentSchedule(agent=session.agent, created_by=person, kind=AgentSchedule.CRON))
+    if why is not None:
+        return why
+    # An agent's own run (no creator: a schedule's, a dispatch's) is nobody's chat: the turn that set the watch ran in it
+    # for this same person. In somebody's chat they must still be let in.
+    of_someone = session.created_by_id is not None or session.contact_id is not None
+    if of_someone and not session.agent.is_own_login(person) and not access.can_write(person, session):
+        return f"{person.email} may not write in this conversation"
+    return None
+
+
+def register(user, credential, *, repo: str, number: int, until: str = PullRequestWatch.MERGED,
+             workflow: str = "deploy-labs.yml", hours: int = 6, now=None) -> tuple[PullRequestWatch | None, End | None]:
+    """Watch a pull request for the caller's conversation: `(watch, None)`, or `(None, how it stands)` when there is
+    nothing left to wait for. One live watch per pull request and conversation: setting it again changes that one.
+    Raises WatchRefused."""
+    now = now or timezone.now()
+    turn, session = _serving(user, credential)
+    repo = (repo or "").strip().lower()
+    if not _REPO.fullmatch(repo) or ".." in repo:
+        raise WatchRefused(422, "name the repository as owner/name")
+    deploys = until == PullRequestWatch.DEPLOYED
+    if deploys and not _WORKFLOW.fullmatch(workflow or ""):
+        raise WatchRefused(422, "name the deploy workflow by its file, as in deploy-labs.yml")
+    person = _accountable(turn, user)
+    if (why := refusal(session, person)) is not None:
+        raise WatchRefused(403, f"{why}. Wait for it in this turn instead: canopy wait")
+    watch = PullRequestWatch(session=session, turn=turn, accountable=person, repo=repo, number=number, until=until,
+                             workflow=workflow if deploys else "", created_at=now,
+                             expires_at=now + dt.timedelta(hours=hours))
+    try:
+        page = github_public.pull_request(repo, number)
+    except github_public.NotPublic:
+        raise WatchRefused(422, "canopy can only see pull requests in public repositories, and this is not one it can "
+                                "see. Wait for it in this turn instead: canopy wait") from None
+    except github_public.Unread:
+        page = None  # the clock reads it later, and the time limit holds whatever GitHub does
+    if page is not None:
+        watch.base = str((page.get("base") or {}).get("ref") or "")[:255]
+        if (end := _by_page(watch, page)) is not None:
+            _end_live(session, repo, number, STOPPED)
+            return None, end
+        _mark_read(f"page:{repo}#{number}", now)
+    with transaction.atomic():
+        Session.objects.select_for_update().get(pk=session.pk)
+        live = PullRequestWatch.objects.filter(session=session, ended_at__isnull=True)
+        mine = live.filter(repo=repo, number=number).first()
+        if mine is None and live.count() >= MAX_LIVE:
+            raise WatchRefused(409, f"this conversation already waits for {MAX_LIVE} pull requests")
+        if mine is not None:
+            watch.pk, watch.created_at = mine.pk, mine.created_at
+            watch.save(force_update=True)
+        else:
+            watch.save(force_insert=True)
+    return watch, None
+
+
+def stop(user, credential, *, repo: str, number: int) -> bool:
+    """Take the caller's conversation's watch back. False when there was none."""
+    _turn, session = _serving(user, credential)
+    return _end_live(session, (repo or "").strip().lower(), number, STOPPED)
+
+
+def _end_live(session, repo: str, number: int, outcome: str) -> bool:
+    return bool(PullRequestWatch.objects.filter(session=session, repo=repo, number=number, ended_at__isnull=True)
+                .update(ended_at=timezone.now(), outcome=outcome))
+
+
+# -- how it stands -----------------------------------------------------------------
+
+def _merged(watch: PullRequestWatch, at: str | None) -> End | None:
+    if watch.until == PullRequestWatch.MERGED:
+        return End(MERGED)
+    if watch.merged_at is None:
+        watch.merged_at = parse_datetime(at or "") or timezone.now()
+        if watch.pk:
+            PullRequestWatch.objects.filter(pk=watch.pk).update(merged_at=watch.merged_at)
+    return None
+
+
+def _by_page(watch: PullRequestWatch, page: dict) -> End | None:
+    if page.get("merged"):
+        return _merged(watch, page.get("merged_at"))
+    if page.get("state") == "closed":
+        return End(CLOSED)
+    if page.get("mergeable_state") == "dirty":
+        return End(CONFLICT)
+    return None
+
+
+def _by_events(watch: PullRequestWatch, rows: list, now) -> End | None:
+    """From the repository's newest events, newest first."""
+    mine = [e for e in rows if (e.get("issue") or {}).get("number") == watch.number]
+    for e in mine:
+        if e.get("event") == "merged":
+            return _merged(watch, e.get("created_at"))
+    if next((e["event"] for e in mine if e.get("event") in ("closed", "reopened")), "") == "closed":
+        return End(CLOSED)
+    last = next((e for e in mine if e.get("event") in _QUEUE_EVENTS), None)
+    if last is None:
+        return None
+    queued = last["event"] == "added_to_merge_queue"
+    if queued != watch.in_queue:
+        watch.in_queue = queued
+        PullRequestWatch.objects.filter(pk=watch.pk).update(in_queue=queued)
+    if last["event"] in ("added_to_merge_queue", "auto_merge_enabled"):
+        return None
+    at = max(filter(None, (parse_datetime(last.get("created_at") or ""), watch.created_at)))
+    return End(LEFT_QUEUE) if now - at >= QUEUE_GRACE else None
+
+
+def _by_checks(runs: list) -> End | None:
+    """Every check finished and one failed. A check run again leaves the old one listed: the newest of each counts."""
+    newest: dict = {}
+    for run in runs:
+        key = (run.get("name"), (run.get("app") or {}).get("id"))
+        if key not in newest or (run.get("started_at") or "") >= (newest[key].get("started_at") or ""):
+            newest[key] = run
+    if any(r.get("status") != "completed" for r in newest.values()):
+        return None
+    failed = next((r for r in newest.values() if r.get("conclusion") in _FAILED), None)
+    return End(CHECK_FAILED, failed.get("html_url") or "") if failed else None
+
+
+def _by_deploys(watch: PullRequestWatch, runs: list, now) -> End | None:
+    """A deploy that began after the merge carries it. One asked for earlier may have begun later (deploys queue), and
+    then its first job says when."""
+    failed, waiting = None, False
+    for run in sorted(runs, key=lambda r: r.get("id") or 0):
+        done = run.get("status") == "completed"
+        if (run.get("conclusion") in ("cancelled", "skipped") or (watch.base and run.get("head_branch") != watch.base)
+                or (done and parse_datetime(run["updated_at"]) < watch.merged_at)):
+            continue
+        if not done:
+            waiting = True
+            continue
+        if parse_datetime(run["created_at"]) < watch.merged_at:
+            jobs = _get(f"/repos/{watch.repo}/actions/runs/{run['id']}/jobs").get("jobs") or []
+            began = parse_datetime((jobs[0].get("started_at") if jobs else "") or "")
+            if began is None or began < watch.merged_at:
+                continue
+        if run.get("conclusion") == "success":
+            return End(DEPLOYED, run.get("html_url") or "")
+        failed = End(DEPLOY_FAILED, run.get("html_url") or "")
+    if waiting:
+        return None
+    if failed is not None:
+        return failed
+    return End(NO_DEPLOY) if now - max(watch.merged_at, watch.created_at) >= DEPLOY_GRACE else None
+
+
+# -- the clock ---------------------------------------------------------------------
+
+def tick(now=None) -> list[PullRequestWatch]:
+    """End every watch whose wait is over. Returns those it ended."""
+    now = now or timezone.now()
+    live = list(PullRequestWatch.objects.filter(ended_at__isnull=True).select_related("session").order_by("pk"))
+    ended = []
+
+    def over(watch, end):
+        live.remove(watch)
+        try:
+            if _end(watch.pk, end, now=now):
+                ended.append(watch)
+        except Exception:  # noqa: BLE001 — one conversation never stops the others; it stays live for the next tick
+            logger.exception("could not end pull request watch %s", watch.pk)
+
+    for watch in list(live):
+        if watch.session.status == Session.ARCHIVED or watch.expires_at <= now:
+            over(watch, End(SESSION_CLOSED if watch.session.status == Session.ARCHIVED else TIMED_OUT))
+    for watches, read in _due(live, now):
+        if not _may_read(now):
+            break
+        watches = [w for w in watches if w in live]
+        try:
+            for watch, end in read(watches) if watches else ():
+                if end is not None:
+                    over(watch, end)
+        except github_public.Unread:
+            continue
+        except (KeyError, TypeError, AttributeError, ValueError):  # not the shape GitHub documents
+            logger.exception("could not make sense of what GitHub said")
+    return ended
+
+
+def _due(live: list, now) -> list:
+    """`(watches, read)` for each read whose time has come, the most overdue first."""
+    reads: dict[str, tuple[float, list, object]] = {}
+
+    def add(key, every, watch, read):
+        reads.setdefault(key, (every, [], read))[1].append(watch)
+
+    for watch in live:
+        repo = watch.repo
+        if watch.merged_at is not None:
+            add(f"deploys:{repo}:{watch.workflow}", DEPLOYS_EVERY_S, watch,
+                lambda ws: _read_deploys(ws, now))
+            continue
+        add(f"events:{repo}", EVENTS_EVERY_S, watch, lambda ws: _read_events(ws, now))
+        add(f"page:{repo}#{watch.number}", PAGE_EVERY_S, watch, _read_page)
+    late = []
+    for key, (every, watches, read) in reads.items():
+        at = cache.get(f"pr-watch:read:{key}")
+        overdue = (now.timestamp() - at) / every if at is not None else float("inf")
+        if overdue >= 1:
+            late.append((overdue, key, watches, read))
+    late.sort(key=lambda r: -r[0])
+
+    def marked(key, read):
+        def run(watches):
+            _mark_read(key, now)  # also when it cannot be read: the next try waits its turn
+            return read(watches)
+        return run
+    return [(watches, marked(key, read)) for _overdue, key, watches, read in late]
+
+
+def _read_events(watches: list, now) -> list:
+    rows = _get(f"/repos/{watches[0].repo}/issues/events", {"per_page": 100},
+                keep=False)  # each event carries its whole pull request
+    return [(w, _by_events(w, rows, now)) for w in watches]
+
+
+def _read_page(watches: list) -> list:
+    first = watches[0]
+    page = _get(f"/repos/{first.repo}/pulls/{first.number}")
+    failed = None
+    if page.get("mergeable_state") == "blocked" and not first.in_queue:
+        sha = str((page.get("head") or {}).get("sha") or "")
+        failed = _by_checks(_get(f"/repos/{first.repo}/commits/{sha}/check-runs", {"per_page": 100})
+                            .get("check_runs") or [])
+    return [(w, _by_page(w, page) or failed) for w in watches]
+
+
+def _read_deploys(watches: list, now) -> list:
+    path = f"/repos/{watches[0].repo}/actions/workflows/{watches[0].workflow}/runs"
+    runs = _get(path, {"per_page": 20}).get("workflow_runs") or []
+    return [(w, _by_deploys(w, runs, now)) for w in watches]
+
+
+def _mark_read(key: str, now) -> None:
+    cache.set(f"pr-watch:read:{key}", now.timestamp(), 24 * 3600)
+
+
+def _get(path: str, params: dict | None = None, **kw):
+    _spend(1)
+    return github_public.get(path, params, **kw)
+
+
+def _allowance(now) -> float:
+    kept = cache.get(_ALLOWANCE)
+    if kept is None:
+        return BURST
+    left, at = kept
+    return min(BURST, left + max(0.0, now.timestamp() - at) * PER_HOUR / 3600)
+
+
+def _may_read(now) -> bool:
+    left = _allowance(now)
+    cache.set(_ALLOWANCE, (left, now.timestamp()), 24 * 3600)
+    return left >= 1
+
+
+def _spend(n: int) -> None:
+    left, at = cache.get(_ALLOWANCE) or (BURST, timezone.now().timestamp())
+    cache.set(_ALLOWANCE, (left - n, at), 24 * 3600)
+
+
+# -- the wake ----------------------------------------------------------------------
+
+_SAYS = {
+    MERGED: "is merged.",
+    CLOSED: "was closed without being merged.",
+    CONFLICT: "conflicts with its base branch, so it cannot merge as it is.",
+    LEFT_QUEUE: "is out of the merge queue and its auto-merge is off, unmerged: nothing will merge it now.",
+    CHECK_FAILED: "has a failed check and none still running, so it will not merge as it is.",
+    DEPLOYED: "is merged, and a deploy that began after the merge finished.",
+    DEPLOY_FAILED: "is merged, and the deploy that began after the merge failed.",
+    NO_DEPLOY: "is merged, and no deploy has been started since.",
+    TIMED_OUT: "is not settled as far as canopy could see, and the time you gave the wait is up.",
+}
+
+
+def message(watch: PullRequestWatch, end: End) -> str:
+    flag = f"canopy wait pr {watch.number} --repo {watch.repo} --merged --seconds 0"
+    if watch.merged_at is not None:
+        flag = f"canopy wait deploy {watch.number} --repo {watch.repo} --workflow {watch.workflow} --seconds 0"
+    return (f"Automatic message from canopy: the wait you set here is over. {link(watch)} {_SAYS[end.outcome]}"
+            + (f" {end.link}" if end.link else "")
+            + f" Look for yourself first (`{flag}`), then go on with what was waiting for it. Nobody has approved "
+            "anything by this message. It comes once: set the wait again if you still need one.")
+
+
+def _end(watch_id: int, end: End, *, now) -> bool:
+    """End a live watch and start its conversation's next turn, together or not at all. False when it had ended.
+
+    The conversation's row is held throughout: a send into a closed conversation would open it again, so it must not
+    close between the look and the send."""
+    with transaction.atomic():
+        watch = PullRequestWatch.objects.select_for_update().filter(pk=watch_id, ended_at__isnull=True).first()
+        if watch is None:
+            return False
+        session = Session.objects.select_for_update().get(pk=watch.session_id)
+        watch.ended_at, watch.outcome = now, end.outcome
+        why = refusal(session, watch.accountable)
+        if why is None:
+            try:
+                with transaction.atomic():
+                    _message, watch.woke = send_paths.send_from(
+                        "canopy", session=session, user=watch.accountable, runner_requirements=(),
+                        chat_surface=False, initiator=who.system(via=VIA, accountable=watch.accountable),
+                        client_id=f"{VIA}-{watch.pk}", text=message(watch, end))
+            except (ValueError, send_paths.NotInIt) as exc:  # the conversation takes nothing: trying again won't help
+                why = str(exc)
+            except Exception:
+                if now < watch.expires_at + GIVE_UP_AFTER:
+                    raise
+                logger.exception("gave up waking conversation %s", session.pk)
+                why = "canopy could not start the turn"
+        elif session.status == Session.ARCHIVED:
+            watch.outcome = SESSION_CLOSED
+        watch.not_woken = ownership.one_line(why or "")
+        watch.save(update_fields=["ended_at", "outcome", "woke", "not_woken"])
+    if why is not None and watch.outcome != SESSION_CLOSED:
+        _record_not_woken(session, watch)
+    return True
+
+
+def _record_not_woken(session: Session, watch: PullRequestWatch) -> None:
+    """A wait nobody is told the end of is loud in the workspace's event log, as a refused trigger is."""
+    try:
+        events.record([{
+            "source": "canopy_sessions.pr_watches", "kind": "pr_watch.not_woken", "level": "warn",
+            "key": f"pr-watch:{watch.pk}",
+            "summary": f"A conversation waiting for a pull request was not started again: {watch.not_woken}"[:500],
+            "payload": {"session_id": str(session.pk), "outcome": watch.outcome},
+        }], workspace=session.workspace)
+    except Exception:  # noqa: BLE001 — a log line must never undo the end of the wait
+        logger.exception("could not record that conversation %s was not woken", session.pk)

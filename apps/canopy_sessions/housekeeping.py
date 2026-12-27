@@ -55,7 +55,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path
 
 from . import access, close_policy, control, judging, ownership, reaper, staleness, stopped_midwork, transcript_read
-from .models import BRAIN_RUN_METADATA_KEY, Session, SessionOwnershipEvent, SessionSweepSwitch
+from .models import BRAIN_RUN_METADATA_KEY, PullRequestWatch, Session, SessionOwnershipEvent, SessionSweepSwitch
 
 logger = logging.getLogger(__name__)
 
@@ -304,14 +304,14 @@ def close_quiet(*, dry_run: bool, session_ids=None, workspace_slugs=None, actor=
 
 def candidates_q() -> Q:
     """An open session, not yet decided (or settled once and reopened since), not bound to a Slack thread and not a
-    learning run's own conversation, that either answers to nobody and was unattended, or is set to close when
-    finished (`close_policy`). One settle handed to a person is a candidate again only once it was set anew after that."""
+    learning run's own conversation nor one waiting for a pull request (`pr_watches`), that either answers to nobody and
+    was unattended, or is set to close when finished (`close_policy`). One settle handed to a person is a candidate again only once it was set anew after that."""
     unattended = answers_to_nobody_q() & staleness.unattended_q()
     set_anew = Q(ownership=ownership.HANDOFF) & Q(reaped_at__lt=F("close_when_finished_at"))
     closes = Q(close_when_finished=True) & (Q(ownership__in=("", ownership.OWN)) | set_anew)
     return (~Q(status=Session.ARCHIVED) & (Q(reap_state="") | Q(reap_state=ownership.SETTLED))
             & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
-            & (unattended | closes))
+            & ~Q(PullRequestWatch.live_in_session()) & (unattended | closes))
 
 
 def _why_not(session: Session) -> str:
@@ -326,6 +326,8 @@ def _why_not(session: Session) -> str:
         return "bound to a Slack thread: a reply into a closed thread would not reach it"
     if access.is_brain_conversation(session):
         return "a learning run's own conversation: the run closes it, and no one is handed it"
+    if session.pull_request_watches.filter(ended_at__isnull=True).exists():
+        return "waiting for a pull request: canopy starts its next turn when that is over"
     if session.reap_state:
         return f"already decided: {session.reap_state}"
     return "not unattended: a person's conversation or work, or not run in auto mode"

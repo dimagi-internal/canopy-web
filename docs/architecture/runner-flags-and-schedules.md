@@ -39,6 +39,7 @@ A schedule is an agent **trigger** of kind `cron` (`access.md` § Triggers); the
 - **Late slots:** a queued slot turn not started within `LATE_SLOT_WINDOW_MINUTES` of its slot is skipped as MISSED with no nag (`skip_late_scheduled_turns`); `always_run` and one-offs are exempt, manual runs untouched.
 - **Nag:** a grace-released occurrence raises a `review` ask on a task (`_raise_schedule_nag`, only when the schedule's `notify` includes `inbox`); approving re-runs the prompt, and a later DONE occurrence closes open nags (`resolve_schedule_nags`).
 - **A schedule can be a job** (`job`, `job_repo`); its fire is the same, its claim, run and nag are not (§ Plain jobs).
+- **Waiting for a pull request is not a schedule.** An agent that would hold its turn open for a merge queue or a deploy sets a watch (`watch_pull_request`, `apps/canopy_sessions/pr_watches.py`) and ends the turn; canopy starts that same conversation's next turn once, when the pull request is settled, its deploy finished or the time ran out. The woken turn has the authority of a one-off set in that turn (`triggers.refusal`, asked again at the wake), and a waiting conversation is neither settled nor reaped. canopy-web gets no GitHub webhook and holds no GitHub credential, so it polls, public repositories only, within `PER_HOUR` (`apps/common/github_public.py`). `tests/test_pull_request_watches.py`.
 
 ## Plain jobs
 
