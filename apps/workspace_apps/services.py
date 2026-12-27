@@ -110,8 +110,13 @@ def _version_key(v: str) -> tuple:
     return tuple(int(p) if p.isdecimal() else 0 for p in re.split(r"[.\-]", v or "0"))
 
 
+def released_versions(tmpl: AppTemplate) -> list[AppTemplateVersion]:
+    """Its versions, without one that only an open draft is trying (`pending`)."""
+    return [v for v in tmpl.versions.all() if not v.pending]
+
+
 def latest_version(tmpl: AppTemplate) -> AppTemplateVersion:
-    return max(tmpl.versions.all(), key=lambda v: (_version_key(v.version), v.released_at))
+    return max(released_versions(tmpl), key=lambda v: (_version_key(v.version), v.released_at))
 
 
 def store(workspace_id: str) -> list[dict]:
@@ -161,7 +166,7 @@ def store_detail(workspace_id: str, key: str) -> dict:
                 "restricted": sorted({f["read"] for f in c["fields"].values() if f.get("read")}),
                 "scoped": "scope" in c} for n, c in m["collections"].items()]
     retention = [str(r.get("label") or r.get("collection") or "") for r in m.get("retention") or []]
-    versions = sorted(t.versions.all(), key=lambda x: (_version_key(x.version), x.released_at), reverse=True)
+    versions = sorted(released_versions(t), key=lambda x: (_version_key(x.version), x.released_at), reverse=True)
     return {"key": t.key, "name": t.name, "description": t.description, "version": v.version,
             "publisher": "canopy" if t.owner_id is None else t.owner_id, "listing": listing, "roles": roles,
             "pages": pages, "records": records, "settings": len(m.get("settings") or {}), "retention": retention,
@@ -169,8 +174,25 @@ def store_detail(workspace_id: str, key: str) -> dict:
             "emails": _store_emails(m),
             "versions": [{"version": x.version, "released_at": x.released_at.isoformat(), "changelog": x.changelog}
                          for x in versions[:10]],
-            "installed": AppInstallation.objects.filter(workspace_id=workspace_id, template=t).exists(),
+            "installed": AppInstallation.objects.filter(template=t, workspace_id=workspace_id).exists(),
+            "own": t.owner_id == workspace_id,
             "ai": (m.get("ai") or {}).get("purpose")}
+
+
+@transaction.atomic
+def remove_listing(workspace_id: str, key: str, *, confirm: str) -> None:
+    """Delete one of the workspace's OWN store apps, with every version of it. Only one installed nowhere:
+    removing an installed app (and its records) is `uninstall`, never this. `confirm` repeats its key."""
+    t = _store_template(workspace_id, key, sync=False)
+    if t.owner_id != workspace_id:
+        raise Refused(f"'{key}' is canopy's own app: only an app this workspace made can be removed", status=409)
+    t = AppTemplate.objects.select_for_update().get(pk=t.pk)
+    if AppInstallation.objects.filter(template=t).exists():
+        raise Refused(f"'{t.name}' is installed here. Uninstall it first, which deletes its records; then its "
+                      "store entry can be removed", status=409)
+    if confirm != t.key:
+        raise ValueError(f"confirm: repeat the app's key, '{t.key}'")
+    t.delete()
 
 
 def setup_status(inst: AppInstallation) -> dict:
@@ -343,10 +365,53 @@ def start_draft(inst: AppInstallation, *, user, upgrade: bool = False, note: str
 
 
 @transaction.atomic
+def start_release_draft(inst: AppInstallation, *, manifest: dict, user, note: str = "",
+                        files: list | None = None) -> AppVersion:
+    """A whole new version of the workspace's own template, opened as a draft with its own test copy:
+    what `release` would make live, to look at and test first. Its template version is stored now, marked
+    `pending`, and publishing the draft releases that same row, so what goes live is what was tried.
+
+    Sent again while such a draft is open, it replaces that draft with a NEW one (a new id and test copy).
+    A draft of the workspace's own changes is never replaced. Changes of the workspace that no longer fit
+    are listed in the draft's review, where they can be taken out; its checks run once now."""
+    _require_own_template(inst)
+    AppInstallation.objects.select_for_update().get(pk=inst.pk)
+    old = open_draft(inst)
+    if old is not None:
+        if old.origin != "release":
+            raise Refused("this app has a draft of its own changes open: publish or discard it before trying a "
+                          "new version", status=409)
+        discard_draft(old)
+    m, tmpl = _new_version(inst, manifest, files)
+    composed, _ = ov.compose(m, inst.live.overlay)
+    encrypted_records.refuse_unsealing(inst, composed)
+    tv = AppTemplateVersion.objects.create(template=tmpl, version=m["version"], manifest=m,
+                                           changelog=m["changelog"], pending=True)
+    v = _release_version(inst, tv, user=user, note=note)
+    seed(inst, v.space, composed)
+    run_checks(v)
+    return v
+
+
+@transaction.atomic
 def discard_draft(v: AppVersion) -> None:
     _clear_space(v.installation, v.space)
+    if v.template_version.pending:
+        # Never released: nothing is kept, and its version string is free again.
+        tv = v.template_version
+        v.delete()
+        tv.delete()
+        return
     v.status = AppVersion.DISCARDED
     v.save(update_fields=["status"])
+
+
+def digest(v: AppVersion) -> str:
+    """What this draft would make live, as one hash: its template version's manifest (whose bundle id is
+    itself the hash of the page files) and the workspace's changes. Publishing names it (`publish`), so a
+    draft changed or replaced since someone tried it is not published in their name."""
+    return hashlib.sha256(json.dumps([v.template_version.manifest, v.overlay], sort_keys=True,
+                                     separators=(",", ":")).encode()).hexdigest()
 
 
 def _clear_space(inst: AppInstallation, space: str) -> None:
@@ -411,7 +476,11 @@ def review(v: AppVersion) -> dict:
                         "by": op.get("by", ""), "at": op.get("at", ""), "new": op["id"] not in live_ids,
                         "risk": ov.is_risky(op, m) or widens.get(op["id"]) or None})
     template_change = None
-    if live and v.template_version_id != live.template_version_id:
+    if live and v.origin == "release":
+        # A whole new version is judged as it would run, against the app as it runs now (as `release` is).
+        template_change = {"from": live.template_version.version, "to": v.template_version.version,
+                           "changelog": v.template_version.changelog, "risks": _reach(v.installation, m)}
+    elif live and v.template_version_id != live.template_version_id:
         template_change = {"from": live.template_version.version, "to": v.template_version.version,
                            "changelog": v.template_version.changelog,
                            # what the update itself changes about access: each one needs an admin
@@ -533,20 +602,24 @@ def _run_scenario(inst, m, space, sc, saved):
 # --- publishing ----------------------------------------------------------------------------
 
 
-def publish(v: AppVersion, *, user, may_approve_risk: bool, authority: str = "") -> AppVersion:
+def publish(v: AppVersion, *, user, may_approve_risk: bool, authority: str = "", tried: str = "") -> AppVersion:
     """Make a draft the live version. Refused while anything is quarantined or a
     check fails; a risky change needs someone who may approve it (an admin, or a
     maintainer at the `permissions` level). The checks run (and their result is
     kept) before the publish itself, so a refusal still leaves the person the
-    failures to read."""
+    failures to read. `tried` is the `digest` of the draft the person looked at: a draft that is no longer
+    that one is refused. A whole new version must name it."""
     _require_draft(v)
+    if v.origin == "release" and not tried:
+        raise Refused("say which draft you tried: send its `digest` (it is in the draft)", status=409)
+    _require_tried(v, tried)
     r = review(v)
     if r["quarantine"]:
         raise Refused("some changes no longer fit this template version — fix or remove them first", status=409)
     if r["risks"] and not may_approve_risk:
         raise Refused("this draft " + "; ".join(sorted({x["risk"] for x in r["risks"]})) + " — " + NEEDS_WIDEN)
     if r["template_change"] and r["template_change"]["risks"] and not may_approve_risk:
-        raise Refused("this template update " + "; ".join(r["template_change"]["risks"]) + " — " + NEEDS_WIDEN)
+        raise Refused(("this version " if v.origin == "release" else "this template update ") + "; ".join(r["template_change"]["risks"]) + " — " + NEEDS_WIDEN)
     # The whole result against the live app, as a release and a rollback are judged: a change taken OUT of
     # the draft (one that switched a delete off) widens too, and is no op to mark.
     if not may_approve_risk and (reach := _reach(v.installation, effective(v)[0])):
@@ -555,7 +628,12 @@ def publish(v: AppVersion, *, user, may_approve_risk: bool, authority: str = "")
     if not checks["ok"]:
         failed = [x["name"] for x in checks["results"] if not x["ok"]]
         raise Refused(f"checks failed: {', '.join(failed)}", status=409)
-    return _publish(v, user=user, authority=authority)
+    return _publish(v, user=user, authority=authority, tried=tried)
+
+
+def _require_tried(v: AppVersion, tried: str) -> None:
+    if tried and tried != digest(v):
+        raise Refused("this draft changed after you opened it: look at it again, then publish", status=409)
 
 
 #: Who may publish a version that changes who can see or do what (`access.may_widen`).
@@ -569,10 +647,15 @@ def _reach(inst: AppInstallation, m: dict) -> list[str]:
 
 
 @transaction.atomic
-def _publish(v: AppVersion, *, user, authority: str = "") -> AppVersion:
+def _publish(v: AppVersion, *, user, authority: str = "", tried: str = "") -> AppVersion:
     inst = AppInstallation.objects.select_for_update().get(pk=v.installation_id)
-    v = AppVersion.objects.select_for_update().get(pk=v.pk)
+    v = AppVersion.objects.select_for_update().filter(pk=v.pk).first()
+    if v is None:
+        raise Refused("that draft is no longer open", status=409)
     _require_draft(v)
+    _require_tried(v, tried)
+    if v.template_version.pending:
+        _release_template(v.template_version)
     space = v.space
     if inst.live_id:
         AppVersion.objects.filter(pk=inst.live_id).update(status=AppVersion.SUPERSEDED)
@@ -583,6 +666,15 @@ def _publish(v: AppVersion, *, user, authority: str = "") -> AppVersion:
     _clear_space(inst, space)
     _make_live(inst, v)
     return v
+
+
+@transaction.atomic
+def uninstall(inst: AppInstallation) -> None:
+    """Remove the app and every record it holds. A new version only its draft was trying goes with it."""
+    v = open_draft(inst)
+    if v is not None:
+        discard_draft(v)
+    inst.delete()
 
 
 @transaction.atomic
@@ -626,12 +718,38 @@ def release(inst: AppInstallation, *, manifest: dict, user, may_widen: bool, aut
     refusal names each one. The app's checks (its scenarios) must pass. Nothing is
     kept when it is refused. `files` are its bundle pages' files (`bundles.attach`); a
     release that sends none keeps the live version's."""
-    if inst.template.owner_id != inst.workspace_id:
-        raise Refused(f"'{inst.key}' runs canopy's own template '{inst.template.key}': its new versions come "
-                      "from canopy, and arrive here as an update", status=409)
+    _require_own_template(inst)
     if open_draft(inst) is not None:
         raise Refused("this app has a draft open — publish or discard it before publishing a new version",
                       status=409)
+    m, tmpl = _new_version(inst, manifest, files)
+    composed, quarantine = ov.compose(m, inst.live.overlay)
+    if quarantine:
+        raise Refused("the workspace's own changes no longer fit this version: "
+                      + "; ".join(f"{ov.describe(q['op'], composed)} ({q['reason']})" for q in quarantine)
+                      + " — remove them from the live app, or keep what they anchor to", status=409)
+    reach = _reach(inst, composed)
+    if reach and not may_widen:
+        raise Refused("this version " + "; ".join(reach) + " — " + NEEDS_WIDEN)
+    tv = AppTemplateVersion.objects.create(template=tmpl, version=m["version"], manifest=m, changelog=m["changelog"])
+    _release_template(tv)
+    v = _release_version(inst, tv, user=user, note=note)
+    checks = run_checks(v)
+    if not checks["ok"]:
+        failed = [x["name"] for x in checks["results"] if not x["ok"]]
+        raise Refused(f"checks failed: {', '.join(failed)}", status=409)
+    return _publish(v, user=v.created_by, authority=authority)
+
+
+def _require_own_template(inst: AppInstallation) -> None:
+    if inst.template.owner_id != inst.workspace_id:
+        raise Refused(f"'{inst.key}' runs canopy's own template '{inst.template.key}': its new versions come "
+                      "from canopy, and arrive here as an update", status=409)
+
+
+def _new_version(inst: AppInstallation, manifest: dict, files: list | None) -> tuple[dict, AppTemplate]:
+    """A whole new version's manifest, validated as an install's is, with a version string nothing uses,
+    and its template, locked."""
     raw = bundles.attach(manifest, files)
     kept = inst.live.template_version.manifest.get("bundle") if inst.live_id else None
     if files is None and kept:
@@ -650,28 +768,25 @@ def release(inst: AppInstallation, *, manifest: dict, user, may_widen: bool, aut
         while str(n) in taken:
             n += 1
         m["version"] = str(n)
-    live = inst.live
-    composed, quarantine = ov.compose(m, live.overlay)
-    if quarantine:
-        raise Refused("the workspace's own changes no longer fit this version: "
-                      + "; ".join(f"{ov.describe(q['op'], composed)} ({q['reason']})" for q in quarantine)
-                      + " — remove them from the live app, or keep what they anchor to", status=409)
-    reach = _reach(inst, composed)
-    if reach and not may_widen:
-        raise Refused("this version " + "; ".join(reach) + " — " + NEEDS_WIDEN)
-    tv = AppTemplateVersion.objects.create(template=tmpl, version=m["version"], manifest=m, changelog=m["changelog"])
-    tmpl.name, tmpl.description = m["name"], m["description"]
-    tmpl.save(update_fields=["name", "description"])
+    return m, tmpl
+
+
+def _release_version(inst: AppInstallation, tv: AppTemplateVersion, *, user, note: str) -> AppVersion:
+    """The draft that runs `tv` under the workspace's own changes."""
     number = (inst.versions.order_by("-number").values_list("number", flat=True).first() or 0) + 1
-    who = user if getattr(user, "is_authenticated", False) else None
-    v = AppVersion.objects.create(installation=inst, number=number, template_version=tv,
-                                  overlay=copy.deepcopy(live.overlay), status=AppVersion.DRAFT, origin="release",
-                                  note=(note or f"version {m['version']}")[:300], created_by=who)
-    checks = run_checks(v)
-    if not checks["ok"]:
-        failed = [x["name"] for x in checks["results"] if not x["ok"]]
-        raise Refused(f"checks failed: {', '.join(failed)}", status=409)
-    return _publish(v, user=who, authority=authority)
+    return AppVersion.objects.create(installation=inst, number=number, template_version=tv,
+                                     overlay=copy.deepcopy(inst.live.overlay), status=AppVersion.DRAFT,
+                                     origin="release", note=(note or f"version {tv.version}")[:300],
+                                     created_by=user if getattr(user, "is_authenticated", False) else None)
+
+
+def _release_template(tv: AppTemplateVersion) -> None:
+    """`tv` is released: the store shows its name, and offers it."""
+    if tv.pending:
+        tv.pending, tv.released_at = False, timezone.now()
+        tv.save(update_fields=["pending", "released_at"])
+    AppTemplate.objects.filter(pk=tv.template_id).update(name=tv.manifest["name"],
+                                                         description=tv.manifest["description"])
 
 
 # --- test copies ---------------------------------------------------------------------------

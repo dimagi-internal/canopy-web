@@ -208,8 +208,8 @@ export default function WorkspaceAppPage() {
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-warning bg-warning/10 px-4 py-2 text-sm">
               <div>
                 <span className="font-semibold">TEST COPY</span> — draft v{app.draft?.number}
-                {app.draft?.origin === 'upgrade' ? ` (template ${app.draft?.template_version})` : ''}. Sample data only; nothing you do
-                here reaches the live app or emails anyone.
+                {app.draft?.origin === 'upgrade' ? ` (template ${app.draft?.template_version})` : app.draft?.origin === 'release' ? ` (the whole of version ${app.draft?.template_version})` : ''}. Made-up
+                data only; nothing you do here reaches the live app, a connected account or the AI model, or emails anyone.
               </div>
               <div className="flex gap-3">
                 <Link className="font-medium underline" to={scoped(`/apps/${app.key}/customize`)}>Back to the draft</Link>

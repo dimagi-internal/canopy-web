@@ -215,6 +215,18 @@ change to who can see or do what; that needs the `permissions` level or an admin
 too, in a version or a draft: an action that deletes, emails people or writes records after itself
 (`then`), a role's first write to a collection, a collection every member reads.
 
+TRY IT FIRST: that is the normal way to release a whole version.
+  1. start_workspace_app_draft with {manifest, note, files?} opens it as a draft, on a test copy of its
+     `fixtures`, with its scenarios already run. Nothing live changes, and the test copy reaches no
+     Salesforce, Google, AI model, tasks or email. Sent again, it replaces that draft with a new one.
+  2. Read the answer: `review.checks` (every scenario), `review.template_change.risks` (what the version
+     changes about what the app reaches and who can see or do what; tell the person each one) and
+     `review.quarantine` (the workspace's own changes that no longer fit). Open the pages with
+     ?draft=<id> and use them.
+  3. publish_workspace_app_draft with {digest}, the `digest` of the draft you tried. It publishes exactly
+     that: a draft changed since is a 409. discard_workspace_app_draft leaves nothing behind.
+publish_workspace_app_version goes straight to live: use it for a build that has already been tried.
+
 ALWAYS: one change per request item; tell the person in plain words what you changed and that they
 should open the draft's test copy and try it before publishing. Never claim it is live. If you were
 asked onto the draft by a maintainer (an agent helping), you may read, change, test and check this

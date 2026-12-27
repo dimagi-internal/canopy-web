@@ -109,7 +109,8 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
       go: onGo,
       setParams: onParams ? (p: Record<string, string>) => paramsTo.current?.(p) : undefined,
       href: pageHref,
-      canopyReads: surface === 'member' && !embed,
+      // A draft may be a version nobody approved yet: it reads made-up records, never canopy as the viewer.
+      canopyReads: surface === 'member' && !embed && !draft,
       canConnect: surface === 'member' && !embed,
       connections: surface === 'member' && !embed ? connections : undefined,
       async load() {
@@ -127,6 +128,8 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
         const data: Record<string, unknown> = Object.fromEntries(entries)
         if (canopy.length && embed) {
           for (const s of canopy) data[s.alias] = { error: 'canopy reads are not available on a page shown inside another site' }
+        } else if (canopy.length && draft) {
+          for (const s of canopy) data[s.alias] = { error: "a draft's test copy reads no live canopy data" }
         } else if (canopy.length && surface === 'member') {
           const guide = await getDynamicViewGuide()
           Object.assign(data, await readSources(guide.catalog, { workspace: workspace.slug, project: null }, canopy))

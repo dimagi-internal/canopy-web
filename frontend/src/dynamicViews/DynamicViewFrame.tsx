@@ -491,7 +491,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
         }
         case 'read': {
           if (app && !app.canopyReads) {
-            post({ channel: CHANNEL, type: 'read-result', id: msg.id, ok: false, error: 'a public page reads only its own app' })
+            post({ channel: CHANNEL, type: 'read-result', id: msg.id, ok: false, error: app.context.draft ? "a draft's test copy reads no live canopy data" : 'a public page reads only its own app' })
             return
           }
           const guide = await getDynamicViewGuide()

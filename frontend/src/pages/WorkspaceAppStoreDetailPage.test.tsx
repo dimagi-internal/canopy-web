@@ -5,13 +5,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const detail = vi.fn<typeof WorkspaceAppsApi.getAppStoreDetail>()
 const install = vi.fn<typeof WorkspaceAppsApi.installApp>()
+const removeStoreApp = vi.fn<typeof WorkspaceAppsApi.removeStoreApp>()
 vi.mock(import('@/api/workspaceApps'), () => ({
   getAppStoreDetail: (...a) => detail(...a),
   installApp: (...a) => install(...a),
+  removeStoreApp: (...a) => removeStoreApp(...a),
   appStoreScreenshotUrl: (_w: string, _k: string, f: string) => `/shots/${f}`,
 }))
 const role = vi.fn(() => 'admin')
 
+import { ConfirmHost } from 'canopy-ui/ui'
 import WorkspaceAppStoreDetailPage from './WorkspaceAppStoreDetailPage'
 import { makeWorkspace } from '@/testing/factories'
 import { renderApp } from '@/testing/render'
@@ -43,7 +46,7 @@ const HIRING = partial<StoreAppDetail>({
 function open() {
   return renderApp(
     <Routes>
-      <Route path="/w/:workspace/apps/store" element={<WorkspaceAppStoreDetailPage />} />
+      <Route path="/w/:workspace/apps/store" element={<><WorkspaceAppStoreDetailPage /><ConfirmHost /></>} />
       <Route path="/w/:workspace/apps/:appKey" element={<div>installed app</div>} />
     </Routes>,
     { at: '/w/dimagi/apps/store?template=hiring', workspaces: [makeWorkspace({ slug: 'dimagi', role: role() })] },
@@ -97,5 +100,22 @@ describe("Hiring's store page, in the shared layout", () => {
     open()
     expect(await screen.findByText('no such app')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Apps' }).getAttribute('href')).toBe('/w/dimagi/apps')
+  })
+
+  it("offers to remove the workspace's own app only while it is installed nowhere, and asks first", async () => {
+    detail.mockResolvedValue({ ...HIRING, key: 'dimagi/trial', name: 'Trial', own: true })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove from the store' }))
+    expect(removeStoreApp).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(removeStoreApp).toHaveBeenCalledWith('dimagi', 'dimagi/trial', 'dimagi/trial'))
+    cleanup()
+    for (const other of [{ own: true, installed: true }, { own: false }]) {
+      detail.mockResolvedValue({ ...HIRING, ...other })
+      open()
+      await screen.findByTestId('app-detail')
+      expect(screen.queryByRole('button', { name: 'Remove from the store' })).toBeNull()
+      cleanup()
+    }
   })
 })
