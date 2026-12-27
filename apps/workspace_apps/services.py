@@ -47,6 +47,9 @@ BUNDLED_DIR = Path(__file__).parent / "bundled"
 MAX_QUERY_LIMIT = 2000
 #: The longest an action's email may be held back (two weeks).
 MAX_DELAY_HOURS = 14 * 24
+MAX_NOTE = 300
+#: Files one person (or, on a public page, one address) may upload to an app in an hour.
+UPLOADS_PER_HOUR = 20
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _PLACEHOLDER = re.compile(r"\{\{\s*([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?)\s*\}\}")
@@ -342,11 +345,20 @@ def open_draft(inst: AppInstallation) -> AppVersion | None:
     return inst.versions.filter(status=AppVersion.DRAFT).first()
 
 
+def checked_note(note: str) -> str:
+    """A version's or draft's note as given, or Refused."""
+    if len(note or "") > MAX_NOTE:
+        raise Refused(f"the note is {len(note):,} characters; at most {MAX_NOTE}. Say what changed in a line or two; "
+                      "the manifest's `changelog` holds the rest", status=422)
+    return note or ""
+
+
 @transaction.atomic
 def start_draft(inst: AppInstallation, *, user, upgrade: bool = False, note: str = "") -> AppVersion:
     """A new draft from the live version: the same overlay, over the live template
     version — or, for an upgrade, over the newest one. Its test copy is seeded
     with the template's sample records, never with live data."""
+    note = checked_note(note)
     if open_draft(inst) is not None:
         raise Refused("this app already has a draft open — test and publish it, or discard it", status=409)
     live = inst.live
@@ -358,7 +370,7 @@ def start_draft(inst: AppInstallation, *, user, upgrade: bool = False, note: str
     number = (inst.versions.order_by("-number").values_list("number", flat=True).first() or 0) + 1
     v = AppVersion.objects.create(installation=inst, number=number, template_version=tv,
                                   overlay=copy.deepcopy(live.overlay), status=AppVersion.DRAFT,
-                                  origin="upgrade" if upgrade else "edit", note=note[:300],
+                                  origin="upgrade" if upgrade else "edit", note=note,
                                   created_by=user if getattr(user, "is_authenticated", False) else None)
     seed(inst, v.space, effective(v)[0])
     return v
@@ -1229,7 +1241,7 @@ def _effects(inst: AppInstallation, m: dict, spec: dict, rec: AppRecord, space: 
                              minutes=int(dur) if str(dur).isdecimal() else 45,
                              location=str(rec.data.get(e["ics"].get("location_field") or "") or ""), description=body)
             out["invite"] = True
-        hours = min(float(params.get(e["delay_param"]) or 0), MAX_DELAY_HOURS) if e.get("delay_param") else 0
+        hours = float(params.get(e["delay_param"]) or 0) if e.get("delay_param") else 0
         if space != LIVE:
             out["status"] = "test copy — not sent"
         elif hours > 0:
@@ -1368,6 +1380,10 @@ def act(inst: AppInstallation, *, roles: set[str], action: str, record_id: int |
     missing = [p.get("label", k) for k, p in (spec.get("params") or {}).items() if p["required"] and pvals[k] is None]
     if missing:
         raise ValueError(f"required: {', '.join(missing)}")
+    for k in {e["delay_param"] for e in spec["effects"] if e.get("delay_param")}:
+        if float(pvals.get(k) or 0) > MAX_DELAY_HOURS:
+            raise ValueError(f"{spec['params'][k].get('label', k)}: an email waits at most {MAX_DELAY_HOURS} hours "
+                             f"({MAX_DELAY_HOURS // 24} days). Choose a shorter time")
     # A visitor with no account is labelled by the first address they gave (normalised).
     given = next((v for k, v in values.items() if fields[k]["type"] == "email" and v), "")
     label = (user.email if authed else "") or given or label or (f"link:{link['name']}" if link else "") or "anonymous"
@@ -1862,6 +1878,8 @@ def subject_export(inst: AppInstallation, *, email: str) -> dict:
 
 def upload(inst: AppInstallation, *, space: str, name: str, content_type: str, body: bytes, label: str,
            client_ip: str | None, accept: list[str], max_mb: float) -> AppFile:
+    """`label`: the member uploading, whose own files count toward `UPLOADS_PER_HOUR` (an office shares one
+    address); empty for a visitor, counted by address."""
     name = attachment_storage.safe_filename(name or "file")
     ext = Path(name).suffix.lower()
     if ext not in accept:
@@ -1870,7 +1888,8 @@ def upload(inst: AppInstallation, *, space: str, name: str, content_type: str, b
         raise ValueError(f"the file is larger than {max_mb} MB")
     if space == LIVE and client_ip:
         since = timezone.now() - timedelta(hours=1)
-        if AppFile.objects.filter(installation=inst, client_ip=client_ip, created_at__gte=since).count() >= 20:
+        theirs = {"uploaded_by_label": label[:254]} if label else {"uploaded_by_label": "", "client_ip": client_ip}
+        if AppFile.objects.filter(installation=inst, created_at__gte=since, **theirs).count() >= UPLOADS_PER_HOUR:
             raise TooManyRequests()
     f = AppFile(installation=inst, space=space, name=name, content_type=content_type or "application/octet-stream",
                 size=len(body), sha256=hashlib.sha256(body).hexdigest(), uploaded_by_label=label[:254],

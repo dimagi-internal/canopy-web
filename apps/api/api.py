@@ -10,6 +10,7 @@ import inspect
 import logging
 import re
 
+from django.conf import settings
 from django.core.exceptions import RequestDataTooBig
 from django.db import DataError
 from django.http import Http404, HttpRequest, HttpResponse
@@ -301,7 +302,9 @@ def _on_too_big(request: HttpRequest, exc: RequestDataTooBig) -> HttpResponse:
         type=TYPE_PAYLOAD_TOO_LARGE,
         title="Payload too large",
         status=413,
-        detail="That is too much to send in one request.",
+        detail="That is too much to send in one request: at most "
+               f"{settings.DATA_UPLOAD_MAX_MEMORY_SIZE:,} bytes. An app's files go in batches "
+               "(POST /api/workspace-apps/{workspace}/bundle-blobs), each file at most about 1.9 MB.",
         instance=request.path,
     )
     return _problem_response(request, problem)

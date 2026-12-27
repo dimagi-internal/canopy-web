@@ -53,6 +53,8 @@ class OpError(ValueError):
     pass
 
 
+#: Why a change was made, in its maker's words.
+MAX_INTENT = 1000
 _TASKS_ARE_THE_TEMPLATES = ("only the template declares which tasks the app's pages may act on ('tasks'); "
                             "a workspace cannot add or widen it")
 
@@ -65,7 +67,9 @@ def new_op(raw: dict, *, by: str = "", intent: str = "") -> dict:
         raise OpError(_TASKS_ARE_THE_TEMPLATES)
     op = {k: v for k, v in raw.items() if k not in ("id", "by", "at")}
     op["id"] = uuid.uuid4().hex[:12]
-    op["intent"] = str(raw.get("intent") or intent or "")[:1000]
+    op["intent"] = str(raw.get("intent") or intent or "")
+    if len(op["intent"]) > MAX_INTENT:
+        raise OpError(f"the intent is {len(op['intent']):,} characters; at most {MAX_INTENT:,}. Say why in a sentence or two")
     op["by"] = by[:254]
     op["at"] = timezone.now().isoformat()
     return op
