@@ -104,9 +104,10 @@ Declared in `pyproject.toml`:
   registry or the route table is a guard: mark it (the function alone, in a file of DB tests).
 - `advisory`: a check on wording, docs or bookkeeping, whose failure hurts nobody using canopy
   (comment history, doc links and evidence, vocabulary, lazy-import counts; the frontend's are
-  named `*.advisory.test.ts`). It blocks nothing and does not run on a PR, but for one case: a PR that
-  changes a doc must pass `DOC_CHECKS` in `scripts/ci_scope.py` (what a doc cites exists, its links
-  land, it holds no history, CLAUDE.md stays an index). Run the others yourself when you touch such text. `nightly-walks.yml` keeps one `advisory-checks` issue listing what is off on
+  named `*.advisory.test.ts`). It blocks nothing and does not run on a PR, but for `DOC_CHECKS` in
+  `scripts/ci_scope.py` (what a doc cites exists, its links land, it holds no history, each fits its size):
+  every PR and every queue run makes those, and only a fault the change made or made worse fails
+  (`scripts/ci_new_failures.py`). Run the others yourself when you touch such text. `nightly-walks.yml` keeps one `advisory-checks` issue listing what is off on
   main. A check on access, tenancy, secrets, a published contract or what breaks a page is a
   `guard`, never this.
 - `slow_guard`: a guard too slow for every PR (a tenancy sweep over every route). It runs in the
@@ -130,14 +131,22 @@ uv run --extra dev pytest -n 4 -p randomly tests/test_x.py     # in a random ord
 PYTEST_SHARD=2/4 uv run --extra dev pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
 ```
 
+**A clone's first test run puts a check before each push** (`scripts/pre_push.py`, in `.git/hooks/pre-push`):
+the lint, the guards that take seconds and the docs' checks, 80 seconds at most. It is installed that way
+because git takes no hooks from a repository. `git push --no-verify` goes past it.
+
 `--nomigrations` is the default (`addopts`): without it every worker would replay the migration
 history first. A `needs_migrations` test is skipped then; run it with `--migrations`.
 Leave the whole suite to CI.
 
 SQLite ignores row locks, runs one writer at a time and is loose about types and lengths, so a test
-can pass here and fail in CI. Run it on PostgreSQL as CI does:
+can pass here and fail in CI. Run it on PostgreSQL as CI does. On Linux `scripts/test_postgres.sh` needs
+neither Docker nor root: it builds a private server with pgvector and a migrated database once per
+machine, and gives each run its own copies. Once it is there, `scripts/ci_local.py` uses it too.
 
 ```bash
+scripts/test_postgres.sh tests/test_x.py -n 2   # --setup builds in the background; --stop stops the server
+# elsewhere, with Docker:
 docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg18
 DATABASE_URL=postgres://postgres:postgres@localhost:5433/postgres \
   uv run --extra dev pytest --ds=config.settings.pgtest tests/test_x.py
@@ -164,9 +173,16 @@ its tests about 15 seconds sooner. The PR's `PR fast checks` runs the
 test files the PR changed on the same database, up to 60 of them; a wider sweep is left to the queue.
 
 **A PR that changes a doc runs the tests that read it**, the runner's and the packages' included:
-`scripts/ci_scope.py --docs` finds the tests whose code names the doc by its path, its file name or
-a pattern. To see them: `echo docs/architecture/runner-jobs.md | python3 scripts/ci_scope.py --docs`.
+`scripts/ci_scope.py --pr` finds the tests whose code names the doc by its path, its file name or
+a pattern. To see them: `echo docs/architecture/runner-jobs.md | python3 scripts/ci_scope.py --pr`.
 A test that walks every doc is marked `guard`, so it runs on every PR.
+
+**A PR that changes what a runner's root broker runs waits for that broker on a real systemd** (`BROKERS` in
+`scripts/ci_scope.py`; about a minute). For any other PR those jobs are skipped, which takes no machine.
+
+**A failure main already has is named as main's** (`scripts/ci_new_failures.py` runs the failed files again on
+the commit the PR was merged onto). Don't copy its fix into your branch: find the open PR, or open one alone.
+A guard still fails the PR then, because the queue would refuse it.
 
 Each file weighs the median of its per-run seconds over the runs that ran it, so one slow run
 does not move the plan. The job's `--durations` lists what holds a shard up.

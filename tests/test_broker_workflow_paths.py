@@ -1,4 +1,4 @@
-"""The two workflows that run a root broker on a real systemd start when anything they run changes.
+"""A pull request that changes anything a root broker runs waits for that broker's run on a real systemd.
 
 What each runs is read off the code: its script, every module of `runner/ec2` that script loads or
 imports, and the files the broker installs beside itself (`BUNDLE`), all the way down.
@@ -12,6 +12,7 @@ from fnmatch import fnmatch
 import pytest
 import yaml
 
+from scripts import ci_scope
 from tests._source import ROOT
 
 pytestmark = pytest.mark.guard
@@ -48,19 +49,20 @@ def _runs(script: str) -> set[str]:
 
 
 @pytest.mark.parametrize("broker", ["turn", "job"])
-def test_a_change_to_what_the_workflow_runs_starts_it(broker):
+def test_a_change_to_what_the_workflow_runs_waits_for_it(broker):
     workflow = f".github/workflows/{broker}-broker-systemd.yml"
     text = (ROOT / workflow).read_text()
-    # YAML 1.1 reads the key `on` as true.
-    paths = yaml.safe_load(text)[True]["pull_request"]["paths"]
+    # YAML 1.1 reads the key `on` as true. Its own `pull_request` would be a second run nobody waits for.
+    assert {"workflow_call", "schedule"} <= set(yaml.safe_load(text)[True]) and "pull_request:" not in text
+    paths = ci_scope.BROKERS[f"{broker}_broker"]
     script = f"runner/ec2/tests/{broker}_broker_on_systemd.py"
     assert script in text.split("run: |")[-1]
     needed = _runs(script) | {workflow}
     assert {f"runner/ec2/{broker}_broker.py", "runner/ec2/broker_base.py", "runner/ec2/cloud_runner.py"} <= needed
     missing = sorted(f for f in needed if not any(fnmatch(f, p) for p in paths))
-    assert not missing, f"add to the `paths` of {workflow}: {missing}"
+    assert not missing, f"add to `BROKERS` in scripts/ci_scope.py: {missing}"
     dead = [p for p in paths if not list(ROOT.glob(p))]
-    assert not dead, f"{workflow} names what is not there: {dead}"
+    assert not dead, f"`BROKERS` names what is not there: {dead}"
 
 
 def test_what_the_brokers_run_ships_to_the_boxes():

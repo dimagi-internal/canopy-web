@@ -532,6 +532,13 @@ def pytest_configure(config):
         from tests._outside import Watch
 
         config.pluginmanager.register(Watch(), "outside-readers")
+    # A fresh clone has no git hooks: the first test run in one brings the repository's own.
+    try:
+        from scripts import pre_push
+    except ImportError:  # a suite with a `scripts` of its own (runner/*)
+        return
+    if not hasattr(config, "workerinput") and pre_push.install():
+        print("canopy-web: put scripts/pre_push.py before each `git push` of this clone (its .git/hooks/pre-push)")
 
 
 def pytest_ignore_collect(collection_path, config):

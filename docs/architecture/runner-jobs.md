@@ -126,7 +126,7 @@ ever not apply):
   way in.
 
 **On real systemd in CI**: `.github/workflows/job-broker-systemd.yml` runs `runner/ec2/tests/job_broker_on_systemd.py`
-as root when the broker changes: an export, a token, a job, a definition's tests and a clear, each in its
+as root when the broker changes (the pull request waits for it): an export, a token, a job, a definition's tests and a clear, each in its
 real unit. A failed helper's exit code and the end of its error output are in `journalctl -u canopy-job-broker`.
 
 **Manual check on a real box** (none of this can be proved from `_job_can_run`; CI has no box's files or

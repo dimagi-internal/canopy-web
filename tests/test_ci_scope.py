@@ -1,7 +1,10 @@
 """What a merge-queue run may leave out (scripts/ci_scope.py): only what its changes cannot break."""
 from __future__ import annotations
 
+import json
+import os
 import re
+import subprocess
 
 import pytest
 import yaml
@@ -93,24 +96,68 @@ def test_only_the_tests_that_name_a_changed_doc_are_picked():
     assert "runner/ec2" not in ci_scope.doc_readers(["runner/ec2/README.md"])
 
 
-def test_a_doc_change_answers_with_its_checks_and_readers(monkeypatch, tmp_path):
+def _answers(monkeypatch, tmp_path, *files):
     out = tmp_path / "out"
+    out.unlink(missing_ok=True)
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
-    ci_scope.docs_main(["docs/architecture/runner-jobs.md"])
-    said = dict(line.split("=", 1) for line in out.read_text().splitlines())
-    assert said["checks"].split() == list(ci_scope.DOC_CHECKS)
+    ci_scope.pr_main(list(files))
+    return dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+
+def test_a_prs_changes_answer_with_their_readers_and_brokers(monkeypatch, tmp_path):
+    said = _answers(monkeypatch, tmp_path, "docs/architecture/runner-jobs.md")
     assert said["others"] == "runner/ec2 tests/test_plain_jobs.py"
-    out.unlink()
-    ci_scope.docs_main(["apps/agents/models.py"])
-    assert out.read_text() == "checks=\nbackend=\nothers=\n"
+    assert _answers(monkeypatch, tmp_path, "apps/agents/models.py") == {
+        "turn_broker": "false", "job_broker": "false", "backend": "", "others": ""}
+    said = _answers(monkeypatch, tmp_path, "docs/a.md", "runner/ec2/turn_self_check.py")
+    assert (said["turn_broker"], said["job_broker"]) == ("true", "false")
 
 
-def test_a_pr_runs_what_was_picked_for_its_docs():
-    steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["pr-fast-checks"]["steps"]
-    assert any("ci_scope.py --docs" in step.get("run", "") for step in steps)
-    text = str(steps)
-    assert all(f"steps.docs.outputs.{name}" in text for name in ("checks", "backend", "others"))
+def _jobs() -> dict:
+    return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+
+
+def test_a_pr_runs_what_was_picked_for_its_changes():
+    job = _jobs()["pr-fast-checks"]
+    assert any("ci_scope.py --pr" in step.get("run", "") for step in job["steps"])
+    assert all(f"steps.changes.outputs.{name}" in str(job["steps"]) for name in ("backend", "others"))
+    assert set(job["outputs"]) == set(ci_scope.BROKERS)
+
+
+@pytest.mark.parametrize("job", ["pr-fast-checks", "test-migrations-and-packages"])
+def test_the_docs_checks_run_on_every_pr_and_on_the_merged_result(job):
+    """Run only on a PR that edits a doc, two changes that each fit put a guide over its limit on main."""
+    (step,) = [s for s in _jobs()[job]["steps"] if s.get("name") == "The docs' own checks"] or [{}]
+    assert "ci_new_failures.py" in step.get("run", "") and "--only-new-fail" in step["run"]
+    assert "ci_scope.py --doc-checks" in step["run"]
+    assert step.get("if") in (None, "github.event_name != 'push'")
     assert [f for f in ci_scope.DOC_CHECKS if not (ROOT / f).is_file()] == []
+
+
+def _gate(event: str, broker: str = "false", **results: str) -> int:
+    """The required check's own program, on these job results."""
+    jobs = _jobs()
+    on_pr = event == "pull_request"
+    needs = {key: {"result": "success" if key.startswith("pr-") == on_pr else "skipped", "outputs": {}}
+             for key in jobs["test-backend-gate"]["needs"]}
+    needs["pr-fast-checks"]["outputs"] = {b: broker for b in ci_scope.BROKERS} if on_pr else {}
+    for key, result in results.items():
+        needs[key.replace("_", "-")]["result"] = result
+    run = jobs["test-backend-gate"]["steps"][0]["run"]
+    return subprocess.run(["bash", "-e", "-c", run], capture_output=True,
+                          env={**os.environ, "RESULTS": json.dumps(needs), "EVENT": event}).returncode
+
+
+def test_the_required_check_waits_for_a_broker_only_when_the_pr_changes_one():
+    assert _gate("pull_request", pr_turn_broker="skipped", pr_job_broker="skipped") == 0
+    assert _gate("pull_request", broker="true") == 0
+    assert _gate("pull_request", broker="true", pr_turn_broker="failure") == 1
+    # Skipped though the PR needs it, or though nobody said it does not.
+    assert _gate("pull_request", broker="true", pr_turn_broker="skipped") == 1
+    assert _gate("pull_request", broker="", pr_turn_broker="skipped") == 1
+    assert _gate("pull_request", pr_fast_checks="failure", pr_turn_broker="skipped", pr_job_broker="skipped") == 1
+    assert _gate("merge_group") == 0
+    assert _gate("merge_group", test_frontend="skipped") == 1
 
 
 def test_every_place_named_exists():
@@ -140,7 +187,7 @@ def test_a_path_in_a_docstring_is_not_a_read():
 def test_a_step_is_left_out_only_when_the_script_said_so():
     """An answer that never arrives must run the suite: the gate reads a job of skipped steps as passed."""
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
-    conditions = [step.get("if", "") for job in jobs.values() for step in job["steps"]]
+    conditions = [step.get("if", "") for job in jobs.values() for step in job.get("steps", [])]
     asked = [c for c in conditions if "steps.scope.outputs" in c]
     assert asked
     # `fromJSON` of nothing fails the job.

@@ -9,7 +9,8 @@ the commits not on main, and runs the same shell of the same steps. So a step ad
 edit, and one only GitHub can run must be named in `ONLY_IN_CI` with the reason (tests/test_ci_local.py).
 
 A part runs all its steps even after one fails, so one run names everything that is wrong. CI's tests run
-on PostgreSQL. Here they run on SQLite, which says nothing about row locks, column lengths or types.
+on PostgreSQL, and so do they here once `scripts/test_postgres.sh --setup` has made one. Without it they run on
+SQLite, which says nothing about row locks, column lengths or types.
 """
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from scripts import pre_push  # noqa: E402
 from scripts.guards import lock_path, one_at_a_time  # noqa: E402 — the path above finds it
 
 #: The check the ruleset requires; what it needs is what decides a merge.
@@ -38,12 +40,16 @@ PR, QUEUE = "pull_request", "merge_group"
 #: Jobs and steps that cannot run here, and why.
 ONLY_IN_CI = {
     "Browser specs (${{ matrix.suite }})": "a browser against PostgreSQL",
-    "Run the migration tests": "PostgreSQL",
+    "Turn broker": "a throwaway machine with systemd, as root",
+    "Job broker": "a throwaway machine with systemd, as root",
 }
+#: Run here only where `POSTGRES` is set up.
+ONLY_ON_POSTGRES = "Run the migration tests"
+POSTGRES = "scripts/test_postgres.sh"
 #: Steps that only prepare GitHub's machine; `_prepare` does what is needed here.
 SETUP = {"Set up Python", "Sync dependencies", "Install dependencies", "Start PostgreSQL for the changed test files"}
 #: Steps long enough to be parts of their own: how many. The backend suite is `backend_parts`.
-PARTS = {"Guard tests": 2, "The test files this PR changed, or that read a doc it changed": 1}
+PARTS = {"Guard tests": 2, "The test files this PR changed, or that read a doc it changed": 1, ONLY_ON_POSTGRES: 1}
 BACKEND = "Run pytest"
 #: The whole frontend suite, and into how many: one process running all of it can outgrow node's memory.
 VITEST, VITEST_PARTS = "npm run test", 3
@@ -78,6 +84,7 @@ class Step:
     cwd: str
     env: dict[str, str]
     id: str = ""
+    databases: int | None = None  # on PostgreSQL, with a database for each of so many test workers
 
 
 def evaluate(expression: str, context: dict[str, object]):
@@ -112,6 +119,11 @@ def jobs_of(event: str, jobs: dict) -> dict:
             if _wanted(jobs[key].get("if"), {"github.event_name": event})}
 
 
+def answers_for(key: str, job: dict, context: dict[str, object]) -> dict[str, object]:
+    """What the jobs that need this one read of it."""
+    return {f"needs.{key}.outputs.{name}": _filled(value, context) for name, value in (job.get("outputs") or {}).items()}
+
+
 def steps_of(job: dict, context: dict[str, object]) -> list[Step]:
     """The job's shell steps that would run, in order."""
     return [Step(job["name"], s["name"], _filled(s["run"], context), s.get("working-directory", "."),
@@ -130,19 +142,30 @@ def _shell(step: Step, base: str, root: Path, *, quiet: bool = False) -> tuple[i
         out.touch()
         env = {**{k: v for k, v in os.environ.items() if KEPT.fullmatch(k)}, **{k: v for k, v in step.env.items() if k not in NOT_HERE},
                "CI": "true", "CI_SCOPE_BASE": base, "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(Path(tmp, "summary"))}
-        code = subprocess.run(["bash", "-e", "-c", step.run], cwd=root / step.cwd, env=env,
+        on = [] if step.databases is None else [str(root / POSTGRES), "--run", str(step.databases)]
+        code = subprocess.run([*on, "bash", "-e", "-c", step.run], cwd=root / step.cwd, env=env,
                               stdout=subprocess.DEVNULL if quiet else None).returncode
         return code, dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
 
 
-def plan(base: str, root: Path = ROOT) -> tuple[list[tuple[str, list[Step]]], dict[str, str]]:
+def postgres_here(root: Path = ROOT) -> bool:
+    script = root / POSTGRES
+    return script.is_file() and subprocess.run([script, "--is-set-up"], capture_output=True).returncode == 0
+
+
+def plan(base: str, root: Path = ROOT, postgres: bool = False) -> tuple[list[tuple[str, list[Step]]], dict[str, str]]:
     """(the parts: a title and its steps; what only CI runs: its name and what it needs)."""
     parts: list[tuple[str, list[Step]]] = []
     only_ci: dict[str, str] = {}
     seen: set[object] = set()
     jobs = workflow(root)
+    needs: dict[str, object] = {}
     for event in (PR, QUEUE):
-        for job in jobs_of(event, jobs).values():
+        for key, job in jobs_of(event, jobs).items():
+            if "uses" in job:
+                if _wanted(job.get("if"), {"github.event_name": event, **needs}):
+                    only_ci[job["name"]] = ONLY_IN_CI[job["name"]]
+                continue
             context: dict[str, object] = {"github.event_name": event, "github.event.pull_request.base.sha": base,
                                           "matrix.shard": 1}
             choosers = decided_by(job)
@@ -152,6 +175,7 @@ def plan(base: str, root: Path = ROOT) -> tuple[list[tuple[str, list[Step]]], di
                     if code:
                         sys.exit(f"ci_local: `{step.name}` of `{job['name']}` failed, so what CI would run is unknown")
                     context |= {f"steps.{step.id}.outputs.{k}": v for k, v in answers.items()}
+            needs |= answers_for(key, job, context)
             if job["name"] in ONLY_IN_CI:
                 if steps_of({**job, "steps": [s for s in job["steps"] if s.get("id") not in choosers]}, context):
                     only_ci[job["name"].partition(" (")[0]] = ONLY_IN_CI[job["name"]]
@@ -162,8 +186,8 @@ def plan(base: str, root: Path = ROOT) -> tuple[list[tuple[str, list[Step]]], di
                 if step.id in choosers or step.name in SETUP or seen & {step.name, (step.cwd, step.run)}:
                     continue  # a step both events have runs once
                 seen |= {step.name, (step.cwd, step.run)}
-                if step.name in ONLY_IN_CI:
-                    only_ci[step.name] = ONLY_IN_CI[step.name]
+                if step.name == ONLY_ON_POSTGRES and not postgres:
+                    only_ci[step.name] = f"PostgreSQL: {POSTGRES} --setup"
                     continue
                 n = PARTS.get(step.name)
                 if step.name == BACKEND:
@@ -185,12 +209,16 @@ def plan(base: str, root: Path = ROOT) -> tuple[list[tuple[str, list[Step]]], di
     return parts, only_ci
 
 
-def here(step: Step, base: str, workers: int | None = None) -> Step:
-    """The step on this machine: SQLite, no report file, and as many workers as asked."""
-    run = re.sub(r"--junitxml=\S+", "", step.run.replace(ON_POSTGRES, "").replace(MERGED_ONTO, base))
+def here(step: Step, base: str, workers: int | None = None, postgres: bool = False) -> Step:
+    """The step on this machine: its own PostgreSQL or SQLite, no report file, and as many workers as asked."""
+    postgres = postgres and ON_POSTGRES in step.run
+    run = re.sub(r"--junitxml=\S+", "", step.run.replace(MERGED_ONTO, base))
+    run = run if postgres else run.replace(ON_POSTGRES, "")
     if workers:
         run = re.sub(r"(?<=\s-n )(?:\d+|auto|logical)\b", str(workers), run)
-    return replace(step, run=run, env={**step.env, **({"VITEST_MAX_WORKERS": str(workers)} if workers else {})})
+    spread = re.search(r"\s-n (\d+)", run)
+    return replace(step, run=run, databases=(int(spread[1]) if spread else 0) if postgres else None,
+                   env={**step.env, **({"VITEST_MAX_WORKERS": str(workers)} if workers else {})})
 
 
 def _prepare(steps: list[Step], root: Path) -> None:
@@ -210,30 +238,34 @@ def main(argv: list[str]) -> int:
     parser.add_argument("part", nargs="?", type=int, help="the part to run; none lists them")
     parser.add_argument("-n", "--workers", type=int, help="test workers, instead of CI's number")
     args = parser.parse_args(argv)
+    pre_push.install()
     base = _git("merge-base", "origin/main", "HEAD")
     if _git("status", "--porcelain"):
         print("Uncommitted changes do not count towards what is chosen: commit first.", file=sys.stderr)
     if base == _git("rev-parse", "HEAD"):
         sys.exit("Nothing here is ahead of origin/main.")
-    parts, only_ci = plan(base)
+    postgres = postgres_here()
+    parts, only_ci = plan(base, postgres=postgres)
     if args.part is None:
         for i, (title, steps) in enumerate(parts, 1):
             print(f"{i:>3}  {title}" + (f": {', '.join(s.name for s in steps)}" if len(steps) > 1 else ""))
         for name, needs in only_ci.items():
             print(f"  -  {name}: only in CI (needs {needs})")
+        print("The database tests run on " + ("this machine's PostgreSQL." if postgres else
+              f"SQLite here; for PostgreSQL, as in CI: {POSTGRES} --setup"))
         return 0
     if not 1 <= args.part <= len(parts):
         sys.exit(f"There is no part {args.part}: 1 to {len(parts)}.")
     title, steps = parts[args.part - 1]
     failed = []
-    with one_at_a_time(lock_path()), _locks_kept(ROOT):
+    with one_at_a_time(lock_path(), f"ci_local.py {args.part} ({title})"), _locks_kept(ROOT):
         started = time.monotonic()
         _prepare(steps, ROOT)
         for step in steps:
             print(f"\n== {step.name}", flush=True)
-            if _shell(here(step, base, args.workers), base, ROOT)[0]:
+            if _shell(here(step, base, args.workers, postgres), base, ROOT)[0]:
                 failed.append(step.name)
-    took = f"part {args.part} of {len(parts)}, {title}, {time.monotonic() - started:.0f}s"
+    took = f"part {args.part} of {len(parts)}, {title}, {time.monotonic() - started:.0f}s, any wait for its turn not counted"
     print(f"\n{'FAILED: ' + ', '.join(failed) if failed else 'Passed'} ({took})")
     return 1 if failed else 0
 
