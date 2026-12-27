@@ -193,6 +193,7 @@ def test_asking_is_declared_names_only_and_agent_or_admin_only(f):
     res = _ask(f, name="AWS_ROOT")
     assert res.status_code == 422 and res.json()["error"] == "not_declared"
     assert "GITHUB_TOKEN" in res.json()["detail"]
+    assert "Security tab" in res.json()["detail"] and "canopy agent cred request" in res.json()["detail"]
     res = _ask(f, token=f.sam_pat)
     assert res.status_code == 403
     assert _ask(f, token=f.jj_pat).status_code == 200

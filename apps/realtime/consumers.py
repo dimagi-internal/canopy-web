@@ -362,6 +362,8 @@ class RunnerConsumer(AsyncJsonWebsocketConsumer):
             # its own, so it has to be told which kind it is under.
             # And the canopy release, for the box's `canopy.cli` check (RunnerOut
             # .expected_canopy_version on the REST path).
+            # And `engine`: a laptop's session runtime, so a switch reaches it on this
+            # beat and not on its next REST one, minutes later.
             # And `v`, its sync version: a box that reads `/sync` asks it when `v` moved.
             await self.send_json({"type": "heartbeat.ack", "refresh_pending": bool(refresh),
                                   "cancel_turn_ids": cancel_ids, **pause})
@@ -434,7 +436,7 @@ class RunnerConsumer(AsyncJsonWebsocketConsumer):
                                   device_key=getattr(self, "scope", {}).get("auth_method") == principal.RUNNER_KEY)
         return (runner.refresh_pending(), list(getattr(runner, "cancel_turn_ids", None) or []),
                 {"paused": bool(runner.paused), "paused_note": runner.paused_note or "",
-                 "expected_canopy_version": runner.expected_canopy_version(),
+                 "engine": runner.engine, "expected_canopy_version": runner.expected_canopy_version(),
                  "v": runner_sync.version_of(runner.pk)})
 
     def _turn_owned_sync(self, turn_id):

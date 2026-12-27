@@ -72,10 +72,10 @@ _control = None
 #: With `/sync` and no socket, the REST heartbeat carries `v`, so it beats this often.
 REST_ALONE_HEARTBEAT_SECONDS = 15.0
 #: While the socket carries the beat, a REST beat this often still refreshes the
-#: reply fields the socket's ack does not hold (status, remedy, engine, private…).
+#: reply fields the socket's ack does not hold (status, remedy, private…).
 REST_REFRESH_SECONDS = 300.0
 #: The socket's `heartbeat.ack` fields folded into the reused reply.
-ACK_FIELDS = ("paused", "paused_note", "refresh_pending", "cancel_turn_ids")
+ACK_FIELDS = ("paused", "paused_note", "refresh_pending", "cancel_turn_ids", "engine")
 #: While `/sync` and the socket are up, the claim runs on a `wake` frame, after a
 #: tick that ran a turn, and at least this often: the safety claim.
 SAFETY_CLAIM_SECONDS = 60.0

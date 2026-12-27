@@ -68,7 +68,10 @@ def _declared(agent, name: str) -> str:
         raise RequestError(422, "not_declared",
                            f"{name or '(empty)'} is not a secret {agent.slug} declares in its vault"
                            + (f" (declared: {', '.join(sorted(declared))})" if declared
-                              else " — it declares none"))
+                              else " — it declares none")
+                           + ". Storing a value declares its name: the agent's owner or an admin adds it on the "
+                           "agent's Security tab. If you hold the value yourself, ask them to store it: "
+                           f"`canopy agent cred request --agent {agent.slug} --set NAME=- --reason ...`")
     return name
 
 

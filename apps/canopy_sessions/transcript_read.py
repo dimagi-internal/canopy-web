@@ -199,6 +199,20 @@ def typed_by_flags(flags: dict) -> bool:
     )
 
 
+def is_loaded_text(message, injected: InjectedPrompts) -> bool:
+    """Is this USER row text Claude Code loaded for the model rather than a message to it: a
+    compaction summary, or a skill's or slash command's body? Narrower than "nobody typed it": a
+    scheduled prompt or another session's message is one too (`prompt_source` "system"), and says
+    what the agent was asked."""
+    if message.role != Message.USER or getattr(message, "author", None):
+        return False
+    flags = record_flags(message)
+    if flags is None:
+        return injected.loaded(message)
+    return bool(flags.get("compact_summary") or flags.get("source_tool_use_id")
+                or (flags.get("meta") and flags.get("prompt_source") not in _PROGRAM_PROMPT_SOURCES))
+
+
 class InjectedPrompts:
     """For rows WITHOUT captured provenance: what the session's own stored rows
     prove was injected rather than typed. Structural, from the server's copy of
@@ -244,6 +258,13 @@ class InjectedPrompts:
         # a "(Re-invocation of /x …)" note, then the body.
         self.expansion_records |= {i // BLOCK_STRIDE + 2 for i in skill_parents}
         self._loaded = True
+
+    def loaded(self, message) -> bool:
+        """A skill's or command's body by its place, or a compaction summary by its shape."""
+        self._load()
+        return (message.turn_index // BLOCK_STRIDE in self.expansion_records
+                or transcript_ingest._squash(_COMPACTION_SHAPE)
+                in transcript_ingest._squash(message.plaintext or "")[:_SHAPE_WINDOW].lower())
 
     def injected(self, message) -> bool:
         self._load()
