@@ -1,8 +1,8 @@
 """Alert source `learning_run_health`: a target's learning runs could not do their job of reading.
 
 One `action` alert per target whose latest finished run could not read (`health.could_not_read`): it was served sessions
-it never showed arriving, or its own turn reported that its reading was stopped (`brain_report`). A run that read what it
-was served and left notes raises nothing here. WHO HAS IT:
+it never showed arriving, or its own turn reported that its reading was stopped (`brain_report`). A run that read what
+it was served and left notes raises nothing here. WHO HAS IT:
 
 * after one such run, the target's operator AGENT: on the brain page, and nobody is notified. What was not read is
   due again, and a debug turn is already looking at why (`health.investigate`);
@@ -12,8 +12,8 @@ was served and left notes raises nothing here. WHO HAS IT:
 
 It is a true condition, not an event: the next run of the target that reads cleanly ends it, and a new bad run raises
 it again (its fingerprint is the run). A target that has NEVER run a day after its first slot is told too
-(`_never_ran`), to its operator agent only, with why no run starts. A failed turn is told by `harness.alerts.turn_failure`, not here. Counts, kinds
-and the run's own one-line reports; never a word of a session."""
+(`_never_ran`), to its operator agent only, with why no run starts. A failed turn is told by
+`harness.alerts.turn_failure`, not here. Counts, kinds and the run's own one-line reports; never a word of a session."""
 from __future__ import annotations
 
 from datetime import timedelta
@@ -117,8 +117,8 @@ def reconcile(now) -> list[Raise]:
         told = health.said(row)
         details = f"Run {run.pk} {health.what(row)}." + (f" The run said: {told}." if told else "")
         if person is not None:
-            body = (f"It failed twice in a row and no agent is fixing it. Ask {agent.name} to find out why, or turn this "
-                    f"learning off on the Learning page. Nothing is lost.")
+            body = (f"It failed twice in a row and no agent is fixing it. Ask {agent.name} to find out why, or turn "
+                    f"this learning off on the Learning page. Nothing is lost.")
         else:
             body = "Nothing is needed from you. The next run tries again."
         out.append(Raise(
