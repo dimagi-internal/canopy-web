@@ -354,6 +354,9 @@ class BrainReadSource(StrictModel):
     next_index: int | None = None
     read_before: int | None = Field(None, description="Set when this session was learned from before and has grown "
                                     "since: only the rows after this one are served (what is new).")
+    repeats: int = Field(0, description="Rows left out of this page because the session stores them twice and the "
+                         "first copy comes earlier. With no `messages`, all that was new here was such copies: "
+                         "nothing is missing and there is nothing to report.")
     directives: list[str] = Field(description="Words the people in this source asked every reader to be shown.")
     projects: list[str] = Field(default_factory=list, description="In a joint run, which of its projects this session "
                                 "is tied to, by handle.")

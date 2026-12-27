@@ -24881,7 +24881,8 @@ export interface paths {
          * @description For a turn in a learning run: the sources it may learn from, best first (each with its triage verdict: why it
          *     was served now), scrubbed, a few at a time, with the directives of the people in them. Each comes as a digest:
          *     every row in order, a tool call or result only its head (an error more of it) and a very long line cut, each cut
-         *     row marked `clipped`. Pass `source` to read one due session of your choosing instead (404 when it is not due), or
+         *     row marked `clipped`. `repeats` counts the rows left out as second copies of earlier ones: a source with
+         *     `repeats` and no messages held nothing new, which is not a fault. Pass `source` to read one due session of your choosing instead (404 when it is not due), or
          *     to go on with a long one you left part-read, from where you stopped.
          *     Always pass the last `next_after` back as `after` (and `next_index` as `index` when it is set: the rest of a long
          *     session), also with `source`, which is then what is served: passing it back is what shows the page arrived, and a
@@ -69940,6 +69941,12 @@ export interface components {
              * @description Set when this session was learned from before and has grown since: only the rows after this one are served (what is new).
              */
             readonly read_before?: number | null;
+            /**
+             * Repeats
+             * @description Rows left out of this page because the session stores them twice and the first copy comes earlier. With no `messages`, all that was new here was such copies: nothing is missing and there is nothing to report.
+             * @default 0
+             */
+            readonly repeats: number;
             /**
              * Directives
              * @description Words the people in this source asked every reader to be shown.
