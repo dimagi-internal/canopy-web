@@ -1239,6 +1239,8 @@ DISK_USAGE_LIMIT_SECONDS = 10 * 60
 #: The sessions sent one by one: this many, and none smaller.
 DISK_SESSIONS_MAX = 100
 DISK_SESSION_MIN_MB = 20
+#: What is no runner's: the shared /tmp, the tools, the system and its swap.
+_SYSTEM_FOLDERS = ("/tmp", "/opt", "/usr", "/var", "/swapfile")
 #: The folders of a home that hold downloads and tools, which can be fetched again.
 _CACHE_FOLDERS = frozenset({".cache", ".npm", ".local", ".bun", ".cargo", ".rustup", ".gradle", ".nvm"})
 _SESSION_ID = re.compile(r"(?:^|-work-sessions-)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
@@ -1266,7 +1268,9 @@ def _du(paths: list[str], limit: float, depth: int = 3) -> tuple[dict[str, int],
     sizes: dict[str, int] = {}
     if not paths:
         return sizes, False
-    proc = subprocess.Popen(["du", "-x", "-k", f"--max-depth={depth}", "--", *paths], stdout=subprocess.PIPE,
+    # The agents' folders are under /var and measured one by one.
+    skip = [f"--exclude={TURN_USERS_ROOT}"] if "/var" in paths else []
+    proc = subprocess.Popen(["du", "-x", "-k", f"--max-depth={depth}", *skip, "--", *paths], stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, text=True, errors="replace")
     timer = threading.Timer(limit, proc.kill)
     timer.start()
@@ -1281,7 +1285,15 @@ def _du(paths: list[str], limit: float, depth: int = 3) -> tuple[dict[str, int],
     return sizes, proc.returncode < 0   # du also exits 1 when a file went meanwhile
 
 
-def _disk_use(runner: dict, sizes: dict[str, int], folders: list[str]) -> dict:
+def _runner_kb(runner: dict, sizes: dict[str, int]) -> int:
+    """All a runner holds: its agents' folders and homes, what they share, and its own home."""
+    root = pathlib.Path(TURN_USERS_ROOT) / runner["id"]
+    of_agents = {str(root / "agents"), str(root / "home")}
+    return (sum(kb for path, kb in sizes.items() if os.path.dirname(path) in of_agents)
+            + sizes.get(str(root / "share"), 0) + sizes.get(runner["home"].rstrip("/"), 0))
+
+
+def _disk_use(runner: dict, sizes: dict[str, int], folders: list[str], others: list | tuple = ()) -> dict:
     """What `runner`'s agents and sessions hold, in MB, from the machine's `sizes`."""
     agents: dict[str, dict[str, int]] = {}
     sessions: dict[str, list] = {}
@@ -1292,7 +1304,7 @@ def _disk_use(runner: dict, sizes: dict[str, int], folders: list[str]) -> dict:
         nonlocal placed
         placed += kb
         if slug:
-            row = agents.setdefault(slug, {"sessions": 0, "caches": 0, "other": 0})
+            row = agents.setdefault(slug, {"sessions": 0, "caches": 0, "temp": 0, "other": 0})
             row[kind] += kb
         if session:
             held = sessions.setdefault(session, [slug, 0])
@@ -1308,9 +1320,10 @@ def _disk_use(runner: dict, sizes: dict[str, int], folders: list[str]) -> dict:
 
     whole = lambda base: sum(kb for _p, kb in under(base, 1))  # noqa: E731
     # …/agents/<slug>/<kind>/<name>: its clone, its chats, their transcripts and /tmp.
-    for (slug, _kind, name), kb in under(root / "agents", 3):
+    for (slug, folder, name), kb in under(root / "agents", 3):
         m = _SESSION_ID.search(name)
-        put(slug, "sessions" if m else "other", kb, m.group(1) if m else "")
+        # A conversation's /tmp is named whoever's it is: a dispatched turn has one and no session id.
+        put(slug, "temp" if folder == "tmp" else "sessions" if m else "other", kb, m.group(1) if m else "")
     held = {slug: sum(row.values()) for slug, row in agents.items()}
     for (slug,), kb in under(root / "agents", 1):
         put(slug, "other", max(0, kb - held.get(slug, 0)))
@@ -1344,6 +1357,8 @@ def _disk_use(runner: dict, sizes: dict[str, int], folders: list[str]) -> dict:
         # Every agent's: the runner's own home, and the plugins its agents share.
         "shared_mb": mb(max(0, whole(home) - in_home) + sizes.get(str(root / "share"), 0)),
         "folders": [{"name": f, "mb": mb(sizes[f])} for f in folders if f in sizes],
+        # The machine's other runners, as one number: whose they are is not this runner's to know.
+        "other_runners_mb": mb(sum(_runner_kb(r, sizes) for r in others)),
     }
 
 
@@ -1359,7 +1374,7 @@ def _disk_parts(runners: list[dict], folders: list[str]) -> dict[str, tuple[list
         parts[f"{r['id']}:home"] = ([r["home"].rstrip("/")], 3)
     parts.update({f: ([f], 0) for f in folders})
     return {name: (here, depth) for name, (paths, depth) in parts.items()
-            if (here := [p for p in paths if os.path.isdir(p)])}
+            if (here := [p for p in paths if os.path.exists(p)])}
 
 
 def _measure_parts(parts: dict[str, tuple[list[str], int]]) -> tuple[dict[str, int], bool]:
@@ -1398,12 +1413,13 @@ def measure_disk_main() -> int:
     if not runners or age < max(DISK_USAGE_EVERY_SECONDS, 5 * float(last.get("took_s") or 0)):
         return 0
     mine = {r["home"].rstrip("/") for r in runners}
-    folders = [str(p) for p in (*sorted(pathlib.Path("/home").glob("*")), pathlib.Path("/tmp"), pathlib.Path("/opt"))
-               if str(p) not in mine and p.is_dir()]
+    folders = [str(p) for p in (*sorted(pathlib.Path("/home").glob("*")), *map(pathlib.Path, _SYSTEM_FOLDERS))
+               if str(p) not in mine and p.exists()]
     sizes, partial = _measure_parts(_disk_parts(runners, folders))
     took = round(time.time() - started, 1)
     for r in runners:
-        doc = {"at": int(started), "took_s": took, "partial": partial, **_disk_use(r, sizes, folders)}
+        doc = {"at": int(started), "took_s": took, "partial": partial,
+               **_disk_use(r, sizes, folders, [o for o in runners if o is not r])}
         path = _disk_usage_file(r["id"])
         tmp = path.with_suffix(".new")
         # Its sessions and agents are that runner's to know, not every user's on the machine.
@@ -1431,9 +1447,11 @@ def _disk_largest() -> str:
     """"; largest: ada 35.0 GiB, /tmp 12.1 GiB, …" from root's measurement, or ""."""
     doc = _disk_usage()
     try:
-        rows = [(a["agent"], a["sessions_mb"] + a["caches_mb"] + a["other_mb"]) for a in doc.get("agents") or []]
+        rows = [(a["agent"], a["sessions_mb"] + a["caches_mb"] + a.get("temp_mb", 0) + a["other_mb"])
+                for a in doc.get("agents") or []]
         rows += [(f["name"], f["mb"]) for f in doc.get("folders") or []]
         rows.append(("the runner's own files", doc.get("shared_mb") or 0))
+        rows.append(("the machine's other runners", doc.get("other_runners_mb") or 0))
         rows = sorted((r for r in rows if r[1]), key=lambda r: -r[1])[:6]
     except (KeyError, TypeError):
         return ""
@@ -19199,7 +19217,17 @@ def _home_sweeps_note() -> str:
     failed = ", ".join(f"{slug} ({e[:80]})" for slug, (_f, _k, e) in sorted(rows.items()) if e)
     return (f". Agents' own work folders: {len(rows)} swept, {sum(f for f, _k, _e in rows.values()) / 2**20:.0f} MB freed"
             + (f"; old folders kept for unsaved git work: {kept}" if kept else "")
-            + (f"; not swept: {failed}" if failed else ""))
+            + (f"; not swept: {failed}" if failed else "") + _tmp_sweep_note())
+
+
+def _tmp_sweep_note() -> str:
+    """What the turn broker last cleared from idle conversations' own /tmp (`turn_upkeep.clear_tmp`)."""
+    try:
+        record = pathlib.Path(TURN_USERS_ROOT) / (RUNNER_INSTANCE or "default") / "tmp-sweep.json"
+        doc = json.loads(record.read_text())
+        return f". Idle conversations' /tmp: {int(doc['freed']) / 2**20:.0f} MB freed from {int(doc['conversations'])}"
+    except (OSError, ValueError, TypeError, KeyError):
+        return ""
 
 
 def _adopt_folders(turn_id: str, slug: str, cwd, env: dict) -> None:

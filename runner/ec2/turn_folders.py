@@ -13,7 +13,7 @@ import subprocess
 import time
 
 from broker_base import Refused, logger, turn_user
-from turn_farm import is_under
+from turn_farm import is_under, mounted_under
 from turn_names import TURN_ID, runner_root
 from turn_users import close_state
 
@@ -428,7 +428,20 @@ def gc_orphans(root: pathlib.Path, runner: dict, *, now: float | None = None) ->
 TMP_MAX_AGE_SECONDS = 72 * 3600
 TMP_REPO_MAX_AGE_SECONDS = 168 * 3600
 TMP_PRESSURE_AGE_SECONDS = 24 * 3600
-TMP_PRESSURE_PCT = 85
+TMP_PRESSURE_PCT = 80
+#: The installed dependencies in it go sooner, a repo beside them or not: an install remakes them, and
+#: they are most of what a conversation's clones hold. On a filling disk the longest idle go first, down
+#: to the shorter age, until it is no longer filling: a fleet's machine lives about a day, so an age in
+#: days never comes there.
+TMP_DEPS_AGE_SECONDS = 48 * 3600
+TMP_DEPS_PRESSURE_AGE_SECONDS = 2 * 3600
+#: A dependency folder, and the files beside it that show an install made it (`cloud_runner._DEP_DIRS`).
+DEP_DIRS = {
+    "node_modules": ("package.json",),
+    ".venv": ("pyproject.toml", "uv.lock", "requirements.txt", "setup.py", "setup.cfg", "Pipfile"),
+}
+#: One being removed: renamed first, so a broker stopped half way never leaves half an install.
+_GOING = ".canopy-reaped-"
 
 
 def tmp_binds(root: pathlib.Path, runner: dict, slug: str, cwd: str, uid: int, gid: int, *,
@@ -442,24 +455,73 @@ def tmp_binds(root: pathlib.Path, runner: dict, slug: str, cwd: str, uid: int, g
     for leaf, dest in (("tmp", "/tmp"), ("var-tmp", "/var/tmp")):
         mkdir(conversation / leaf, uid, gid, 0o700)
         out.append((str(conversation / leaf), dest))
+    os.utime(conversation)   # in use from now, before the turn's own processes have it mounted (`gc_tmp`)
     return out
 
 
-def _newest_mtime(path: pathlib.Path, enough: float) -> tuple[float, bool]:
-    """(newest mtime under `path`, whether it holds a git repo). Stops at one past `enough`, which
-    is also the answer for a tree that cannot be walked."""
-    newest, repo = os.lstat(path).st_mtime, False
+def _last_change(st: os.stat_result, now: float) -> float:
+    """When a file last changed; one dated in the future (an archive's date) by when it came here."""
+    return st.st_mtime if st.st_mtime <= now else min(st.st_ctime, now)
+
+
+def _installs(dirs: list, files: list, dir_fd: int) -> list[str]:
+    """The dependency folders among one folder's `dirs`; a link to another checkout's is not one."""
+    return [d for d in dirs
+            if (d.startswith(_GOING) or any(m in files for m in DEP_DIRS.get(d, ())))
+            and stat.S_ISDIR(os.lstat(d, dir_fd=dir_fd).st_mode)]
+
+
+def _survey(path: pathlib.Path, now: float) -> tuple[float, bool, bool]:
+    """(when anything under `path` last changed, whether it holds a git repo, whether it holds installed
+    dependencies). What is inside a dependency folder is not asked. `now` for a tree that can't be walked."""
+    newest, repo, deps = _last_change(os.lstat(path), now), False, False
     try:
         for _top, dirs, files, dir_fd in os.fwalk(path):
-            if newest >= enough:
-                break
             repo = repo or ".git" in dirs or ".git" in files
             for name in dirs + files:
                 with contextlib.suppress(OSError):
-                    newest = max(newest, os.lstat(name, dir_fd=dir_fd).st_mtime)
+                    newest = max(newest, _last_change(os.lstat(name, dir_fd=dir_fd), now))
+            inside = _installs(dirs, files, dir_fd)
+            deps = deps or bool(inside)
+            dirs[:] = [d for d in dirs if d not in inside]
     except (OSError, RecursionError):
-        newest = max(newest, enough)
-    return newest, repo
+        newest = now
+    return newest, repo, deps
+
+
+def _drop_dependencies(path: pathlib.Path) -> int:
+    """Remove the dependency folders under `path` -> bytes. The tree is a turn user's to change, so every
+    step is opened from the folder above it and no link is followed. Each folder's own time is put back:
+    this is not use of it."""
+    freed = 0
+    with contextlib.suppress(OSError, RecursionError):
+        for _top, dirs, files, dir_fd in os.fwalk(path):
+            inside = _installs(dirs, files, dir_fd)
+            dirs[:] = [d for d in dirs if d not in inside]
+            if not inside:
+                continue
+            was = os.fstat(dir_fd)
+            for name in inside:
+                with contextlib.suppress(OSError):
+                    going = name if name.startswith(_GOING) else f"{_GOING}{name}-{time.time_ns()}"
+                    if going != name:
+                        os.rename(name, going, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                    freed += _tree_bytes(going, dir_fd)
+                    shutil.rmtree(going, ignore_errors=True, dir_fd=dir_fd)
+            os.utime(dir_fd, ns=(was.st_atime_ns, was.st_mtime_ns))
+    return freed
+
+
+def _tree_bytes(name, dir_fd: int | None = None) -> int:
+    """What removing the tree gives back: a file with another name elsewhere counts for its share."""
+    total = 0
+    with contextlib.suppress(OSError, RecursionError):
+        for _top, _dirs, files, fd in os.fwalk(name, dir_fd=dir_fd):
+            for f in files:
+                with contextlib.suppress(OSError):
+                    st = os.lstat(f, dir_fd=fd)
+                    total += st.st_blocks * 512 // max(1, st.st_nlink)
+    return total
 
 
 def _disk_pct(path: pathlib.Path) -> float:
@@ -467,19 +529,58 @@ def _disk_pct(path: pathlib.Path) -> float:
     return 100 * use.used / use.total
 
 
-def gc_tmp(root: pathlib.Path, runner: dict, *, now: float | None = None, disk_pct=_disk_pct) -> list[str]:
-    """Remove the temp folders of conversations idle past their age."""
+def _last_turn(state: pathlib.Path, conversation: str, now: float) -> float:
+    """When the conversation last wrote its transcript, 0 when it has none here: one can go on for hours
+    without a change to its files."""
+    newest = 0.0
+    with contextlib.suppress(OSError):
+        for entry in os.scandir(state / "transcripts" / conversation):
+            with contextlib.suppress(OSError):
+                newest = max(newest, _last_change(entry.stat(follow_symlinks=False), now))
+    return newest
+
+
+def tmps_mounted(base: pathlib.Path) -> set[str] | None:
+    """The conversations with a turn running, by what its processes have mounted from `base`
+    (<runner>/agents/<slug>/tmp); None when that can't be told."""
+    return mounted_under(base, 4)
+
+
+def gc_tmp(root: pathlib.Path, runner: dict, *, now: float | None = None, disk_pct=_disk_pct,
+           mounted=tmps_mounted) -> dict[str, int]:
+    """Clear the temp folders of conversations with no turn running: a folder idle past its age, and,
+    sooner, the installed dependencies in one that stays. -> {"<slug>/tmp/<conversation>": bytes}."""
     now = now or time.time()
-    gone = []
+    gone: dict[str, int] = {}
     agents = runner_root(root, runner["id"]) / "agents"
+    full = lambda: disk_pct(root) >= TMP_PRESSURE_PCT  # noqa: E731
+
+    def free(entry: pathlib.Path) -> bool:
+        """No turn has it, nor was it given to one since this pass began (`tmp_binds`). Asked right
+        before each removal."""
+        running = mounted(entry.parent)
+        return running is not None and entry.name not in running and os.lstat(entry).st_mtime <= now
+
+    kept: list[tuple[float, str, pathlib.Path]] = []
     for state in sorted(agents.iterdir()) if agents.is_dir() else []:
         base = state / "tmp"
         for entry in sorted(base.iterdir()) if base.is_dir() else []:
             plain, with_repo = TMP_MAX_AGE_SECONDS, TMP_REPO_MAX_AGE_SECONDS
-            if disk_pct(root) >= TMP_PRESSURE_PCT:
+            if full():
                 plain, with_repo = TMP_PRESSURE_AGE_SECONDS, TMP_MAX_AGE_SECONDS
-            newest, repo = _newest_mtime(entry, now - plain)
-            if now - newest > (with_repo if repo else plain):
+            try:
+                newest, repo, deps = _survey(entry, now)
+            except OSError:
+                continue
+            idle, name = now - max(newest, _last_turn(state, entry.name, now)), f"{state.name}/tmp/{entry.name}"
+            if idle > (with_repo if repo else plain) and free(entry):
+                gone[name] = _tree_bytes(entry)
                 shutil.rmtree(entry, ignore_errors=True)
-                gone.append(f"{state.name}/tmp/{entry.name}")
+            elif deps:
+                kept.append((idle, name, entry))
+    # The longest idle first, and on a filling disk only until it no longer is.
+    for idle, name, entry in sorted(kept, key=lambda k: -k[0]):
+        due = idle > TMP_DEPS_AGE_SECONDS or (idle > TMP_DEPS_PRESSURE_AGE_SECONDS and full())
+        if due and free(entry):
+            gone[name] = _drop_dependencies(entry)
     return gone

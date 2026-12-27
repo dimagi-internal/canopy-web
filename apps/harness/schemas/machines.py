@@ -22,6 +22,7 @@ class DiskAgentIn(Schema):
     agent: str = Field(max_length=100)
     sessions_mb: int = Field(ge=0, le=10**9)
     caches_mb: int = Field(ge=0, le=10**9)
+    temp_mb: int = Field(0, ge=0, le=10**9)
     other_mb: int = Field(ge=0, le=10**9)
 
 
@@ -46,6 +47,7 @@ class DiskUseIn(Schema):
     session_count: int = Field(0, ge=0, le=10**6)  # all there are
     shared_mb: int = Field(0, ge=0, le=10**9)  # the runner's own files, and what its agents share
     folders: list[DiskFolder] = Field(default=[], max_length=100)  # of no runner
+    other_runners_mb: int | None = Field(None, ge=0, le=10**9)  # all the machine's other runners hold
 
 
 class MachineSampleIn(Schema):
@@ -212,6 +214,7 @@ class DiskAgentOut(Schema):
     mb: int
     sessions_mb: int
     caches_mb: int  # downloads and tools of its own, which can be fetched again
+    temp_mb: int = 0  # its conversations' /tmp: what they cloned and installed there
     other_mb: int
     change_mb: int | None = None  # since `compared_to`
 
@@ -243,7 +246,8 @@ class MachineDiskOut(Schema):
     session_count: int
     shared_mb: int  # every agent's: the runner's own files and the plugins
     folders: list[DiskFolder]
-    rest_mb: int  # the system, and what nothing measured
+    other_runners_mb: int = 0  # runners on this machine the caller cannot see, together
+    rest_mb: int  # what nothing measured
     step_seconds: int
     lines: list[str]  # the agents drawn, largest first
     points: list[DiskPointOut]

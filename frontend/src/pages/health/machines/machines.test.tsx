@@ -128,12 +128,13 @@ describe('the pages', () => {
   })
 
   it('says which agents and sessions fill the disk, and names no private one', async () => {
-    const agent = (name: string, mb: number, change: number | null) => ({ agent: name, mb, sessions_mb: mb - 1024, caches_mb: 1024, other_mb: 0, change_mb: change })
+    const agent = (name: string, mb: number, change: number | null) => ({ agent: name, mb, sessions_mb: mb - 1024, caches_mb: 1024, temp_mb: 512, other_mb: 0, change_mb: change })
     const session = { workspace: 'dimagi', title: 'Video render', agent: 'ada', mb: 9 * 1024, change_mb: 8 * 1024 }
     api.getMachine.mockResolvedValue({
       since: iso(0), until: iso(120), step_seconds: 60, machine: machine(), turns_cut: false, turns: [], outside_turns: [],
       disk: {
-        measured_at: iso(90), compared_to: iso(0), partial: false, used_mb: 40 * 1024, shared_mb: 4 * 1024, rest_mb: 9 * 1024,
+        measured_at: iso(90), compared_to: iso(0), partial: false, used_mb: 40 * 1024, shared_mb: 4 * 1024,
+        other_runners_mb: 3 * 1024, rest_mb: 9 * 1024,
         agents: [agent('ada', 20 * 1024, 12 * 1024), ...Array.from({ length: 9 }, (_, i) => agent(`a${i}`, 2048, 0))],
         sessions: [{ ...session, session_id: 's1' }, { ...session, session_id: null, workspace: '', title: '', agent: '' }],
         session_count: 84, folders: [{ name: '/tmp', mb: 1024 }], step_seconds: 3600, lines: ['ada'],
@@ -142,7 +143,8 @@ describe('the pages', () => {
     })
     show('/w/dimagi/machines/i-1')
     const agents = await screen.findByTestId('disk-agents')
-    expect(agents.textContent).toContain('ada20.0 GB+12.0 GB19.0 GB1.0 GB0 MB')
+    expect(agents.textContent).toContain('ada20.0 GB+12.0 GB19.0 GB1.0 GB512 MB0 MB')
+    expect(agents.textContent).toContain('Other runners on this machine3.0 GB')
     expect(agents.textContent).toContain('In use40.0 GB')
     expect(agents.textContent).not.toContain('a8')
     fireEvent.click(screen.getByRole('button', { name: 'Show all 10 agents' }))

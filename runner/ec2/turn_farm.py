@@ -378,9 +378,15 @@ def _newest_farm(share: pathlib.Path) -> pathlib.Path | None:
 
 
 def farms_mounted(share: pathlib.Path, *, proc: pathlib.Path = pathlib.Path("/proc")) -> set[str] | None:
-    """The farms any process on this machine has mounted, by name; None when that cannot be known.
-    Matched on the end of the path: a mount names its source from the top of its filesystem."""
-    pattern = re.compile(rf"/{re.escape(share.parent.name)}/{re.escape(share.name)}/([^/\s]+)")
+    """The farms any process on this machine has mounted, by name; None when that cannot be known."""
+    return mounted_under(share, 2, proc=proc)
+
+
+def mounted_under(folder: pathlib.Path, parts: int, *, proc: pathlib.Path = pathlib.Path("/proc")) -> set[str] | None:
+    """The entries of `folder` any process on this machine has mounted (or mounted something from), by
+    name; None when that cannot be known. Matched on the last `parts` of its path, which start at the
+    runner's id: a mount names its source from the top of its filesystem."""
+    pattern = re.compile("/" + "/".join(map(re.escape, folder.parts[-parts:])) + r"/([^/\s]+)")
     found: set[str] = set()
     try:
         pids = [p for p in os.listdir(proc) if p.isdigit()]

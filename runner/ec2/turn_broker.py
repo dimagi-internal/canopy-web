@@ -96,7 +96,16 @@ from turn_names import (
     turn_home,
     unit_name,
 )
-from turn_upkeep import AGENT_LOCKS, CARE_LOOP_SECONDS, agent_argv, clear_turn, maintain, run_reply, trim_caches
+from turn_upkeep import (
+    AGENT_LOCKS,
+    CARE_LOOP_SECONDS,
+    agent_argv,
+    clear_tmp,
+    clear_turn,
+    maintain,
+    run_reply,
+    trim_caches,
+)
 from turn_users import (
     ATTACHMENTS_REL,
     ensure_user,
@@ -590,6 +599,7 @@ def serve(path: str = SOCKET_PATH) -> None:
     _every(60, "maintain", lambda: maintain(root, server.runners))
     # Its own loop: it takes minutes, and `maintain` keeps the turn users' egress.
     _every(CARE_LOOP_SECONDS, "caches", lambda: trim_caches(root, server.runners))
+    _every(CARE_LOOP_SECONDS, "tmp", lambda: clear_tmp(root, server.runners))
     server.serve_forever()
 
 
