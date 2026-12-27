@@ -99,6 +99,28 @@ def test_ranges_and_lists(stock, world):
     assert names({"name": ["a", *map(str, range(199))]}) == "a"
 
 
+@pytest.mark.parametrize("field", ["id", "name", "size"])
+def test_an_empty_list_matches_nothing_wherever_records_are_read(stock, world, field):
+    from apps.workspace_apps.agent_host import Host
+
+    _fill(stock, [{"name": "a", "size": 1, "shown": True}, {"name": "b", "shown": True}])
+    where = {field: []}
+    page = _get(_client(world["viewer"]), where=where, count=True, limit=1)
+    assert (page.json(), page[paging.COUNT], page[paging.MORE]) == ([], "0", "false")
+    after = _get(_client(world["viewer"]), limit=1)[paging.NEXT]
+    assert _get(_client(world["viewer"]), where=where, limit=1, after=after).json() == []
+    seen = services.read_page(stock, roles={"public"}, collection="item", public=True, where=where, count=True)
+    assert (seen.rows, seen.count) == ([], 0)
+    told = Host().query("dimagi", "stock", world["viewer"], collection="item", where=where, order="", limit=5, count=True)
+    assert (told["records"], told["count"], told["more"]) == ([], 0, False)
+
+
+def test_a_pages_source_may_not_be_published_with_an_empty_list(world):
+    page = {**APP["pages"][0], "sources": [{"alias": "none", "collection": "item", "where": {"name": []}}]}
+    r = _client(world["admin"]).post("/api/workspace-apps/dimagi/", {"manifest": {**APP, "pages": [page]}}, content_type=J)
+    assert r.status_code == 422 and "sources[0].where.name" in r.json()["detail"], r.content
+
+
 @pytest.mark.parametrize("q, why", [
     ({"where": {"name": [str(i) for i in range(201)]}}, "at most 200"),
     ({"where": {"name": {"gt": "a"}}}, "not a number or a date"),

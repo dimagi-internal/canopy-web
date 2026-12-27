@@ -48,7 +48,7 @@ export interface PageVault extends VaultServer {
 type Place = Pick<Kept, 'id' | 'created_at' | 'updated_at'>
 /** Whether a record's id or time is `want`: a value, one of a list, or in a range of times. */
 function meets(value: number | string, want: unknown): boolean {
-  if (Array.isArray(want)) return !want.length || want.some((w) => meets(value, w))
+  if (Array.isArray(want)) return want.some((w) => meets(value, w))
   if (typeof value === 'number') return value === want
   const at = (v: unknown) => new Date(String(v)).getTime()
   if (typeof want !== 'object' || want === null) return at(value) === at(want)
