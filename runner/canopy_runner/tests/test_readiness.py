@@ -104,3 +104,17 @@ def test_a_note_the_locale_cannot_encode_is_still_recorded(tmp_path, monkeypatch
     cfg = _cfg(tmp_path)
     readiness.mark_failed(cfg, "turn failed: ✗ 发送失败 🙃")
     assert readiness.compute(cfg) == (False, "turn failed: ✗ 发送失败 🙃")
+
+
+def test_a_full_disk_is_not_ready_and_says_so(tmp_path, monkeypatch):
+    """It reported ready, took a message and could not start the session: the message was lost."""
+    from collections import namedtuple
+
+    usage = namedtuple("usage", "total used free")
+    free = {"bytes": 200 << 20}
+    monkeypatch.setattr(readiness.cdp_control, "cdp_healthy", lambda **kw: False)   # what it brought down
+    monkeypatch.setattr(readiness.shutil, "disk_usage", lambda p: usage(0, 0, free["bytes"]))
+    ready, note = readiness.compute(_cfg(tmp_path))
+    assert not ready and "disk is almost full (200 MB free" in note
+    free["bytes"] = readiness.DISK_FLOOR_BYTES
+    assert readiness.compute(_cfg(tmp_path)) == (False, "emdash CDP unreachable")

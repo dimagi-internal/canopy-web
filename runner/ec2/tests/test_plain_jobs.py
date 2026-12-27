@@ -538,6 +538,27 @@ def _said(mod, monkeypatch):
     return lines
 
 
+def test_a_job_service_that_is_down_is_a_red_check_and_a_box_not_meant_for_jobs_has_none(ticking, monkeypatch):
+    """Every cloud box had stopped taking jobs, and only an agent that needed one found out."""
+    _said(ticking, monkeypatch)
+    answer = dict(STATUS)
+
+    def broker(op, *a, **k):
+        if answer.get("down"):
+            raise ticking.JobRefused("not answering")
+        return answer
+
+    monkeypatch.setattr(ticking, "_job_broker", broker)
+    check = lambda: (ticking._job_can_run(), (ticking._HEALTH.get("jobs") or {}).get("status"))  # noqa: E731
+    assert check() == (True, "ok")
+    answer["down"] = True
+    assert check() == (False, "fail") and "not answering" in ticking._HEALTH["jobs"]["detail"]
+    answer.update(down=False, wedged=True)
+    assert check() == (False, "fail")
+    answer.update(wedged=False, locked=True)
+    assert check() == (False, None)
+
+
 def test_no_broker_is_logged_once_per_change_not_each_tick(ticking, monkeypatch):
     lines = _said(ticking, monkeypatch)
     answer = {}

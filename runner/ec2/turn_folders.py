@@ -445,6 +445,46 @@ def tmp_binds(root: pathlib.Path, runner: dict, slug: str, cwd: str, uid: int, g
     return out
 
 
+def turn_tmp_name(turn: str) -> str:
+    """Short: a unix socket's whole path has 108 bytes, and tools make theirs under TMPDIR."""
+    return f"turn-{turn[:13]}"
+
+
+def turn_tmp(root: pathlib.Path, runner: dict, slug: str, cwd: str, turn: str, uid: int, gid: int) -> dict:
+    """The turn's own folder in its conversation's /tmp (`tmp_binds`, made first), as the TMPDIR its
+    tools use: `clear_turn_tmp` removes it with the turn. Claude Code's own folder, its scratchpad
+    among it, would follow TMPDIR, so it is named too: it stays in /tmp for the next turn."""
+    env = {"TMPDIR": "/tmp", "CLAUDE_CODE_TMPDIR": "/tmp"}
+    tmp = agent_state(root, runner["id"], slug) / "tmp" / encode_project_dir(os.path.normpath(cwd))[:255] / "tmp"
+    flags, name = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, turn_tmp_name(turn)
+    # The agent's turns can write in /tmp, so nothing there is followed. Anything in the way: /tmp itself.
+    with contextlib.suppress(OSError):
+        parent = os.open(tmp, flags)
+        try:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(name, 0o700, dir_fd=parent)
+            fd = os.open(name, flags, dir_fd=parent)
+            try:
+                os.fchown(fd, uid, gid)
+            finally:
+                os.close(fd)
+            env["TMPDIR"] = f"/tmp/{name}"
+        finally:
+            os.close(parent)
+    return env
+
+
+def clear_turn_tmp(root: pathlib.Path, runner_id: str, turn: str) -> None:
+    """Remove a finished turn's TMPDIR (`turn_tmp`). One with a git repo in it stays with the
+    conversation's /tmp (`gc_tmp`): work there may exist nowhere else."""
+    if not TURN_ID.fullmatch(turn):
+        return
+    for path in (runner_root(root, runner_id) / "agents").glob(f"*/tmp/*/tmp/{turn_tmp_name(turn)}"):
+        if path.is_symlink() or any(".git" in dirs or ".git" in files for _top, dirs, files in os.walk(path)):
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def _newest_mtime(path: pathlib.Path, enough: float) -> tuple[float, bool]:
     """(newest mtime under `path`, whether it holds a git repo). Stops at one past `enough`, which
     is also the answer for a tree that cannot be walked."""
