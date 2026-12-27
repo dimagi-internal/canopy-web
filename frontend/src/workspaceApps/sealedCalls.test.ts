@@ -80,6 +80,7 @@ describe('an app’s calls on an encrypted collection', () => {
     expect(await titles({ order: 'amount' })).toBe('yzxw')
     expect(await titles({ where: { kind: 'a' }, order: 'created_at' })).toBe('xzw')
     expect(await titles({ where: { kind: ['b', 'c'] } })).toBe('y')
+    expect(await titles({ where: { kind: [] } })).toBe('')
     expect(await titles({ where: { kind: 'a' }, order: '-title', limit: 1 })).toBe('z')
     expect(JSON.stringify(s.sent.filter((o) => o.op === 'query'))).not.toMatch(/kind|amount|title/)
     await expect(titles({ where: { nope: 1 } })).rejects.toThrow('not a field')

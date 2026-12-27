@@ -88,6 +88,7 @@ it('answers a read a page at a time, by id and by its own times, as the server d
   const titles = async (where: Record<string, unknown>) =>
     (await call({ op: 'query', collection: 'entry', order: 'created_at', where }) as Rows).map((r) => r.title)
   expect(await titles({ id: [all[0].id, all[2].id] })).toEqual(['Made up', 'c'])
+  for (const none of ['id', 'title']) expect(await titles({ [none]: [] })).toEqual([])
   expect(await titles({ created_at: { gt: all[0].created_at, lt: all[3].created_at } })).toEqual(['b', 'c'])
 })
 

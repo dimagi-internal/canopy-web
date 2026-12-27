@@ -318,7 +318,7 @@ Every read of records or tasks says when it was cut. The body stays a plain list
 page starts and how many match (when asked) travel beside it: headers over REST (`answer_headers`), properties on the
 array in a page, fields beside the rows for an agent and an MCP tool. The next page starts at the last row's sort value
 and id, never at a row number, so records added or deleted meanwhile shift nothing; by `created_at` each record is seen
-once. A filter list above `MAX_LIST` values is refused, not cut, and an empty one narrows nothing. `where` also takes a
+once. A filter list above `MAX_LIST` values is refused, not cut, and an empty one matches nothing. `where` also takes a
 range (`gt`, `gte`, `lt`, `lte`) on a number, a date or a record's own times. Tasks say `more` but have no next page: narrow
 the read instead. What an encrypted collection can do of this is in [`app-encryption.md`](app-encryption.md).
 

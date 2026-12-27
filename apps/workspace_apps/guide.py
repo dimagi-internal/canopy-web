@@ -77,8 +77,8 @@ rows.more is true and rows.next is where the next page starts. Never show a cut 
 it: page on with app.query(c, {...same, after: rows.next}) until rows.more is false, or say there is more.
 {count: true} puts how many match on rows.count. A source's rows (data.<alias>) carry more and next too.
 Copying the array (map, filter, spread) loses them, so read them first. where matches a value, a list of
-up to 200 values (any of; more is refused), or a range on a number, a date, created_at or updated_at:
-{size: {gte: 10, lt: 20}}. Order by created_at to see each record once while people add and edit.
+up to 200 values (any of; more is refused; an empty list matches nothing, so leave the field out to match
+every record), or a range on a number, a date, created_at or updated_at: {size: {gte: 10, lt: 20}}. Order by created_at to see each record once while people add and edit.
 In an ENCRYPTED collection the server sees only ids and times, so pages by created_at or updated_at are quick;
 a match, a count with a match, or an order on a field makes the page read and open everything, up to 20,000 records.
 

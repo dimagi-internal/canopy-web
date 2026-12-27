@@ -115,9 +115,7 @@ def check_list(name: str, values: list) -> None:
 
 
 def any_of(column: str, values: list) -> Q:
-    """Records whose value is one of `values` (None: has no value). An empty list narrows nothing."""
-    if not values:
-        return Q()
+    """Records whose value is one of `values` (None: has no value). An empty list matches nothing."""
     q = Q(**{f"{column}__in": [v for v in values if v is not None]})
     return q | Q(**{f"{column}__isnull": True}) if None in values else q
 
