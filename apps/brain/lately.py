@@ -71,7 +71,9 @@ def _why(out: BrainOutput, since: dt.datetime) -> str:
 
 
 def _named(rows, since: dt.datetime | None = None) -> list[dict]:
-    return [{"id": o.pk, "title": o.title, "status": o.status, "why": _why(o, since) if since else ""}
+    """`since` for the ones that were reopened: their why is what the check saw. Without it, why it was left."""
+    return [{"id": o.pk, "title": o.title, "status": o.status,
+             "why": _why(o, since) if since else (o.status_why or "")[:600]}
             for o in sorted(rows, key=lambda o: -o.pk)[:NAMED]]
 
 

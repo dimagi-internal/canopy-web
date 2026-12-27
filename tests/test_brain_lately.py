@@ -78,6 +78,15 @@ def test_fixing_tells_proven_fixes_from_bare_ones_and_counts_only_the_window(w):
     assert (got["unfinished"], [x["id"] for x in got["unfinished_named"]]) == (1, [left.pk])
 
 
+def test_an_unfinished_fix_says_why_it_was_left(w):
+    seen = {"at": _ago(hours=2).isoformat(), "held": False, "why": "it happened again on Tuesday"}
+    finding(w, "accepted", at=_ago(hours=1), judgment={"stakes": "low", "scored": [seen]},
+            status_why="built; waits for Monday's count")
+    finding(w, "accepted", at=_ago(hours=1))
+    got = lately(w)["fixing"]["unfinished_named"]
+    assert [x["why"] for x in got] == ["", "built; waits for Monday's count"]
+
+
 def test_a_fix_that_did_not_hold_says_what_the_check_saw_even_once_fixed_again(w):
     seen = {"at": _ago(hours=2).isoformat(), "held": False, "why": "it happened again on Tuesday"}
     back = finding(w, "done", at=_ago(hours=1), judgment={"stakes": "low", "scored": [seen]}, status_why="fixed again")
