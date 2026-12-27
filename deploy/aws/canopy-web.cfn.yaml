@@ -572,6 +572,9 @@ Resources:
             # ses:SendEmail on it (canopy-email.cfn.yaml, policy canopy-ses-send),
             # and the config set routes bounces/complaints to labs-jj-email-events.
             - { Name: CANOPY_EMAIL_ENABLED, Value: "true" }
+            # Workspace apps' email (docs/architecture/app-email.md). On here sends nothing by itself: every app is off
+            # until a workspace admin turns it on, and the server waits for a bounce probe to come back.
+            - { Name: WORKSPACE_APPS_SEND_EMAIL, Value: "true" }
             # canopy-web's own sealed-connection key (apps/connections/server_key.py); empty = off.
             - { Name: CONNECTIONS_SERVER_KMS_KEY, Value: !Ref ConnectionsServerKmsKey }
             # Its RSA-4096 keys for connections v3 (apps/connections/server_key_rsa.py); empty = off.
