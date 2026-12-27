@@ -73,6 +73,45 @@ def test_a_turn_in_its_own_unit_also_gets_the_kernels_peak(box, tmp_path):
     assert "unit_peak_mb" not in box._turn_memory_take(OTHER)
 
 
+def test_what_a_turn_left_running_in_its_unit_is_its_own(box, tmp_path):
+    """A test run whose shell was ended has no parent in the turn's tree. Machines ran out of
+    memory with some 9 GiB in use that no turn was said to hold."""
+    unit = tmp_path / "cgroup" / "system.slice" / f"canopy-turn-{TURN}-1.service"
+    cgroup = f"0::/system.slice/{unit.name}"
+    unit.mkdir(parents=True)
+    _proc(box.proc, 10, 1, "claude", 280, cgroup=cgroup)
+    _proc(box.proc, 50, 1, "pytest", 2000, cgroup=cgroup)
+    _proc(box.proc, 51, 50, "python", 1000, cgroup=cgroup)
+    (unit / "cgroup.procs").write_text("10\n50\n51\n")
+    box._watch_turn_memory(TURN, 10)
+    box._sample_turn_memory()
+    assert box._TURN_MEMORY[TURN]["now_kb"] == 3280 * MB
+    # The kernel's own figure where it gives one: shared memory once, and no files.
+    (unit / "memory.stat").write_text(f"anon {2500 * MB * 1024}\nfile {9000 * MB * 1024}\nshmem {100 * MB * 1024}\n")
+    (unit / "memory.swap.current").write_text(str(200 * MB * 1024))
+    box._sample_turn_memory()
+    assert box._TURN_MEMORY[TURN]["now_kb"] == 2800 * MB
+    taken = box._turn_memory_take(TURN)
+    assert taken["top"][0] == {"name": "pytest", "mb": 2000}
+
+
+def test_the_most_a_turn_held_lately_is_kept_by_the_minute_and_not_on_disk(box, monkeypatch):
+    at = [6000.0]
+    monkeypatch.setattr(box.time, "monotonic", lambda: at[0])
+    box._update_turn_state(TURN, pid=10)
+    box._watch_turn_memory(TURN, 10)
+    for mb in (400, 2500, 600):
+        _proc(box.proc, 10, 1, "claude", mb)
+        box._sample_turn_memory()
+        at[0] += 5
+    assert list(box._TURN_MEMORY[TURN]["recent"]) == [(100, 2500 * MB)]
+    monkeypatch.setattr(box, "_read_meminfo", lambda: f"MemTotal: {16000 * MB} kB\nMemAvailable: {6000 * MB} kB\n")
+    assert box._may_grow_back_kb() == 1900 * MB
+    at[0] += box.GROW_BACK_MINUTES * 60
+    assert box._may_grow_back_kb() == 0
+    assert "recent" not in json.loads((box._turn_dir(TURN) / "turn.json").read_text())["memory"]
+
+
 def test_every_finish_carries_it_and_a_kept_finish_keeps_it(box, monkeypatch):
     sent = []
     monkeypatch.setattr(box, "_api", lambda m, path, body=None, **kw: sent.append(body) or (200, {}))
