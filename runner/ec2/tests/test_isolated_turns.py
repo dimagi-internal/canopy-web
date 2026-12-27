@@ -40,3 +40,39 @@ def test_any_other_turn_keeps_its_session_to_resume(cloud_runner, tmp_path, monk
     files = _session_files(cloud_runner, tmp_path, monkeypatch, cwd, "sid-1")
     cloud_runner._isolated_forget_turn({"id": "t1"}, cwd, ["sid-1"])
     assert all(f.exists() for f in files)
+
+
+def _spent(cloud_runner, tmp_path, monkeypatch, turn, *, confined=False, code=200):
+    import json
+
+    cwd = tmp_path / "work" / "sessions" / "s"
+    files = _session_files(cloud_runner, tmp_path, monkeypatch, cwd, "sid-1")
+
+    def call(mid, out):
+        return json.dumps({"type": "assistant", "timestamp": "2026-12-27T03:46:00Z", "message": {
+            "id": mid, "model": "m", "content": [], "usage": {"input_tokens": 1, "output_tokens": out}}}) + "\n"
+
+    files[1].write_text(call("m1", 10))
+    sub = files[1].parent / "sid-1" / "subagents" / "agent-a.jsonl"
+    sub.parent.mkdir(parents=True, exist_ok=True)
+    sub.write_text(call("m2", 5))
+    sent = []
+    monkeypatch.setattr(cloud_runner, "_api", lambda m, path, body=None, **kw: (sent.append((path, body)), (code, {}))[1])
+    cloud_runner._report_usage_before_forgetting("r1", turn, cwd, ["sid-1", "", None, "sid-1"], confined=confined)
+    return sent
+
+
+def test_what_a_learning_run_spent_is_reported_before_its_session_goes(cloud_runner, tmp_path, monkeypatch):
+    """The ten-minute scan comes after the deletion, so runs read as free."""
+    [(path, body)] = _spent(cloud_runner, tmp_path, monkeypatch, {"id": "t1", "isolated": True})
+    [report] = body["sessions"]
+    assert (path, report["claude_session"]) == ("/runners/r1/usage", "sid-1")
+    assert [(d["day"], d["output_tokens"]) for d in report["days"]] == [("2026-12-27", 15)]  # its subagent's too
+    _spent(cloud_runner, tmp_path, monkeypatch, {"id": "t1", "isolated": True}, code=503)    # refused: no raise
+
+
+def test_only_a_turn_whose_transcript_goes_reports_at_its_end(cloud_runner, tmp_path, monkeypatch):
+    assert _spent(cloud_runner, tmp_path, monkeypatch, {"id": "t1"}, confined=True) == []
+    monkeypatch.setattr(cloud_runner, "SENSITIVE_DATA_MODE", True)
+    assert _spent(cloud_runner, tmp_path, monkeypatch, {"id": "t1"}) == []
+    assert len(_spent(cloud_runner, tmp_path, monkeypatch, {"id": "t1"}, confined=True)) == 1

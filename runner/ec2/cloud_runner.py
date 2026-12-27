@@ -17663,6 +17663,32 @@ def _maybe_report_usage(runner_id: str) -> None:
         _log(f"usage report: {n} session(s)")
 
 
+def _report_usage_before_forgetting(runner_id: str, turn: dict, cwd: pathlib.Path | None, session_ids, *,
+                                    confined: bool) -> None:
+    """Report what a turn spent when its transcript is about to be deleted (`_isolated_forget_turn`,
+    `_sensitive_data_forget_turn`): the scan every USAGE_INTERVAL_SECONDS would find no file, and the turn would
+    read as free. Token counts only, as every usage report. One try: the deletion never waits for it."""
+    if not (turn.get("isolated") or (SENSITIVE_DATA_MODE and confined)):
+        return
+    ct = _transcript_core()
+    if ct is None or not hasattr(ct, "session_usage"):
+        return
+    workdir = cwd if cwd is not None else pathlib.Path(WORK_DIR) / str(turn.get("id") or "")[:8]
+    reports = []
+    for sid in dict.fromkeys(x for x in session_ids or () if x):
+        path = ct.resolve_cli_transcript(workdir, sid, claude_home=CLAUDE_PROJECTS_HOME)
+        if path is None:
+            continue
+        extra = [p for p in ct.usage_scan.subagent_transcripts(path) if ct.files.is_plain(p)]
+        report = ct.session_usage(path, "", str(workdir), extra)
+        if report:
+            reports.append(report)
+    if reports:
+        code, _ = _api("POST", f"/runners/{runner_id}/usage", {"sessions": reports})
+        if code != 200:
+            _log(f"warn: turn {str(turn.get('id') or '')[:8]}: what it spent was refused ({code}) and is lost")
+
+
 # ── slash commands (the chat composer's `/` autocomplete) ───────────────────
 # What a session on this box can run — `canopy_runner.slash_commands`, the same
 # scan the laptop makes, plus what ACP sessions announced (`remember_acp`).
@@ -20099,10 +20125,22 @@ def _adopted_cwds() -> set[str]:
     return out
 
 
-def _adopted_cleanup(turn_id: str, state: dict, *, keep_state: bool = False) -> None:
+def _adopted_cleanup(turn_id: str, state: dict, *, keep_state: bool = False, session_id: str = "") -> None:
     """What `_run_turn`'s `finally` does for a turn, for one this daemon did not run.
     `keep_state` keeps its (secret-free) state file: a turn that failed to be adopted,
-    kept for diagnosis; the next daemon sweeps it as already reported."""
+    kept for diagnosis; the next daemon sweeps it as already reported. An isolated turn's
+    session goes here too, else a restart would leave what the run read on the box."""
+    turn = {**(state.get("turn") or {}), "id": turn_id}
+    cwd = pathlib.Path(state["cwd"]) if state.get("cwd") else None
+    gone = [*(state.get("session_ids") or []), session_id, state.get("cli_session_id"), turn.get("_resume_id")]
+    try:
+        _report_usage_before_forgetting(str(state.get("runner_id") or _RUNNER_ID), turn, cwd, gone, confined=False)
+    except Exception as exc:  # noqa: BLE001 — the deletion below never waits on a count
+        _log(f"warn: adopted turn {turn_id[:8]}: could not report what it spent: {exc}")
+    try:
+        _isolated_forget_turn(turn, cwd, gone)
+    except Exception as exc:  # noqa: BLE001 — the rest of the cleanup still runs
+        _log(f"warn: adopted turn {turn_id[:8]}: could not delete its session: {exc}")
     remove_turn_env(str(turn_id))
     _remove_agent_token(str(turn_id))
     _remove_scoped_token(str(turn_id))
@@ -20144,6 +20182,7 @@ def _adopt_turn(runner_id: str, turn_id: str, state: dict) -> None:
 
     _TURN_ENV.relay_turn = turn_id
     keep_state = False
+    cli_session_id = ""
     # Everything inside the try whose finally unstages: any raise lets go of what
     # adoption reserved (`_reserve_adopted_connections`).
     try:
@@ -20201,10 +20240,7 @@ def _adopt_turn(runner_id: str, turn_id: str, state: dict) -> None:
         _TURN_ENV.relay_turn = ""
         _ADOPTED.discard(turn_id)
         _unstage_connections(turn_id)   # idempotent: whatever exit skipped the one above
-        if keep_state:
-            _adopted_cleanup(turn_id, state, keep_state=True)
-        else:
-            _adopted_cleanup(turn_id, state)
+        _adopted_cleanup(turn_id, state, keep_state=keep_state, session_id=cli_session_id)
         with _TURNS_LOCK:
             _IN_FLIGHT.pop(turn_id, None)
             _STARTED_AT.pop(turn_id, None)
@@ -20662,7 +20698,8 @@ def _run_turn(runner_id: str, turn: dict) -> None:
                 _record_session_resume(runner_id, _turn, sid)
                 recorded["sid"] = sid
                 if _relay_turn_id() == turn_id:
-                    _update_turn_state(turn_id, cli_session_id=sid)
+                    _update_turn_state(turn_id, cli_session_id=sid,
+                                       session_ids=list(getattr(_TURN_ENV, "session_ids", None) or []))
 
         # A confined chat turn is never a binding, so `/streams` never lists it: it
         # tails its own transcript while it runs (`_TurnTail`), through the same
@@ -20838,6 +20875,11 @@ def _run_turn(runner_id: str, turn: dict) -> None:
     except Exception as exc:  # noqa: BLE001 — a worker must never take the loop down
         _log(f"turn {turn_id[:8]} worker crashed: {exc}")
     finally:
+        gone = [*(getattr(_TURN_ENV, "session_ids", None) or []), forget["resumed"], forget["cli_session_id"]]
+        try:
+            _report_usage_before_forgetting(runner_id, turn, forget["cwd"], gone, confined=forget["confined"])
+        except Exception as exc:  # noqa: BLE001 — a count never keeps what must go
+            _log(f"warn: could not report what turn {str(turn_id)[:8]} spent: {exc}")
         # A sensitive-data turn's leftovers go however it ended: refused, unconfinable,
         # failed, raised or done. AFTER the rows above shipped, on the way that got
         # there: they are how a confined turn's reply reaches the asker, and canopy-web
@@ -20845,16 +20887,12 @@ def _run_turn(runner_id: str, turn: dict) -> None:
         try:
             _sensitive_data_forget_turn(
                 str(turn_id), forget["cwd"],
-                [*(getattr(_TURN_ENV, "session_ids", None) or []), forget["resumed"],
-                 forget["cli_session_id"]],
-                forget["confined"], keep=forget["keep"], attachments=forget["attachments"])
+                gone, forget["confined"], keep=forget["keep"], attachments=forget["attachments"])
         except Exception as exc:  # noqa: BLE001 — the secrets below must still go
             _log(f"warn: sensitive-data cleanup for {str(turn_id)[:8]} failed: {exc}")
         try:
             # A learning run's turn keeps nothing of what it read on this box (canopy-web `harness.isolation`).
-            _isolated_forget_turn(turn, forget["cwd"],
-                                  [*(getattr(_TURN_ENV, "session_ids", None) or []), forget["resumed"],
-                                   forget["cli_session_id"]])
+            _isolated_forget_turn(turn, forget["cwd"], gone)
         except Exception as exc:  # noqa: BLE001 — the secrets below must still go
             _log(f"warn: isolated-turn cleanup for {str(turn_id)[:8]} failed: {exc}")
         _TURN_ENV.session_ids = None
