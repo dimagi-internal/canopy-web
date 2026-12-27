@@ -3,8 +3,15 @@
 Served by `GET /api/workspace-apps/{ws}/{key}/guide` (`get_workspace_app_guide`)
 with the app's current composed manifest. Keep it in step with `overlay.py`:
 every op named here is one `_apply` handles, with the same rules.
+
+Whole, it is the contract plus every page's code: 380,000 characters for the bundled Hiring app. `brief`
+is what an agent starts from: the rules every change needs, the names of the other topics, and the
+manifest without code. One page's code and one topic are then asked for by name. A new part of `CONTRACT`
+needs nothing here: a paragraph that opens with a heading in capitals is a topic (`topics`).
 """
 from __future__ import annotations
+
+import re
 
 CONTRACT = """\
 You are changing an installed canopy app for a person who is not a developer. You never edit the
@@ -90,6 +97,7 @@ first write, call canopy.connection.begin() first thing in the onClick: it opens
 a full minute rejects with a sentence. Not connected, the message says where and the rejection has
 e.connect_url: a button that calls canopy.navigate(e.connect_url) asks the viewer and opens it in a new
 tab. Only on a member's page, never a public one and never a draft's test copy.
+
 GOOGLE DRIVE: the same calls with provider "google" reach the VIEWER's own Drive (as "viewer" only),
 relative to https://www.googleapis.com/drive/v3/: reads GET files, GET files/<id>, GET
 files/<id>/listLabels, and GET files/<id>/content, a file's bytes: body {base64, size}, at most 10 MB (a
@@ -253,3 +261,61 @@ should open the draft's test copy and try it before publishing. Never claim it i
 asked onto the draft by a maintainer (an agent helping), you may read, change, test and check this
 draft only; publishing is theirs, and a 403 on publish is that rule, not a fault.
 """
+
+_HEADING = re.compile(r"\n\n(?=([A-Z][A-Z'-]*(?: [A-Z][A-Z'-]*)*)(?=[ :(]))")
+
+#: The parts every change needs, in `CONTRACT`'s order. Any other is a topic, listed and asked for by name.
+CORE = ("FIRST", "OPERATIONS", "CODE", "WHAT THE TEMPLATE DECLARES", "LIMITS", "ALWAYS")
+
+
+def topics() -> dict[str, str]:
+    """`CONTRACT` in its named parts, in order. The opening has no heading: "START"."""
+    parts = _HEADING.split(CONTRACT)
+    return {"START": parts[0], **{parts[i]: parts[i + 1].strip() for i in range(1, len(parts), 2)}}
+
+
+def brief_contract() -> str:
+    parts = topics()
+    more = [name for name in parts if name not in ("START", *CORE)]
+    return "\n\n".join([parts["START"], *(parts[name] for name in CORE if name in parts),
+                        "MORE TOPICS, each asked for with topic=<name> when the work touches it: " + "; ".join(more) + "."])
+
+
+def _plain(value):
+    """Without what is empty or off, and without `origin` where it is the template's."""
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()
+                if v not in (None, "", [], {}) and v is not False and not (k == "origin" and v == "template")}
+    return [_plain(v) for v in value] if isinstance(value, list) else value
+
+
+def _page(p: dict) -> dict:
+    fills = {slot: [{"key": f.get("key"), "code_bytes": len((f.get("code") or "").encode())} for f in fl]
+             for slot, fl in (p.get("fills") or {}).items() if fl}
+    return {**_plain({k: v for k, v in p.items() if k not in ("code", "fills")}),
+            **({"code_bytes": len(p["code"].encode())} if p.get("code") else {}), **({"fills": fills} if fills else {})}
+
+
+def summary(m: dict) -> dict:
+    """The manifest to work from: every collection, field, action, setting and page, and no code, sample
+    records, check steps, store listing or release notes."""
+    left_out = ("pages", "fixtures", "scenarios", "listing", "changelog", "bundle", "shared", "samples")
+    fixtures = {c: {"count": len(rows), "as": [r["_as"] for r in rows if isinstance(r, dict) and r.get("_as")]}
+                for c, rows in (m.get("fixtures") or {}).items()}
+    return {**_plain({k: v for k, v in m.items() if k not in left_out}),
+            "pages": [_page(p) for p in m.get("pages") or []], "fixtures": fixtures,
+            "scenarios": [s.get("name") for s in m.get("scenarios") or []],
+            **({"shared_bytes": len(m["shared"].encode())} if m.get("shared") else {}),
+            **({"samples": sorted(m["samples"])} if m.get("samples") else {})}
+
+
+def one_page(m: dict, slug: str) -> tuple[dict | None, dict]:
+    """The page called `slug`, whole, and the manifest beside it: only the code every page shares, which its
+    own code may call."""
+    page = next((p for p in m["pages"] if p["slug"] == slug), None)
+    return page, {"shared": m["shared"]} if page and m.get("shared") else {}
+
+
+LEFT_OUT = ("This is the brief guide. A page's `code_bytes` stands for its code: ask with page=<slug> (it brings the app's `shared` code too). Sample records are "
+            "counted, with the aliases a check may name; checks are named; what is empty or off is not listed. "
+            "Without `brief` you get the whole manifest.")

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 import aws_broker
 import broker_base
@@ -101,7 +102,12 @@ def daemon():
     def ask(line: bytes):
         with connect() as conn:
             conn.sendall(line)
-            return json.loads(conn.makefile().readline())
+            answer = json.loads(conn.makefile().readline())
+        # Answered before its slot is free again: the next request would be told "busy".
+        until = time.monotonic() + 10
+        while server._slots._value < 2 and time.monotonic() < until:
+            time.sleep(0.005)
+        return answer
     ask.uid, ask.connect = uid, connect
     yield ask
     server.shutdown()

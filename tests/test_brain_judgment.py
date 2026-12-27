@@ -155,6 +155,7 @@ def test_a_fix_shipped_in_a_session_still_reaches_the_finding_it_repeats_or_that
     again = _emit(nxt, src2, link=link)
     assert again.pk == first.pk and again.judgment["link"] == link
     findings.set_status(BrainOutput.objects.get(pk=first.pk), "done", by=w["owner"])
+    BrainSource.objects.get(pk=src2).session.messages.update(created_at=timezone.now())       # said since it was done
     back = _emit(nxt, src2, link=link, confidence=0.7)
     assert back.pk != first.pk and back.recurs_of_id == first.pk
 

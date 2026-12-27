@@ -261,7 +261,7 @@ follows the operator's turn mode and rails. What makes it a learning run:
   A missing `index` is found and written in; the sources evidence names are cited. Emits spend a budget of their own per run turn
   (`mcp.rate_limit`, `BRAIN_RUN_WRITE_LIMIT`), not the accountable admin's.
 - **`brain_link_fix`** puts the pull request or task on a finding the run itself saw last, by id alone
-  (`findings.add_link`): a long run's conversation is compacted, and its login reads no output (`outputs.visible_to`).
+  (`findings.add_link`), also once it was marked `done`: a long run's conversation is compacted, and its login reads no output (`outputs.visible_to`).
 - The run's conversation holds the words it read. It has no creator and no participant and is not runner-discovered, so
   no session leg reads it and nor do its turns' content routes (`turn_access` asks the session's ACL): nobody reads it
   in canopy-web, the operator's admins included. When a source it read is removed the cascade deletes its content.

@@ -377,6 +377,10 @@ Template pages draw what the workspace adds without knowing it (`FieldInputs` /
    the access), by the person's own MCP client (`get_workspace_app_guide` →
    `start_workspace_app_draft` → `add_workspace_app_change` → `check_workspace_app_draft`,
    under the person's own rights), or by the page's own forms.
+   The guide is whole by default (every rule, every page's code: 380,000 characters for Hiring).
+   `brief=true` gives the rules every change needs and the app without code, sample records or
+   check steps; `page=<slug>` one page whole; `topic=<name>` one part of the rules (`guide.topics`:
+   each paragraph of `CONTRACT` that opens with a heading in capitals). Agents are pointed at brief.
 3. **Check**: the scenarios run on a scratch copy; the workspace can add its own.
 4. **Publish** (`services.publish`) is refused while anything is quarantined or a check
    fails. A change to what the public sees or who can do what needs a workspace admin:

@@ -7,7 +7,7 @@ import { useState, type JSX, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { Button } from 'canopy-ui/ui'
 
-import { bulkTasks, type BulkResult, type Task, type TaskActionName, type TaskPatch } from '@/api/work'
+import { bulkTasks, type BulkResult, type Task, type TaskActionName, type TaskPatch, type TaskStatus } from '@/api/work'
 
 import { PRIORITIES, STATUS_ORDER, agentName, statusName } from './meta'
 import type { Directory } from './useDirectory'
@@ -73,7 +73,7 @@ export function BulkBar({
     <div className="sticky bottom-3 z-30 mt-3 rounded-lg border border-border bg-card px-3 py-2 text-[12px] shadow-lg" role="region" aria-label="Change selected tasks">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium text-foreground">{keys.length} selected</span>
-        <Choose label="Set status" disabled={busy} onPick={(v) => patch({ status: v })}>
+        <Choose label="Set status" disabled={busy} onPick={(v) => patch({ status: v as TaskStatus })}>
           {STATUS_ORDER.map((s) => (
             <option key={s} value={s}>
               {statusName(s, names)}

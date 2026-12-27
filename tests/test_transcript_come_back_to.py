@@ -130,6 +130,22 @@ def test_a_new_file_that_opens_with_the_old_history_is_read_once(session):
     assert [m["text"] for m in got.messages] == [f"a {n}" for n in range(12)]
 
 
+def test_two_files_with_one_history_that_took_turns_are_read_once(session):
+    """Each file opens with the same calls and ends its own way, in words only."""
+    def ending(name, at):
+        return [{"index": (at + n) * BLOCK_STRIDE, "role": "assistant", "text": f"{name} ends {n}"} for n in range(4)]
+
+    files = {"a": _file("h", 9) + ending("a", 9), "b": _file("h", 6) + ending("b", 6)}
+    for _ in range(3):
+        for name, rows in files.items():
+            RunnerBinding.objects.filter(session=session).update(transcript_epochs={})
+            transcript_ingest.record_transcript(session, rows, transcript_id=name)
+    assert len(_texts(session)) == 3 * (13 + 10)
+    got = transcript_read.read(session, skip_repeats=True)
+    assert [m["text"] for m in got.messages] == [
+        *(f"h {n}" for n in range(9)), *(f"a ends {n}" for n in range(4)), *(f"b ends {n}" for n in range(4))]
+
+
 def test_a_file_that_repeats_its_own_records_is_read_once(session):
     rows = _file("a", 9)
     again = [{**r, "index": r["index"] + 9 * BLOCK_STRIDE} for r in rows]

@@ -100,12 +100,51 @@ def test_a_clean_run_is_not_looked_into(w):
     assert not FailureInvestigation.objects.exists()
 
 
-def test_two_bad_runs_in_a_row_go_to_the_accountable_person(w):
+def _debugger_ends():
+    [debug] = auto_debug.debug_turns()
+    Turn.objects.filter(pk=debug.pk).update(status=Turn.RUNNING, started_at=timezone.now())
+    debug.refresh_from_db()
+    harness.finish_turn(debug, status=Turn.DONE, result_note="stopped")
+
+
+def _handler():
+    [alert] = _raised()
+    return alert.handler_user_id
+
+
+def test_two_bad_runs_in_a_row_stay_with_the_agent_while_it_looks(w):
     _blind(w)
     _raised()
     _blind(w)
     [alert] = _raised()
+    assert (alert.handler_agent_id, alert.handler_user_id) == (w["op"].pk, None)
+    assert "Nothing is needed" in alert.body
+
+
+@pytest.mark.parametrize("status", [FailureInvestigation.OPEN, FailureInvestigation.HELD,
+                                    FailureInvestigation.DEBUGGER_FAILED])
+def test_two_bad_runs_go_to_the_accountable_person_once_no_agent_has_it(w, status):
+    _blind(w)
+    _blind(w)
+    _debugger_ends()
+    FailureInvestigation.objects.update(status=status)
+    [alert] = _raised()
     assert alert.handler_user_id == w["owner"].pk and "failed twice in a row" in alert.body
+
+
+def test_a_fix_no_run_has_tried_yet_is_not_a_person_s(w):
+    _blind(w)
+    _blind(w)
+    auto_debug.resolve(FailureInvestigation.objects.get(), note="fixed", by=w["op"].user)
+    _debugger_ends()
+    assert _handler() is None
+
+
+def test_a_fix_that_did_not_hold_is_a_person_s_even_while_the_agent_looks_again(w):
+    _blind(w)
+    auto_debug.resolve(FailureInvestigation.objects.get(), note="fixed", by=w["op"].user)
+    _blind(w)
+    assert _handler() == w["owner"].pk
 
 
 def test_a_person_the_investigation_was_handed_to_is_not_told_twice(w):

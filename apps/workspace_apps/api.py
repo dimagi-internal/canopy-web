@@ -531,15 +531,31 @@ def _open_draft(request: HttpRequest, workspace: str, key: str, *,
 @router.get("/workspace-apps/{workspace}/{key}/guide", response=GuideOut,
             summary="How to change this app for a person: the operations, and the app as it is now")
 @gate("member")
-def get_workspace_app_guide(request: HttpRequest, workspace: str, key: str) -> GuideOut:
-    """Read this before adding changes. `manifest` is the open draft's composed
-    manifest if there is one, else the live one."""
+def get_workspace_app_guide(request: HttpRequest, workspace: str, key: str, brief: bool = False,
+                            page: str = "", topic: str = "") -> GuideOut:
+    """Read this before adding changes. Start with `brief=true`: the rules every change needs and the
+    app without its pages' code. Then `page=<slug>` for the one page you will change, and
+    `topic=<name>` for a part `topics` lists. With none of them you get every rule and every page's
+    code, up to 400,000 characters. `manifest` is the open draft's composed manifest if there is one,
+    else the live one."""
     inst = _installation(request, workspace, key, enabled=False)
     v = services.open_draft(inst)
     if not (v is not None and access.is_helper(request.user, v)):
         _require_maintain(request, inst)
     m = services.effective(v)[0] if v else inst.manifest
-    return GuideOut(contract=guide.CONTRACT, manifest=m, draft=v.pk if v else None)
+    draft, parts = v.pk if v else None, guide.topics()
+    if page or topic:
+        one, beside = guide.one_page(m, page)
+        if page and one is None:
+            raise HttpError(404, f"no page '{page}'; this app has: {', '.join(p['slug'] for p in m['pages'])}")
+        if topic and topic.upper() not in parts:
+            raise HttpError(404, f"no topic '{topic}'; there are: {', '.join(parts)}")
+        return GuideOut(contract=parts[topic.upper()] if topic else "", manifest=guide.summary(m) if brief else beside,
+                        draft=draft, left_out="Only what you named. " + guide.LEFT_OUT, topics=list(parts), page=one)
+    if brief:
+        return GuideOut(contract=guide.brief_contract(), manifest=guide.summary(m), draft=draft,
+                        left_out=guide.LEFT_OUT, topics=list(parts))
+    return GuideOut(contract=guide.CONTRACT, manifest=m, draft=draft, topics=list(parts))
 
 
 @router.get("/workspace-apps/{workspace}/{key}/versions", response=list[VersionOut],

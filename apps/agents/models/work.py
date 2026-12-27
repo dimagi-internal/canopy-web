@@ -719,6 +719,8 @@ class AgentTask(models.Model):
     #: Status -> category (Linear's six). Code that judges progress reads these.
     CATEGORY = {SUGGESTED: "triage", BACKLOG: "backlog", TODO: "unstarted",
                 IN_PROGRESS: "started", DONE: "completed", DECLINED: "canceled"}
+    #: Other words people and agents use for a status -> the status.
+    STATUS_SAID = {"completed": DONE, "started": IN_PROGRESS, "cancelled": DECLINED, "canceled": DECLINED}
     #: Status order a list or board shows them in.
     STATUS_ORDER = (SUGGESTED, IN_PROGRESS, TODO, BACKLOG, DONE, DECLINED)
 

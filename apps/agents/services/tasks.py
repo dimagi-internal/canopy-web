@@ -34,7 +34,10 @@ _VALID_TASK_STATUS = set(AgentTask.CATEGORY)
 
 # ---- tasks ----
 def _norm_status(s: str) -> str:
-    return s if s in _VALID_TASK_STATUS else AgentTask.SUGGESTED
+    s = AgentTask.STATUS_SAID.get(s, s)
+    if s not in _VALID_TASK_STATUS:
+        raise ValueError(f"status is one of {', '.join(AgentTask.CATEGORY)}; got {s!r}")
+    return s
 
 
 _TASK_FIELDS = ("title", "next_action", "status", "owner", "assigned", "confidence",
@@ -564,6 +567,8 @@ def patch_task(task: AgentTask, data, *, by_user=None, by_agent=None) -> AgentTa
     tasks. Any change but a snooze wakes a snoozed task."""
     before = work.snapshot(task)
     was_next, was_assigned, was_status = task.next_action, task.assigned, task.status
+    if data.get("status", "") is None:
+        data = {k: v for k, v in data.items() if k != "status"}
     for f in _TASK_FIELDS:
         if f in data:
             setattr(task, f, _norm_field(f, data[f]))

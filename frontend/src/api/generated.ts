@@ -4497,8 +4497,11 @@ export interface paths {
         };
         /**
          * How to change this app for a person: the operations, and the app as it is now
-         * @description Read this before adding changes. `manifest` is the open draft's composed
-         *     manifest if there is one, else the live one.
+         * @description Read this before adding changes. Start with `brief=true`: the rules every change needs and the
+         *     app without its pages' code. Then `page=<slug>` for the one page you will change, and
+         *     `topic=<name>` for a part `topics` lists. With none of them you get every rule and every page's
+         *     code, up to 400,000 characters. `manifest` is the open draft's composed manifest if there is one,
+         *     else the live one.
          */
         readonly get: operations["get_workspace_app_guide"];
         readonly put?: never;
@@ -25124,7 +25127,9 @@ export interface paths {
          *     message this run read, or the whole output is refused (422) naming the piece and why: fix it and emit again. The
          *     words are scrubbed. The same output twice is one, and one whose `key` matches an open finding of this learner and
          *     subject (or one dismissed lately, which stays dismissed), or that names one by `same_as`, folds into it
-         *     (`folded`). Past the run's budget of outputs a new one is refused (422). A `finding` needs its `judgment` (422).
+         *     (`folded`). A repeat of a finding already `done` is a new one that came back, unless all it quotes was written before
+         *     it was done: then it folds into the done one, which stays done. Past the run's budget of outputs a new one is
+         *     refused (422). A `finding` needs its `judgment` (422).
          */
         readonly post: operations["brain_emit"];
         readonly delete?: never;
@@ -25145,8 +25150,8 @@ export interface paths {
         /**
          * Link a finding of this run to the work on it
          * @description For a turn in a learning run: put the pull request or task you made for a finding on it, by its id alone. Only a
-         *     finding this run emitted, or folded a repeat into, that no other run has seen since. Its words, sources and
-         *     judgment stay as they are and no sighting is counted. The ids are in this run's `open_findings`
+         *     finding this run emitted, or folded a repeat into, that no other run has seen since, also when it was
+         *     marked done meanwhile. Its words, sources and judgment stay as they are and no sighting is counted. The ids are in this run's `open_findings`
          *     (`who_is_asking`) if you no longer have them.
          */
         readonly post: operations["brain_link_fix"];
@@ -36063,6 +36068,20 @@ export interface components {
             };
             /** Draft */
             readonly draft?: number | null;
+            /**
+             * Left Out
+             * @default
+             */
+            readonly left_out: string;
+            /**
+             * Topics
+             * @default []
+             */
+            readonly topics: readonly string[];
+            /** Page */
+            readonly page?: {
+                readonly [key: string]: unknown;
+            } | null;
         };
         /** VersionOut */
         readonly VersionOut: {
@@ -43489,8 +43508,9 @@ export interface components {
             /**
              * Status
              * @default suggested
+             * @enum {string}
              */
-            readonly status: string;
+            readonly status: "suggested" | "backlog" | "todo" | "in_progress" | "done" | "declined";
             /** Assignee */
             readonly assignee?: string | null;
             /**
@@ -43951,7 +43971,7 @@ export interface components {
             /** Next Action */
             readonly next_action?: string | null;
             /** Status */
-            readonly status?: string | null;
+            readonly status?: ("suggested" | "backlog" | "todo" | "in_progress" | "done" | "declined") | null;
             /** Owner */
             readonly owner?: string | null;
             /** Assigned */
@@ -49472,8 +49492,9 @@ export interface components {
             /**
              * Status
              * @default suggested
+             * @enum {string}
              */
-            readonly status: string;
+            readonly status: "suggested" | "backlog" | "todo" | "in_progress" | "done" | "declined";
             /** Assignee */
             readonly assignee?: string | null;
             /**
@@ -70511,7 +70532,7 @@ export interface components {
             readonly folded: boolean;
             /**
              * Status
-             * @description Where the output stands: `dismissed` when this repeat folded into a finding the people dismissed lately (it stays dismissed: do not raise it again unless something changed).
+             * @description Where the output stands: `dismissed` when this repeat folded into a finding the people dismissed lately (it stays dismissed: do not raise it again unless something changed), `done` when it folded into a finished one because all it quotes is from before that.
              * @default
              */
             readonly status: string;
@@ -81365,7 +81386,11 @@ export interface operations {
     };
     readonly get_workspace_app_guide: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly brief?: boolean;
+                readonly page?: string;
+                readonly topic?: string;
+            };
             readonly header?: never;
             readonly path: {
                 readonly workspace: string;
