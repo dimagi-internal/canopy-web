@@ -410,6 +410,25 @@ def test_a_cut_off_session_is_not_told_to_answer_in_one_line(ctx):
     assert p.startswith(handoff.MOVE_MARK) and "ONE short line" not in p
 
 
+def test_a_move_does_not_cancel_what_was_already_asked(ctx):
+    """Told only to wait, a moved agent asked again for a go-ahead it already had. A message queued behind
+    the move is its own turn, so the move leaves that one alone."""
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+
+    def prompt():
+        return handoff.build_prompt(h, source_name="a", target_name="b", resumed=False)
+
+    assert "does not cancel" not in prompt(), "its work did not come: it reports that and waits"
+    h.capture_status = SessionHandoff.NOTHING
+    assert "does not cancel what the person already asked for" in prompt()
+    assert "repeat nothing that reached outside" in prompt()
+    Turn.objects.create(chat_session=s, agent=s.agent, origin=Turn.ORIGIN_API, prompt="ship it",
+                        status=Turn.QUEUED, idempotency_key="queued-behind-the-move")
+    assert "does not cancel" not in prompt()
+
+
 def test_the_cold_fallback_prompt_is_a_programs_not_a_persons(ctx):
     from apps.canopy_sessions import transcript_read
 

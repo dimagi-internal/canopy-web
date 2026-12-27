@@ -1073,3 +1073,11 @@ def test_the_approval_card_says_it_is_a_chat_with_no_agent(w, attending):
     gid = _chat_ask(token).json()["id"]
     card = ApprovalRequest.objects.get(idempotency_key=f"agent.act_as:{gid}")
     assert "this canopy chat (no agent)" in card.title and card.workspace_id == w["ws"].pk
+
+
+def test_a_missing_last_slash_is_named_in_the_refusal(w):
+    token, _, _ = _live_token(w, "read")
+    r = Client().get("/api/agents", **bearer_headers(token))
+    assert r.status_code == 403 and "Did you mean GET /api/agents/?" in r.json()["detail"]
+    r = Client().get("/api/tokens", **bearer_headers(token))
+    assert "Did you mean" not in r.json()["detail"], "a route it may not reach is not offered"

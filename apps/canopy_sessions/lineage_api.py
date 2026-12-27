@@ -91,6 +91,11 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     made: say what and by whom) or `final` (the work is finished). Unsaid, `final: false`
     is `progress` and anything else `final`.
 
+    A managed child dispatched by a turn no person stands behind has nobody to post its report for:
+    the answer's `status` is then `recorded` instead of `sent`. The child counts as having reported,
+    and its outcome is read on its own page, so say it in full in your closing message. `blocked` is
+    a 409 there, since nobody would hear it.
+
     409 for a session that was not started from another conversation, or whose
     parent is closed, or for your own turn while canopy does not know its session yet (try
     again shortly); 403 for someone who may not write in the parent.
@@ -105,8 +110,7 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
         child, agent = managed
         asker = report_person(child)
         if asker is None:
-            raise HttpError(409, "no person stands behind the turn that dispatched this session, so there is "
-                            "nobody to report back to")
+            return _record_unposted(child, agent, payload)
         initiator = who.system(via=REPORT_VIA, accountable=asker)
     elif own is not None:
         turn = Turn.objects.select_related("initiator_user").get(pk=payload.turn_id)
@@ -127,6 +131,25 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     return {"status": "sent", "message": "Reported back: the conversation this came from has the outcome.",
             "session_id": child.pk, "parent_session_id": child.parent_session_id,
             "turn_id": report.pk if report is not None else None}
+
+
+def _record_unposted(child: Session, agent, payload: ReportBackIn) -> dict:
+    """Keep on `child` that it reported, with no turn in its parent: nobody stands behind the dispatch to ask for one."""
+    kind = report_kind(payload.kind, final=payload.final)
+    if not (payload.summary or "").strip():
+        raise HttpError(422, "a summary is required: it is what the parent conversation gets")
+    if not child.parent_session_id:
+        raise HttpError(409, "this session was not started from another conversation, so there is nothing to report "
+                        "back to")
+    if kind == BLOCKED:
+        raise HttpError(409, "no person stands behind the turn that dispatched this session, so nobody would hear that "
+                        "it is blocked. Decide it yourself if it is within what you were asked to do; otherwise put "
+                        "the question on your board (create_agent_task) and finish the rest")
+    lineage.record_report(child, kind=kind, final=kind == FINAL, agent_slug=agent.slug)
+    return {"status": "recorded", "session_id": child.pk, "parent_session_id": child.parent_session_id, "turn_id": None,
+            "message": "Recorded, not posted: no person stands behind the turn that dispatched this session, so there is "
+                       "nobody to post it for. It counts as your report. Say the outcome in full in your closing "
+                       "message here: that is where whoever dispatched you reads it."}
 
 
 @router.post("/lineage/handback", response={200: HandbackOut, **declared_refusals(422)},

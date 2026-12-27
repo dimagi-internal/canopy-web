@@ -15446,12 +15446,24 @@ def _pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-def _run_google_mint_cli(runner_id: str, slug: str, work: dict) -> dict:
+def _google_mint_blocked(runner_id: str, slug: str, work: dict) -> dict | None:
+    """Why this box could not finish the sign-in it is about to offer (`{error, detail}`), or None. Asked before
+    the consent link exists: found out afterwards, the person has signed in for nothing. A canopy CLI too old
+    to be asked, or a check that breaks, stops nothing: the sign-in itself still says what went wrong."""
+    try:
+        doc = _run_google_mint_cli(runner_id, slug, work, "--check")
+    except Exception as exc:  # noqa: BLE001 — not knowing is not a reason to refuse
+        _log(f"google mint ({slug}): could not check first: {exc}")
+        return None
+    return {k: doc[k] for k in ("error", "detail") if k in doc} if doc.get("error") else None
+
+
+def _run_google_mint_cli(runner_id: str, slug: str, work: dict, *flags: str) -> dict:
     """`canopy vault google-mint`, as this box: the work (code + verifier) goes in on stdin,
     never argv; one JSON line comes back — ciphertext, or `{error, detail}`."""
     env = _child_safe_env()
     env.update(CANOPY_TOKEN=_bearer(min_life=300), **_cli_base_env())
-    res = subprocess.run([_canopy_cli(), "vault", "google-mint", "--agent", slug, "--runner", runner_id],
+    res = subprocess.run([_canopy_cli(), "vault", "google-mint", "--agent", slug, "--runner", runner_id, *flags],
                          input=json.dumps(work), env=env, capture_output=True, text=True, timeout=120)
     lines = (res.stdout or "").strip().splitlines()
     try:
@@ -15473,6 +15485,12 @@ def _drain_google_mint(runner_id: str, work: dict) -> None:
         return
     base = f"/runners/{runner_id}/google-mint/{mint_id}"
     if state == "requested":
+        # An older canopy-web names no client here, so there is nothing to check yet.
+        blocked = _google_mint_blocked(runner_id, slug, work) if work.get("client") else None
+        if blocked:
+            status, _ = _api("POST", f"{base}/result", blocked)
+            _log(f"google mint {mint_id[:8]} ({slug}): {blocked['error']}, before any sign-in ({status})")
+            return
         verifier, challenge = _pkce_pair()
         # Only the newest sign-in matters (canopy-web supersedes the rest).
         _GOOGLE_VERIFIERS.clear()
@@ -17860,7 +17878,12 @@ def profiles_supported(plugin_root: pathlib.Path | None = None) -> int:
 #: its hints to use run_in_background/Monitor: the guard refuses what the model asks
 #: for, this keeps Claude Code from doing it on its own. Every turn here is one-shot,
 #: so no turn kind is left needing background tasks.
-ONE_SHOT_TURN_ENV = {"CANOPY_ONE_SHOT_TURN": "1", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+#: BASH_DEFAULT_TIMEOUT_MS is what a command gets when the call names no `timeout`. With no background to move
+#: to, one that outlives it is killed: at Claude Code's own two minutes that ended ordinary test runs and
+#: builds, which were then run again. 270 s is the longest that keeps the prompt cache warm, the same limit as
+#: canopy's `sleep_cap_guard.py`, which reads this variable too.
+ONE_SHOT_TURN_ENV = {"CANOPY_ONE_SHOT_TURN": "1", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+                     "BASH_DEFAULT_TIMEOUT_MS": "270000"}
 
 #: Built-in tools that only work by waking the session later. one_shot_turn_guard refuses each of them on every
 #: turn here, so the turn is started without them: an agent offered one loads it, writes a script for it, is

@@ -285,16 +285,14 @@ def claim(runner) -> tuple[AgentGoogleMint | None, str]:
 
 
 def work(mint: AgentGoogleMint, code: str) -> dict:
-    """What the runner needs for the step it owes: a challenge needs nothing; the
-    exchange needs the code, the client, the account to insist on, and who to encrypt for."""
+    """What the runner needs for the step it owes: before a challenge, the client to check it can read;
+    the exchange also needs the code, the account to insist on, and who to encrypt for."""
     agent = mint.agent
-    out = {"id": str(mint.id), "agent": agent.slug, "status": mint.status}
+    out = {"id": str(mint.id), "agent": agent.slug, "status": mint.status, "agent_id": str(agent.pk),
+           "client": google_oauth.MINTING_CLIENT, "client_id": google_oauth.google_client_id()}
     if mint.status == AgentGoogleMint.COMPLETING:
-        client_id = google_oauth.google_client_id()
-        out.update(code=code, redirect_uri=google_oauth.callback_url(), client_id=client_id,
-                   client=google_oauth.MINTING_CLIENT,
-                   expected_account=expected_for(mint),
-                   agent_id=str(agent.pk), kv=agent.zk_kv,
+        out.update(code=code, redirect_uri=google_oauth.callback_url(),
+                   expected_account=expected_for(mint), kv=agent.zk_kv,
                    recipients=[{"kind": kind, "target": target, "public_jwk": jwk}
                                for kind, target, jwk in zk_seal.recipients_for(agent)])
         if mint.delegated_by_id:

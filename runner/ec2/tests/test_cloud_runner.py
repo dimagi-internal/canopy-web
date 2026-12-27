@@ -2351,6 +2351,11 @@ def test_claude_code_never_backgrounds_on_a_one_shot_turn(cloud_runner):
     assert cloud_runner.ONE_SHOT_TURN_ENV["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
 
 
+def test_a_command_with_no_timeout_of_its_own_outlives_an_ordinary_test_run(cloud_runner):
+    """Killed at Claude Code's two minutes with no background to move to, it was only run again."""
+    assert cloud_runner.ONE_SHOT_TURN_ENV["BASH_DEFAULT_TIMEOUT_MS"] == "270000"
+
+
 def test_the_background_switch_reaches_a_confined_turn(cloud_runner, monkeypatch):
     """A caller's turn is an allowlist env; the per-turn extras still pass through."""
     monkeypatch.setattr(cloud_runner, "_child_safe_env", lambda: {"PATH": "/usr/bin"})

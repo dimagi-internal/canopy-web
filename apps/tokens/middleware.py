@@ -388,6 +388,17 @@ def _act_as_mcp_refusal(request: HttpRequest, cred: dict) -> HttpResponse | None
     return None
 
 
+def _slash_hint(request: HttpRequest, is_tool: bool, allows=lambda path: True) -> str:
+    """" Did you mean …?" when the refused path is a tool route but for its last slash, else "". Only words: the
+    request stays refused, and an address `allows` turns down is not offered."""
+    path = request.path_info
+    other = path[:-1] if path.endswith("/") else f"{path}/"
+    routes = caller_token_routes
+    if is_tool or routes is None or not routes(request.method, other) or not allows(other):
+        return ""
+    return f". Did you mean {request.method} {other}? The slash at the end is part of the address"
+
+
 def _bound_body(request: HttpRequest, grant) -> bytes | None:
     """A BOUND act-as permission's request body, for `act_as.route_refusal` to check against
     what it is bound to; None (refused, fail closed) when it cannot be read — over Django's
@@ -417,10 +428,15 @@ def _authenticate_act_as_token(request: HttpRequest, raw: str) -> HttpResponse |
         return problem_response(401, detail=f"this act-as-you token does not sign in: {why}")
     routes = caller_token_routes
     is_tool = routes is not None and routes(request.method, request.path_info)
-    refused = act_as.route_refusal(request.method, request.path_info, grant.scope, is_tool=is_tool,
-                                   bound=grant.bound_actions, body=_bound_body(request, grant))
+    body = _bound_body(request, grant)
+
+    def refusal(path: str, tool: bool) -> str | None:
+        return act_as.route_refusal(request.method, path, grant.scope, is_tool=tool, bound=grant.bound_actions, body=body)
+
+    refused = refusal(request.path_info, is_tool)
     if refused is not None:
-        return problem_response(403, detail=refused)
+        return problem_response(
+            403, detail=refused + _slash_hint(request, is_tool, lambda path: refusal(path, True) is None))
     request.user = grant.person
     request.auth_method = kinds.ACT_AS
     request.auth_credential = act_as.credential(grant)
@@ -495,7 +511,7 @@ def _authenticate_caller_token(request: HttpRequest, raw: str) -> HttpResponse |
             routes is None or not routes(request.method, request.path_info)):
         return problem_response(403, detail=(
             "a caller token reaches only the routes canopy's MCP server serves as tools, "
-            "and this is not one"))
+            "and this is not one") + _slash_hint(request, False))
     if grant.read_only and request.method not in ("GET", "HEAD", "OPTIONS") \
             and not caller_tokens.drives_the_page(request.method, request.path_info):
         # Read-only, as on MCP (`mcp.turn_scope.READ_ONLY_REFUSAL`): the asker granted
