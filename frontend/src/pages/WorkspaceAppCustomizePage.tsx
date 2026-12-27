@@ -328,7 +328,7 @@ async function ask(workspace: string, app: InstalledApp, text: string, agent: Ap
     '',
     `> ${text.split('\n').join('\n> ')}`,
     '',
-    `How: read the app's guide first (tool get_workspace_app_guide, workspace="${workspace}", key="${app.key}"), then add each`,
+    `How: read the app's guide first (tool get_workspace_app_guide, workspace="${workspace}", key="${app.key}", brief=true; then page=<slug> for the code of a page you will change), then add each`,
     'change to the open draft with add_workspace_app_change, putting my words in its `intent`. Prefer adding fields,',
     'options, settings and slot fills over replacing pages. Do NOT publish — I will try the draft\'s test copy and publish',
     `it myself at ${page}. Tell me in plain words what you changed and anything you could not do.`,
@@ -403,7 +403,7 @@ function OwnClaude({ workspace, app, open }: { workspace: string; app: Installed
   const [copied, setCopied] = useState('')
   const prompt = [
     `Change the ${app.name} app in my canopy workspace "${workspace}" (app key "${app.key}").`,
-    `First read its guide with get_workspace_app_guide. Start a draft with start_workspace_app_draft if none is open,`,
+    `First read its guide with get_workspace_app_guide (brief=true, then page=<slug> for the code of a page you will change). Start a draft with start_workspace_app_draft if none is open,`,
     `add each change with add_workspace_app_change (put my words in "intent"), then run check_workspace_app_draft.`,
     `Do not publish: I will try the test copy and publish at ${customizeUrl(workspace, app.key)}`,
     ``,
