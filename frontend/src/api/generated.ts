@@ -25190,7 +25190,8 @@ export interface paths {
         };
         /**
          * One thing learning produced, whole
-         * @description One learning output you may read, evidence included, by the rule of the list (`list_outputs`).
+         * @description One learning output you may read, evidence included, by the rule of the list (`list_outputs`). Not for a
+         *     learning run's own turn, which works from what its context gives of each finding (403).
          */
         readonly get: operations["get_output"];
         readonly put?: never;
@@ -108240,6 +108241,15 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainOutputOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Not Found */

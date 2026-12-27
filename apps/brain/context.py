@@ -97,7 +97,10 @@ def block(run: BrainRun, *, accountable=None) -> dict:
                 "evidence, seen + 1); mint a new key only for a problem none of them is, and never two findings for "
                 "one problem in a run. Do not raise a dismissed finding again unless something changed (a repeat "
                 "of its key folds into it and stays dismissed). A finding's `why` is what the people it is for said of "
-                "it, quoted: apply it to findings like it, not only to that one. Every piece of evidence is {source, index, quote}: a "
+                "it, quoted: apply it to findings like it, not only to that one. What is given here of a finding "
+                "(id, key, title, why) is all a run is given: `get_output`, `list_outputs` and `restate_output` are not "
+                "for a run, by design, so do not report that as a problem. When what you read shows an open finding is "
+                "wrong, emit the corrected finding with `same_as` its id: its words become yours. Every piece of evidence is {source, index, quote}: a "
                 "verbatim quote of a message you read, or the emit is refused. A finding carries a `judgment`: how "
                 "sure you are and on what basis, the stakes, the route (act, digest, hold or owner) and a prediction "
                 "a later run can mark. Pass each page's next_after back as `after` "
@@ -186,7 +189,7 @@ def _open_lines(b: dict) -> list[str]:
 def _said(f: dict) -> str:
     """What people said of a finding, quoted as data; a long one is cut, and says so."""
     why = f.get("why") or ""
-    said = why if len(why) <= WHY_SHOWN else f"{why[:WHY_SHOWN]}… (cut; `get_output` has it all)"
+    said = why if len(why) <= WHY_SHOWN else f"{why[:WHY_SHOWN]}… (cut; whole in `brain_run`, from who_is_asking)"
     return f" People said: {json.dumps(said, ensure_ascii=False)}" if why else ""
 
 
