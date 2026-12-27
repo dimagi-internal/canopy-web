@@ -924,6 +924,83 @@ def test_an_agent_cannot_call_an_unmerged_fix_a_fix(ada, ws, runner, debugger, m
     assert _resolve(debugger, inv, still_broken="", pr="https://github.com/x/y/pull/1", merged=True).status_code == 200
 
 
+LIVE, MERGE = "a" * 40, "b" * 40
+OWN_PR = "https://github.com/dimagi-internal/canopy-web/pull/12"
+
+
+@pytest.fixture
+def github(monkeypatch, settings):
+    """GitHub's answers about canopy-web's own pull request 12: `said["compare"]` is how what is live stands to it."""
+    from django.core.cache import cache
+
+    from apps.common import github_public
+
+    settings.CANOPY_RELEASE = LIVE
+    cache.clear()
+    said = {"pull": {"merged": True, "merge_commit_sha": MERGE}, "compare": "ahead", "asked": []}
+
+    class Answer:
+        def __init__(self, body):
+            self.status_code, self.body, self.headers = (200 if body is not None else 503), body, {}
+
+        def json(self):
+            return self.body
+
+    def get(path, params):
+        said["asked"].append(path)
+        if path == "/repos/dimagi-internal/canopy-web/pulls/12":
+            return Answer(said["pull"])
+        assert path == f"/repos/dimagi-internal/canopy-web/compare/{MERGE}...{LIVE}"
+        return Answer(said["compare"] and {"status": said["compare"]})
+
+    monkeypatch.setattr(github_public, "_raw_get", get)
+    yield said
+    cache.clear()
+
+
+@pytest.mark.parametrize("pr", [OWN_PR, "dimagi-internal/canopy-web#12", "canopy-web#12"])
+@pytest.mark.parametrize("compare", ["behind", "diverged"])
+def test_an_agent_cannot_call_canopys_own_fix_done_before_it_is_live(ada, ws, runner, debugger, github, compare, pr):
+    _fail(_agent(ws, "ace"), runner, "boom")
+    inv = FailureInvestigation.objects.get()
+    github["compare"] = compare
+    r = _resolve(debugger, inv, still_broken=LOST, pr=pr, merged=True)
+    assert r.status_code == 409 and "gh workflow run" in r.json()["detail"], r.content
+    inv.refresh_from_db()
+    assert inv.status == FailureInvestigation.OPEN and not Alert.objects.filter(kind="left_over").exists()
+    assert _resolve(_client(ada.owner), inv, pr=pr, merged=True).status_code == 200      # a person is not asked
+
+
+@pytest.mark.parametrize("compare", ["ahead", "identical", None])
+def test_a_live_fix_resolves_and_so_does_one_github_does_not_answer_about(ada, ws, runner, debugger, github, compare):
+    _fail(_agent(ws, "ace"), runner, "boom")
+    github["compare"] = compare
+    r = _resolve(debugger, FailureInvestigation.objects.get(), still_broken="", pr=OWN_PR, merged=True)
+    assert r.status_code == 200 and len(github["asked"]) == 2, r.content
+
+
+def test_only_canopys_own_pull_request_is_looked_up(ada, ws, runner, debugger, github, settings):
+    _fail(_agent(ws, "ace"), runner, "boom")
+    inv = FailureInvestigation.objects.get()
+    for pr in ("https://github.com/dimagi-internal/canopy/pull/12", "https://github.com/x/canopy-web/pull/12", "#12", ""):
+        assert _resolve(debugger, inv, still_broken="", pr=pr, merged=True).status_code == 200
+    settings.CANOPY_RELEASE = ""                                        # a local build knows no release
+    assert _resolve(debugger, inv, still_broken="", pr=OWN_PR, merged=True).status_code == 200
+    assert github["asked"] == []
+
+
+def test_a_runner_fix_waiting_for_its_deploy_is_kept_open_not_refused(ada, ws, runner, debugger, github):
+    """`fix_commit` already has a way to wait: the investigation is pending deploy and closes once the fix is live."""
+    fixed_at = timezone.now()
+    _code(runner, "1111111aaaa", fixed_at - dt.timedelta(days=2))
+    _fail(_agent(ws, "ace"), runner, "boom")
+    inv = FailureInvestigation.objects.get()
+    github["compare"] = "behind"
+    r = _resolve(debugger, inv, still_broken="", pr=OWN_PR, merged=True, fix_commit=FIX,
+                 fix_committed_at=fixed_at.isoformat())
+    assert r.status_code == 200 and r.json()["status"] == FailureInvestigation.PENDING_DEPLOY, r.content
+
+
 def test_an_ordinary_editor_cannot_see_investigations(ada, ws, runner):
     _fail(_agent(ws, "ace"), runner, "boom")
     inv = FailureInvestigation.objects.get()
