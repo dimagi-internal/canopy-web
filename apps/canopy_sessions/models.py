@@ -1472,3 +1472,45 @@ class SessionSweepSwitch(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"sweep:{self.name}:{'on' if self.enabled else 'off'}"
+
+
+class PullRequestWatch(models.Model):
+    """A conversation waiting for a pull request, or its deploy (`pr_watches.py`). canopy starts its next turn once,
+    when the wait ends: `ended_at` and `outcome` say when and how, `woke` which turn, and `not_woken` why there was
+    none. Set only by the agent's own running turn."""
+
+    MERGED, DEPLOYED = "merged", "deployed"
+
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="pull_request_watches")
+    #: The turn that set it, and whose authority the woken turn has: never more than a schedule set in that turn.
+    turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    accountable = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name="+")
+    repo = models.CharField(max_length=200)  # owner/name, lower case
+    number = models.PositiveIntegerField()
+    #: The branch it merges into, "" when GitHub could not be read; its deploys run on it.
+    base = models.CharField(max_length=255, blank=True, default="")
+    until = models.CharField(max_length=8, default=MERGED)
+    #: The deploy workflow's file name, for `until=deployed`.
+    workflow = models.CharField(max_length=100, blank=True, default="")
+    #: When GitHub says it merged, once seen. A deploy that started later carries it.
+    merged_at = models.DateTimeField(null=True, blank=True)
+    in_queue = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    ended_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.CharField(max_length=16, blank=True, default="")
+    woke = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    not_woken = models.CharField(max_length=300, blank=True, default="")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["session", "repo", "number"], name="pr_watch_one_live",
+                                               condition=models.Q(ended_at__isnull=True))]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"pr-watch:{self.repo}#{self.number}:{self.outcome or 'live'}"
+
+    @classmethod
+    def live_in_session(cls):
+        """Under a Session queryset: it is waiting for a pull request."""
+        return models.Exists(cls.objects.filter(session=models.OuterRef("pk"), ended_at__isnull=True))

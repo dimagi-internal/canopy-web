@@ -362,6 +362,18 @@ def _no_live_canopy_release(_for_the_whole_run):
 
 
 @pytest.fixture(autouse=True, scope="session")
+def _no_live_public_github(_for_the_whole_run):
+    """No test reaches GitHub for a pull request (apps/common/github_public.py). Here nothing is public (404);
+    the tests that read one patch `_raw_get` themselves."""
+    from apps.common import github_public
+
+    class _NotFound:
+        status_code = 404
+
+    _for_the_whole_run.setattr(github_public, "_raw_get", lambda path, params: _NotFound())
+
+
+@pytest.fixture(autouse=True, scope="session")
 def _no_live_scheduled_runs(_for_the_whole_run):
     """No test reaches GitHub for how canopy-web's scheduled workflows went
     (apps/harness/alerts/nightly_red.py), which the alert clock asks. Here none has run."""

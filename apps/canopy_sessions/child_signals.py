@@ -312,6 +312,8 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     if meta.get(IDLE_TOLD_KEY) == str(turn.pk):
         return None
     reports = _reports_since(child, turn.created_at)
+    if child.pull_request_watches.filter(ended_at__isnull=True).exists():
+        return None  # not idle: canopy starts its next turn when its pull request is settled (`pr_watches`)
     if any(r.get("final") for r in reports):
         return _close_if_done(child)
     if reports:

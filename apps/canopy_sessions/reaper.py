@@ -21,7 +21,7 @@ from django.utils import timezone
 from apps.harness.models import Turn
 
 from . import control, judging, staleness, transcript_read
-from .models import Session, SessionOwnershipEvent
+from .models import PullRequestWatch, Session, SessionOwnershipEvent
 from .ownership import (
     BORN_REASON,
     HANDOFF,
@@ -114,7 +114,8 @@ def reap(now=None, *, dry_run: bool = False, session_ids=None, ignore_ttl: bool 
          workspace_slugs=None, actor=None) -> list[Row]:
     """The managed-child reaper, judging each by its progress — never by its parent turn
     having ended. A candidate is managed, open, not yet decided, its parent turn over (or
-    gone), and with no turn in flight; a child still working is never one.
+    gone), with no turn in flight and not waiting for a pull request (`pr_watches`); a child
+    still working is never one.
 
     * reported back as finished since its last turn started, and clearly inert → archived,
       `reaped`, at once (no idle window: it said it is done);
@@ -132,7 +133,8 @@ def reap(now=None, *, dry_run: bool = False, session_ids=None, ignore_ttl: bool 
     now = now or timezone.now()
     cutoff = now - orphan_ttl()
     rows = with_last_turn(transcript_read.with_activity(
-        Session.objects.filter(unparented_q(), reap_state="").exclude(Exists(_in_flight()))))
+        Session.objects.filter(unparented_q(), reap_state="").exclude(Exists(_in_flight()))
+        .exclude(PullRequestWatch.live_in_session())))
     if not ignore_ttl:
         rows = rows.filter(Q(_activity__lt=cutoff) | reported_q())
     if session_ids is not None:
