@@ -233,7 +233,7 @@ follows the operator's turn mode and rails. What makes it a learning run:
   (`harness.session_sync._brain_run_conversation`; `brain_purge_run_copies`). It is archived at its end.
 
 - **`brain_read`** (the `reading` module docstring is the contract) serves the run's next eligible sources once each,
-  best first by triage, only those active within its target's window (an older session is never read and no run walks
+  best first by triage, only those active within its target's window, counted from the run's start (an older session is never read and no run walks
   back through a backlog), leaving out what a clean run of the same feature already read for the same subject (a workspace
   and an agent of it count as one: the learner looks for the same things in both, `reading.ONE_READING`) unless it
   grew since. Each comes through the core read (`transcript_read.read`) in the feature's scope (`reading.view_of`; a
