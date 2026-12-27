@@ -54,11 +54,19 @@ To take a repo out, remove it from the setting and delete its token. Do neither 
 
 1. AWS: deploy `stack.cfn.yaml` as `ci-burst` in us-east-1 (`--capabilities CAPABILITY_NAMED_IAM`). It takes rights to create IAM roles.
 2. canopy, in dimagi: the agent `github-ci`; the project `github-ci` with it as a member; a vault marked **locked**, attached to
-   that project; the app from `app/manifest.json`, with each page's `code` from `app/<slug>.jsx`; its vault address setting.
+   that project; the app, from `app/` (below).
 3. Each repo's admin saves a token. Then try 4 machines for 30 minutes.
 
 The image is the Ubuntu release behind `ubuntu-latest`, with GitHub's paths, because the repos' caches are shared. Move `ImageId`
 in `stack.cfn.yaml` and `ImageOS` in `boot.sh` when GitHub moves.
+
+## Changing the app
+
+Raise `version` in `app/manifest.json`. Copy `app/` somewhere private and, in the copy, give the `vault_url` setting the vault's
+address as its `default`: this repo is public, so it is not here, and publishing without it empties the live one. Then
+`canopy app check`, `preview` and `publish` on the copy, with `--workspace dimagi`.
+
+The made-up burst that is on has dates in 2099, so that Practice never says it has gone quiet; the page shows only their times.
 
 ## Emergency
 
