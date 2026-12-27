@@ -247,6 +247,9 @@ export function TriggerEditor({
             <p className="mb-3 text-[11px] text-muted-foreground">
               Jobs can reach the public internet, but not private addresses inside our network.
             </p>
+            <p className="mb-3 text-[11px] text-muted-foreground">
+              The repo must belong to the organisation the machine gets its code from: another organisation's can't run.
+            </p>
           </>
         ) : (
           <>
