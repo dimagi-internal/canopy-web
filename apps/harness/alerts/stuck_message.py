@@ -30,7 +30,8 @@ conversation, an investigation takes it, or `FORGET` passes. Not raised at all: 
 someone made, a message refused by a rule (apps/admission tells them), a failed web chat
 that already pushed "failed" on its finish (`push.services._send_finish`, when it asked
 to hear about every completion), a fault canopy is about to retry by itself
-(`faults.retry_plan`), or an agent's own work.
+(`faults.retry_plan`), or an agent's own work, which includes what canopy itself posts into a
+conversation (a session it started reported back).
 
 A SCHEDULED RUN is nobody's message, but whoever set the schedule up is waiting on it, and the
 run is not made up. When it was aborted because it could not be done (a login refused, or the
@@ -45,7 +46,7 @@ import datetime as dt
 import logging
 from collections import defaultdict
 
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from apps.attention import plain
@@ -86,7 +87,10 @@ REASON_MAX = 400
 # --- what is stuck -----------------------------------------------------------
 
 def _from_people(origins):
-    return (Turn.objects.filter(origin__in=origins, initiator_user__isnull=False,
+    """Messages a person sent themselves (`staleness.person_turn_q`). Canopy's own news in a conversation
+    (a session it started reported back, went idle, was approved) names the accountable person as its
+    initiator, but they sent nothing and wait on nothing."""
+    return (Turn.objects.filter(staleness.person_turn_q(), origin__in=origins, initiator_user__isnull=False,
                                 initiator_user__is_active=True, rides_turn__isnull=True, job="")
             .select_related("agent", "chat_session__agent", "initiator_user"))
 
@@ -109,7 +113,10 @@ def _waiting_since(turn: Turn) -> dt.datetime:
     times = [turn.created_at,
              turn.events.filter(kind="status").aggregate(m=Max("ts"))["m"]]
     if turn.chat_session_id:
-        times.append(Turn.objects.filter(chat_session_id=turn.chat_session_id, claimed_at__isnull=False)
+        # A scheduled or dispatched run names the conversation it opened as `canopy_session`, and
+        # holds it just the same (`blocking_turn`).
+        times.append(Turn.objects.filter(Q(chat_session_id=turn.chat_session_id)
+                                         | Q(canopy_session_id=turn.chat_session_id), claimed_at__isnull=False)
                      .exclude(pk=turn.pk).aggregate(m=Max("finished_at"))["m"])
     return max(t for t in times if t is not None)
 
@@ -542,9 +549,7 @@ def informs_for(inv, now=None) -> tuple[Inform, ...]:
     (with the investigation's page): what `turn_failure` informs instead of a second alert."""
     now = now or timezone.now()
     ids = [str(t) for t in inv.turn_ids or []]
-    turns = (Turn.objects.filter(pk__in=ids, origin__in=_WAITING_ORIGINS, initiator_user__isnull=False,
-                                 initiator_user__is_active=True, rides_turn__isnull=True, job="",
-                                 created_at__gte=now - FORGET)
+    turns = (_from_people(_WAITING_ORIGINS).filter(pk__in=ids, created_at__gte=now - FORGET)
              .select_related("agent", "chat_session__agent", "initiator_user", "claimed_by"))
     out = []
     for turn in turns:

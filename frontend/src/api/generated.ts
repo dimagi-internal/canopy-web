@@ -20766,7 +20766,8 @@ export interface paths {
          *
          *     An agent also says what the fix leaves broken for someone in `still_broken` ("" for nothing): that person gets it
          *     as an alert of their own, and the failure is still resolved. It may not resolve with a `pr` that is not merged
-         *     (409): merge it and put it live first, or hand it off.
+         *     (409): merge it and put it live first, or hand it off. For canopy-web's own `pr`, live is checked: 409 while what is
+         *     running does not have it (a runner fix with its `fix_commit` is kept as pending deploy instead).
          */
         readonly post: operations["resolve_failure_investigation"];
         readonly delete?: never;

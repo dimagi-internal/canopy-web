@@ -2356,6 +2356,13 @@ def test_a_command_with_no_timeout_of_its_own_outlives_an_ordinary_test_run(clou
     assert cloud_runner.ONE_SHOT_TURN_ENV["BASH_DEFAULT_TIMEOUT_MS"] == "270000"
 
 
+def test_a_turns_tool_servers_get_time_to_start_on_a_busy_machine(cloud_runner):
+    """At Claude Code's own 30 s, several chats starting at once on a machine lost the tools
+    of the servers that were still starting. Both kinds of turn carry it
+    (test_every_turn_is_marked_one_shot counts the two uses)."""
+    assert int(cloud_runner.ONE_SHOT_TURN_ENV["MCP_TIMEOUT"]) >= 90_000
+
+
 def test_the_background_switch_reaches_a_confined_turn(cloud_runner, monkeypatch):
     """A caller's turn is an allowlist env; the per-turn extras still pass through."""
     monkeypatch.setattr(cloud_runner, "_child_safe_env", lambda: {"PATH": "/usr/bin"})

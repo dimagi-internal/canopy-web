@@ -8,7 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
 
@@ -31,6 +31,19 @@ def _fit_key(key: str) -> str:
 
 def _fit_summary(summary: str) -> str:
     return summary if len(summary) <= _SUMMARY_MAX else f"{summary[:_SUMMARY_MAX - 1]}…"
+
+
+def _bump(workspace, data: dict) -> bool:
+    """Count one more of the event `data` repeats, if its row is there. F() so two runners reporting the same streak
+    in the same instant both count, rather than one clobbering the other with a read-modify-write."""
+    return bool(Event.objects.filter(workspace=workspace, source=data["source"], key=data["key"]).update(
+        count=F("count") + 1,
+        last_seen_at=timezone.now(),
+        level=data.get("level") or Event.INFO,
+        kind=data.get("kind") or "",
+        summary=data.get("summary") or "",
+        payload=data.get("payload") or {},
+    ))
 
 
 def record(items: list[dict], *, workspace, first_today: list[int] | None = None) -> dict:
@@ -82,24 +95,22 @@ def record(items: list[dict], *, workspace, first_today: list[int] | None = None
                             .values_list("last_seen_at", flat=True).first())
                     if last is not None and last.astimezone(dt.UTC).date() < today:
                         first_today.append(index)
-                # F() so two runners reporting the same streak in the same
-                # instant both count, rather than one clobbering the other with
-                # a read-modify-write.
-                bumped = Event.objects.filter(
-                    workspace=workspace, source=source, key=key
-                ).update(
-                    count=F("count") + 1,
-                    last_seen_at=timezone.now(),
-                    level=data.get("level") or Event.INFO,
-                    kind=data.get("kind") or "",
-                    summary=data.get("summary") or "",
-                    payload=data.get("payload") or {},
-                )
-                if bumped:
+                if _bump(workspace, data):
                     coalesced += 1
                     continue
-
-            Event.objects.create(workspace=workspace, **data)
+                # The first two reports of one key, made at once, both find no row. The unique
+                # constraint lets one insert it; the other waits for that commit, then counts on it.
+                # The savepoint keeps the rest of the batch.
+                try:
+                    with transaction.atomic():
+                        Event.objects.create(workspace=workspace, **data)
+                except IntegrityError:
+                    if not _bump(workspace, data):
+                        raise
+                    coalesced += 1
+                    continue
+            else:
+                Event.objects.create(workspace=workspace, **data)
             created += 1
             if first_today is not None and index not in first_today:
                 first_today.append(index)
