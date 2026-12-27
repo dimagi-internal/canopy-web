@@ -37,6 +37,7 @@ export const KIND_LABEL: Record<string, string> = {
   nightly_red: 'Problem',
   team_turn_failed: 'Problem',
   stalled_turn: 'Stuck',
+  left_over: 'Left over',
   stuck_message: 'Stuck',
   unclaimable_turns: 'Stuck',
   agent_cant_run: 'Agent setup',

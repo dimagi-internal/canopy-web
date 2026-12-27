@@ -211,6 +211,15 @@ class ResolveInvestigationIn(Schema):
                                   "Lets canopy tell a runner whose code is newer than the fix.")
     pr: str = Field(default="", max_length=300, description="The PR that carries the fix.")
     merged: bool | None = Field(default=None, description="Is that PR merged?")
+    still_broken: str | None = Field(
+        default=None, max_length=300, pattern=r"^[^\n]*$",
+        description="What the fix leaves broken for someone and what the person must do about it, in one line of "
+                    "everyday words: work that was lost, a message nobody answered, a step only a person can do. "
+                    "They are told once. \"\" when nothing is. An agent must give it.")
+    still_broken_with: str = Field(
+        default="", max_length=254,
+        description="The email of the person `still_broken` is for: someone who handles investigations in its "
+                    "workspace. Default: the investigating agent's owner.")
     also: list[int] = Field(default_factory=list, max_length=50,
                             description="Other investigations with the same cause: each is resolved with the same "
                                         "note and fix. If one cannot be, none is.")

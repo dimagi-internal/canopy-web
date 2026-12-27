@@ -38,6 +38,12 @@ counts are not whole.
 | **returned** | it was marked fixed and happened again. Marked fixed *in the next release*, the running release only counts |
 | **jumped** | it is ignored, and today it happened over 100 times and over 10 times its usual day |
 
+An error seen **once** in a background worker or an installed copy, where nobody waits on a request, is recorded and held
+by its agent but starts no turn of its own (`problem_work.SEEN_ONCE`). A second time does, in the same release or a later
+one, within the five minutes of the timer; so does anything else of the product's that needs a turn, and it rides along.
+Otherwise it is in the agent's next batched turn on its waiting alerts (`apps/harness/alert_work.py`: after 2 hours, at
+most every 12). An error on the website, or from a product that does not say where it happened, starts a turn at once.
+
 Everything else only counts. A report sent twice (`report_id`) counts once. Times are clamped to canopy's clock. Reports
 of one product are counted one at a time (its `ErrorFeed` row is locked), so none is lost and none undoes a decision.
 

@@ -297,6 +297,24 @@ def test_a_stall_is_investigated(world, monkeypatch):
     assert FailureInvestigation.objects.filter(normalized_note__startswith="session-stalled").count() == 1
 
 
+def test_an_agent_does_not_close_a_stall_while_its_message_is_unanswered(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"),))
+    _turn(world, s, Turn.CANCELLED, claimed=False)
+    assert faults.sweep()["opened"] == 1
+    inv = FailureInvestigation.objects.get()
+    c = Client()
+    c.force_login(User.objects.get(username="ada"))
+
+    def resolve(left):
+        return c.post(f"/api/harness/failure-investigations/{inv.pk}/resolve",
+                      {"note": "The cause is fixed.", "still_broken": left}, content_type="application/json")
+    Session.objects.filter(pk=s.pk).update(status=Session.ARCHIVED)   # closing it answered nobody
+    r = resolve("")
+    assert r.status_code == 409 and str(s.pk) in r.json()["detail"]
+    Message.objects.create(session=s, turn_index=9, role="assistant", plaintext="Shipped.")
+    assert faults.unanswered(inv) is None and resolve("").status_code == 200
+
+
 def test_a_dropped_unclaimed_message_is_offered_again_once(world):
     s = _chat(world, runner=world.laptop, said=(("user", "Ship it"),))
     t = _turn(world, s, Turn.MISSED, claimed=False)

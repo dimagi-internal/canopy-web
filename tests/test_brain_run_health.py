@@ -187,7 +187,8 @@ def _read_with_notes(w, *kinds):
     page = reading.read_next(run, limit=5)
     reading.read_next(run, after=page["next_after"], limit=5)
     for k in kinds:
-        health.report(run, kind=k, detail=f"a {k} note")
+        kind, detail, sources = (k, f"a {k} note", ()) if isinstance(k, str) else k
+        health.report(run, kind=kind, detail=detail, sources=sources)
     turn = Turn.objects.get(chat_session_id=run.session_id)
     Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, started_at=timezone.now())
     turn.refresh_from_db()
@@ -212,6 +213,66 @@ def test_a_read_problem_is_alerted_on_even_when_every_page_arrived(w):
 def test_an_agent_looks_at_a_note_about_a_tool_and_not_at_a_spent_budget(w, kinds, looked):
     _read_with_notes(w, *kinds)
     assert FailureInvestigation.objects.exists() is looked
+
+
+#: One fault as three runs worded and filed it, and others that are not it.
+REPEATED = ("other", "Two long sessions are served with the same rows repeated many times under new indexes, so most of "
+            "the reading went to repeats", [121, 140])
+REPEATED_AGAIN = ("read", "The stored transcript of source 121 holds the same thread many times over, so its new rows are "
+                  "mostly repeats", ())
+NEVER_SERVED = ("read", "Sessions listed as due at the start were never served: naming each gave 404 not due for this run",
+                [150])
+NO_ANSWER = ("tool", "get_output answered 404 for eight open findings named in the context", ())
+SHOWN_KEY = ("other", "A login key in source 121 reached the page unmasked", ())
+
+
+def _notes():
+    return [inv.sample_note for inv in FailureInvestigation.objects.order_by("pk")]
+
+
+def test_one_fault_is_one_investigation_however_each_run_words_and_files_it(w):
+    for n, notes in enumerate([(REPEATED,), (REPEATED_AGAIN,), (NO_ANSWER, REPEATED)]):
+        _chat(w["ws"], w["alice"], f"more {n}")
+        _read_with_notes(w, *notes)
+    repeated, no_answer = FailureInvestigation.objects.order_by("pk")
+    assert repeated.occurrences == 3 and no_answer.occurrences == 1
+    assert "get_output" in no_answer.sample_note and "get_output" not in repeated.sample_note
+
+
+def test_a_runs_separate_faults_are_separate_investigations_and_one_debug_turn(w):
+    run = _read_with_notes(w, REPEATED, NEVER_SERVED, NO_ANSWER, SHOWN_KEY, "budget")
+    assert [any(said[1][:20] in n for n in _notes()) for said in (REPEATED, NEVER_SERVED, NO_ANSWER, SHOWN_KEY)] == [True] * 4
+    assert FailureInvestigation.objects.count() == 4
+    [debug] = auto_debug.debug_turns()
+    assert {inv.debug_turn_id for inv in FailureInvestigation.objects.all()} == {debug.pk}
+    assert all(said[1][:20] in debug.prompt for said in (REPEATED, NEVER_SERVED, NO_ANSWER, SHOWN_KEY))
+    run.refresh_from_db()
+    assert [bool(p.get("investigation")) for p in run.problems] == [True] * 4 + [False]
+
+
+def test_a_new_fault_of_a_kind_already_looked_into_is_not_lost_in_it(w):
+    _read_with_notes(w, REPEATED_AGAIN)
+    _chat(w["ws"], w["alice"], "more")
+    _read_with_notes(w, NEVER_SERVED)
+    first, second = FailureInvestigation.objects.order_by("pk")
+    assert "same thread" in first.sample_note and "never served" in second.sample_note
+
+
+def test_a_fault_that_was_fixed_is_not_the_next_one_that_sounds_like_it(w):
+    _read_with_notes(w, REPEATED)
+    auto_debug.resolve(FailureInvestigation.objects.get(), note="fixed", by=w["op"].user)
+    _chat(w["ws"], w["alice"], "more")
+    _read_with_notes(w, REPEATED_AGAIN)
+    assert [i.occurrences for i in FailureInvestigation.objects.order_by("pk")] == [1, 1]
+
+
+def test_another_fault_being_looked_into_does_not_hide_that_a_run_could_not_read(w):
+    for n in range(2):
+        _chat(w["ws"], w["alice"], f"more {n}")
+        _read_with_notes(w, NO_ANSWER, NEVER_SERVED)
+    FailureInvestigation.objects.filter(sample_note__contains="never served").update(
+        status=FailureInvestigation.DEBUGGER_FAILED)
+    assert _handler() == w["owner"].pk
 
 
 def test_a_report_is_refused_after_the_run_or_of_an_unknown_kind(w):

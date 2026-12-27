@@ -15,12 +15,16 @@ that), `blind` (served something and none of it arrived), `partial` (some of it 
 it reported a problem) or `ok`."""
 from __future__ import annotations
 
+import re
+from datetime import timedelta
+
 from django.db.models import Count, Window
 from django.db.models.functions import RowNumber
 from django.utils import timezone
 
 from apps.common import redact
 from apps.harness import auto_debug
+from apps.harness.models import FailureInvestigation
 
 from . import reading
 from .models import BrainRun, BrainRunRead
@@ -116,21 +120,87 @@ def said(row: dict) -> str:
 
 def investigate(run: BrainRun, turn) -> None:
     """A run that ended normally and hit trouble (`needs_a_look`) gets a debug turn, like a turn that failed
-    (`auto_debug.on_turn_troubled`): the fault is in canopy's own reading, so an agent looks before any person is told.
-    One investigation per class of trouble, whichever learner hit it. Counts, kinds and the run's scrubbed reports."""
+    (`auto_debug.on_turn_troubles`): the fault is in canopy's own reading, so an agent looks before any person is told.
+    One investigation per fault, whichever learner hit it, however it was filed (`_same_fault`), and one debug turn for
+    all of a run's. Counts, kinds and the run's scrubbed reports.
+
+    Sessions canopy knows never arrived are a fault of their own (`reading`), which what the run said of its reading
+    explains."""
     row = of_run(run)
     if not needs_a_look(row):
         return
-    kinds = "reading" if row["unreceived"] else "+".join(sorted({p["kind"] for p in row["problems"]} - {"budget"})
-                                                         or ["budget"])
-    note = f"Learning run {run.pk} of {run.capability.slug} {what(row)}."
-    if told := said(row):
+    reported = [p for p in run.problems or [] if p.get("kind") != "budget"]
+    if row["unreceived"] or not reported:
+        about = [p for p in run.problems or [] if p.get("kind") in ("read", "budget")]
+        groups = [("reading" if row["unreceived"] else "budget", about)]
+        reported = [p for p in reported if p not in about]
+    else:
+        groups = []
+    for p in reported:
+        same = next((held for kind, held in groups if not kind and any(_same_fault(p, q) for q in held)), None)
+        if same is None:
+            groups.append(("", [p]))
+        else:
+            same.append(p)
+    known = _under_investigation() if reported else []
+    faults = [(f"{auto_debug.LEARNING_RUN}{kind}" if kind else _filed_as(held, known),
+               _note(run, row if kind else {**row, "health": TROUBLED}, held)) for kind, held in groups]
+    for (_, held), inv in zip(groups, auto_debug.on_turn_troubles(turn, faults), strict=True):
+        if inv is not None:
+            for p in held:
+                p["investigation"] = inv.pk
+    BrainRun.objects.filter(pk=run.pk).update(problems=run.problems)
+
+
+#: How far back a fault still being looked into is recognised.
+SAME_FAULT_WITHIN = timedelta(days=30)
+_WORD = re.compile(r"[a-z]{4,}")
+#: A session named in the text rather than in `sources`.
+_SOURCE = re.compile(r"\bsources? (\d+)", re.IGNORECASE)
+
+
+def _same_fault(a: dict, b: dict) -> bool:
+    """Do two reported problems describe one fault? Runs word one fault differently and file it under different kinds,
+    so by what they say: about a session both name, a few words in common are enough; otherwise, half of them."""
+    x, y = (set(_WORD.findall(p.get("detail", "").lower())) for p in (a, b))
+    shared = len(x & y) / (min(len(x), len(y)) or 1)
+    return shared >= (0.2 if _sources(a) & _sources(b) else 0.5)
+
+
+def _sources(p: dict) -> set[int]:
+    return {*(p.get("sources") or []), *(int(n) for n in _SOURCE.findall(p.get("detail", "")))}
+
+
+def _under_investigation() -> list[tuple[dict, str]]:
+    """The problems recent runs reported whose investigation is not over, newest first, each with what that is filed as."""
+    problems = [p for got in BrainRun.objects.filter(created_at__gte=timezone.now() - SAME_FAULT_WITHIN)
+                .exclude(problems=[]).order_by("-pk").values_list("problems", flat=True)
+                for p in got if p.get("investigation")]
+    filed = dict(FailureInvestigation.objects.filter(pk__in={p["investigation"] for p in problems})
+                 .exclude(status=FailureInvestigation.RESOLVED).values_list("pk", "normalized_note"))
+    return [(p, filed[p["investigation"]]) for p in problems
+            if p["investigation"] in filed and p.get("kind") != "budget"]
+
+
+def _filed_as(held: list[dict], known: list[tuple[dict, str]]) -> str:
+    """The `kind` to record a fault under: what the investigation of the same fault has, else its own words."""
+    for p, filed in known:
+        if any(_same_fault(p, q) for q in held):
+            return filed
+    return f"{auto_debug.LEARNING_RUN}{held[0]['kind']}: {auto_debug.normalize_note(held[0]['detail'])}"
+
+
+def _note(run: BrainRun, row: dict, held: list[dict]) -> str:
+    """What the debugger is told of one fault of `run`: `held` is what the run said about it."""
+    about = {**row, "problems": held}
+    note = f"Learning run {run.pk} of {run.capability.slug} {what(about)}."
+    if told := said(about):
         note += f" The run said: {told}."
     note += (" What it could not read does not count as learned, so the next run reads it again. The reading is "
              "apps/brain/reading.py in canopy-web, the procedure canopy's brain-learn skill.")
     if run.target_id:
         note += f" Once the fix is live, run_learning_target with target_id={run.target_id} shows whether it holds."
-    auto_debug.on_turn_troubled(turn, kind=f"{auto_debug.LEARNING_RUN}{kinds}", note=note)
+    return note
 
 
 def of_targets(target_ids) -> dict[int, dict]:

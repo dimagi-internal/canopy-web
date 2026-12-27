@@ -46,12 +46,15 @@ def _accountable(t: BrainTarget):
 
 
 def _investigations(run: BrainRun) -> list[FailureInvestigation]:
-    """The investigations this run's trouble was recorded on."""
+    """The investigations this run's trouble with its reading was recorded on: another fault of the same run, being
+    looked into, is no reason to leave this one."""
+    other = {p.get("investigation") for p in run.problems or [] if p.get("kind") != "read"}
+    other -= {p.get("investigation") for p in run.problems or [] if p.get("kind") == "read"}
     turns = {str(pk) for pk in Turn.objects.filter(chat_session_id=run.session_id).values_list("pk", flat=True)}
     if not turns:
         return []
     return [inv for inv in FailureInvestigation.objects.filter(last_seen__gte=run.created_at)
-            .select_related("debug_turn") if turns & set(inv.turn_ids or [])]
+            .select_related("debug_turn") if turns & set(inv.turn_ids or []) and inv.pk not in other]
 
 
 def _in_hand(inv: FailureInvestigation, before: BrainRun, run: BrainRun) -> bool:

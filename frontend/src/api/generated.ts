@@ -20752,6 +20752,10 @@ export interface paths {
          *     you checked in `note`. For a product's problem, name the `pr` or `fix_commit` that fixes
          *     it: until the product runs a new release the error is only counted, not reopened.
          *     When several have one cause, name the others in `also`; the answer is this one.
+         *
+         *     An agent also says what the fix leaves broken for someone in `still_broken` ("" for nothing): that person gets it
+         *     as an alert of their own, and the failure is still resolved. It may not resolve with a `pr` that is not merged
+         *     (409): merge it and put it live first, or hand it off.
          */
         readonly post: operations["resolve_failure_investigation"];
         readonly delete?: never;
@@ -63665,6 +63669,17 @@ export interface components {
              * @description Is that PR merged?
              */
             readonly merged?: boolean | null;
+            /**
+             * Still Broken
+             * @description What the fix leaves broken for someone and what the person must do about it, in one line of everyday words: work that was lost, a message nobody answered, a step only a person can do. They are told once. "" when nothing is. An agent must give it.
+             */
+            readonly still_broken?: string | null;
+            /**
+             * Still Broken With
+             * @description The email of the person `still_broken` is for: someone who handles investigations in its workspace. Default: the investigating agent's owner.
+             * @default
+             */
+            readonly still_broken_with: string;
             /**
              * Also
              * @description Other investigations with the same cause: each is resolved with the same note and fix. If one cannot be, none is.
