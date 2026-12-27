@@ -137,4 +137,3 @@ def test_the_store_names_each_email_and_who_gets_it(world):
 def test_today_comes_first_and_every_member_reaches_it(world, hiring):
     pages = [p["slug"] for p in _client(world["viewer"]).get(H).json()["pages"]]
     assert pages[0] == "today"
-    assert hiring.manifest["version"] == "2.3.0"

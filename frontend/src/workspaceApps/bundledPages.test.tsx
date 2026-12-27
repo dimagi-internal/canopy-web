@@ -14,6 +14,9 @@ import { AppKitContext, type AppApi } from '@/dynamicViews/frame/kit'
 const PAGES = import.meta.glob('../../../apps/workspace_apps/bundled/*/pages/*.jsx', {
   query: '?raw', import: 'default', eager: true,
 }) as Record<string, string>
+const SHARED = import.meta.glob('../../../apps/workspace_apps/bundled/*/shared.jsx', {
+  query: '?raw', import: 'default', eager: true,
+}) as Record<string, string>
 const MANIFESTS = import.meta.glob('../../../apps/workspace_apps/bundled/*/manifest.json', {
   import: 'default', eager: true,
 }) as Record<string, Record<string, unknown>>
@@ -51,7 +54,8 @@ describe('bundled app pages', () => {
 
   it.each(pages())('%s compiles and draws', (name, code) => {
     const [app, file] = name.split('/')
-    const View = compile(code)
+    const shared = Object.entries(SHARED).find(([p]) => p.includes(`/bundled/${app}/`))?.[1]
+    const View = compile(code, 'View', shared)
     const api = stubApi(app, file.replace(/\.jsx$/, ''))
     const scope = { workspace: { slug: 'dimagi', name: 'Dimagi' }, project: null,
       view: { id: 0, slug: api.page, title: api.page, version: 0 }, viewer: { email: 'rita@example.org', name: 'Rita' } }
