@@ -5100,6 +5100,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspace-apps/{workspace}/{key}/actions/{action}/create-many": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Create up to 200 records with one of an app's create actions, all or none
+         * @description `inputs` holds one action input per record (1 to 200). Each is checked and recorded in the history as if created
+         *     alone; if one is refused none is saved, and the error names its row, counted from 1. An action that sends email or
+         *     starts a job is refused: call it once per record. Answers the new records in the order given.
+         */
+        readonly post: operations["create_many_workspace_app"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspace-apps/{workspace}/{key}/links/{link}/{record_id}": {
         readonly parameters: {
             readonly query?: never;
@@ -36625,6 +36647,20 @@ export interface components {
             readonly input: {
                 readonly [key: string]: unknown;
             };
+            /**
+             * Params
+             * @default {}
+             */
+            readonly params: {
+                readonly [key: string]: unknown;
+            };
+        };
+        /** CreateManyIn */
+        readonly CreateManyIn: {
+            /** Inputs */
+            readonly inputs: readonly {
+                readonly [key: string]: unknown;
+            }[];
             /**
              * Params
              * @default {}
@@ -81802,6 +81838,38 @@ export interface operations {
                     readonly "application/json": {
                         readonly [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    readonly create_many_workspace_app: {
+        readonly parameters: {
+            readonly query?: {
+                readonly draft?: number | null;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+                readonly action: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["CreateManyIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly {
+                        readonly [key: string]: unknown;
+                    }[];
                 };
             };
         };

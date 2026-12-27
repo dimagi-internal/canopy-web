@@ -407,6 +407,13 @@ export async function callApp(workspace: string, key: string, op: AppOp,
     });
     return unwrap(res, "The bulk action failed");
   }
+  if (op.op === "create_many") {
+    const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/actions/{action}/create-many", {
+      params: { path: { ...path, action: op.action }, query: { draft: d } },
+      body: { inputs: op.inputs, params: op.params ?? {} },
+    });
+    return unwrap(res, "The records were not saved");
+  }
   if (op.op === "link") {
     const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/links/{link}/{record_id}", {
       params: { path: { ...path, link: op.link, record_id: op.record }, query: { draft: d } },

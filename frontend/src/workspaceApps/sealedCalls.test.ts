@@ -42,6 +42,11 @@ function server() {
       rows.push(row)
       return row
     }
+    if (op.op === 'create_many') {
+      const made = op.inputs.map((data, i) => ({ id: rows.length + i + 1, created_at: 't', updated_at: 't', ...data }))
+      rows.push(...made)
+      return made
+    }
     return { done: [], failed: [] }
   }
   return { rows, sent, raw }
@@ -112,6 +117,18 @@ describe('an app’s calls on an encrypted collection', () => {
     expect([...await call({ op: 'query', collection: 'entry' }) as Rows]).toMatchObject([{ title: 'old' }])
     await call({ op: 'act', action: 'edit', record: 1, input: { amount: 1 } })
     expect(await openRecord(k, 'entry', s.rows[0] as unknown as SealedRecord)).toEqual({ title: 'old', amount: 1 })
+  })
+
+  it('creates many in one call, each sealed on its own, and sends nothing when a row is wrong', async () => {
+    const s = server()
+    const k = key()
+    const call = sealedCalls(s.raw, MODEL, () => k)
+    const saved = await call({ op: 'create_many', action: 'add', inputs: [{ title: 'MARK', amount: 1 }, { title: 'two' }] }) as Row[]
+    expect(saved).toMatchObject([{ id: 1, title: 'MARK', amount: 1 }, { id: 2, title: 'two', kind: 'a' }])
+    expect(s.sent).toHaveLength(1)
+    expect(JSON.stringify([s.sent, s.rows])).not.toMatch(/MARK|title/)
+    await expect(call({ op: 'create_many', action: 'add', inputs: [{ title: 'x' }, { nope: 1 }] })).rejects.toThrow(/^row 2: .*Nothing was saved$/)
+    expect(s.sent).toHaveLength(1)
   })
 
   it('runs a bulk edit one record at a time and says which failed', async () => {

@@ -56,7 +56,8 @@ pages x-…, so a template update can never collide with them)
 CODE (fill_slot, add_page, fork_page) runs in canopy's sandbox: the dynamic-view kit (Card, Table,
 Stat, Badge, Form, Input, TextArea, Select, Button, FieldInputs, FieldValues, Slot …), props
 {data, app, scope}; app.query(collection, {where, order, limit, after, count}) → the records (see ROWS), app.act(action, {record, input, params}), app.bulk(action, {records, input, params}) for an
-action the template marks bulk, app.link(link, record) → {url} for a record's private link,
+action the template marks bulk, app.createMany(action, [input, …], params) → the new records (1 to 200
+in one call, all saved or none; the error names the row; not for an action that emails or starts a job), app.link(link, record) → {url} for a record's private link,
 app.go(page, params). When the manifest declares `tasks`: app.tasks.query({status, category,
 due_after, due_before, template, recurring, q, limit}) (rows.more says it was cut: ask for less, by status or due) reads the ONE bound project's tasks (each row:
 key, title, notes, status, category, due, priority, labels, assignee, recurrence, template, last_done,
@@ -145,7 +146,7 @@ BUNDLE PAGES: a page with "kind": "bundle" is the template's own static files (a
 its "entry" HTML plus JS, CSS, images, fonts, uploaded as `files` with the version, never as a
 change). You cannot fork it, fill it or add one; you can retitle it or take it off the menu
 (set_page). Its code uses the same calls through window.canopy, which canopy injects ahead of the
-page's own scripts: await canopy.ready (-> {app, scope, browser}), then canopy.app.query / act / bulk /
+page's own scripts: await canopy.ready (-> {app, scope, browser}), then canopy.app.query / act / bulk / createMany /
 link / history / upload / tasks, canopy.connection.request, canopy.browser, canopy.mode, canopy.google, canopy.page, and
 canopy.open(page, params, {newTab}) to open another page of the app by slug or by its entry path
 ("kanban/kanban.html?id=5"). It has no storage, no network but its own files, no eval, no
