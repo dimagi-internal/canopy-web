@@ -55,7 +55,8 @@ def test_one_page_and_one_topic_by_name(world, hiring):
     c = _client(world["admin"])
     first = hiring.manifest["pages"][0]
     got = c.get(f"{BASE}/hiring/guide?page={first['slug']}").json()
-    assert got["page"]["code"] == first["code"] and got["manifest"] == {} and got["contract"] == ""
+    assert got["page"]["code"] == first["code"] and got["contract"] == ""
+    assert got["manifest"] == {"shared": hiring.manifest["shared"]}
     said = c.get(f"{BASE}/hiring/guide", {"topic": "bundle pages"}).json()
     assert said["contract"].startswith("BUNDLE PAGES:") and said["page"] is None
     assert first["slug"] in c.get(f"{BASE}/hiring/guide?page=nope").json()["detail"]

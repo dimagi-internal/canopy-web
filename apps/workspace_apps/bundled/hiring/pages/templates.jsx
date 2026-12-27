@@ -96,7 +96,7 @@ function Editor({ app, template, onDone }) {
 }
 
 function View({ data, app }) {
-  const templates = Array.isArray(data.templates) ? data.templates : []
+  const templates = useEvery(app, data.templates, 'email_template', {})
   const recruiter = app.roles.includes('recruiter')
   const [editing, setEditing] = useState(null) // null | 'new' | template id
   const [kind, setKind] = useState('')
@@ -139,6 +139,7 @@ function View({ data, app }) {
         The default emails (acknowledgement, rejection, pick-a-time, interview confirmation, offer) are the app's settings.
         Templates here are extra versions recruiters choose from when they write to a candidate.
       </p>
+      <ReadNote lists={[templates]} />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <Card title="Email templates">
         <Table

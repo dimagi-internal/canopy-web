@@ -20,14 +20,14 @@ function shown(n) {
 function View({ data, app }) {
   const isCompliance = app.roles.includes('compliance')
   const failed = data.applications && !Array.isArray(data.applications) ? data.applications.error : null
-  const apps = Array.isArray(data.applications) ? data.applications : []
-  const jobs = (Array.isArray(data.jobs) ? data.jobs : []).filter((j) => !j.is_template)
+  const apps = useEvery(app, data.applications, 'application', { where: { kind: 'applicant' } })
+  const jobs = useEvery(app, data.jobs, 'job', {}).filter((j) => !j.is_template)
   const [jobId, setJobId] = useState('')
   const [byJobQ, setByJobQ] = useState('eeo_gender')
   const [history, setHistory] = useState(null)
 
   useEffect(() => {
-    app.query('stage_change', { limit: 2000 }).then(setHistory, () => setHistory([]))
+    readAll(app, 'stage_change', {}).then(setHistory, () => setHistory(Object.assign([], { state: 'failed' })))
   }, [])
 
   const stageList = (() => {
@@ -83,7 +83,7 @@ function View({ data, app }) {
           <Stat label="Answered at least one" value={shown(mine.filter(asked).length)} />
         </Grid>
       </div>
-      {apps.length >= 2000 && <p className="text-sm text-warning">Only the first 500 applicants are counted.</p>}
+      <ReadNote lists={[apps, history || { state: 'reading' }]} />
 
       <Grid cols={2}>
         {QUESTIONS.map(([q, label]) => (

@@ -3,16 +3,6 @@
 // hiring manager) applicants to review, candidates who have sat in a stage too
 // long, offers to send and offers waiting on an answer. Each item opens where
 // it is done. Reads only what this person may see (per-job access applies).
-function arr(x) { return Array.isArray(x) ? x : [] }
-function people(text) { return String(text || '').split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean) }
-function localDay(offsetDays) {
-  const d = new Date(Date.now() + (offsetDays || 0) * 86400000)
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
-}
-function daysSince(iso) {
-  if (!iso) return 0
-  return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)
-}
 const STUCK_DAYS = 14
 const OFFER_WAIT_DAYS = 5
 const PICK_WAIT_DAYS = 3
@@ -42,14 +32,14 @@ function Section({ title, items, more }) {
 function View({ data, app, scope }) {
   const me = String((scope && scope.viewer && scope.viewer.email) || '').toLowerCase()
   const firstName = String((scope && scope.viewer && scope.viewer.name) || '').split(' ')[0]
-  const jobs = arr(data.jobs)
-  const applications = arr(data.applications)
-  const interviews = arr(data.interviews)
-  const scorecards = arr(data.scorecards)
-  const approvals = arr(data.approvals)
-  const offers = arr(data.offers)
+  const jobs = useEvery(app, data.jobs, 'job', { order: 'title' })
+  const applications = useEvery(app, data.applications, 'application', { where: { status: 'active' } })
+  const interviews = useEvery(app, data.interviews, 'interview', { order: 'date' })
+  const scorecards = useEvery(app, data.scorecards, 'scorecard', {})
+  const approvals = useEvery(app, data.approvals, 'approval', { where: { status: 'pending' } })
+  const offers = useEvery(app, data.offers, 'offer', {})
   const recruiter = app.roles.includes('recruiter')
-  const today = localDay(0)
+  const today = dates.today()
 
   const job = useMemo(() => Object.fromEntries(jobs.map((j) => [j.id, j])), [jobs])
   const cand = useMemo(() => Object.fromEntries(applications.map((a) => [a.id, a])), [applications])
@@ -147,6 +137,7 @@ function View({ data, app, scope }) {
           )}
         </div>
       </div>
+      <ReadNote lists={[jobs, applications, interviews, scorecards, approvals, offers]} />
       {sections.length === 0 && (
         <Card>
           <Stack gap={2}>

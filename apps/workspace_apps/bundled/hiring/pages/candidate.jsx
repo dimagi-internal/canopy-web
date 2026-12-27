@@ -3,14 +3,7 @@
 // Recruiters act from the header; fields the workspace added show in Details;
 // the workspace's own panels go in the `sidebar` slot. Self-ID answers are never
 // shown here (they belong to the compliance role, as totals only).
-function arr(x) { return Array.isArray(x) ? x : [] }
-function can(app, name, role) {
-  const a = ((app.dataModel && app.dataModel._actions) || {})[name]
-  if (a && a.enabled === false) return false
-  return app.roles.includes(a ? a.role : role)
-}
 function when(iso) { return iso ? String(iso).slice(0, 16).replace('T', ' ') : '' }
-function tagList(tags) { return String(tags || '').split(',').map((t) => t.trim()).filter(Boolean) }
 function parseRatings(text) {
   return String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
     const i = l.lastIndexOf(':')
@@ -23,8 +16,6 @@ const BUILT_IN = ['job', 'name', 'email', 'phone', 'location', 'country', 'regio
   'cover_letter', 'source', 'source_tag', 'referrer', 'credited_to', 'kind', 'pool', 'stage', 'status', 'stage_entered_at',
   'applied_on', 'rejected_on', 'hired_on', 'rejection_reason', 'rejection_note', 'tags', 'do_not_email', 'legal_hold',
   'privacy_notice', 'consent_pool', 'eeo_gender', 'eeo_race', 'eeo_veteran', 'eeo_disability']
-// When the rejection email goes: held-back letters are cancelled if the candidate is un-rejected first.
-const DELAYS = [{ value: '0', label: 'Send now' }, { value: '24', label: 'Send tomorrow (in 24 hours)' }, { value: '72', label: 'Send in 3 days' }]
 const NEW_IV = { mode: 'schedule', step: '', kind: '', date: '', time: '', duration: '45', timezone: 'America/New_York',
   interviewers: '', meeting_link: '', slots: [{ date: '', time: '' }] }
 
@@ -59,17 +50,17 @@ function View({ app, scope }) {
     if (!rec) return
     const quiet = (p, set) => p.then((r) => set(arr(r))).catch(() => set([]))
     if (rec.job) app.query('job', { where: { id: rec.job } }).then((r) => setJob(arr(r)[0] || null)).catch(() => setJob(null))
-    if (rec.job) quiet(app.query('interview_step', { where: { job: rec.job }, order: 'position' }), setSteps)
-    if (rec.email) quiet(app.query('application', { where: { email: rec.email }, limit: 20 }).then((r) => arr(r).filter((x) => x.id !== id)), setOthers)
-    quiet(app.query('note', { where: { application: id }, limit: 200 }), setNotes)
-    quiet(app.query('interview', { where: { application: id }, order: 'date', limit: 100 }), setInterviews)
-    quiet(app.query('scorecard', { where: { application: id }, limit: 100 }), setCards)
-    quiet(app.query('stage_change', { where: { application: id }, limit: 200 }), setChanges)
+    if (rec.job) quiet(readAll(app, 'interview_step', { where: { job: rec.job }, order: 'position' }), setSteps)
+    if (rec.email) quiet(readAll(app, 'application', { where: { email: rec.email } }).then((r) => arr(r).filter((x) => x.id !== id)), setOthers)
+    quiet(readAll(app, 'note', { where: { application: id } }), setNotes)
+    quiet(readAll(app, 'interview', { where: { application: id }, order: 'date' }), setInterviews)
+    quiet(readAll(app, 'scorecard', { where: { application: id } }), setCards)
+    quiet(readAll(app, 'stage_change', { where: { application: id } }), setChanges)
     quiet(app.history(id), setLog)
     if (recruiter) {
-      quiet(app.query('job', { limit: 2000, order: 'title' }), setJobs)
-      quiet(app.query('offer', { where: { application: id }, limit: 50 }), setOffers)
-      quiet(app.query('email_template', { limit: 200 }), setTemplates)
+      quiet(readAll(app, 'job', { order: 'title' }), setJobs)
+      quiet(readAll(app, 'offer', { where: { application: id } }), setOffers)
+      quiet(readAll(app, 'email_template', {}), setTemplates)
     }
   }
   useEffect(() => { load().catch((e) => { setErr(e.message); setA(null) }) }, [id])
@@ -439,7 +430,7 @@ function View({ app, scope }) {
                 <Stack gap={2}>
                   {offers.map((o) => (
                     <div key={o.id} className="flex items-center justify-between gap-2 text-sm">
-                      <span>{o.title}{o.salary ? ` · ${o.currency || ''} ${Number(o.salary).toLocaleString()}/${o.pay_period || 'year'}` : ''}{o.start_date ? ` · starts ${o.start_date}` : ''}</span>
+                      <span>{o.title}{o.salary ? ` · ${salaryText(o)}` : ''}{o.start_date ? ` · starts ${o.start_date}` : ''}</span>
                       <Badge tone={['accepted', 'hired'].includes(o.status) ? 'success' : ['declined', 'withdrawn'].includes(o.status) ? 'destructive' : 'default'}>{app.optionLabel('offer', 'status', o.status)}</Badge>
                     </div>
                   ))}
@@ -462,11 +453,11 @@ function View({ app, scope }) {
           )}
 
           <Card title="Details">
-            <dl className="grid gap-x-4 gap-y-1 text-sm" style={{ gridTemplateColumns: 'max-content 1fr' }}>
+            <dl className="grid gap-x-4 gap-y-1 text-sm" style={{ gridTemplateColumns: 'max-content minmax(0, 1fr)' }}>
               {[['Privacy region', a.region], ['Applied on', a.applied_on], ['In stage since', when(a.stage_entered_at)],
                 ['Privacy notice seen', a.privacy_notice], ['Stays in talent pool', a.consent_pool ? 'Yes' : null],
                 ['Rejected on', a.rejected_on], ['Hired on', a.hired_on]].filter(([, v]) => v).map(([k, v]) => (
-                <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd>{v}</dd></div>
+                <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd className="break-words">{v}</dd></div>
               ))}
             </dl>
             <FieldValues collection="application" record={a} exclude={BUILT_IN} />

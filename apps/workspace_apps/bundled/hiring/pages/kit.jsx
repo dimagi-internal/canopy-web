@@ -2,13 +2,6 @@
 // during the conversation — how to prepare, what to ask, what to look for, the
 // candidate's application and what earlier interviewers want them to know — and
 // the scorecard. Submitting again edits the scorecard already sent.
-function arr(x) { return Array.isArray(x) ? x : [] }
-function lines(text) { return String(text || '').split('\n').map((l) => l.trim()).filter(Boolean) }
-function can(app, name, role) {
-  const a = ((app.dataModel && app.dataModel._actions) || {})[name]
-  if (a && a.enabled === false) return false
-  return app.roles.includes(a ? a.role : role)
-}
 function parseRatings(text) {
   const out = {}
   for (const l of lines(text)) {
@@ -57,7 +50,7 @@ function View({ app, scope }) {
       app.query('application', { where: { id: x.application } }).catch(() => []),
       x.job ? app.query('job', { where: { id: x.job } }).catch(() => []) : Promise.resolve([]),
       x.step ? app.query('interview_step', { where: { id: x.step } }).catch(() => []) : Promise.resolve([]),
-      app.query('scorecard', { where: { application: x.application }, limit: 100 }).catch(() => []),
+      readAll(app, 'scorecard', { where: { application: x.application } }).catch(() => []),
     ])
     const candidate = arr(c)[0] || null
     setCand(candidate)
@@ -68,7 +61,7 @@ function View({ app, scope }) {
     if (!theStep && theJob) {
       // Scheduled without naming a plan step: use the job's step that names this
       // interview's kind, else the one for the candidate's current stage.
-      const plan = arr(await app.query('interview_step', { where: { job: theJob.id }, order: 'position' }).catch(() => []))
+      const plan = arr(await readAll(app, 'interview_step', { where: { job: theJob.id }, order: 'position' }).catch(() => []))
       const kind = String(x.kind || '').toLowerCase()
       theStep = plan.find((p) => kind && String(p.name || '').toLowerCase().includes(kind))
         || plan.find((p) => candidate && p.stage === candidate.stage) || null

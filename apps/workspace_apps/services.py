@@ -1229,6 +1229,23 @@ def _ask_for_job(jobs, inst: AppInstallation, m: dict, name: str, rec: AppRecord
             "url": rec.data.get(run.spec["approval_field"]) or ""}
 
 
+_DAY_THEN_TIME = re.compile(r"^(\d{4}-\d{2}-\d{2})T(?=\d)")
+_CLOCK = re.compile(r"^(\d{1,2}):(\d{2})")
+
+
+def is_offered(choices, picked: list) -> bool:
+    """Is `picked` one of the lines of `choices`? A line is its values with spaces between ("2026-11-04 15:00"), anything
+    after them is a remark, and a time may be written 9:00 or 2026-11-04T09:00: as a page reads such a list."""
+    if any(not isinstance(p, str) or not p for p in picked):
+        return False
+    for line in str(choices or "").splitlines():
+        words = _DAY_THEN_TIME.sub(r"\1 ", line.strip()).split()[:len(picked)]
+        clocks = [_CLOCK.match(w) for w in words]
+        if [f"{int(c[1]):02}:{c[2]}" if c else w for w, c in zip(words, clocks, strict=True)] == picked:
+            return True
+    return False
+
+
 @transaction.atomic
 def act(inst: AppInstallation, *, roles: set[str], action: str, record_id: int | None, input: dict,
         user, client_ip: str | None = None, public: bool = False, space: str = LIVE,
@@ -1330,6 +1347,9 @@ def act(inst: AppInstallation, *, roles: set[str], action: str, record_id: int |
             raise Refused(f"no {spec['collection']} {record_id}", status=404)
         if spec.get("when") and not _matches(rec.data, spec["when"]):
             raise Refused(f"'{spec['label']}' does not apply to this {spec['collection']} as it stands", status=409)
+        if spec.get("offered") and not is_offered(rec.data.get(spec["offered"]["field"]),
+                                                  [values.get(k) for k in spec["offered"]["inputs"]]):
+            raise ValueError("that is not one of the choices offered.")
         if spec.get("actor_field") and spec.get("override_role") not in roles \
                 and not _actor_named(rec, spec["actor_field"], user, label):
             raise Refused(f"only the person named as {fields[spec['actor_field']].get('label', spec['actor_field'])} "

@@ -2,27 +2,13 @@
 // the app's schema, so a stage the workspace adds is a new column with no change
 // here. Hired and rejected candidates are counts (and a list under the status
 // filter). Tick candidates to move or reject them together.
-function arr(x) { return Array.isArray(x) ? x : [] }
-function can(app, name, role) {
-  const a = ((app.dataModel && app.dataModel._actions) || {})[name]
-  if (a && a.enabled === false) return false
-  return app.roles.includes(a ? a.role : role)
-}
-function daysSince(iso) {
-  if (!iso) return null
-  const t = new Date(iso).getTime()
-  return Number.isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 86400000))
-}
-function tagList(tags) { return String(tags || '').split(',').map((t) => t.trim()).filter(Boolean) }
 const CONFIRM_ABOVE = 30
 const NO_REJECT = { reason: '', note: '', email: true, template: '', subject: '', body: '', delay: '0' }
-// When the rejection email goes: held-back letters are cancelled if the candidate is un-rejected first.
-const DELAYS = [{ value: '0', label: 'Send now' }, { value: '24', label: 'Send tomorrow (in 24 hours)' }, { value: '72', label: 'Send in 3 days' }]
 
 function View({ data, app }) {
-  const jobs = arr(data.jobs)
-  const apps = arr(data.applications)
-  const allTemplates = arr(data.templates)
+  const jobs = useEvery(app, data.jobs, 'job', { order: 'title' })
+  const apps = useEvery(app, data.applications, 'application', { where: { kind: 'applicant' } })
+  const allTemplates = useEvery(app, data.templates, 'email_template', {})
   const rejectionTemplates = allTemplates.filter((t) => t.kind === 'Rejection')
   const templates = rejectionTemplates.length ? rejectionTemplates : allTemplates
   const canMove = can(app, 'move_stage', 'recruiter')
@@ -150,6 +136,7 @@ function View({ data, app }) {
         </div>
       </div>
 
+      <ReadNote lists={[jobs, apps]} />
       {result && (
         <div className="rounded-md border border-border bg-muted px-3 py-2 text-sm">
           {result.label}: <span className="text-success">{result.done} done</span>
