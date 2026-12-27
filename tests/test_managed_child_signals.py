@@ -375,6 +375,12 @@ def test_a_send_behind_a_running_turn_says_it_waits(w):
     body = pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{child.pk}/send", {"text": "decide yourself"},
                                            content_type="application/json").json()
     assert body["queued_behind"] is not None and "stop_session_turn" in body["note"]
+    # Not delivered yet, how to see when it is, and how to take it back: by the same sender.
+    assert "Not delivered yet" in body["note"] and f"turn_id {body['turn_id']}" in body["note"]
+    turn_url = f"/api/harness/turns/{body['turn_id']}"
+    assert pat_client(w["ada_login"]).get(turn_url).json()["status"] == "queued"
+    taken_back = pat_client(w["ada_login"]).post(f"{turn_url}/cancel", {}, content_type="application/json")
+    assert taken_back.status_code == 200 and taken_back.json()["status"] == "cancelled"
     quiet = _managed_child(w)
     assert pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{quiet.pk}/send", {"text": "go"},
                                            content_type="application/json").json()["queued_behind"] is None

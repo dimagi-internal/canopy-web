@@ -154,6 +154,12 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   file at a time. Each runner saves file N as `<turn>/N-<name>` and its trailing note
   leads each path with the placeholder (`execute.attachment_lines`, mirrored in
   `cloud_runner._attachment_lines`).
+- **A file the words name and the send does not carry is said, never silent.** The composer keeps a
+  chat's files and uploads while the page is open (`useAttachments`), holds a message naming a file
+  whose upload failed, and says when one named is not attached. The runner tells the agent, in the
+  same message, which named files did not come (`_files_not_sent`, mirrored in
+  `execute.files_not_sent`, taken off again by `authorship._NO_FILE_NOTE`), and a REST send's
+  `note` tells its sender (`api_lifecycle._missing_files`).
 - **Authorship is matched server-side, never carried on the wire.** The prompt reaches
   the agent exactly as typed (the agent learns who is asking from the caller envelope).
   `transcript_ingest.persist_transcript_rows` links a transcript row to the earliest of

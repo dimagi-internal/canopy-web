@@ -972,6 +972,21 @@ def attachment_lines(prompt: str, paths: list[pathlib.Path]) -> tuple[str, bool]
     return "\n".join(lines), any_placed
 
 
+def files_not_sent(prompt: str, came: int) -> str:
+    """What the agent is told of files a message names ("[Image #2]") that are not among
+    the `came` files sent with it, or "": an upload that failed or never finished leaves
+    only its name, and an agent told nothing went looking for the picture. canopy-web takes
+    this off a line again (`apps/canopy_sessions/authorship._NO_FILE_NOTE`): change the two
+    together (and ec2/cloud_runner._files_not_sent)."""
+    named = list(dict.fromkeys(m.group(0) for m in _PLACEHOLDER.finditer(prompt or "")
+                               if not 1 <= int(m.group(1)) <= came))
+    if not named:
+        return ""
+    return (f"\n\n[canopy] No file came with this message for {', '.join(named[:10])}. Unless a file "
+            "sent earlier in this conversation is meant, say that it did not arrive and ask for it "
+            "again, rather than answering as if you had seen it.")
+
+
 def prompt_with_attachments(prompt: str, paths: list[pathlib.Path],
                             missing: list[str] | tuple[str, ...] = ()) -> str:
     """Put the files in front of the agent — and say which ones never arrived.
@@ -1001,7 +1016,7 @@ def prompt_with_attachments(prompt: str, paths: list[pathlib.Path],
             "Tell the user, rather than answering as if you had seen "
             f"{'it' if len(missing) == 1 else 'them'}."
         )
-    return out
+    return out + files_not_sent(prompt, len(paths) + len(missing))
 
 
 # How much of an unreadable frame a COMPOSER_NOT_VISIBLE failure records: the

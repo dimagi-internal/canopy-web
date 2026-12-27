@@ -10076,6 +10076,21 @@ def _attachment_lines(prompt: str, paths: list[pathlib.Path]) -> tuple[str, bool
     return "\n".join(lines), any_placed
 
 
+def _files_not_sent(prompt: str, came: int) -> str:
+    """What the agent is told of files a message names ("[Image #2]") that are not among
+    the `came` files sent with it, or "": an upload that failed or never finished leaves
+    only its name, and an agent told nothing went looking for the picture. canopy-web takes
+    this off a line again (`apps/canopy_sessions/authorship._NO_FILE_NOTE`): change the two
+    together (and canopy_runner.execute.files_not_sent)."""
+    named = list(dict.fromkeys(m.group(0) for m in _ATTACHMENT_PLACEHOLDER.finditer(prompt or "")
+                               if not 1 <= int(m.group(1)) <= came))
+    if not named:
+        return ""
+    return (f"\n\n[canopy] No file came with this message for {', '.join(named[:10])}. Unless a file "
+            "sent earlier in this conversation is meant, say that it did not arrive and ask for it "
+            "again, rather than answering as if you had seen it.")
+
+
 #: Why a confined turn's files were not handed over, for the agent to pass on. A
 #: turn that withholds files must not say they "could not be downloaded": that
 #: reads as a glitch worth retrying, so people re-sent the same CSVs over and over.
@@ -10114,7 +10129,7 @@ def _with_attachments(prompt: str, paths: list[pathlib.Path], missing: list[str]
                "that, and ask them to paste what you need as text (a CSV's rows can be "
                "pasted straight into the message), rather than answering as if you had seen "
                f"{'it' if one else 'them'}.")
-    return out
+    return out + _files_not_sent(prompt, len(paths) + len(missing) + len(withheld))
 
 
 def _chat_session_id(turn: dict) -> str:
@@ -12597,7 +12612,9 @@ def _rider_prompt(turn: dict) -> str:
                                f"<{person['email']}>" if person.get("email") else "") if x)
     who = who or str(ini.get("agent") or "") or "someone in this conversation"
     return (f"[canopy] A message from {who}, sent into this conversation while you were "
-            f"working. Take it into account now:\n\n{turn.get('prompt', '')}")
+            f"working. Take it into account now:\n\n{turn.get('prompt', '')}"
+            # One that carries files never rides (`_rider_refusal`), so none came.
+            + _files_not_sent(turn.get("prompt", ""), 0))
 
 
 def _rider_refusal(turn: dict, agent) -> str:

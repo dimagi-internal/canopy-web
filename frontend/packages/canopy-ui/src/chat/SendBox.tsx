@@ -223,6 +223,19 @@ export function SendBox({
   // moments later as an orphaned row, and the message that was supposed to
   // carry it has none.
   const attachmentsUploading = staged.some((a) => a.uploading);
+  // "[Image #N]" is the Nth file SENT, so a failed one makes the text name a file the agent
+  // never gets (or another one). Held until the chip is removed, which renumbers the text.
+  const named = onAttach || staged.length > 0
+    ? [...new Set(body.match(/\[(?:Image|File) #\d+\]/g) ?? [])] : [];
+  const namesFailedFile = named.length > 0 && !!onRemoveAttachment && staged.some((a) => a.error);
+  // The text outlives a reload; an upload on its way does not. Told, not held: a person
+  // may quote an earlier message's "[Image #1]".
+  const notAttached = named.filter((t) => Number(/\d+/.exec(t)![0]) > staged.length);
+  const attachmentNote = namesFailedFile
+    ? "A file in this message did not upload. Remove it, or remove it and attach it again, then send."
+    : notAttached.length > 0
+      ? `${notAttached.join(", ")} ${notAttached.length === 1 ? "is" : "are"} not attached here, so the agent will not see ${notAttached.length === 1 ? "it" : "them"} with this message. Attach the file again to send it.`
+      : "";
   // Sending needs a draft (`chat.send` commits the SERVER's copy, so there must
   // be one) AND a live socket. The socket check is load-bearing now that the
   // composer clears optimistically: `send()` drops every frame but chat.stop
@@ -236,12 +249,13 @@ export function SendBox({
       draft != null &&
       body.trim().length > 0 &&
       !blocked &&
-      !attachmentsUploading;
+      !attachmentsUploading &&
+      !namesFailedFile;
   // A send asked for while the chat is still connecting (no live socket, or no
   // server draft yet) is remembered and goes the moment it can. Dropping the
   // keypress left the words in the box with nothing saying they were not sent.
   const sendWhenReady =
-    !sendAs && !canSend && body.trim().length > 0 && !blocked && !attachmentsUploading &&
+    !sendAs && !canSend && body.trim().length > 0 && !blocked && !attachmentsUploading && !namesFailedFile &&
     (!connected || draft == null);
   const [waitingToSend, setWaitingToSend] = useState(false);
 
@@ -477,6 +491,11 @@ export function SendBox({
               </li>
             ))}
           </ul>
+        )}
+        {attachmentNote && (
+          <p role="status" className="mb-1.5 text-xs text-destructive" data-testid="attachment-note">
+            {attachmentNote}
+          </p>
         )}
         {argsFor && (
           <div className="mb-1 text-xs text-muted-foreground" data-testid="slash-args-hint">
