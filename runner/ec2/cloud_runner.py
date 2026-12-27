@@ -10443,6 +10443,14 @@ def _ensure_session_worktree(clone: pathlib.Path, path: pathlib.Path,
 #: Where a repo name is fetched from. `{repo}` is the bare name (canopy-web).
 REPO_URL_TEMPLATE = os.environ.get("REPO_URL_TEMPLATE",
                                    "https://github.com/dimagi-internal/{repo}.git")
+
+
+def _repo_owner() -> str:
+    """The GitHub organisation REPO_URL_TEMPLATE names, "" when it is another kind of address."""
+    m = re.fullmatch(r"https://github\.com/([A-Za-z0-9-]+)/\{repo\}(\.git)?", REPO_URL_TEMPLATE)
+    return m.group(1) if m else ""
+
+
 _REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")  # fullmatch: `$` would pass "repo\n"
 
 
@@ -10883,7 +10891,12 @@ def _job_fetch_archive(repo: str, turn_id: str, env) -> bytes:
         clone = _repo_clone(repo, env=env)
     except Exception:  # noqa: BLE001
         why = "" if (env or {}).get("GH_TOKEN") else " Its agent has no GitHub login here, so it can only get a public repo."
-        raise JobRefused(f"Couldn't get the {repo} repo onto the box, so the job didn't run.{why}") from None
+        # The likeliest reason when it never worked: canopy-web keeps the repo's bare name only, so
+        # nothing said, when the job was set, that a repo of another organisation can't be reached.
+        owner = _repo_owner()
+        where = (f" It looked for {owner}/{repo}: a job's repo must be one of {owner}'s, "
+                 "and one of another organisation can't run here.") if owner else ""
+        raise JobRefused(f"Couldn't get the {repo} repo onto the box, so the job didn't run.{where}{why}") from None
     ref = f"refs/jobs/{turn_id}"
     sha = ""
     try:

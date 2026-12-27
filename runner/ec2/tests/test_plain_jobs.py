@@ -240,6 +240,22 @@ def test_failed_first_clone_refuses_and_names_a_missing_login(runner, env, said)
     assert ("no GitHub login" in str(exc.value)) is said
 
 
+def test_a_repo_of_another_organisation_is_said_to_be_the_reason(runner, monkeypatch):
+    def not_found(repo, env=None):
+        raise RuntimeError("could not clone")
+
+    monkeypatch.setattr(runner, "_repo_clone", not_found)
+    monkeypatch.setattr(runner, "REPO_URL_TEMPLATE", "https://github.com/our-org/{repo}.git")
+    with pytest.raises(runner.JobRefused) as exc:
+        runner._job_fetch_archive("their-tool", T1, {"GH_TOKEN": "t"})
+    assert "looked for our-org/their-tool" in str(exc.value) and "another organisation" in str(exc.value)
+    # An address that is no organisation's on GitHub may hold a login: none of it is said.
+    monkeypatch.setattr(runner, "REPO_URL_TEMPLATE", "https://user:secret@git.example/{repo}.git")
+    with pytest.raises(runner.JobRefused) as exc:
+        runner._job_fetch_archive("their-tool", T1, {"GH_TOKEN": "t"})
+    assert "looked for" not in str(exc.value) and "secret" not in str(exc.value)
+
+
 def test_missing_main_refuses(runner, origins):
     repo = origins / "tools"
     _git("branch", "-m", "main", "trunk", cwd=repo)
