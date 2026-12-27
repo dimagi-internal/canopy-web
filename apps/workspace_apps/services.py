@@ -242,7 +242,7 @@ def store_screenshot(workspace_id: str, key: str, file: str) -> tuple[bytes, str
 
 @transaction.atomic
 def install(*, workspace_id: str, user, template: str = "", manifest: dict | None = None,
-            files: list | None = None) -> AppInstallation:
+            files: list | None = None, enabled: bool = True) -> AppInstallation:
     """Install a store template, or a manifest the workspace wrote (which becomes
     its own unlisted template, so it has versions and upgrades like any other).
     `files` are its bundle pages' files (`bundles.attach`)."""
@@ -271,7 +271,7 @@ def install(*, workspace_id: str, user, template: str = "", manifest: dict | Non
     if AppInstallation.objects.filter(workspace_id=workspace_id, key=key).exists():
         raise ValueError(f"'{key}' is already installed in this workspace")
     inst = AppInstallation.objects.create(workspace_id=workspace_id, key=key, template=tmpl, name=tv.manifest["name"],
-                                          installed_by=who)
+                                          installed_by=who, enabled=enabled)
     v = AppVersion.objects.create(installation=inst, number=1, template_version=tv, overlay=[],
                                   status=AppVersion.PUBLISHED, origin="install", created_by=who, published_by=who,
                                   published_at=timezone.now(), note="installed")
@@ -424,6 +424,7 @@ def review(v: AppVersion) -> dict:
                         "reason": q["reason"]} for q in quarantine],
         "template_change": template_change,
         "forked_pages": forked,
+        "warnings": mf.page_warnings(m),
         "checks": v.checks or {},
     }
 
@@ -462,7 +463,38 @@ def run_checks(v: AppVersion) -> dict:
               "results": results, "quarantined": len(quarantine)}
     v.checks = checks
     v.save(update_fields=["checks"])
+    inst.scenarios_run = results  # `check_version` says why one failed, after the version is gone
     return checks
+
+
+def check_version(*, workspace_id: str, user, manifest: dict, files: list | None = None) -> dict:
+    """What publishing `manifest` here would do, by publishing it and undoing it: the same validator, the same
+    judgement of reach and the same scenarios, so a check can never pass what a release refuses. Nothing is kept."""
+    key = manifest.get("key")
+    inst = AppInstallation.objects.filter(workspace_id=workspace_id, key=key if isinstance(key, str) else "").first()
+    out = {"ok": False, "problem": "", "key": str(key or ""), "installed": inst is not None,
+           "live_version": inst.live.template_version.version if inst else None,
+           "draft_open": bool(inst and open_draft(inst)), "needs_approval": [], "scenarios": [], "ignored": [], "pages": []}
+    try:
+        with transaction.atomic():
+            if inst is None:
+                inst = install(workspace_id=workspace_id, user=user, manifest=manifest, files=files)
+                v = inst.live
+                if not run_checks(v)["ok"]:
+                    raise Refused("checks failed: " + ", ".join(r["name"] for r in v.checks["results"] if not r["ok"]))
+            else:
+                if (opened := open_draft(inst)) is not None:
+                    discard_draft(opened)  # it holds up a release, not a check
+                v = release(inst, manifest=manifest, user=user, may_widen=True, files=files)
+            m = v.template_version.manifest
+            out |= {"ok": True, "needs_approval": v.reach_changes or [], "scenarios": v.checks["results"],
+                    "ignored": mf.ignored(manifest, m),
+                    "pages": [{"slug": p["slug"], "title": p["title"], "audience": p["audience"],
+                               "kind": p.get("kind", "jsx")} for p in m["pages"]]}
+            transaction.set_rollback(True)
+    except (Refused, ValueError) as exc:
+        out |= {"problem": str(exc), "scenarios": getattr(inst, "scenarios_run", [])}
+    return out
 
 
 def _run_scenario(inst, m, space, sc, saved):

@@ -50,12 +50,15 @@ from apps.workspaces.models import Workspace
 
 from . import access, bundles, encrypted_records, guide, paging, services
 from . import ai as app_ai
+from . import manifest as mf
 from . import tasks as app_tasks
 from .models import LIVE, AppInstallation, AppRoleGrant, AppVersion
 from .schemas import (
     ActionIn,
     AiCompleteIn,
     AppAgentOut,
+    AppCheckIn,
+    AppCheckOut,
     AppResealIn,
     AppResealOut,
     AppToResealOut,
@@ -247,6 +250,19 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
                                                            for c in encrypted_records.collections(m)))
 
 
+def _with_one_pages_code(app: InstallationOut, slug: str) -> InstallationOut:
+    """`app` with the code of the page its address opens at `slug` alone, and no manifest. That page is the one
+    named, else the first in the menu, else the first; public pages are among them only in a test copy, as
+    `WorkspaceAppPage` draws them. A bundle page has no code here to leave out."""
+    tabs = [p for p in app.pages if p.audience == "member"] + [p for p in app.pages if app.draft and p.audience == "public"]
+    opened = next((p for p in tabs if p.slug == slug), None) or next((p for p in tabs if p.nav), None) or next(iter(tabs), None)
+    for p in app.pages:
+        if p is not opened and p.kind != "bundle":
+            p.code, p.fills, p.code_left_out = "", {}, True
+    app.manifest = None
+    return app
+
+
 def _offered_agents(inst: AppInstallation, maintain: bool) -> list[AppAgentOut]:
     """The agents of the app's workspace with an entry bound to this app, and the app roles their own
     `app_role` lines offer that entry to. The access list decides who reaches them; this only shows it."""
@@ -342,7 +358,7 @@ def list_workspace_apps(request: HttpRequest, workspace: str) -> list[Installati
 @gate("integrations", setting=True)
 def install_workspace_app(request: HttpRequest, workspace: str, payload: InstallIn) -> Status:
     """`template` installs one from the store (`list_app_store`); `manifest`
-    installs one you wrote. Either way it starts enabled and NOT public.
+    installs one you wrote. Either way it starts NOT public, and enabled unless `enabled` is false.
 
     `files` carries a manifest's bundle pages (`"kind": "bundle"`, `"entry": "<file>.html"`): a list
     of `{path, content_base64 | text | sha256}`, at most 10 MB in all. Files over one request's size
@@ -352,12 +368,14 @@ def install_workspace_app(request: HttpRequest, workspace: str, payload: Install
     files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files else None
     try:
         inst = services.install(workspace_id=workspace, user=request.user, template=payload.template,
-                                manifest=payload.manifest, files=files)
+                                manifest=payload.manifest, files=files, enabled=payload.enabled)
     except LookupError as exc:
         raise HttpError(404, str(exc)) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
-    return Status(201, _out(request, inst))
+    out = _out(request, inst)
+    out.warnings = mf.page_warnings(inst.manifest) if payload.manifest else []
+    return Status(201, out)
 
 
 @router.post("/workspace-app-bundles/{workspace}/blobs", response={201: list[BundleBlobOut]},
@@ -379,14 +397,37 @@ def upload_workspace_app_bundle_blobs(request: HttpRequest, workspace: str, payl
     return Status(201, [BundleBlobOut(**b) for b in out])
 
 
+@router.post("/workspace-app-checks/{workspace}", response=AppCheckOut,
+             summary="Check an app's manifest as publishing it would, keeping nothing")
+@gate("member", kind="request", viewer_write="an app's maintainer may be a viewer granted the role by name")
+def check_workspace_app_version(request: HttpRequest, workspace: str, payload: AppCheckIn) -> AppCheckOut:
+    """Runs the whole release of `manifest` (validation, what it changes about who sees and does what, its
+    scenarios) and undoes it. `ok: false` carries the refusal in `problem`. For whoever could publish it: the
+    app's maintainers, and for an app not installed yet, those who manage the workspace's apps."""
+    _member_or_404(request, workspace)
+    key = payload.manifest.get("key")
+    inst = AppInstallation.objects.filter(workspace_id=workspace, key=key if isinstance(key, str) else "").first()
+    if inst is not None:
+        _require_maintain(request, inst)
+    else:
+        _require_manage(request, workspace)
+    files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files is not None else None
+    return AppCheckOut(**services.check_version(workspace_id=workspace, user=request.user,
+                                                manifest=payload.manifest, files=files))
+
+
 @router.get("/workspace-apps/{workspace}/{key}", response=InstallationOut,
             summary="One installed app: its pages for you, your roles, its fields and settings")
 @gate("member", "app-guest")
-def get_workspace_app(request: HttpRequest, workspace: str, key: str, draft: int | None = None) -> InstallationOut:
-    """`draft=<id>` describes that draft's test copy instead (maintainers)."""
+def get_workspace_app(request: HttpRequest, workspace: str, key: str, draft: int | None = None,
+                      code: str | None = None) -> InstallationOut:
+    """`draft=<id>` describes that draft's test copy instead (maintainers). `code=<page slug>` sends
+    only that page's code (the app's first page's, when it names none of yours) and leaves the
+    manifest out: every other page is listed with `code_left_out`. Without it, everything is sent."""
     inst = _installation(request, workspace, key, guest_ok=True)
     try:
-        return _out(request, inst, _space(request, inst, draft))
+        app = _out(request, inst, _space(request, inst, draft))
+        return app if code is None else _with_one_pages_code(app, code)
     except services.Refused as exc:
         raise _refusal(exc) from exc
 
@@ -669,7 +710,9 @@ def publish_workspace_app_version(request: HttpRequest, workspace: str, key: str
         raise _refusal(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
-    return Status(201, _version_out(v))
+    out = _version_out(v)
+    out.warnings = mf.page_warnings(v.template_version.manifest)
+    return Status(201, out)
 
 
 # --- maintainers: who may publish new versions of one app --------------------------------------

@@ -1,6 +1,7 @@
 """Starting, steering and ending a session: create, send, fork, archive, close."""
 from __future__ import annotations
 
+import re
 import uuid
 
 from django.http import HttpRequest
@@ -429,7 +430,25 @@ def send(request: HttpRequest, session_id: uuid.UUID, payload: SendIn):
     cs_send.clear_draft_after_http_send(session, request.user, payload.text)
     behind, wait = _waits_behind(turn)
     return {"turn_id": turn.id if turn else None, "message": MessageOut.from_orm(message),
-            "queued_behind": behind, "note": " ".join(n for n in (wait, side) if n)}
+            "queued_behind": behind, "note": " ".join(n for n in (_missing_files(turn), wait, side) if n)}
+
+
+#: What a composer types into a message where a file was placed; N is the Nth file sent with it.
+_FILE_PLACEHOLDER = re.compile(r"\[(?:Image|File) #(\d+)\]")
+
+
+def _missing_files(turn) -> str:
+    """The sender's note when `turn`'s message names a file that did not come with it, or ""."""
+    if turn is None:
+        return ""
+    came = len((turn.origin_ref or {}).get("attachments") or [])
+    names = list(dict.fromkeys(m.group(0) for m in _FILE_PLACEHOLDER.finditer(turn.prompt or "")
+                               if not 1 <= int(m.group(1)) <= came))
+    if not names:
+        return ""
+    return (f"The message names {', '.join(names[:5])}, but no file came with this message for "
+            f"{'it' if len(names) == 1 else 'them'}, so the agent cannot see {'it' if len(names) == 1 else 'them'}. "
+            "Attach the file to the session and send again.")
 
 
 def _waits_behind(turn) -> tuple[dict | None, str]:

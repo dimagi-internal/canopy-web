@@ -3,6 +3,8 @@ the runs list, reported by the run itself (`brain_report`) when something stoppe
 (`health.investigate`), and raised to its accountable person only when the next run has trouble too (`alerts_run_health`)."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from django.test import Client
 from django.utils import timezone
@@ -11,11 +13,11 @@ from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
 from apps.brain import alerts_run_health, health, reading, runs, sources
-from apps.brain.models import BrainRun, LearningConsent
+from apps.brain.models import BrainRun, BrainTarget, LearningConsent
 from apps.canopy_sessions.models import Message, Session
 from apps.harness import auto_debug
 from apps.harness import services as harness
-from apps.harness.models import FailureInvestigation, Turn
+from apps.harness.models import AgentSchedule, FailureInvestigation, Turn
 from tests.fixtures.brain_world import aim, brain_world, member, user
 from tests.fixtures.brain_world import start_target as _start
 from tests.fixtures.built_once import built_once
@@ -196,3 +198,39 @@ def test_the_scorecard_lists_a_target_s_runs_with_their_health(w):
 def test_the_line_a_debugger_gets_puts_the_budget_note_last():
     row = {"problems": [{"kind": k, "detail": k * 3} for k in ("budget", "tool", "read")]}
     assert health.said(row) == "read: readreadread; tool: tooltooltool; budget: budgetbudgetbudget"
+
+
+def _aimed_ago(w, **ago):
+    BrainTarget.objects.filter(pk=w["target"].pk).update(created_at=timezone.now() - timedelta(**ago))
+
+
+def test_a_target_that_never_ran_is_told_to_its_operator_agent_with_why(w):
+    _aimed_ago(w, minutes=1)
+    assert _raised() == []                                  # its first slot is not a day past
+    _aimed_ago(w, days=16)
+    (a,) = _raised()
+    assert a.title.endswith("has never run") and a.handler_agent == w["op"] and a.handler_user is None
+    assert "none was started" in a.details and a.work_started_at is None
+
+    w["sys"].enabled = False
+    w["sys"].save()
+    (a,) = _raised()
+    assert "Why no run starts: " in a.details and "none was started" not in a.details
+
+    w["sys"].enabled = True
+    w["sys"].save()
+    _start(w)
+    assert _raised() == []
+
+
+def test_a_target_with_nothing_to_read_is_shown_and_owes_no_work(w):
+    LearningConsent.objects.all().delete()
+    _aimed_ago(w, days=16)
+    (a,) = _raised()
+    assert "there is nothing it may read" in a.details and a.work_started_at is not None
+
+
+def test_a_target_switched_off_is_left_alone(w):
+    _aimed_ago(w, days=16)
+    AgentSchedule.objects.filter(pk=w["target"].schedule_id).update(enabled=False)
+    assert _raised() == []

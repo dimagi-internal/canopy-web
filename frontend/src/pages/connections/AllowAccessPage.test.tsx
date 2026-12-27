@@ -42,7 +42,7 @@ describe('AllowAccessPage', () => {
       writes: [{ method: 'POST', path: 'sobjects/Lead' }, { method: 'POST', path: 'sobjects/Task' }, { method: 'POST', path: 'sobjects/EmailMessageRelation' }] }] }))
     at('/w/w/connections/salesforce/allow?for_app=w%2Fsales&return_to=%2Fw%2Fw%2Fapps%2Fsales%2Ftoday')
     expect(await screen.findByRole('heading', { name: 'Sales wants to use your Salesforce' })).toBeTruthy()
-    expect(getInstalledApp).toHaveBeenCalledWith('w', 'sales')
+    expect(getInstalledApp).toHaveBeenCalledWith('w', 'sales', null, '')
     expect(screen.getByTestId('app-uses').textContent).toContain('See the Salesforce records you can see')
     expect(screen.getByTestId('app-uses').textContent).toContain('Create and update leads and tasks when you click to')
     const page = screen.getByTestId('allow-access').textContent ?? ''

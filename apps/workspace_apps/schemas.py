@@ -129,6 +129,8 @@ class PageOut(Schema):
     layout: str = "page"
     #: "fixed" (canopy's top bar and the app's header stay), or "collapsible": they fold away on scroll.
     chrome: str = "fixed"
+    #: True where `code` and `fills` were left out (`?code=<another page>`): ask for this page by its slug.
+    code_left_out: bool = False
 
 
 class MenuGroupOut(Schema):
@@ -190,6 +192,8 @@ class InstallationOut(InstallationSummaryOut):
     #: This app has encrypted collections the caller's roles read (`encrypted_records.py`): its live pages open with
     #: the app's key, in the browser (`GET …/vault`).
     needs_key: bool = False
+    #: What someone installing their own manifest should know about its pages' code; empty otherwise.
+    warnings: list[str] = []
 
 
 class AppVaultVersionOut(Schema):
@@ -261,6 +265,8 @@ class InstallIn(Schema):
     manifest: dict[str, Any] | None = None
     #: The files of the manifest's bundle pages (`"kind": "bundle"`), with your own `manifest` only.
     files: list[BundleFileIn] | None = None
+    #: False installs it switched off: only those who manage apps see it, and its drafts can be tried first.
+    enabled: bool = True
 
 
 class BundleBlobsIn(Schema):
@@ -397,6 +403,8 @@ class VersionOut(Schema):
     reach_changes: list[str] = []
     #: The right it went live under: `admin`, `maintainer:content`, `maintainer:permissions`.
     published_under: str = ""
+    #: What its publisher should know about its pages' code (`manifest.page_warnings`), when it is published.
+    warnings: list[str] = []
 
 
 class ReleaseIn(Schema):
@@ -405,6 +413,44 @@ class ReleaseIn(Schema):
     note: str = ""
     #: Its bundle pages' files, as installing takes them; none keeps the live version's files.
     files: list[BundleFileIn] | None = None
+
+
+class AppCheckIn(Schema):
+    #: The app's whole manifest, pages included, as installing or publishing it takes.
+    manifest: dict[str, Any]
+    #: Its bundle pages' files, as publishing takes them; none checks it with the live version's.
+    files: list[BundleFileIn] | None = None
+
+
+class AppCheckScenarioOut(Schema):
+    name: str
+    ok: bool
+    error: str = ""
+
+
+class AppCheckPageOut(Schema):
+    slug: str
+    title: str
+    audience: str
+    kind: str
+
+
+class AppCheckOut(Schema):
+    """What publishing a manifest would do. Nothing was kept."""
+    ok: bool
+    #: Why it would be refused, in the words a release uses.
+    problem: str
+    key: str
+    installed: bool
+    live_version: str | None = None
+    #: A draft is open: a release waits until it is published or discarded.
+    draft_open: bool
+    #: Each change to who can see or do what: publishing it needs a workspace admin or a `permissions` maintainer.
+    needs_approval: list[str]
+    scenarios: list[AppCheckScenarioOut]
+    #: Keys canopy does not know, so they do nothing (a misspelling, usually).
+    ignored: list[str]
+    pages: list[AppCheckPageOut]
 
 
 class MaintainerIn(Schema):
@@ -441,7 +487,7 @@ class DraftOut(Schema):
     space: str
     created_by: str | None = None
     created_at: datetime
-    #: `services.review`: changes, risks, quarantine, template_change, forked_pages, checks.
+    #: `services.review`: changes, risks, quarantine, template_change, forked_pages, warnings, checks.
     review: dict[str, Any]
 
 
