@@ -98,6 +98,7 @@ PAGES: frozenset[str] = frozenset({
     "/w/:workspace/apps/personal/review/:id",
     "/w/:workspace/apps/:appKey/:page?",
     "/w/:workspace/apps/:appKey/customize",
+    "/w/:workspace/apps/:appKey/customize/email",
     "/w/:workspace/app/:appKey/:page?",
     "/w/:workspace/app/:appKey/l/:token",
     "/w/:workspace/views/:id",
