@@ -4380,7 +4380,9 @@ export interface paths {
         };
         /**
          * One installed app: its pages for you, your roles, its fields and settings
-         * @description `draft=<id>` describes that draft's test copy instead (maintainers).
+         * @description `draft=<id>` describes that draft's test copy instead (maintainers). `code=<page slug>` sends
+         *     only that page's code (the app's first page's, when it names none of yours) and leaves the
+         *     manifest out: every other page is listed with `code_left_out`. Without it, everything is sent.
          */
         readonly get: operations["get_workspace_app"];
         readonly put?: never;
@@ -35370,6 +35372,11 @@ export interface components {
              * @default false
              */
             readonly needs_key: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            readonly warnings: readonly string[];
         };
         /** MenuGroupOut */
         readonly MenuGroupOut: {
@@ -35461,6 +35468,11 @@ export interface components {
              * @default fixed
              */
             readonly chrome: string;
+            /**
+             * Code Left Out
+             * @default false
+             */
+            readonly code_left_out: boolean;
         };
         /**
          * BundleFileIn
@@ -35621,6 +35633,11 @@ export interface components {
              * @default
              */
             readonly published_under: string;
+            /**
+             * Warnings
+             * @default []
+             */
+            readonly warnings: readonly string[];
         };
         /** ReleaseIn */
         readonly ReleaseIn: {
@@ -80168,6 +80185,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly draft?: number | null;
+                readonly code?: string | null;
             };
             readonly header?: never;
             readonly path: {

@@ -19,12 +19,14 @@ EDITABLE = ("title", "description", "code", "sources", "agent_tasks", "connectio
             "project")
 
 
-def validate_code(code: str) -> str:
+def validate_code(code: str, *, max_bytes: int = MAX_CODE_BYTES, instead: str = "") -> str:
+    """Render code, or ValueError. An app's page (`workspace_apps.manifest`) has its own `max_bytes`, and what to
+    do `instead` of going over."""
     code = code or ""
     if not code.strip():
         raise ValueError("code is required: JSX defining `function View(props)`")
-    if len(code.encode()) > MAX_CODE_BYTES:
-        raise ValueError(f"code is larger than {MAX_CODE_BYTES} bytes")
+    if (size := len(code.encode())) > max_bytes:
+        raise ValueError(f"code is {size:,} bytes; at most {max_bytes:,}{'. ' + instead if instead else ''}")
     if not _DEFINES_VIEW.search(code):
         raise ValueError("code must define `function View(props)` (or `const View = ...`)")
     return code

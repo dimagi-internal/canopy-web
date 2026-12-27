@@ -33,6 +33,8 @@ export interface Review {
   /** `risks`: what the update itself changes about who can see or do what; any one needs an admin. */
   template_change: { from: string; to: string; changelog: string; risks: string[] } | null;
   forked_pages: string[];
+  /** What the publisher should know about the pages' code: near the size limit, or shortened. */
+  warnings?: string[];
   checks: { ok?: boolean; ran_at?: string; quarantined?: number; results?: { name: string; ok: boolean; error?: string; origin: string }[] };
 }
 export type AppDraft = Omit<components["schemas"]["DraftOut"], "review"> & { review: Review };
@@ -64,9 +66,10 @@ export async function listInstalledApps(workspace: string): Promise<InstalledApp
   return Array.from(unwrap(res, "Failed to load the workspace's apps"));
 }
 
-export async function getInstalledApp(workspace: string, key: string, draft?: number | null): Promise<InstalledApp> {
+/** `code`: the slug of the one page whose code to send (the rest say `code_left_out`, and there is no manifest). */
+export async function getInstalledApp(workspace: string, key: string, draft?: number | null, code?: string): Promise<InstalledApp> {
   const res = await apiV2.GET("/api/workspace-apps/{workspace}/{key}", {
-    params: { path: P(workspace, key), query: { draft: draft ?? undefined } },
+    params: { path: P(workspace, key), query: { draft: draft ?? undefined, code } },
   });
   return unwrap(res, "Failed to load the app") as unknown as InstalledApp;
 }

@@ -372,6 +372,15 @@ A template update is taken as a draft (`upgrade=true`), then the same steps.
   `connect-src 'none'`, no `allow-forms`), compiler, kit and protocol. An app page gets an
   `app` prop; a plain view still refuses writes. A bundle page is the same protocol from
   its own files (§ Bundle pages).
+- **A page's code has its own limit** (`manifest.MAX_PAGE_CODE_BYTES`, 500,000 bytes; views and slot fills keep
+  `dynamic_views.services.MAX_CODE_BYTES`). The frame compiles it on the reader's device each time the page
+  opens: 500 kB took 0.7 to 0.8 s at a mid-range phone's speed and 1.1 to 1.2 s at a slow one's (Chromium's
+  page-thread time, slowed 4 and 6 times). Past `WARN_PAGE_CODE_BYTES`, and for code whose names were
+  shortened, the publisher gets `warnings` (`manifest.page_warnings`); neither refuses.
+- **The browser gets the open page's code only**: `GET …/{key}?code=<slug>` sends that page's and marks the
+  rest `code_left_out`; `useOpenPage` fetches another when it is opened. A page from a newer version never
+  joins the app opened before it: the whole app is replaced, so an encrypted app asks about the version
+  first. Without `code` the answer is whole, as agents and the Customize page read it.
 - **Seeing a page as an agent**: an agent QAs an app page it builds by opening
   `/w/<ws>/apps/<key>/<page>` in a headless browser that sends `Authorization: Bearer
   <its own PAT>` on every request (Playwright `extraHTTPHeaders`, gstack `browse` headers);
