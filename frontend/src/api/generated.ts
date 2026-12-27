@@ -4497,8 +4497,11 @@ export interface paths {
         };
         /**
          * How to change this app for a person: the operations, and the app as it is now
-         * @description Read this before adding changes. `manifest` is the open draft's composed
-         *     manifest if there is one, else the live one.
+         * @description Read this before adding changes. Start with `brief=true`: the rules every change needs and the
+         *     app without its pages' code. Then `page=<slug>` for the one page you will change, and
+         *     `topic=<name>` for a part `topics` lists. With none of them you get every rule and every page's
+         *     code, up to 400,000 characters. `manifest` is the open draft's composed manifest if there is one,
+         *     else the live one.
          */
         readonly get: operations["get_workspace_app_guide"];
         readonly put?: never;
@@ -35881,6 +35884,20 @@ export interface components {
             };
             /** Draft */
             readonly draft?: number | null;
+            /**
+             * Left Out
+             * @default
+             */
+            readonly left_out: string;
+            /**
+             * Topics
+             * @default []
+             */
+            readonly topics: readonly string[];
+            /** Page */
+            readonly page?: {
+                readonly [key: string]: unknown;
+            } | null;
         };
         /** VersionOut */
         readonly VersionOut: {
@@ -80897,7 +80914,11 @@ export interface operations {
     };
     readonly get_workspace_app_guide: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly brief?: boolean;
+                readonly page?: string;
+                readonly topic?: string;
+            };
             readonly header?: never;
             readonly path: {
                 readonly workspace: string;

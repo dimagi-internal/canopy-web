@@ -519,6 +519,12 @@ class GuideOut(Schema):
     contract: str
     manifest: dict[str, Any]
     draft: int | None = None
+    #: What `brief`, `page` or `topic` left out and how to ask for it; empty when everything is here.
+    left_out: str = ""
+    #: The names `topic` takes.
+    topics: list[str] = []
+    #: The page `page` named, whole: its code, its data sources, its slots and what fills them.
+    page: dict[str, Any] | None = None
 
 
 class BrowserAppOut(Schema):
