@@ -16,6 +16,7 @@ from django.utils import timezone
 from apps.agents.models import Agent, AgentGrant, AgentTask
 from apps.canopy_sessions.models import Session, SessionParticipant
 from apps.canopy_sessions.participants import ensure_participant
+from apps.harness import caller_context
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.built_once import built_once
@@ -95,3 +96,64 @@ def test_finished_work_counts_only_while_its_session_is_open_and_recent(w):
     Session.objects.filter(pk=session.pk).update(status=Session.ACTIVE)
     Turn.objects.filter(pk=done.pk).update(created_at=timezone.now() - dt.timedelta(hours=25))
     assert _dispatch(w, f"Land {PR}") == []
+
+
+# ---- each session is told too, as its next prompt arrives ---------------------------
+
+def _told(turn):
+    """What the caller envelope of `turn` says of other sessions on its work (`situational_tools`, which the canopy
+    plugin prints beside every prompt)."""
+    turn.refresh_from_db()
+    return [t["use_when"] for t in caller_context.build(turn)["situational_tools"]["tools"]
+            if t["name"] == "canopy_sessions_send"]
+
+
+def _session(w, **kw):
+    return Session.objects.create(workspace=w["ws"], agent=w["hal"], created_by=w["asker"], **kw)
+
+
+def test_the_older_session_hears_of_the_newer_one_at_its_next_message_and_no_turn_is_started(w):
+    older, newer = _session(w), _session(w)
+    _open(w, f"Land {PR} please", canopy_session=older, status=Turn.DONE)
+    second = _open(w, "Fix shop#41's checks", canopy_session=newer)
+    turns = Turn.objects.count()
+    # "Carry on" names nothing itself: the session's earlier turn does.
+    carry_on = Turn.objects.create(chat_session=older, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, idempotency_key="next",
+                                   prompt="Carry on", status=Turn.RUNNING, initiator_user=w["asker"], initiator_kind="user")
+    [line] = _told(carry_on)
+    assert str(newer.pk) in line and "shop#41" in line and str(older.pk) not in line
+    assert len(line) <= 240                                 # what the plugin prints of it
+    [line] = _told(second)
+    assert str(older.pk) in line and str(newer.pk) not in line
+    assert Turn.objects.count() == turns + 1                # only the message sent above
+
+    Turn.objects.filter(pk=second.pk).update(status=Turn.DONE)
+    assert _told(carry_on) != []                            # still open
+    Session.objects.filter(pk=newer.pk).update(status=Session.ARCHIVED)
+    assert _told(carry_on) == []
+
+
+def test_a_session_is_not_told_of_one_its_asker_may_not_read(w):
+    mine, theirs = _session(w), _session(w)
+    here = _open(w, f"Land {PR}", canopy_session=mine)
+    there = _open(w, f"Land {PR}", by="owner", canopy_session=theirs)
+    assert _told(here) == []                                # an editor does not read the owner's dispatch
+    assert str(mine.pk) in _told(there)[0]                  # the owner reads both
+    Turn.objects.filter(pk=there.pk).update(capability="read")
+    assert _told(there) == []                               # a confined turn may not either
+
+
+def test_a_conversation_and_the_ones_it_started_are_no_surprise_to_each_other(w):
+    parent = _session(w)
+    child = _session(w, parent_session=parent)
+    asked = _open(w, f"Land {PR}", canopy_session=parent)
+    dispatched = _open(w, f"Land {PR}", canopy_session=child, parent_session=parent)
+    assert _told(asked) == [] and _told(dispatched) == []
+
+
+def test_many_sessions_on_one_thing_still_fit_the_line(w):
+    here = _open(w, f"Land {PR}", canopy_session=_session(w))
+    for _ in range(4):
+        _open(w, f"Land {PR}", canopy_session=_session(w))
+    [line] = _told(here)
+    assert len(line) <= 240 and "2 more" in line
