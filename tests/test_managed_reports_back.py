@@ -95,7 +95,8 @@ def test_a_report_after_the_close_out_is_the_only_one_the_parent_gets(w, django_
     assert _closeout(w, turn).status_code == 201
     assert not _reports_in_parent(w).exists()
 
-    assert _report(pat_client(w["hal"].user), {"turn_id": str(turn.pk), "summary": "Done: https://x/pr/2"}).status_code == 200
+    report = {"turn_id": str(turn.pk), "summary": "Done: https://x/pr/2"}
+    assert _report(pat_client(w["hal"].user), report).status_code == 200
     _end(turn, django_capture_on_commit_callbacks)
 
     assert "without reporting back" not in _reports_in_parent(w).get().prompt
