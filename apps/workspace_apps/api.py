@@ -1000,21 +1000,24 @@ def query_workspace_app_tasks(request: HttpRequest, response: HttpResponse, work
                               status: str = "", category: str = "", due_after: dt.date | None = None,
                               due_before: dt.date | None = None, template: str = "",
                               recurring: Literal["", "true", "false"] = "", q: str = "", limit: int = 100,
-                              draft: int | None = None,
+                              after: str = "", draft: int | None = None,
                               practice: int | None = None) -> list[dict]:
     """The tasks of the project the app is bound to, that you may read, for a holder of the
     app's task `read` role. `status`, `category`: comma lists. `recurring=true` keeps the
     recurring templates; `template` (a key) keeps one template's instances. At most `limit` tasks (200 at
-    most), saying beside them whether `more` match (over REST, the header `X-Canopy-More`): then narrow the
-    read, by status or due dates. 404 when the app
+    most), by due date with undated ones last, saying beside them whether `more` match, and `next`, which as
+    `after` (same filters) reads the next page (over REST: the headers `X-Canopy-More`, `X-Canopy-Next`). 404 when the app
     declares no tasks or its project is not there; 409 in a draft."""
     inst = _installation(request, workspace, key, guest_ok=True)
     _live_only(draft, practice)
     try:
         page = app_tasks.query(inst, request.user, status=status, category=category, due_after=due_after,
-                               due_before=due_before, template=template, recurring=recurring, q=q, limit=limit)
+                               due_before=due_before, template=template, recurring=recurring, q=q, limit=limit,
+                               after=after)
     except services.Refused as exc:
         raise _refusal(exc) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
     paging.answer_headers(response, page)
     return page.rows
 

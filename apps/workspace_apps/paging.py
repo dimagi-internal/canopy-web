@@ -105,6 +105,32 @@ def page(qs, *, column: str, order: str, limit: int, after: str, count: bool, ro
                 next=_pack(order, value_of(recs[-1]), recs[-1].pk) if more else None)
 
 
+_DUE = "due,rank"
+
+
+def by_due(qs, *, limit: int, after: str) -> tuple[list, str | None]:
+    """`limit` tasks of `qs` by due date (those with none last), then their place on the board, then id, and where
+    the next page starts (None: nothing more). Every part is in the cursor, so any number may share one day."""
+    if after:
+        value, pk = _unpack(after, _DUE)
+        try:
+            day, _, rank = value.partition(" ")
+            due, rank = dt.date.fromisoformat(day) if day else None, float(rank)
+            if not math.isfinite(rank):
+                raise ValueError
+        except (AttributeError, ValueError):
+            raise ValueError("after must be the `next` of the page before, unchanged") from None
+        same = Q(due__isnull=True) if due is None else Q(due=due)
+        beyond = same & (Q(rank__gt=rank) | Q(rank=rank, pk__gt=pk))
+        if due is not None:
+            beyond |= Q(due__gt=due) | Q(due__isnull=True)
+        qs = qs.filter(beyond)
+    recs = list(qs.order_by(F("due").asc(nulls_last=True), "rank", "id")[:limit + 1])
+    more, recs = len(recs) > limit, recs[:limit]
+    last = recs[-1] if more else None
+    return recs, _pack(_DUE, f"{last.due or ''} {last.rank!r}", last.pk) if last else None
+
+
 # --- matching -------------------------------------------------------------------------------
 
 

@@ -66,11 +66,12 @@ Stat, Badge, Form, Input, TextArea, Select, Button, FieldInputs, FieldValues, Sl
 action the template marks bulk, app.createMany(action, [input, …], params) → the new records (1 to 200
 in one call, all saved or none; the error names the row; not for an action that emails or starts a job), app.link(link, record) → {url} for a record's private link,
 app.go(page, params). When the manifest declares `tasks`: app.tasks.query({status, category,
-due_after, due_before, template, recurring, q, limit}) (rows.more says it was cut: ask for less, by status or due) reads the ONE bound project's tasks (each row:
+due_after, due_before, template, recurring, q, limit, after}) reads the ONE bound project's tasks by due date, those with
+none last, 200 at most: page on as in ROWS (rows.more, then {...same, after: rows.next}). Each row:
 key, title, notes, status, category, due, priority, labels, assignee, recurrence, template, last_done,
-done_by {name, at} or null, comments [{body, by, at}] the last 3 oldest first, url), and
+done_by {name, at} or null, comments [{body, by, at}] the last 3 oldest first, url.
 app.tasks.act(name, {key, input}) runs a declared task action as the viewer (app.tasks.declared lists
-them); never in a draft's test copy (tasks are live work). A slot fill is `function Fill({ record, app, ...slotProps })`. Never <form>.
+them). A test copy has made-up ones (`samples.tasks`), never live work. A slot fill is `function Fill({ record, app, ...slotProps })`. Never <form>.
 
 ROWS: a read gives at most `limit` records (100 unless you say, 2,000 at most) and says when it was cut:
 rows.more is true and rows.next is where the next page starts. Never show a cut list as if it were all of

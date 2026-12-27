@@ -73,9 +73,12 @@ export class SampleTasks {
     if (!declared) throw new Error('this app acts on no tasks')
     if (op.op === 'tasks_query') {
       if (declared.read && !roles.includes(declared.read)) throw new Error(`reading this app's tasks needs the '${declared.read}' role`)
-      const found = this.query(op.filters ?? {})
+      const after = op.filters?.after
+      const found = this.query(op.filters ?? {}).filter((t) => !after || this.place(t) > this.placeOf(after))
       const limit = Math.max(1, Math.min(op.filters?.limit ?? 100, 200))  // the most tasks one read returns
-      return asRows(structuredClone(found.slice(0, limit)), { more: found.length > limit })
+      const page = found.slice(0, limit)
+      const more = found.length > limit
+      return asRows(structuredClone(page), { more, next: more ? this.place(page[page.length - 1]) : null })
     }
     const spec = declared.actions?.[op.name]
     if (!spec) throw new Error(`no task action '${op.name}'`)
@@ -111,6 +114,17 @@ export class SampleTasks {
     return t
   }
 
+  /** Where a task is in a read, as text that sorts: its due date (none last), then when it was made. Rows are only ever
+   *  added at the end, so a place holds while others come. */
+  private place(t: SampleTask): string {
+    return `${String(t.due ?? '') || '9999'}|${String(this.rows.indexOf(t)).padStart(9, '0')}`
+  }
+
+  private placeOf(after: string): string {
+    if (!/^[^|]+\|\d{9}$/.test(after)) throw new Error('after must be the `next` of the page before, unchanged')
+    return after
+  }
+
   private query(f: AppTaskFilters): SampleTask[] {
     const some = (list: string | undefined, value: unknown) => !list || list.split(',').map((x) => x.trim()).includes(String(value ?? ''))
     const due = (t: SampleTask) => String(t.due ?? '')
@@ -120,7 +134,7 @@ export class SampleTasks {
       && (!f.recurring || (f.recurring === 'true') === !!t.recurrence)
       && (!f.due_after || (due(t) !== '' && due(t) >= f.due_after)) && (!f.due_before || (due(t) !== '' && due(t) <= f.due_before))
       && (!q || `${t.title} ${String(t.notes)}`.toLowerCase().includes(q)))
-      .sort((a, b) => (due(a) || '9999').localeCompare(due(b) || '9999'))
+      .map((t) => [this.place(t), t] as const).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, t]) => t)
   }
 }
 

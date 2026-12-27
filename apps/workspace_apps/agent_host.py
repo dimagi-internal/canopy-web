@@ -144,14 +144,14 @@ class Host:
 
     def tasks_query(self, workspace: str, key: str, user, *, status: str = "", category: str = "",
                     due_after: str = "", due_before: str = "", template: str = "", recurring: str = "",
-                    q: str = "", limit: int = 100) -> dict:
+                    q: str = "", limit: int = 100, after: str = "") -> dict:
         inst = _inst(workspace, key)
         if recurring not in ("", "true", "false"):
             raise ValueError("recurring is true or false")
         page = _call(app_tasks.query, inst, user, status=status, category=category,
                      due_after=_date(due_after, "due_after"), due_before=_date(due_before, "due_before"),
-                     template=template, recurring=recurring, q=q, limit=limit)
-        return {"tasks": page.rows, "more": page.more}
+                     template=template, recurring=recurring, q=q, limit=limit, after=after)
+        return {"tasks": page.rows, "more": page.more, **({"next": page.next} if page.next else {})}
 
     def tasks_act(self, workspace: str, key: str, user, agent, *, name: str, task: str | None,
                   input: dict | None) -> dict:
