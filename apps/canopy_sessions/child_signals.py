@@ -24,7 +24,9 @@ remember to look:
   (`reaper.reap` for that one session, the reaper's own rule).
 
 An `asked` or `idle` message still queued in the parent when the child closes is withdrawn
-(`withdraw_untold`): it would ask the parent to read and close a session already closed.
+(`withdraw_untold`): it would ask the parent to read and close a session already closed. An
+`idle` one is also withdrawn when a later turn of the same child ends idle: the newer one
+replaces it, so a parent never has two unread about one session.
 
 `child_failed.py` covers a turn that failed or was lost. Each message is canopy's own
 (`initiator.system`), accountable to the person behind the dispatching turn
@@ -326,6 +328,7 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
         return None  # told when the rest arrives (`_on_rows`), or by the backstop
     asking = why if verdict == judging.ASKS else ""
     others = _side_sends_since(child, turn.created_at)
+    unread = list(_waiting_in_parent(child, _idle_messages(child)))
     told = _tell(child, via=VIA_IDLE, key=str(turn.pk), text=(
         "its turn ended and nothing more is queued, but it sent this conversation no report. "
         + (f"Its last reply asks: “{_clip(asking, _QUESTION_MAX)}”. " if asking else "")
@@ -334,7 +337,11 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
         + ("Read the rest there if you need it" if len(reply) > _REPLY_MAX else
            "Judge from that where it stands" if reply else "Read where it stands")
         + ", then close it (close_session) if its work is finished, send it what it needs, "
-        "or tell the person here what is waiting on them."))
+        "or tell the person here what is waiting on them."
+        + (" This replaces an earlier message about the same session, which you had not read: what it had "
+           "said by then is in that session." if unread else "")))
+    if told is not None:
+        _withdraw(unread, "withdrawn: a newer message about the same session replaces it")
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=child.pk)
         locked.metadata = {**(locked.metadata or {}), IDLE_TOLD_KEY: str(turn.pk)}
@@ -379,19 +386,35 @@ def _on_rows(sender, session, rows, **kwargs):
         _safely("idle, reply arrived", _on_reply, session.pk)
 
 
+def _parent_prefix(child: Session) -> str:
+    return f"chat:{child.parent_session_id.hex}:"  # the key `send.send_message` gives the turn
+
+
+def _idle_messages(child: Session) -> Q:
+    """Every `idle` message about `child`, one per turn of it."""
+    turns = staleness.driving_turns_of(child).values_list("pk", flat=True)
+    return Q(idempotency_key__in=[f"{_parent_prefix(child)}{VIA_IDLE}-{pk}" for pk in turns])
+
+
+def _waiting_in_parent(child: Session, which: Q):
+    """Of canopy's messages about `child`, the ones its parent has not started on (a busy parent's wait behind its
+    running turn)."""
+    return Turn.objects.filter(which, chat_session_id=child.parent_session_id, status=Turn.QUEUED)
+
+
+def _withdraw(turns, why: str) -> int:
+    return sum(bool(close_turn(turn, Turn.CANCELLED, why, from_states=[Turn.QUEUED])) for turn in turns)
+
+
 def withdraw_untold(child: Session) -> int:
-    """`child` was closed: cancel its `asked` and `idle` messages its parent has not started on
-    (a busy parent's wait behind its running turn). What a person answered, and a child's own
-    report, still arrive: those are news whether or not the child is open. Returns how many."""
+    """`child` was closed: cancel its `asked` and `idle` messages its parent has not started on. What a person
+    answered, and a child's own report, still arrive: those are news whether or not the child is open. Returns how
+    many."""
     if child.ownership != ownership.MANAGED or not child.parent_session_id:
         return 0
-    prefix = f"chat:{child.parent_session_id.hex}:"  # the key `send.send_message` gives the turn
-    idle_keys = [f"{prefix}{VIA_IDLE}-{pk}" for pk in staleness.driving_turns_of(child).values_list("pk", flat=True)]
-    waiting = Turn.objects.filter(
-        Q(idempotency_key__in=idle_keys) | Q(idempotency_key__startswith=f"{prefix}{VIA_ASKED}-{child.pk}-"),
-        chat_session_id=child.parent_session_id, status=Turn.QUEUED)
-    return sum(bool(close_turn(turn, Turn.CANCELLED, "withdrawn: the session it was about is closed",
-                               from_states=[Turn.QUEUED])) for turn in waiting)
+    asked = Q(idempotency_key__startswith=f"{_parent_prefix(child)}{VIA_ASKED}-{child.pk}-")
+    return _withdraw(_waiting_in_parent(child, _idle_messages(child) | asked),
+                     "withdrawn: the session it was about is closed")
 
 
 @receiver(sessions_closed, dispatch_uid="managed_child_closed_withdraws_its_queued_notices")

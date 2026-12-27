@@ -483,6 +483,20 @@ def test_the_vault_step_lists_the_declared_secrets_not_yet_stored(editor, ws):
     assert _status(agent)["vault"] == "done"
 
 
+def test_a_vault_in_use_that_lacks_a_secret_is_not_said_to_be_missing(editor, ws):
+    from apps.agents.models import AgentCredential
+    from apps.passkeys.models import UserVaultKeyset
+
+    UserVaultKeyset.objects.create(user=editor, public_jwk={"kty": "EC", "crv": "P-256", "x": "x", "y": "y"})
+    agent = _agent(ws, editor, runtime_secrets=["gog-token", "api-key"])
+    vault = next(s for s in setup_steps(agent) if s["key"] == "vault")
+    assert vault["title"] == "Give it a vault"
+    AgentCredential.objects.create(agent=agent, name="gog-token")
+    vault = next(s for s in setup_steps(agent) if s["key"] == "vault")
+    assert (vault["title"], vault["status"]) == ("Add its missing secrets", "todo")
+    assert "api-key" in vault["detail"] and "gog-token" not in vault["detail"]
+
+
 def test_the_setup_route_is_readable_by_any_member(editor, ws):
     _agent(ws, editor)
     viewer = a_member(ws, email="v@dimagi.com", role=WorkspaceMembership.VIEWER)

@@ -162,6 +162,32 @@ def test_closing_the_child_withdraws_what_its_parent_has_not_started_on(w, djang
     assert str(other.pk) in left.prompt
 
 
+def test_a_newer_quiet_turn_replaces_the_notice_its_parent_has_not_read(w, django_capture_on_commit_callbacks):
+    child, other = _managed_child(w), _managed_child(w)
+    for c, index, said in ((other, 1, "Other work."), (child, 1, "First answer."), (child, 3, "Second answer.")):
+        turn = _child_turn(c)
+        _reply(c, said, index)
+        _end(django_capture_on_commit_callbacks, turn)
+    waiting = _told(w, child_signals.VIA_IDLE).filter(status=Turn.QUEUED)
+    assert sorted(str(child.pk) in t.prompt for t in waiting) == [False, True]  # one per session
+    newest = next(t for t in waiting if str(child.pk) in t.prompt)
+    assert "Second answer." in newest.prompt and "replaces" in newest.prompt
+
+
+def test_a_notice_its_parent_is_reading_is_not_replaced(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    _reply(child, "First answer.")
+    _end(django_capture_on_commit_callbacks, turn)
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    _told(w, child_signals.VIA_IDLE).update(status=Turn.RUNNING)
+    turn = _child_turn(child)
+    _reply(child, "Second answer.", 3)
+    _end(django_capture_on_commit_callbacks, turn)
+    assert sorted(t.status for t in _told(w, child_signals.VIA_IDLE)) == [Turn.QUEUED, Turn.RUNNING]
+    assert "replaces" not in _told(w, child_signals.VIA_IDLE).get(status=Turn.QUEUED).prompt
+
+
 def test_closing_the_child_leaves_a_notice_its_parent_is_already_reading(w, django_capture_on_commit_callbacks):
     child = _managed_child(w)
     turn = _child_turn(child)
