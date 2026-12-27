@@ -256,7 +256,10 @@ worktree's gitdir and a transcript's cwd read the same to both.
   (`turn_upkeep.let_go`) and, a day later, the folders. `--release <runner> <slug>` moves them all back. Claude Code makes its files 0600,
   which masks the ACL, so the turn's relay opens them again (`cloud_runner.open_to_runner`). The runner reads a transcript
   only as a plain file below its project's folder, every step opened without following a link (`canopy_transcript.files`).
-- **`/tmp`** is the conversation's own, kept between its turns (`turn_folders.tmp_binds`, `gc_tmp`).
+- **`/tmp`** is the conversation's own, kept between its turns (`turn_folders.tmp_binds`). The broker clears it while no
+  turn of the conversation runs (`gc_tmp`, `turn_upkeep.clear_tmp`): the whole folder once idle past its age, longer when it
+  holds a git repo, and well before that the installed dependencies in it (`node_modules`, `.venv`), which an install
+  remakes. On a filling disk those go after a few idle hours, longest idle first, until there is room.
 - **Read-only:** the box's shared toolchain (below) first on PATH, with a command named by a path in the
   runner's home swapped for the shared copy; Playwright's shared browsers; the runner's plugins, plugins'
   `node-deps`, uv's Pythons, `settings.json` and the plugin records, through a hard-link farm root makes under

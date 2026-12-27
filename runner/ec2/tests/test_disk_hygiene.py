@@ -263,6 +263,7 @@ def machine(cloud_runner, monkeypatch, tmp_path):
     _fill(ada / "session" / SID / "deep" / "er" / "video.mp4", 30)
     _fill(ada / "transcripts" / f"-home-cu-dimagi-work-sessions-{SID}" / "a.jsonl", 4)
     _fill(ada / "tmp" / f"-home-cu-dimagi-work-sessions-{SID}" / "tmp" / "b", 6)
+    _fill(ada / "tmp" / "-home-cu-dimagi-work-agents-ada-7c612d72" / "tmp" / "clone" / "node_modules" / "m", 25)
     _fill(ada / "agent" / "_" / "clone", 5)
     _fill(turns / "dimagi" / "home" / "ada" / ".cache" / "uv" / "w", 7)
     _fill(turns / "dimagi" / "home" / "ada" / "notes", 3)
@@ -289,7 +290,8 @@ def test_the_disk_is_measured_by_agent_and_session(cloud_runner, monkeypatch, ma
     (ada,) = doc["agents"]
     assert ada["agent"] == "ada" and doc["session_count"] == 2 and not doc["partial"]
     # A file linked from two places counts once, for the session.
-    assert _near(ada["sessions_mb"], 47) and _near(ada["caches_mb"], 0) and _near(ada["other_mb"], 8)
+    assert _near(ada["sessions_mb"], 41) and _near(ada["caches_mb"], 0) and _near(ada["other_mb"], 8)
+    assert _near(ada["temp_mb"], 6 + 25)     # a chat's /tmp, and a dispatched turn's, which no session names
     assert [(s["session"], s["agent"]) for s in doc["sessions"]] == [(SID, "ada"), (SID2, "")]
     assert _near(doc["sessions"][0]["mb"], 47) and _near(doc["sessions"][1]["mb"], 21)
     assert _near(doc["shared_mb"], 11)
@@ -297,6 +299,38 @@ def test_the_disk_is_measured_by_agent_and_session(cloud_runner, monkeypatch, ma
     # Not again until it is due, and later still when one took long.
     monkeypatch.setattr(cloud_runner, "_du", lambda *a: pytest.fail("measured again at once"))
     assert cloud_runner.measure_disk_main() == 0
+
+
+def test_what_the_machines_other_runners_hold_is_one_number(cloud_runner, monkeypatch, machine):
+    """45 GB of a shared machine was named nowhere: most of it the other runner's."""
+    _fill(machine / "turns" / "other" / "agents" / "theirs" / "tmp" / "-c" / "f", 12)
+    _fill(machine / "turns" / "other" / "home" / "theirs" / "f", 4)
+    _fill(machine / "home" / "cu-other" / "f", 3)
+    both = [*cloud_runner._disk_runners(),
+            {"id": "other", "home": str(machine / "home" / "cu-other"), "gid": os.getgid()}]
+    monkeypatch.setattr(cloud_runner, "_disk_runners", lambda: both)
+    monkeypatch.setattr(cloud_runner, "_SYSTEM_FOLDERS", ())
+    real = cloud_runner._du
+    monkeypatch.setattr(cloud_runner, "_du", lambda paths, *a: real([p for p in paths if str(machine) in p], *a))
+    assert cloud_runner.measure_disk_main() == 0
+    doc = cloud_runner._disk_usage()
+    assert _near(doc["other_runners_mb"], 19) and "theirs" not in json.dumps(doc)
+    theirs = json.loads(cloud_runner._disk_usage_file("other").read_text())
+    assert [a["agent"] for a in theirs["agents"]] == ["theirs"] and theirs["other_runners_mb"] > 80
+
+
+def test_the_system_is_measured_without_the_agents_folders_in_it(cloud_runner, monkeypatch, tmp_path):
+    asked = tmp_path / "asked"
+    du = tmp_path / "bin" / "du"
+    du.parent.mkdir()
+    du.write_text(f'#!/bin/sh\necho "$@" >> {asked}\nprintf "2048\\t/var\\n"\n')
+    du.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{du.parent}:{os.environ['PATH']}")
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", "/var/lib/canopy-turns")
+    assert cloud_runner._du(["/var"], 5, 0) == ({"/var": 2048}, False)
+    cloud_runner._du(["/var/lib/canopy-turns/dimagi/share"], 5, 0)
+    first, second = asked.read_text().splitlines()
+    assert "--exclude=/var/lib/canopy-turns" in first and "--exclude" not in second
 
 
 def test_a_pass_out_of_time_is_finished_by_the_next_ones(cloud_runner, monkeypatch, tmp_path):
@@ -345,7 +379,9 @@ def test_what_the_agents_sweeps_did_is_reported(cloud_runner, monkeypatch, tmp_p
     (tmp_path / "dimagi").mkdir()
     (tmp_path / "dimagi" / "sweeps.json").write_text(json.dumps(
         {"ada": {"freed": 3 * 2**20, "kept": 2}, "eva": {"freed": 0, "kept": 0, "error": "refused"}}))
+    (tmp_path / "dimagi" / "tmp-sweep.json").write_text(json.dumps({"at": 1, "freed": 9 * 2**20, "conversations": 4}))
     note = cloud_runner._home_sweeps_note()
+    assert note.endswith("Idle conversations' /tmp: 9 MB freed from 4")
     assert "2 swept, 3 MB freed" in note and "git work: ada 2" in note and "not swept: eva (refused)" in note
 
 

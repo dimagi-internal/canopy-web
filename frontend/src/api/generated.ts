@@ -61286,6 +61286,11 @@ export interface components {
             readonly sessions_mb: number;
             /** Caches Mb */
             readonly caches_mb: number;
+            /**
+             * Temp Mb
+             * @default 0
+             */
+            readonly temp_mb: number;
             /** Other Mb */
             readonly other_mb: number;
         };
@@ -61351,6 +61356,8 @@ export interface components {
              * @default []
              */
             readonly folders: readonly components["schemas"]["DiskFolder"][];
+            /** Other Runners Mb */
+            readonly other_runners_mb?: number | null;
         };
         /**
          * MachineSampleIn
@@ -61672,6 +61679,11 @@ export interface components {
             readonly sessions_mb: number;
             /** Caches Mb */
             readonly caches_mb: number;
+            /**
+             * Temp Mb
+             * @default 0
+             */
+            readonly temp_mb: number;
             /** Other Mb */
             readonly other_mb: number;
             /** Change Mb */
@@ -61769,6 +61781,11 @@ export interface components {
             readonly shared_mb: number;
             /** Folders */
             readonly folders: readonly components["schemas"]["DiskFolder"][];
+            /**
+             * Other Runners Mb
+             * @default 0
+             */
+            readonly other_runners_mb: number;
             /** Rest Mb */
             readonly rest_mb: number;
             /** Step Seconds */

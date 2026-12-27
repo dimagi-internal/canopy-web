@@ -44,7 +44,8 @@ export function MachineDisk({ disk: d, frame }: {
   const sessions = allSessions ? d.sessions : d.sessions.slice(0, SESSIONS_SHOWN)
   const rest: [string, number][] = [
     ['Shared by every agent', d.shared_mb], ...d.folders.map((f): [string, number] => [f.name, f.mb]),
-    ['The system and everything else', d.rest_mb],
+    ...(d.other_runners_mb ? [['Other runners on this machine', d.other_runners_mb] as [string, number]] : []),
+    ['Everything else', d.rest_mb],
   ]
   const since = d.compared_to ? `since ${momentLabel(Date.parse(d.compared_to))}` : null
   const more = (all: boolean, n: number, what: string, set: (v: boolean) => void): ReactNode => (
@@ -66,10 +67,11 @@ export function MachineDisk({ disk: d, frame }: {
       )}
       <div className="grid gap-x-8 gap-y-4 xl:grid-cols-2">
         <div className="min-w-0 overflow-x-auto">
-          <table className="w-full min-w-[460px]" data-testid="disk-agents">
+          <table className="w-full min-w-[540px]" data-testid="disk-agents">
             <thead><Tr head="plain">
               <Th density="compact-gap">Agent</Th><Th density="compact-gap" align="right">Holds</Th>
               <Th density="compact-gap" align="right">Growth</Th><Th density="compact-gap" align="right">Sessions</Th><Th density="compact-gap" align="right">Tools and caches</Th>
+              <Th density="compact-gap" align="right">Temporary files</Th>
               <Th density="compact" align="right">Other files</Th>
             </Tr></thead>
             <tbody>
@@ -80,6 +82,7 @@ export function MachineDisk({ disk: d, frame }: {
                   <Td density="compact-gap" align="right" numeric nowrap><Change mb={a.change_mb} /></Td>
                   <Td density="compact-gap" align="right" numeric nowrap>{size(a.sessions_mb)}</Td>
                   <Td density="compact-gap" align="right" numeric nowrap>{size(a.caches_mb)}</Td>
+                  <Td density="compact-gap" align="right" numeric nowrap>{size(a.temp_mb ?? 0)}</Td>
                   <Td density="compact" align="right" numeric nowrap>{size(a.other_mb)}</Td>
                 </Tr>
               ))}
@@ -87,13 +90,13 @@ export function MachineDisk({ disk: d, frame }: {
                 <Tr key={name} rule="bottom">
                   <Td density="compact-gap" tone="secondary">{name}</Td>
                   <Td density="compact-gap" align="right" numeric nowrap>{size(mb)}</Td>
-                  <Td density="compact" colSpan={4} />
+                  <Td density="compact" colSpan={5} />
                 </Tr>
               ))}
               <Tr>
                 <Td density="compact-gap" className="font-medium">In use</Td>
                 <Td density="compact-gap" align="right" numeric nowrap className="font-medium">{size(d.used_mb)}</Td>
-                <Td density="compact" colSpan={4} />
+                <Td density="compact" colSpan={5} />
               </Tr>
             </tbody>
           </table>

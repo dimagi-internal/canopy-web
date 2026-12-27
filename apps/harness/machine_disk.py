@@ -42,14 +42,27 @@ def visible_agents(request) -> set[str]:
 
 
 def _agents(uses, seen: set[str]) -> dict[str, dict[str, int]]:
-    """{agent, "" for those the caller can't see: {sessions, caches, other}} over runners' measurements."""
-    out: dict[str, dict[str, int]] = defaultdict(lambda: {"sessions": 0, "caches": 0, "other": 0})
+    """{agent, "" for those the caller can't see: {sessions, caches, temp, other}} over runners' measurements."""
+    out: dict[str, dict[str, int]] = defaultdict(lambda: {"sessions": 0, "caches": 0, "temp": 0, "other": 0})
     for use in uses:
         for a in use.get("agents") or ():
             row = out[a["agent"] if a["agent"] in seen else ""]
             for kind in row:
-                row[kind] += a[f"{kind}_mb"]
+                row[kind] += a.get(f"{kind}_mb") or 0
     return out
+
+
+def _held(use: dict) -> int:
+    """All one runner's measurement says it holds: its agents' folders and what they share."""
+    return (use.get("shared_mb") or 0) + sum(
+        a.get(f"{kind}_mb") or 0 for a in use.get("agents") or () for kind in ("sessions", "caches", "temp", "other"))
+
+
+def unseen_mb(uses: list[dict]) -> int:
+    """What the machine's runners not among `uses` hold: each says what all the others do."""
+    everyone = max((_held(use) + use["other_runners_mb"] for use in uses
+                    if use.get("other_runners_mb") is not None), default=0)
+    return max(0, everyone - sum(map(_held, uses)))
 
 
 def largest(samples, seen: set[str], n: int = 3) -> list[dict]:
@@ -103,6 +116,7 @@ def detail(request, runner_ids, since, until, step: int) -> dict | None:
     shared = sum(s.disk_use.get("shared_mb") or 0 for s in now)
     folders = max((s.disk_use.get("folders") or [] for s in now), key=len)   # the machine's, read by each
     used = max((s.disk_total_mb or 0) - (s.disk_free_mb or 0) for s in now)
+    unseen = unseen_mb([s.disk_use for s in now])
     drawn = [r["agent"] for r in rows if r["agent"]][:LINES]
     step = max(STEP, step)
     points: dict[int, dict[int, MachineSample]] = defaultdict(dict)
@@ -119,8 +133,8 @@ def detail(request, runner_ids, since, until, step: int) -> dict | None:
         "used_mb": used, "agents": rows, "sessions": sessions,
         "session_count": sum(s.disk_use.get("session_count") or 0 for s in now),
         "shared_mb": shared, "folders": folders,
-        # The system itself, and whatever nothing here measured.
-        "rest_mb": max(0, used - sum(total.values()) - shared - sum(f["mb"] for f in folders)),
+        "other_runners_mb": unseen,
+        "rest_mb": max(0, used - sum(total.values()) - shared - unseen - sum(f["mb"] for f in folders)),
         "step_seconds": step, "lines": drawn, "points": series,
     }
 

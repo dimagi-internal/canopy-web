@@ -585,10 +585,101 @@ def test_a_conversations_tmp_goes_when_idle(tb, tmp_path):
     (base / "-repo" / "tmp" / "clone" / ".git").mkdir(parents=True)
     day = 86400
     calm, full = (lambda _p: 10.0), (lambda _p: 95.0)
-    assert turn_folders.gc_tmp(root, r, now=time.time() + 2 * day, disk_pct=calm) == []
-    assert turn_folders.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=calm) == ["ada/tmp/-plain"]
-    assert turn_folders.gc_tmp(root, r, now=time.time() + 2 * day, disk_pct=full) == []       # a repo: longer
-    assert turn_folders.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=full) == ["ada/tmp/-repo"]
+
+    def gone(days, pct, mounted=lambda _b: set()):
+        return list(turn_folders.gc_tmp(root, r, now=time.time() + days * day, disk_pct=pct, mounted=mounted))
+    assert gone(2, calm) == []
+    assert gone(4, calm, lambda _b: {"-plain"}) == gone(4, calm, lambda _b: None) == []   # running; can't tell
+    assert gone(4, calm) == ["ada/tmp/-plain"]
+    assert gone(2, full) == []       # a repo: longer
+    assert gone(4, full) == ["ada/tmp/-repo"]
+
+
+def _installed(folder: pathlib.Path) -> pathlib.Path:
+    """A clone with unsaved work, and what an install put beside it."""
+    (folder / ".git").mkdir(parents=True)
+    (folder / "work.py").write_text("unsaved")
+    (folder / "package.json").write_text("{}")
+    (folder / "pyproject.toml").write_text("")
+    for dep in ("node_modules/pkg/node_modules/deep", ".venv/lib"):
+        (folder / dep).mkdir(parents=True)
+        (folder / dep / "f").write_bytes(b"x" * 100_000)
+    return folder
+
+
+def test_a_filling_disk_takes_idle_conversations_installs_longest_idle_first(tb, tmp_path):
+    """A fleet's machine lives about a day: a clone in /tmp was kept 72 hours, installs and all."""
+    r, root, hour = _runner(tmp_path), tmp_path / "turns", 3600
+    state = tb.agent_state(root, r["id"], "ada")
+    older, newer, running, talking = (_installed(state / "tmp" / c / "tmp" / "clone")
+                                      for c in ("-older", "-newer", "-running", "-talking"))
+    (older / "vendored" / "node_modules" / "theirs").mkdir(parents=True)      # no package.json: no install's
+    outside = tmp_path / "elsewhere"
+    (outside / "keep").mkdir(parents=True)
+    (older / "linked").mkdir()
+    (older / "linked" / "package.json").write_text("{}")
+    (older / "linked" / "node_modules").symlink_to(outside)
+    ahead = time.time() + 400 * 86400
+    os.utime(older / "work.py", (ahead, ahead))                              # an archive's date is not use
+    now = time.time() + 3 * hour
+    for top in (state / "tmp" / "-newer").rglob("*"):
+        os.utime(top, (now - 2.5 * hour,) * 2, follow_symlinks=False)
+    os.utime(state / "tmp" / "-newer", (now - 2.5 * hour,) * 2)
+    said = state / "transcripts" / "-talking" / "s.jsonl"
+    said.parent.mkdir(parents=True)
+    said.write_text("{}")
+    os.utime(said, (now - 60,) * 2)
+    mounted = lambda _base: {"-running"}  # noqa: E731
+
+    assert turn_folders.gc_tmp(root, r, now=now, disk_pct=lambda _p: 50.0, mounted=mounted) == {}
+    asked = iter([95.0] * 6 + [50.0] * 99)       # per folder, then the running one and `older`: relieved
+    gone = turn_folders.gc_tmp(root, r, now=now, disk_pct=lambda _p: next(asked), mounted=mounted)
+    assert list(gone) == ["ada/tmp/-older"] and gone["ada/tmp/-older"] >= 200_000
+    assert sorted(p.name for p in older.iterdir()) == [".git", "linked", "package.json", "pyproject.toml",
+                                                       "vendored", "work.py"]
+    assert (older / "vendored" / "node_modules" / "theirs").is_dir() and (outside / "keep").is_dir()
+    assert (newer / "node_modules").is_dir()
+    gone = turn_folders.gc_tmp(root, r, now=now, disk_pct=lambda _p: 95.0, mounted=mounted)
+    assert list(gone) == ["ada/tmp/-newer"]                       # `older` has nothing left to take
+    assert (running / "node_modules").is_dir() and (talking / "node_modules").is_dir()
+    assert all((c / "work.py").read_text() == "unsaved" for c in (older, newer, running, talking))
+
+
+def test_a_conversation_given_a_turn_during_the_pass_keeps_its_installs(tb, tmp_path):
+    r, root = _runner(tmp_path), tmp_path / "turns"
+    clone = _installed(tb.agent_state(root, r["id"], "ada") / "tmp" / "-c" / "tmp" / "clone")
+    now = time.time() + 5 * 3600
+
+    def a_turn_starts(base):
+        os.utime(base / "-c", (now + 1,) * 2)
+        return set()
+    assert turn_folders.gc_tmp(root, r, now=now, disk_pct=lambda _p: 95.0, mounted=a_turn_starts) == {}
+    assert (clone / "node_modules").is_dir()
+
+
+def test_the_conversations_running_are_read_from_their_mounts(tmp_path):
+    base = tmp_path / "var" / "dimagi" / "agents" / "ada" / "tmp"
+    (tmp_path / "proc" / "7").mkdir(parents=True)
+    (tmp_path / "proc" / "7" / "mountinfo").write_text(
+        "830 765 259:1 /lib/canopy-turns/dimagi/agents/ada/tmp/-a/tmp /tmp rw - ext4 /dev/root rw\n"
+        "831 765 259:1 /lib/canopy-turns/other/agents/ada/tmp/-b/tmp /tmp rw - ext4 /dev/root rw\n")
+    assert turn_farm.mounted_under(base, 4, proc=tmp_path / "proc") == {"-a"}
+
+
+def test_temp_folders_are_cleared_on_time_and_what_went_is_left_for_the_runner(tmp_path, monkeypatch):
+    r = _runner(tmp_path)
+    (tmp_path / "turns" / r["id"]).mkdir(parents=True)
+    monkeypatch.setitem(turn_upkeep._TMP_GC, "at", 0.0)
+    pct = [95.0]
+
+    def at(now):
+        return turn_upkeep.clear_tmp(tmp_path / "turns", lambda: {r["uid"]: r}, now=now,
+                                     disk_pct=lambda _p: pct[0], gc=lambda *_a: {"ada/tmp/-c": 5 * 2**20})
+    assert at(10_000) and not at(11_000) and at(11_800)          # half an hour on a filling disk
+    pct[0] = 40.0
+    assert not at(13_700) and at(15_400)
+    assert json.loads((tmp_path / "turns" / r["id"] / "tmp-sweep.json").read_text()) == {
+        "at": 15_400, "freed": 5 * 2**20, "conversations": 1}
 
 
 def test_a_turn_is_given_its_own_canopy_logins_and_no_other_turns(tb, tmp_path):
