@@ -99,7 +99,8 @@ def render(product: Product, rows: list[ProductProblem], agent: Agent) -> str:
         *work_under_way.prompt_lines(agent, product.repos, product=product.slug),
         "",
         "## Finishing",
-        f"Several of these can be one cause. End {'each investigation' if many else 'it'} with exactly one of:",
+        f"Several of these can be one cause: resolve them in one call, naming the others in `also`. End "
+        f"{'each investigation' if many else 'it'} with exactly one of:",
         f"- FIXED: POST {base}/api/harness/failure-investigations/<id>/resolve (MCP `resolve_failure_investigation`) with "
         "`note` (the cause and what you changed). When the fix is code that is not live yet, give its `pr`: canopy then "
         "only counts the error until the product runs a new release, and opens it again if it still happens there. "

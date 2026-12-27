@@ -827,6 +827,30 @@ def test_the_debugger_lists_and_resolves_through_the_api(ada, ws, runner):
     assert inv.resolved_by_id == ada_login.pk
 
 
+def test_one_call_resolves_every_investigation_of_one_cause(ada, ws, runner):
+    first, second, third = (FailureInvestigation.objects.create(
+        fingerprint=f"f{n}", workspace=ws, normalized_note=f"n{n}", first_seen=timezone.now(),
+        last_seen=timezone.now()) for n in range(3))
+    ada_login = a_user("ada@dimagi-ai.com")
+    WorkspaceMembership.objects.create(workspace=ws, user=ada_login, role=WorkspaceMembership.EDITOR)
+    Agent.objects.filter(pk=ada.pk).update(user=ada_login)
+    c, url = _client(ada_login), f"/api/harness/failure-investigations/{first.pk}/resolve"
+    said = {"note": "one bad query", "pr": "https://github.com/x/y/pull/1"}
+
+    # One that is not there: nothing is resolved, not even the ones that are.
+    r = c.post(url, data={**said, "also": [second.pk, 999_999]}, content_type="application/json")
+    assert r.status_code == 404 and "999999" in r.json()["detail"], r.content
+    assert not FailureInvestigation.objects.filter(status=FailureInvestigation.RESOLVED).exists()
+
+    r = c.post(url, data={**said, "also": [second.pk, second.pk, first.pk]}, content_type="application/json")
+    assert (r.status_code, r.json()["id"]) == (200, first.pk), r.content
+    for inv in (first, second, third):
+        inv.refresh_from_db()
+    assert [(i.status, i.resolution_note, i.fix_pr) for i in (first, second)] == [
+        (FailureInvestigation.RESOLVED, said["note"], said["pr"])] * 2
+    assert third.status != FailureInvestigation.RESOLVED
+
+
 def test_an_ordinary_editor_cannot_see_investigations(ada, ws, runner):
     _fail(_agent(ws, "ace"), runner, "boom")
     inv = FailureInvestigation.objects.get()

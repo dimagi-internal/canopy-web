@@ -20476,6 +20476,7 @@ export interface paths {
          *     may be resolved by the debugger too, once it has checked their fix: say what
          *     you checked in `note`. For a product's problem, name the `pr` or `fix_commit` that fixes
          *     it: until the product runs a new release the error is only counted, not reopened.
+         *     When several have one cause, name the others in `also`; the answer is this one.
          */
         readonly post: operations["resolve_failure_investigation"];
         readonly delete?: never;
@@ -62968,6 +62969,11 @@ export interface components {
              * @description Is that PR merged?
              */
             readonly merged?: boolean | null;
+            /**
+             * Also
+             * @description Other investigations with the same cause: each is resolved with the same note and fix. If one cannot be, none is.
+             */
+            readonly also?: readonly number[];
         };
         /** HandOffInvestigationIn */
         readonly HandOffInvestigationIn: {
