@@ -62,6 +62,14 @@ export async function getBrainAutonomy(ws: string): Promise<BrainAutonomy> {
   return unwrap(res, 'Could not load what learning may fix by itself') as BrainAutonomy
 }
 
+export type BrainLately = components['schemas']['BrainLatelyOut']
+
+/** What learning read and fixed in the last `hours`, what came undone and what it took (`GET /api/brain/lately`). */
+export async function getBrainLately(ws: string, hours: number): Promise<BrainLately> {
+  const res = await apiV2.GET('/api/brain/lately', { params: { query: { hours } }, headers: pin(ws) })
+  return unwrap(res, 'Could not load how learning went') as BrainLately
+}
+
 export type BrainLevelName = NonNullable<components['schemas']['BrainPaceIn']['level']>
 
 /** Choose how hard learning works in `ws` for `days` from now; '' goes back to what its fixes earn (its owners and admins). */

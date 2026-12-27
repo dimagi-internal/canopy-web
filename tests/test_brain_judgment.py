@@ -289,7 +289,8 @@ def test_a_later_check_that_a_fix_did_not_hold_opens_the_finding_again(w):
     for o in (old, fresh, held):
         _due(o)
         findings.set_status(BrainOutput.objects.get(pk=o.pk), "done", by=w["owner"], refs=pr)
-    BrainOutput.objects.filter(pk__in=(old.pk, held.pk)).update(status_at=timezone.now() - dt.timedelta(days=5))
+    BrainOutput.objects.filter(pk__in=(old.pk, held.pk)).update(status_at=timezone.now() - dt.timedelta(days=5),
+                                                                last_seen_at=timezone.now() - dt.timedelta(days=60))
     nxt = _later(w, run)
     judgment.mark(nxt, old.pk, held=False, why="two sessions hit it again")
     judgment.mark(nxt, fresh.pk, held=False, why="seen just before the fix")
@@ -298,6 +299,7 @@ def test_a_later_check_that_a_fix_did_not_hold_opens_the_finding_again(w):
         o.refresh_from_db()
     assert (old.status, fresh.status, held.status) == ("open", "done", "done")
     assert "two sessions hit it again" in old.status_why and old.fix_refs == pr       # what was tried stays on it
+    assert not findings.faded(old, findings.fade_days_of(old))      # the check just saw it: it is there to be worked
 
 
 def test_a_run_links_the_fix_of_a_finding_it_saw_last_by_id_alone(w):

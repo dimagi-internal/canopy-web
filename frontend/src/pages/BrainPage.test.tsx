@@ -13,6 +13,7 @@ const getBrainRuns = vi.fn<typeof BrainApi.getBrainRuns>()
 const listBrainOutputs = vi.fn<typeof BrainApi.listBrainOutputs>()
 const getBrainOutput = vi.fn<typeof BrainApi.getBrainOutput>()
 const getBrainAutonomy = vi.fn<typeof BrainApi.getBrainAutonomy>()
+const getBrainLately = vi.fn<typeof BrainApi.getBrainLately>()
 const setBrainLevel = vi.fn<typeof BrainApi.setBrainLevel>()
 const getBrainAudits = vi.fn<typeof BrainApi.getBrainAudits>()
 const labelBrainAudit = vi.fn<typeof BrainApi.labelBrainAudit>()
@@ -32,13 +33,22 @@ const listLearningGroups = vi.fn<typeof BrainApi.listLearningGroups>()
 const createLearningGroup = vi.fn<typeof BrainApi.createLearningGroup>()
 const deleteLearningGroup = vi.fn<typeof BrainApi.deleteLearningGroup>()
 vi.mock(import('@/api/brain'), () => ({
-  getBrainScorecard, getFixPlan, askFix, getBrainAutonomy, setBrainLevel, getBrainAudits, labelBrainAudit,
+  getBrainScorecard, getFixPlan, askFix, getBrainAutonomy, getBrainLately, setBrainLevel, getBrainAudits, labelBrainAudit,
   getBrainState, getBrainLinks, getBrainRuns, listBrainOutputs, getBrainOutput, runTargetNow, addTarget, removeTarget, setLearningReads,
   listLearningGroups, createLearningGroup, deleteLearningGroup,
   configureLearner, acknowledgeFlag, setOutputStatus, setTargetBudget, whyNotRead, OUTPUTS_READ: 500 as const,
 }))
 
 const { BrainPage } = await import('./BrainPage')
+
+const LATELY: BrainApi.BrainLately = {
+  since: '2026-12-26T12:00:00Z', hours: 24,
+  reading: { runs: 58, running: 1, unwell: 0, read: 1040, findings: 344, minutes: 600, minutes_after_reading: 80,
+    tokens: 1200000, runs_without_tokens: 3, slowest: [] },
+  fixing: { done: 240, done_with_test: 194, done_without_link: 0, done_raised_since: 185, done_high_stakes: 4,
+    unfinished: 1, unfinished_named: [{ id: 5, title: 'Half done', status: 'accepted', why: '' }],
+    reopened: 1, reopened_named: [{ id: 6, title: 'Links left out', status: 'done', why: 'Seen again on Tuesday.' }] },
+}
 
 /** The outputs the server holds, answered as its list does: the open ones or the closed ones. */
 const serve = (rows: BrainOutput[]) => listBrainOutputs.mockImplementation(async (_ws, which) =>
@@ -158,6 +168,7 @@ function setup(owner = false, url = '/w/dimagi/brain?tab=setup') {
   if (!listBrainOutputs.getMockImplementation()) serve(OUTPUTS)
   if (!getBrainOutput.getMockImplementation()) getBrainOutput.mockRejectedValue(new Error('No such output'))
   getBrainScorecard.mockResolvedValue(SCORECARD)
+  getBrainLately.mockResolvedValue(LATELY)
   getBrainAutonomy.mockResolvedValue({ held: 9, judged: 13, level: 'Maximum', earned: 'Careful', chosen: 'Maximum',
     chosen_until: '2027-01-02T12:00:00Z', chosen_by: 'Olive', can_choose: owner, started_today: 2,
     early_days: 5, early_held: 30, early_judged: 36, may_fix: [OUTPUTS[0]], levels: [
@@ -381,6 +392,18 @@ describe('BrainPage', () => {
     fireEvent.click(within(session).getByLabelText('A wrong fact'))
     fireEvent.click(within(session).getByRole('button', { name: 'Save what you saw' }))
     await waitFor(() => expect(labelBrainAudit).toHaveBeenCalledWith('dimagi', 8, { verdict: 'issues', issue_types: ['wrong_fact'] }))
+  })
+
+  it('says how learning went lately: what it read and used, what it fixed and which fixes did not hold', async () => {
+    setup(false, '/w/dimagi/brain?tab=setup')
+    const card = within(await screen.findByRole('region', { name: 'How it went lately' }))
+    expect(await card.findByText(/58 runs read 1,040 sessions and raised 344 findings, in 10 hours \(80 minutes of it after reading\)/)).toBeTruthy()
+    expect(card.getByText(/They used 1,200,000 tokens, not counting 3 runs no machine has reported\./)).toBeTruthy()
+    expect(card.getByText(/240 findings marked fixed: 194 with a test, 0 with no link to a fix, 4 high stakes\./)).toBeTruthy()
+    expect(card.getByText('1 earlier fix did not hold:')).toBeTruthy()
+    expect(card.getByText(/Links left out \(fixed again\)/).textContent).toContain('Seen again on Tuesday.')
+    fireEvent.change(card.getByLabelText('Over how long'), { target: { value: '168' } })
+    await waitFor(() => expect(getBrainLately).toHaveBeenCalledWith('dimagi', 168))
   })
 
   it('says what learning may fix by itself, and the share of fixes that held that earned it', async () => {
