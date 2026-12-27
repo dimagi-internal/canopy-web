@@ -162,7 +162,8 @@ def transfer_all(request: HttpRequest, payload: TransferAllIn):
     each with its work (see `transfer`), and say what happened to each one.
 
     The way to empty a box — an account out of Claude tokens, a laptop going
-    away, load moving to the cloud. `dry_run` lists what would move first. Each
+    away, load moving to the cloud. A runner that stopped responding is emptied too,
+    of what its last report named. `dry_run` lists what would move first. Each
     session is its own transfer, so one that cannot move (a turn executing, a
     session the target cannot run) is reported `refused` with the reason and the
     rest still move. Discovery alone is `GET /api/canopy-sessions/?runner=<name>`.
@@ -173,8 +174,8 @@ def transfer_all(request: HttpRequest, payload: TransferAllIn):
         raise HttpError(404, f"no runner {payload.from_runner!r}")
     if target is None:
         raise HttpError(404, f"no runner {payload.to_runner!r}")
-    rows = (_filtered_sessions(request, state="active")
-            .filter(runner_binding__runner=source).order_by("created_at"))
+    rows = (_filtered_sessions(request, state="active", runner=str(source.pk))
+            .order_by("created_at"))
     if payload.session_ids:
         rows = rows.filter(pk__in=payload.session_ids)
     results = []

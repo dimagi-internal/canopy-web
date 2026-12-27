@@ -6560,6 +6560,12 @@ def remove_legacy_secret_files(slugs) -> list[str]:
     return removed
 
 
+def _agents_at_work() -> set[str]:
+    """The agents with a turn under way on this box, the ones this daemon adopted included."""
+    states = (_read_json(TURN_STATE_ROOT / tid / "turn.json") or {} for tid in _in_flight_ids())
+    return {_turn_agent_slug(state.get("turn") or {}) for state in states} - {""}
+
+
 def _known_agent_slugs() -> list[str]:
     slugs = {s.strip() for s in AGENT_SLUGS.split(",") if s.strip()}
     try:
@@ -13009,8 +13015,12 @@ def bootstrap_agent_fleet() -> None:
         _guard_shared_clone(pathlib.Path(CANOPY_WEB_REPO_DIR))
         if secrets_off_disk():
             # The bootstrap above wrote no secret files; the ones an older runner
-            # wrote are only a liability now (spec §4).
-            remove_legacy_secret_files([s for s in _known_agent_slugs() if off_disk_proven(s)])
+            # wrote are only a liability now (spec §4). Not one of an agent at work: this
+            # pass runs beside its turn, which may have filled the file itself (`canopy
+            # agent env`) and would go on without it. The next pass takes it.
+            at_work = _agents_at_work()
+            remove_legacy_secret_files([s for s in _known_agent_slugs()
+                                        if off_disk_proven(s) and s not in at_work])
     finally:
         # Stamped however it went, except cut short by this daemon leaving: this is
         # "a bootstrap was ATTEMPTED at", which is what discharges a refresh request

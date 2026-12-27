@@ -22010,7 +22010,8 @@ export interface paths {
          *     `pr` (a PR it created or asked to merge — N, owner/name#N or a URL),
          *     `since` / `until` (last activity in [since, until)), `runner` (the runner it
          *     is on, by id or name — `?runner=<name>&state=active` is every open session on
-         *     a box, what `POST /transfer-all` moves), `of_user` (one person's own sessions,
+         *     a box, what `POST /transfer-all` moves; on a box that stopped responding, what its
+         *     last report named), `of_user` (one person's own sessions,
          *     by canopy user id: the chats they started and the runner sessions on their own
          *     boxes — how a coach lists the sessions of someone who let it review them),
          *     `slack_channel` (a Slack channel id: the sessions that live in it — how an agent
@@ -22956,7 +22957,8 @@ export interface paths {
          *     each with its work (see `transfer`), and say what happened to each one.
          *
          *     The way to empty a box — an account out of Claude tokens, a laptop going
-         *     away, load moving to the cloud. `dry_run` lists what would move first. Each
+         *     away, load moving to the cloud. A runner that stopped responding is emptied too,
+         *     of what its last report named. `dry_run` lists what would move first. Each
          *     session is its own transfer, so one that cannot move (a turn executing, a
          *     session the target cannot run) is reported `refused` with the reason and the
          *     rest still move. Discovery alone is `GET /api/canopy-sessions/?runner=<name>`.

@@ -394,6 +394,32 @@ def test_legacy_secret_files_are_removed(off_disk, tmp_path):
     assert not any(f.exists() for f in files) and keep.exists()
 
 
+def test_a_bootstrap_beside_a_running_turn_keeps_that_agents_file(off_disk, monkeypatch, tmp_path):
+    """A bootstrap runs beside the turns under way. An agent that filled its settings file
+    (`canopy agent env`) keeps it while it works; the next pass, with it idle, takes it away."""
+    mod, _ = off_disk
+    files = {s: tmp_path / "home" / f".{s}" / ".env" for s in ("eva", "hal")}
+    for slug, f in files.items():
+        f.parent.mkdir(parents=True)
+        f.write_text("secret")
+        mod._off_disk_marker(slug).parent.mkdir(parents=True, exist_ok=True)
+        mod._off_disk_marker(slug).write_text("1")
+        (tmp_path / "agents" / slug).mkdir(parents=True)
+    monkeypatch.setattr(mod, "TURN_STATE_ROOT", tmp_path / "turns")
+    for name, answer in {"_await_signed_in": True, "_signed_in": True, "_run_bootstrap": None,
+                         "_github_readiness": None, "_install_repo_worktree_shim": None,
+                         "_guard_shared_clone": None}.items():
+        monkeypatch.setattr(mod, name, lambda *a, _answer=answer, **k: _answer)
+    monkeypatch.setattr(mod, "BOOTSTRAPPED_MARKER", tmp_path / "bootstrapped")
+    monkeypatch.setattr(mod, "_IN_FLIGHT", {TID: None})
+    mod._update_turn_state(TID, turn={"id": TID, "agent_slug": "hal"})
+    mod.bootstrap_agent_fleet()
+    assert files["hal"].exists() and not files["eva"].exists()
+    mod._IN_FLIGHT.clear()
+    mod.bootstrap_agent_fleet()
+    assert not files["hal"].exists()
+
+
 # ---- gog: one home and password per agent --------------------------------------------
 
 def test_gog_password_matches_canopys_vectors(cloud_runner):
