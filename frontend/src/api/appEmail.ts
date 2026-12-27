@@ -80,3 +80,20 @@ export async function setWorkspaceAppEmail(workspace: string, on: boolean): Prom
   const res = await apiV2.PATCH("/api/workspace-app-email/{workspace}", { params: { path: { workspace } }, body: { on } });
   unwrap(res, "The change was not saved");
 }
+
+export type ServerEmail = S["ServerEmailOut"];
+
+/** App email on this whole server: a canopy admin's (`User.is_superuser`). */
+export async function getServerEmail(): Promise<ServerEmail> {
+  return unwrap(await apiV2.GET("/api/app-email-server", {}), "Failed to load app email's state") as unknown as ServerEmail;
+}
+
+export async function setServerEmail(on: boolean): Promise<ServerEmail> {
+  const res = await apiV2.PATCH("/api/app-email-server", { body: { on, workspace: "", key: "" } });
+  return unwrap(res, "The change was not saved") as unknown as ServerEmail;
+}
+
+/** One email to the mail provider's own bouncing address, never to a person: proof that a bounce reaches canopy. */
+export async function checkServerEmail(): Promise<EmailActResult> {
+  return unwrap(await apiV2.POST("/api/app-email-server/probe", {}), "The check was not sent") as unknown as EmailActResult;
+}

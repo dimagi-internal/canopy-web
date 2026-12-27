@@ -37,7 +37,8 @@ Server, workspace, app, action. All must be on, and each stops mail at once.
 - **Server**: the setting `WORKSPACE_APPS_SEND_EMAIL`, a stop a canopy admin can press without a deploy
   (`PATCH /api/app-email-server`), and proof that bounces reach canopy: a configuration set
   (`WORKSPACE_APPS_SES_CONFIGURATION_SET`) and one probe to the provider's bouncing address whose event came back
-  (`POST /api/app-email-server/probe`). Without that proof the server counts as off.
+  (`POST /api/app-email-server/probe`). Without that proof the server counts as off. Both are on the Supervisor
+  page, for system superusers (`AppEmailCard`).
 - **Workspace**: on unless an admin stops it.
 - **App**: OFF for every app, installed today or tomorrow. A workspace admin, as a person and never an
   agent's login, turns it on from the app's Email screen. They see who each message goes to, when, and its
