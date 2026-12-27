@@ -526,7 +526,9 @@ def browser_system_packages(gen: pathlib.Path, versions: set[str], env: dict, *,
 #: What agents' own tools need from Ubuntu, besides the browsers' libraries. Java runs CommCare's
 #: command-line checker, which opens a released app the way a phone would. ffmpeg (with ffprobe) cuts,
 #: joins and samples the videos agents render; the one Playwright downloads only records a page.
-TOOL_PACKAGES = frozenset({"default-jre-headless", "ffmpeg"})
+#: poppler-utils (pdftotext, pdftoppm) reads a PDF, Claude Code's own Read included. bzip2 opens the
+#: .tar.bz2 archives some tools ship as.
+TOOL_PACKAGES = frozenset({"bzip2", "default-jre-headless", "ffmpeg", "poppler-utils"})
 
 
 def box_packages(conf: dict, gen: pathlib.Path, pins: set[str], env: dict, *, run=subprocess.run) -> set[str]:
