@@ -42698,8 +42698,9 @@ export interface components {
             /**
              * Status
              * @default suggested
+             * @enum {string}
              */
-            readonly status: string;
+            readonly status: "suggested" | "backlog" | "todo" | "in_progress" | "done" | "declined";
             /** Assignee */
             readonly assignee?: string | null;
             /**
@@ -43160,7 +43161,7 @@ export interface components {
             /** Next Action */
             readonly next_action?: string | null;
             /** Status */
-            readonly status?: string | null;
+            readonly status?: ("suggested" | "backlog" | "todo" | "in_progress" | "done" | "declined") | null;
             /** Owner */
             readonly owner?: string | null;
             /** Assigned */
@@ -48681,8 +48682,9 @@ export interface components {
             /**
              * Status
              * @default suggested
+             * @enum {string}
              */
-            readonly status: string;
+            readonly status: "suggested" | "backlog" | "todo" | "in_progress" | "done" | "declined";
             /** Assignee */
             readonly assignee?: string | null;
             /**

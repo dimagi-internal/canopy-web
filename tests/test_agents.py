@@ -302,13 +302,13 @@ def _create(agent, **kw):
     return services.create_tasks(agent, [{"title": "T", **kw}])[0]
 
 
-def test_create_tasks_normalizes_status_and_keeps_links():
+def test_create_tasks_numbers_them_and_keeps_links():
     agent = _agent()
     created = services.create_tasks(agent, [
         {"title": "PRIDE story", "next_action": "Run the interview", "status": "in_progress",
          "owner": "Sarvesh", "assigned": "Sarvesh", "due": dt.date(2026, 6, 20),
          "links": [{"label": "doc", "url": "https://d/1"}]},
-        {"title": "Weird status", "status": "banana"},  # invalid -> suggested
+        {"title": "No status given"},
     ])
     assert [t.ext_id for t in created] == ["T1", "T2"]
     assert AgentTask.objects.get(agent=agent, ext_id="T2").status == "suggested"
