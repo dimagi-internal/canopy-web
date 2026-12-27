@@ -490,6 +490,7 @@ from apps.huddles.checkins_api import router as checkins_router  # noqa: E402
 from apps.inbound.api import router as inbound_router  # noqa: E402
 from apps.issues.api import router as issues_router  # noqa: E402
 from apps.mail.api import router as mail_router  # noqa: E402
+from apps.mail.product_mail_api import product_router as product_mail_router, router as product_mail_admin_router  # noqa: E402
 from apps.oauth_server.api import router as oauth_connected_router  # noqa: E402
 from apps.passkeys.api import router as passkeys_router  # noqa: E402
 from apps.passkeys.api_vault import router as vault_keyset_router  # noqa: E402
@@ -553,6 +554,8 @@ api.add_router("/events", mcp_audit_router)  # the MCP call log, read where the 
 api.add_router("/events", events_settings_router)
 api.add_router("/inbound", inbound_router)
 api.add_router("/mail", mail_router)
+api.add_router("/mail", product_mail_admin_router)  # which products send their own mail from a domain
+api.add_router("/product", product_mail_router)  # /api/product/v1/mail: a product sends its own automatic mail
 api.add_router("/slack-config", slack_config_router)
 api.add_router("/slack-ingests", slack_ingests_router)
 api.add_router("/storyboards", storyboards_router)

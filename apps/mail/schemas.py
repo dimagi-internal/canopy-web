@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from ninja import Schema
+from pydantic import ConfigDict, Field
+
+from apps.common.schemas import StrictModel
 
 
 class DnsRecordOut(Schema):
@@ -317,3 +320,71 @@ class AgentMailboxOut(Schema):
 
 class AgentMailboxIn(Schema):
     address: str
+
+
+class ProductMailIn(StrictModel):
+    """One message from a product to one person. There is no sender to name: an admin named it."""
+
+    model_config = ConfigDict(str_strip_whitespace=False, hide_input_in_errors=True)
+
+    to: str = Field(min_length=3, max_length=320, description="One email address.")
+    subject: str = Field(min_length=1, max_length=200, pattern=r"^[^\r\n\x00]*[^\s\x00][^\r\n\x00]*$",
+                         description="One line. Mail programs show it in lists, so it holds no link or code.")
+    text: str = Field(min_length=1, max_length=10_000, pattern=r"^[^\x00]*$", description="Plain text. Canopy keeps no copy.")
+    idempotency_key: str = Field(min_length=8, max_length=200, pattern=r"^[^\x00]*$", description=(
+        "Yours, one per message: the same key never sends twice for 30 days, however often you retry."))
+
+
+class ProductMailSentOut(Schema):
+    status: str
+    """`sent`; on a duplicate, how the first went: `sent`, `delivered`, `bounced`, `complained` or `rejected`."""
+    duplicate: bool
+    """The key had already sent this message, so nothing was sent now."""
+    sent_today: int
+    daily_limit: int
+
+
+class ProductMailReadyOut(Schema):
+    ready: bool
+    code: str
+    """The refusal a send would get now; "" when ready."""
+    reason: str
+    from_address: str
+    sent_today: int
+    daily_limit: int
+
+
+class ProductMailSettingIn(StrictModel):
+    enabled: bool
+    local_part: str = Field(min_length=1, max_length=64, description="The one address it sends from, before the @.")
+    daily_cap: int = Field(ge=1, le=2500, description="The most messages it may send in 24 hours.")
+
+
+class ProductMailSuppressedOut(Schema):
+    id: int
+    address: str
+    """A hint (`p***@example.org`): the whole address is not kept."""
+    reason: str
+    """`bounced` or `complained`."""
+    at: str
+
+
+class ProductMailAdminOut(Schema):
+    slug: str
+    name: str
+    enabled: bool
+    local_part: str
+    address: str
+    daily_cap: int
+    sends_elsewhere: str
+    """The address on another domain it already sends from, "" when none."""
+    sent_today: int
+    last_7_days: dict[str, int]
+    """How many messages stand at each status."""
+    suppressed: list[ProductMailSuppressedOut]
+
+
+class ProductMailAdminListOut(Schema):
+    most: int
+    """What all products together may send from this domain in 24 hours."""
+    items: list[ProductMailAdminOut]
