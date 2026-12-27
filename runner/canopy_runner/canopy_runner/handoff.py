@@ -110,6 +110,8 @@ CLEAN_SECONDS = 20.0
 #: Where a move puts the loose files of the session's scratch folder (`clones.scratchpads`), by the
 #: Claude session they are of; hidden and found again as CLONES_DIR is.
 SCRATCH_DIR = ".canopy-scratch"
+#: What the session put in its agent's held folder (`clones.held`) travels as scratch files under this.
+HELD = "held"
 #: The most scratch files one move takes, their size before packing, and the seconds they may take.
 MAX_SCRATCH_FILES = 2000
 MAX_SCRATCH_BYTES = 64 * 1024 * 1024
@@ -118,8 +120,9 @@ SCRATCH_SECONDS = 20.0
 MAX_LEFT_NAMED = 40
 
 #: Reported on every heartbeat as `pack_check`: this code answers a `check` in `/handoffs`, which
-#: asks whether a session could be packed whole now, while its run goes on.
-PACK_CHECK_VERSION = 1
+#: asks whether a session could be packed whole now, while its run goes on. 2: on a cloud box, also
+#: whether a closed session holds work that is nowhere else (`cloud_runner._check_closed`).
+PACK_CHECK_VERSION = 2
 
 #: How long the agent's first command waits for the marker before giving up.
 WAIT_SECONDS = 180
@@ -233,12 +236,64 @@ def capture(worktree: Path, *, transcript: Path | None = None, session_log: Path
         left.append({"path": str(worktree), "repo": "", "why": trouble})
     if carried or left or clean:
         archive, manifest = _with_clones(archive, carried, left, clean, max_bytes)
+    held, held_left = _held(log, manifest)
     try:
-        return _with_scratch(archive, manifest, *scratch_files(worktree), max_bytes)
+        scratch, scratch_left = scratch_files(worktree)
+        return _with_scratch(archive, manifest, {**scratch, **held}, scratch_left, max_bytes, held, held_left)
     except (OSError, tarfile.TarError) as exc:   # working files never cost the work itself
+        if held or held_left:   # but what was put aside to be kept is not a working file
+            manifest["clones_left"] = [*(manifest.get("clones_left") or []), {
+                "path": "~/" + HELD, "repo": "", "why": f"could not be packed ({redact(str(exc))[:200]})"}]
         manifest["scratch"] = {"files": {}, "left_count": 1, "left": [
             {"path": "all of it", "why": f"could not be packed ({redact(str(exc))[:200]})"}]}
         return archive, manifest
+
+
+def _held(log: Path | None, manifest: dict) -> tuple[dict[str, Path], list[dict]]:
+    """The files the session put in its agent's held folder, as scratch files under `HELD/<agent>/`, and
+    what of them cannot travel with why. Names them, and what others put there, in `manifest`."""
+    try:
+        mine, others = clones.held(log)
+    except Exception as exc:  # noqa: BLE001 — said, so that the machine is not let go on it
+        return {}, [{"path": "~/" + HELD, "repo": "", "why": f"could not be looked at ({redact(str(exc))[:200]})"}]
+    if not (mine or others):
+        return {}, []
+    manifest["held"], manifest["held_others"] = ([_held_name(p) for p in some] for some in (mine, others))
+    files, left = {}, []
+    for item in mine:
+        def unread(exc, item=item) -> None:
+            left.append({"path": str(item), "repo": "", "why": f"could not be read ({type(exc).__name__})"})
+
+        found = ([Path(at) / n for at, _, names in os.walk(item, onerror=unread) for n in names]
+                 if item.is_dir() else [item])
+        for p in found:
+            rel = f"{HELD}/{_held_name(item)}" + ("" if p == item else f"/{p.relative_to(item).as_posix()}")
+            try:
+                if p.is_symlink() or not p.is_file():
+                    continue
+                size = p.stat().st_size
+            except OSError:
+                left.append({"path": str(p), "repo": "", "why": "could not be read"})
+                continue
+            if is_secret_name(p.name):
+                left.append({"path": str(p), "repo": "", "why": "its name says it holds a secret"})
+            elif size > MAX_ARCHIVE_BYTES:
+                left.append({"path": str(p), "repo": "", "why": f"over {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB"})
+            else:
+                files[rel] = p
+    return files, left
+
+
+def _held_name(item: Path) -> str:
+    """`ada/ticket-1` for `~/.ada/held/ticket-1`."""
+    return f"{item.parent.parent.name.lstrip('.')}/{item.name}"
+
+
+def own_work(manifest: dict) -> bool:
+    """Does the snapshot hold, or name as left behind, anything that is not on a remote? (canopy-web's
+    `handoff.own_work`.)"""
+    return any(manifest.get(k) for k in ("local_commits", "staged_files", "unstaged_files", "untracked_files",
+                                         "files", "skipped", "clones", "clones_left", "held"))
 
 
 def check(folder: Path, session_log: Path | None) -> str:
@@ -322,8 +377,14 @@ def _has_a_commit(checkout: Path) -> bool:
 
 
 def _with_scratch(archive: bytes, manifest: dict, found: dict[str, Path], left: list[dict],
-                  max_bytes: int) -> tuple[bytes, dict]:
-    """`archive` with the scratch files that still fit in it, the smallest first."""
+                  max_bytes: int, held=(), held_left=()) -> tuple[bytes, dict]:
+    """`archive` with the scratch files that still fit in it, the smallest first. Those in `held` go
+    before them all, and one that does not travel is work left behind, not a working file."""
+    def leave_held(rows) -> None:
+        if rows:
+            manifest["clones_left"] = [*(manifest.get("clones_left") or []), *rows]
+
+    leave_held(held_left)
     if not (found or left):
         return archive, {**manifest, "scratch": {"files": {}, "left": [], "left_count": 0}}   # it was looked at
     left, files = list(left), {}
@@ -334,7 +395,7 @@ def _with_scratch(archive: bytes, manifest: dict, found: dict[str, Path], left: 
         with contextlib.suppress(OSError):          # gone since: it was a working file
             sized.append((p.stat().st_size, rel, p))
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for _, rel, p in sorted(sized):
+        for _, rel, p in sorted(sized, key=lambda x: (x[1] not in held, x)):
             try:
                 data, st = p.read_bytes(), p.stat()
             except OSError:
@@ -351,11 +412,14 @@ def _with_scratch(archive: bytes, manifest: dict, found: dict[str, Path], left: 
             tar.addfile(info, io.BytesIO(data))
             files[rel] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
     manifest["scratch"] = {"files": files, "left": left[:MAX_LEFT_NAMED], "left_count": len(left)}
+    leave_held([{"path": str(found[rel]), "repo": "", "why": "there was no room for it"} for rel in held
+                if rel not in files])
     out = _repack(archive, set(_members(archive)) - {"manifest.json"}, manifest,
                   [("scratch.tar.gz", buf.getvalue())] if files else [])
     if len(out) > max_bytes:
         # Hardly any room was left at all. The one canopy-web is sent still names them.
         left += [{"path": rel, "why": f"no room under the {max_bytes / 1048576:.1f} MB cap"} for rel in files]
+        leave_held([{"path": str(found[rel]), "repo": "", "why": "there was no room for it"} for rel in held if rel in files])
         return archive, {**manifest, "scratch": {"files": {}, "left": left[:MAX_LEFT_NAMED], "left_count": len(left)}}
     manifest["bytes"], manifest["sha256"] = len(out), hashlib.sha256(out).hexdigest()
     return out, manifest
@@ -400,7 +464,8 @@ def clones_with_work(folder: Path, session_log: Path | None) -> list[str]:
     """The paths of the session's clones that hold work on no remote. For a box with no
     folder of the session left to pack: there may still be something to lose."""
     carried, left, _ = _capture_clones(clones.find(folder, session_log), MAX_ARCHIVE_BYTES, _scratch_roots(folder))
-    return [row["path"] for _, row in carried] + [row["path"] for row in left]
+    return ([row["path"] for _, row in carried] + [row["path"] for row in left]
+            + [str(p) for p in clones.held(session_log)[0]])
 
 
 def _scratch_roots(folder: Path) -> list[Path]:

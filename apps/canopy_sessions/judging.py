@@ -83,8 +83,9 @@ def _best_asking_line(lines: list[str]) -> str:
 
 
 #: The line a turn report opens with when something waits on its person (agent-core/turn.md: "Needs you:").
-#: Read in the WHOLE reply: it is at the top, above what `ASK_TAIL` reaches.
-_NEEDS_YOU = re.compile(r"^[\W_]*needs you\b", re.IGNORECASE)
+#: Or the same said of a person by name, "What's needed from Sam:". Read in the WHOLE reply: it is at the
+#: top, above what `ASK_TAIL` reaches.
+_NEEDS_YOU = re.compile(r"^[\W_]*(?:needs you\b|what(?:['\u2019]s| is) needed from [^:.\n]{1,60}?(?=[:*]|$))", re.IGNORECASE)
 _SAYS_NONE = re.compile(r"^[\W_]*(?:nothing|none|no one|n/?a)\b", re.IGNORECASE)
 
 

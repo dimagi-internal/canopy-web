@@ -68,7 +68,8 @@ PATIENT_WAIT = dt.timedelta(minutes=15)
 #: How long canopy-web holds a snapshot nobody has restored. Longer than a quiet chat stays
 #: open (`SESSION_QUIET_CLOSE_AFTER`, 72 h), so one written in just after it closed has its files.
 ARCHIVE_KEEP = dt.timedelta(days=7)
-#: And one holding work that never reached its session (KEPT): until a person decides. Its
+#: And one holding work that never reached its session (KEPT), or a closed session's
+#: (`closed_work.py`): until a person decides. Its
 #: machine does not wait for them (`held_here_q`), so this is then the only copy.
 KEPT_KEEP = dt.timedelta(days=30)
 #: And one whose work is verified on the target: only a requeued transfer turn reads it again.
@@ -147,7 +148,7 @@ def _initiator_from(fields: dict | None, user):
 
 def begin(*, session: Session, binding: RunnerBinding, source, target, brief: str, user,
           initiator, to_cli: str = "", cut_off: bool = False, cut_off_turn=None,
-          quiet: bool = False) -> SessionHandoff:
+          quiet: bool = False, closed: bool = False) -> SessionHandoff:
     """Record the handoff for a transfer that is happening now (the caller holds
     the binding lock and has NOT yet cleared the source's identity off it).
 
@@ -181,8 +182,10 @@ def begin(*, session: Session, binding: RunnerBinding, source, target, brief: st
         carry_on=cut_off, carries_on_from=cut_off_turn if cut_off else None,
         # Only onto a cloud box: a laptop's sessions are open because it reports them,
         # and it cannot report one it was never told to start.
-        quiet=quiet and not cut_off and target.kind == Runner.CLOUD
-        and not _agent_thread(session),
+        # A closed one must start no agent anywhere, whatever drove it.
+        quiet=closed or (quiet and not cut_off and target.kind == Runner.CLOUD
+                         and not _agent_thread(session)),
+        closed_session=closed,
         # The target resumes the conversation itself only if it runs Claude itself
         # (a cloud box); emdash owns its Claude process and cannot be told to. A
         # move to another agent CLI never resumes: that CLI has no such session.
@@ -235,7 +238,9 @@ def bound_task_q(*, same_session: bool) -> Q:
                   | (Q(source_project="") & Exists(b))))
     by_session = Q(source_runner__kind=Runner.CLOUD) & Exists(RunnerBinding.objects.filter(
         runner_id=OuterRef("source_runner_id"), session_id=OuterRef("session_id")))
-    return Q(source_runner__isnull=False) & (by_name | by_session)
+    # A closed session's work kept on its machine (`closed_work._keep`) never moved: it is bound there still.
+    return (Q(source_runner__isnull=False) & ~Q(closed_session=True, target_runner__isnull=True)
+            & (by_name | by_session))
 
 
 def task_is_live(h: SessionHandoff, *, same_session: bool = False) -> bool:
@@ -820,7 +825,7 @@ def wake(session_id) -> SessionHandoff | None:
         if (h.capture_status == SessionHandoff.CAPTURED
                 and not HandoffArchive.objects.filter(handoff=h).exists()):
             h.capture_status = SessionHandoff.FAILED
-            h.capture_note = (f"its saved work was deleted after {ARCHIVE_KEEP.days} days with "
+            h.capture_note = (f"its saved work was deleted after {(KEPT_KEEP if h.closed_session else ARCHIVE_KEEP).days} days with "
                               "nobody writing in this conversation")
         binding.transferred_at = timezone.now()
         binding.save(update_fields=["transferred_at", "updated_at"])
@@ -905,6 +910,7 @@ def drop_old_archives(now) -> None:
     (HandoffArchive.objects.filter(created_at__lt=now - ARCHIVE_KEEP)
      .exclude(handoff__quiet=False, handoff__settled_at__gte=now - ARCHIVE_KEEP)
      .exclude(handoff__close_status=SessionHandoff.KEPT, created_at__gte=now - KEPT_KEEP)
+     .exclude(handoff__closed_session=True, created_at__gte=now - KEPT_KEEP)
      .delete())
     HandoffArchive.objects.filter(handoff__restore_status=SessionHandoff.RESTORED,
                                   handoff__restored_at__lt=now - RESTORED_KEEP).delete()
@@ -947,7 +953,7 @@ def sizes(h: SessionHandoff) -> dict:
 def own_work(manifest: dict) -> bool:
     """Does the snapshot hold, or name as left behind, anything that is not on origin?"""
     return any(manifest.get(k) for k in ("local_commits", "staged_files", "unstaged_files",
-                                         "untracked_files", "files", "skipped", "clones", "clones_left"))
+                                         "untracked_files", "files", "skipped", "clones", "clones_left", "held"))
 
 
 def due_for(runner) -> list[dict]:

@@ -518,7 +518,7 @@ def post_pack_check(request: HttpRequest, runner_id: uuid.UUID, payload: PackChe
     """The answer to a `check` in `/handoffs`: could this session's files be packed whole now?
     Its run is stopped, to move it off a machine that is leaving, only once they could."""
     return {"recorded": pack_checks.record(runner_or_404(request, runner_id), str(payload.session_id),
-                                           ok=payload.ok, why=payload.why)}
+                                           ok=payload.ok, why=payload.why, work=payload.work, held=payload.held)}
 
 
 @router.post("/runners/{runner_id}/handoffs/{handoff_id}/archive", response=HandoffPartOut)

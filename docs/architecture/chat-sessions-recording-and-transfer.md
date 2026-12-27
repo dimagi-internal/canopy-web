@@ -163,6 +163,9 @@ and ignored files never travel.
   (`cloud_runner._capture_as_turn_user`): a conversation's `/tmp` is that user's alone. When it cannot be asked, the
   capture fails and says so; it is never `nothing`. A session an agent's turn started, with no message since, worked in that
   turn's worktree (`work/agents/<agent>/<turn>`), and that is the folder packed (`_handoff_workdir`).
+- **So does what it put in its agent's held folder** (`clones.held`): items of `~/.<agent>/held/` that a command of
+  its transcript names and that were written since it began, under `.canopy-scratch/held/<agent>/<name>/`. One that
+  cannot travel is work left behind (`clones_left`), not a working file.
 - **So do its scratch files** (`handoff.scratch_files`): the loose files of the Claude CLI's scratchpad for the
   session, a clone with no commit yet included, checked and restored under `.canopy-scratch/<Claude session>/`.
   They are working files: they give way to the work and the transcript under the size cap, and one that stays

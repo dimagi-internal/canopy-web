@@ -46,6 +46,8 @@ runner the person administers that can take each session (`_target`). From then:
   now, by their own rules and kill switches, is closed by them. A session that is
   no longer open (`staleness.active`) is not the leave's to move, as for
   `transfer-all` — unless a message waits on it, which the box would never run.
+* **A closed session is looked at too** (`closed_work.py`): one that may hold work nobody pushed has it
+  saved, or keeps the box for a stated time, before the box is done.
 * **Moving is not reading** (`_authority`): whoever administers the box moves every
   session on it, the ones they cannot read included, without seeing them; such a move
   stays in the session's organisation, runs on as the session's own person, and tells
@@ -83,7 +85,9 @@ from apps.harness.turn_close import close_turn
 
 from . import (
     access,
+    blocked,
     carry_on,
+    closed_work,
     control,
     handoff,
     housekeeping,
@@ -245,6 +249,7 @@ def drain(runner_id, *, session_ids=None) -> dict | None:
                 continue
             if result is not None:
                 outcomes[str(session.pk)] = {**result, "at": timezone.now().isoformat()}
+        closed_work.look(leave)
         leave.outcomes, leave.last_drained_at = outcomes, timezone.now()
         leave.save(update_fields=["outcomes", "stops", "checks", "last_drained_at"])
         unpin(leave)
@@ -386,15 +391,6 @@ def drain_one(leave: RunnerLeave, session: Session) -> dict | None:
         _resume_here(leave, session)
         return _refused(why)
     user, source = leave.started_by, leave.runner
-    # Moved by someone who cannot read it: the turn on the target runs as its own
-    # person, and the move is recorded as theirs, emptying this box (`_authority`).
-    unread = _authority(leave, session)[0] == EMPTYING
-    owner = _owner(session) if unread else None
-    as_whom = ({"run_as": owner, "note": f"emptying {source.name}: moved by its administrator, "
-                "who cannot read it",
-                "initiator": (who.for_user(owner, via="leave", assurance="") if owner is not None
-                              else who.system(via="leave"))} if unread else
-               {"initiator": who.for_user(user, via="leave", assurance="")})
     # A transfer turn still waiting to bring it HERE must not follow it on.
     cancel_stale(source, Turn.objects.filter(chat_session=session))
     try:
@@ -403,7 +399,7 @@ def drain_one(leave: RunnerLeave, session: Session) -> dict | None:
                 session=session, runner_value=str(target.pk), user=user,
                 brief=(BRIEF.format(source=source.name) if ended == FINISHED else
                        carry_on.brief(source=source.name, turn=cut, question=question)),
-                cut_off=ended != FINISHED, cut_off_turn=cut, quiet=ended == FINISHED, **as_whom)
+                cut_off=ended != FINISHED, cut_off_turn=cut, quiet=ended == FINISHED, **as_whom(leave, session))
     except RuntimeError:
         return None  # a turn started in between: it moves when that one ends
     except (LookupError, ValueError, FileExistsError) as exc:
@@ -421,6 +417,18 @@ def drain_one(leave: RunnerLeave, session: Session) -> dict | None:
     note = (h.capture_note if h is not None and h.capture_status != SessionHandoff.PENDING
             else "")
     return {"outcome": MOVED, "why": note, "to": target.name, "ended": ended}
+
+
+def as_whom(leave: RunnerLeave, session: Session) -> dict:
+    """In whose name `session` moves (`transfer_requests.request`'s arguments). Moved by someone who
+    cannot read it, the turn on the target runs as its own person, and the move is recorded as
+    theirs, emptying this box (`_authority`)."""
+    if _authority(leave, session)[0] != EMPTYING:
+        return {"initiator": who.for_user(leave.started_by, via="leave", assurance="")}
+    owner = _owner(session)
+    return {"run_as": owner, "note": f"emptying {leave.runner.name}: moved by its administrator, who cannot read it",
+            "initiator": (who.for_user(owner, via="leave", assurance="") if owner is not None
+                          else who.system(via="leave"))}
 
 
 def _refused(why: str, **extra) -> dict:
@@ -647,7 +655,7 @@ def _close_if_quiet(leave: RunnerLeave, session: Session) -> str | None:
     `close_quiet_after_days`, through the reaper's own close (`control.archive_session`:
     its open turns cancelled, the session archived, its history kept). Why, or None."""
     floor = quiet_since(leave)
-    if floor is None:
+    if floor is None or blocked.is_unanswered(session):
         return None
     last = (transcript_read.with_activity(Session.objects.filter(pk=session.pk))
             .values_list("_activity", flat=True).first())
@@ -795,7 +803,8 @@ def report(leave: RunnerLeave) -> dict:
     owed, left = owes(runner)
     pinned = (Turn.objects.filter(status=Turn.QUEUED, pinned_runner=runner)
               .exclude(chat_session_id__in=leave.staying_session_ids()).count())
-    done = not (count[WAITING] or count[REFUSED] or executing or owed or left or pinned)
+    unseen, held = len(closed_work.to_look_at(leave)), closed_work.held_left(leave)
+    done = not (count[WAITING] or count[REFUSED] or executing or owed or left or pinned or unseen or held)
     return {
         "runner": runner.name, "leaving": True,
         "to_runner": leave.to_runner.name if leave.to_runner_id else "",
@@ -809,8 +818,8 @@ def report(leave: RunnerLeave) -> dict:
         "finished": ended[FINISHED], "stopped": ended[STOPPED], "asking": ended[ASKING],
         "remaining": count[WAITING], "moved": count[MOVED], "closed": count[CLOSED],
         "refused": count[REFUSED], "executing": executing, "handoffs_owed": owed,
-        "work_left": left, "pinned_turns": pinned, "done": done,
-        "summary": _summary(leave, count, ended, executing, owed, left, pinned),
+        "work_left": left, "pinned_turns": pinned, "closed_to_check": unseen, "held_left": held, "done": done,
+        "summary": _summary(leave, count, ended, executing, owed, left, pinned, unseen, held),
         "sessions": sessions,
     }
 
@@ -819,10 +828,12 @@ def owes(runner) -> tuple[int, list[dict]]:
     """What `runner` still owes as a transfer's source, whenever that transfer began:
     (handoffs it has yet to pack or close, tasks that hold work no move carried).
     Either keeps the box from being done: terminating it would lose the only copy. Work that
-    canopy-web holds whole (`handoff.held_here_q`) is not the only copy, so it keeps none."""
+    canopy-web holds whole (`handoff.held_here_q`) is not the only copy, so it keeps none. Nor
+    does a closed session's past its time (`closed_work.HOLD_FOR`)."""
     # A task the same session came back into is its live conversation, not work left
     # behind: nothing is owed for it (`handoff.settle_superseded`).
-    rows = SessionHandoff.objects.filter(source_runner=runner).exclude(handoff.bound_task_q(same_session=True))
+    rows = (SessionHandoff.objects.filter(source_runner=runner).exclude(handoff.bound_task_q(same_session=True))
+            .exclude(closed_work.expired_q()))
     owed = rows.filter(Q(settled_at__isnull=True) | Q(close_status=SessionHandoff.PENDING)).count()
     # The handoff's id (no content) is what its retry takes (`may_retry_restore`).
     left = [{"session_id": str(h.session_id), "handoff_id": str(h.pk), "why": h.close_error,
@@ -833,7 +844,7 @@ def owes(runner) -> tuple[int, list[dict]]:
 
 
 def _summary(leave: RunnerLeave, count: dict, ended: dict, executing: int, owed: int, left: list,
-             pinned: int) -> str:
+             pinned: int, unseen: int = 0, held: list | None = None) -> str:
     blockers = []
     if count[WAITING]:
         when = ("each moves when its turn ends" if leave.deadline is None else
@@ -851,6 +862,11 @@ def _summary(leave: RunnerLeave, count: dict, ended: dict, executing: int, owed:
     if left:
         blockers.append(f"{len(left)} task(s) here hold work no move carried: terminating the "
                         "box loses it")
+    if unseen:
+        blockers.append(f"{unseen} closed session(s) here still to check for work that was never pushed")
+    if held:
+        blockers.append(f"{len(held)} item(s) in agents' held folders that no session here put there "
+                        f"(the box is kept for them until {leave.started_at + closed_work.HOLD_FOR:%Y-%m-%d %H:%M} UTC)")
     if pinned:
         blockers.append(f"{pinned} queued turn(s) still pinned to this box (released on the "
                         "next drain)")

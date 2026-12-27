@@ -1066,6 +1066,10 @@ class RunnerLeaveOut(Schema):
     # never packed; a pack or restore that failed): terminating the box loses it.
     work_left: list[RunnerLeaveWorkOut] = []
     pinned_turns: int = 0
+    # Closed sessions of the box not yet checked for work that was never pushed.
+    closed_to_check: int = 0
+    # What is in agents' held folders there (`agent/name`) that no session of the box put there.
+    held_left: list[str] = []
     # Nothing remains, runs, is owed or was left behind: the box can be terminated.
     done: bool = False
     summary: str = ""

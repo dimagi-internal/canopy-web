@@ -347,7 +347,10 @@ def _predicates(*, legs: bool = False) -> _Predicates:
         runner_binding__pending_question={}
     )
     slack_thread = Q(metadata__has_key="slack_thread")
-    cloud_finished = cloud_finished_by_first_turn(idle_cutoff) & ~Q(in_flight) & no_dialog
+    # It told its parent it is blocked: open until it reports the decision or the end of the work, which
+    # clear the stamp (`blocked.py`). The column alone, so an open list pays no subquery for it.
+    p.blocked = Q(blocked_at__isnull=False)
+    cloud_finished = cloud_finished_by_first_turn(idle_cutoff) & ~Q(in_flight) & no_dialog & ~p.blocked
     # A person has written in it within CLOUD_CHAT_IDLE (what keeps a run that started on
     # its own open, inside `cloud_finished_by_first_turn`; `open_reason` names it).
     p.person_joined = Q(Exists(driving_turns().filter(person_turn_q(), created_at__gte=idle_cutoff)))
@@ -407,6 +410,7 @@ OPEN_REASONS = (
     "reported_recently",  # a reporting runner named it within SESSION_LIVE_WINDOW
     "turn_running",       # cloud: a turn that drives it is queued, claimed or running
     "dialog_up",          # cloud: a question is waiting for an answer
+    "blocked",            # cloud: it told its parent it is blocked, and has not reported since (`blocked.py`)
     "manual_turn",        # cloud: its first claimed turn ran in manual mode
     "person_started",     # cloud: a person's chat, Slack thread, member's mail or work for a person; a turn
                           # within CLOUD_CHAT_IDLE
@@ -438,6 +442,7 @@ def open_reason():
         When(reporting & bound & ~p.quiet, then=Value("reported_recently")),
         When(cloud & Q(p.in_flight), then=Value("turn_running")),
         When(cloud & ~p.no_dialog, then=Value("dialog_up")),
+        When(cloud & p.blocked, then=Value("blocked")),
         When(cloud & Q(Exact(p.first_mode, "manual")), then=Value("manual_turn")),
         When(cloud & (Q(Exact(p.first_origin, Turn.ORIGIN_CANOPY_WEB_CHAT)) | p.slack_thread
                       | p.person_mail | p.for_a_person),

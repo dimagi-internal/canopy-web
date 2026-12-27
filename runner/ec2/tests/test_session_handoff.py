@@ -554,3 +554,63 @@ def test_late_clones_that_fail_are_reported_and_never_stop_the_turn(cloud_runner
     monkeypatch.setattr(cloud_runner, "_api_bytes", lambda path: None)     # canopy-web away: not a try
     assert cloud_runner._restore_late_clones("r1", turn, target, None) == ""
     assert box.calls == []
+
+
+def _closed_check(cloud_runner, box, sid="chat-own", **item) -> dict:
+    box.due = [{"id": None, "session_id": sid, "session_key": SID, "project": "echo", "capture": False,
+                "close": False, "check": True, "closed": True, **item}]
+    cloud_runner._drain_handoffs("r1")
+    (_, _, said), = [c for c in box.calls if c[1].endswith("/pack-checks")]
+    assert not [c for c in box.calls if c[1].endswith(("/archive", "/captured"))]    # only the answer is sent
+    return said
+
+
+def test_a_closed_session_is_looked_at_as_its_own_user_and_its_folder_goes_again(
+        cloud_runner, box, own_user, monkeypatch):
+    theirs = box.tmp / "turns" / "default" / "agents" / "echo" / "worktree" / own_user.wt.name
+
+    def broker(op, body=b"", **f):       # as the real one: the folder is its own, the runner has a link to it
+        if op == "adopt" and f["kind"] == "worktree" and not own_user.wt.is_symlink():
+            theirs.mkdir(parents=True)
+            own_user.wt.parent.mkdir(parents=True, exist_ok=True)
+            own_user.wt.symlink_to(theirs)
+        if op != "spawn":
+            return own_user.broker(op, body, **f)
+        own_user.wt.unlink()             # the agent's user sees the folder itself there: a mount
+        theirs.rename(own_user.wt)
+        try:
+            return own_user.broker(op, body, **f)
+        finally:
+            own_user.wt.rename(theirs)
+            own_user.wt.symlink_to(theirs)
+    monkeypatch.setattr(cloud_runner, "_turn_broker", broker)
+    said = _closed_check(cloud_runner, box)
+    assert said["ok"] and said["work"] is True, (said, own_user.said)
+    assert said["held"] == {"mine": [], "others": []}
+    assert theirs.exists() and not os.path.lexists(own_user.wt)     # made again only to look
+
+
+def test_a_closed_session_with_everything_pushed_has_nothing_to_lose(cloud_runner, box, own_user):
+    shutil.rmtree(own_user.clone)
+    git(box.tmp, "clone", "-q", str(box.origin), str(own_user.clone))
+    said = _closed_check(cloud_runner, box)
+    assert said["ok"] and said["work"] is False, (said, own_user.said)
+
+
+def test_a_closed_session_that_cannot_be_looked_at_is_not_called_nothing(cloud_runner, box, own_user, monkeypatch):
+    def refuse(op, body=b"", **f):
+        raise OSError("the turn broker isn't answering")
+    monkeypatch.setattr(cloud_runner, "_turn_broker", refuse)
+    said = _closed_check(cloud_runner, box)
+    assert said["ok"] is False and said["work"] is None and "may be left behind" in said["why"]
+
+
+@pytest.mark.parametrize("state", ["work", "clean", "gone"])
+def test_a_closed_chat_the_runner_itself_ran(cloud_runner, box, state):
+    wt = cloud_runner._session_workdir("chat-1")
+    if state != "gone":
+        _worktree(box, wt)
+    if state == "work":
+        _dirty(wt)
+    said = _closed_check(cloud_runner, box, "chat-1", project="")
+    assert said["ok"] and said["work"] is (state == "work"), said

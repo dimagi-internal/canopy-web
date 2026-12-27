@@ -85,7 +85,7 @@ REQUESTER = object()
 
 def request(*, session: Session, runner_value: str, brief: str, user, initiator=None,
             cli: str = "", cut_off: bool = False, cut_off_turn=None, run_as=REQUESTER,
-            note: str = "", quiet: bool = False):
+            note: str = "", quiet: bool = False, closed: bool = False):
     """Ask to move `session` onto `runner_value`. Returns (request, transfer|None).
 
     A requester who administers the target is not asking anyone: the move runs now
@@ -102,6 +102,7 @@ def request(*, session: Session, runner_value: str, brief: str, user, initiator=
     the target runs as, or None for nobody; `user` stays the one who moved it. The
     row then keeps no brief and is marked `mover_cannot_read`. `note` replaces the
     row's default note. `quiet` (a machine being emptied): `placement.transfer_session`'s.
+    `closed`: likewise, for a session that is closed and stays so.
     """
     cli = cli if cli and cli != session.cli else ""
     if (refused := placement.cli_switch_refusal(session, cli)) is not None:
@@ -111,7 +112,7 @@ def request(*, session: Session, runner_value: str, brief: str, user, initiator=
         raise placement._placement_refused(
             session, str(target.id) if target else runner_value, "unknown runner for transfer",
             cli=cli)
-    if session.status != Session.ACTIVE:
+    if session.status != Session.ACTIVE and not closed:
         raise ValueError("cannot transfer an archived session")
     binding = getattr(session, "runner_binding", None)
     if binding is None:
@@ -136,7 +137,7 @@ def request(*, session: Session, runner_value: str, brief: str, user, initiator=
             session=session, placement=str(target.id), brief=brief,
             user=run_as if unread else user, mover=user if unread else None,
             initiator=initiator, cli=cli, cut_off=cut_off, cut_off_turn=cut_off_turn,
-            quiet=quiet)
+            quiet=quiet, closed=closed)
         req = TransferRequest.objects.create(
             session=session, to_runner=target, from_runner=from_runner, requested_by=user,
             brief="" if unread else brief, cli=cli, status=TransferRequest.APPROVED,
