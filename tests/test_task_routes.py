@@ -691,3 +691,58 @@ def test_an_agents_route_cannot_file_a_subtask_under_another_workspaces_task(c):
     assert r.status_code in (404, 422), r.content
     assert not AgentTask.objects.filter(title="planted").exists()
     assert list(project.tasks.values_list("title", flat=True)) == ["B's task"]
+
+
+def _file(client, **body):
+    return client.post("/api/agents/eva/tasks/", [{"title": "Work", **body}], content_type="application/json")
+
+
+def _set(client, task, **patch):
+    return client.patch(f"/api/tasks/{task.key}/", patch, content_type="application/json")
+
+
+def test_an_unknown_task_status_is_refused_with_the_valid_ones_named(c):
+    """A status nobody knows never files or moves a card into triage."""
+    client, agent, _u = c
+    task = AgentTask.objects.create(workspace=agent.workspace, agent=agent, title="Mine", status="in_progress")
+    answers = [
+        _file(client, status="finito"),
+        client.post("/api/tasks/", {"title": "Work", "workspace": "connect", "status": "finito"},
+                    content_type="application/json"),
+        _set(client, task, status="finito", notes="kept?"),
+        client.patch(f"/api/agents/eva/tasks/{task.key}/", {"status": "finito"}, content_type="application/json"),
+        client.post("/api/tasks/bulk", {"keys": [task.key], "patch": {"status": "finito"}},
+                    content_type="application/json"),
+    ]
+    for r in answers:
+        assert r.status_code == 422, r.content
+        for valid in AgentTask.CATEGORY:
+            assert valid in r.content.decode()
+    task.refresh_from_db()
+    assert (task.status, task.notes, AgentTask.objects.count()) == ("in_progress", "", 1)
+
+
+@pytest.mark.parametrize("said, kept", [("completed", "done"), ("started", "in_progress"),
+                                        ("cancelled", "declined"), ("canceled", "declined")])
+def test_the_obvious_names_of_a_task_status_are_understood(c, said, kept):
+    client, agent, _u = c
+    r = _file(client, status=said)
+    assert (r.status_code, r.json()[0]["status"]) == (201, kept), r.content
+    task = AgentTask.objects.create(workspace=agent.workspace, agent=agent, title="Mine", status="todo")
+    r = _set(client, task, status=said)
+    assert (r.status_code, r.json()["status"]) == (200, kept), r.content
+
+
+def test_a_null_task_status_leaves_the_status_alone(c):
+    client, agent, _u = c
+    task = AgentTask.objects.create(workspace=agent.workspace, agent=agent, title="Mine", status="todo")
+    r = _set(client, task, status=None, notes="n")
+    assert (r.status_code, r.json()["status"], r.json()["notes"]) == (200, "todo", "n"), r.content
+
+
+def test_canopys_own_code_cannot_file_an_unknown_task_status(c):
+    from apps.agents import services
+
+    _client, agent, _u = c
+    with pytest.raises(ValueError, match="in_progress"):
+        services.create_tasks(agent, [{"title": "x", "status": "finito"}])
