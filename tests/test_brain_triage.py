@@ -109,6 +109,26 @@ def test_a_narrowed_scope_never_scores_what_it_cannot_read(w):
     assert v.view == "conversation" and v.signals["tool_errors"] == 0 and v.signals["rows"] == 1
 
 
+@pytest.mark.parametrize("per_count", [2, 10_000])
+def test_rows_stored_again_count_once(w, monkeypatch, per_count):
+    monkeypatch.setattr(triage, "COPIES_PER_COUNT", per_count)
+    once = [("user", "go"), (Message.TOOL_USE, "", {"id": "call-1", "name": "Bash"}),
+            (Message.TOOL_RESULT, "boom", {"tool_use_id": "call-1", "is_error": True}),
+            ("user", "no, that's wrong"), ("assistant", "sorry")]
+    s = _chat(w["ws"], w["alice"], "stored three times", once * 3 + [("user", "no, still not")])
+    [v] = reading.verdicts(_start(w))
+    assert v.source == sources.for_session(s).pk
+    assert (v.signals["rows"], v.signals["tool_errors"], v.signals["corrections"], v.signals["typed"]) == (6, 1, 2, 3)
+
+
+def test_only_a_session_holding_a_call_twice_is_searched_for_copies(w):
+    def calls(*ids):
+        return [(Message.TOOL_USE, "", {"id": i, "name": "Bash"}) for i in ids]
+    _chat(w["ws"], w["alice"], "many calls", calls("a", "b", "c"))
+    again = _chat(w["ws"], w["alice"], "one twice", calls("d", "e", "d"))
+    assert triage._holding_copies(list(Session.objects.values_list("pk", flat=True))) == [again.pk]
+
+
 # ---- re-reads: only what is new counts ------------------------------------------------------------------------------
 
 def test_a_grown_session_is_scored_on_its_new_rows_only(w):
