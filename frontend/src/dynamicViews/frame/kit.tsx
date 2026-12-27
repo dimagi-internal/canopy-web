@@ -369,6 +369,8 @@ export interface AppApi {
   public: boolean
   draft: boolean
   practice?: boolean
+  /** False: this app's email is off, so an action's email does not go. Undefined on a public or link page. */
+  emailOn?: boolean
   dataModel: Record<string, unknown>
   settings: Record<string, unknown>
   fills: Record<string, { key: string; code: string }[]>

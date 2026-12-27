@@ -97,17 +97,18 @@ def test_the_setup_list_ticks_itself_off_from_the_app(world, hiring):
     steps = {s["id"]: s for s in admin.get(f"{H}/setup").json()["steps"]}
     assert set(steps) >= {"recruiters", "compliance", "wording", "first_job", "interview_plan", "careers", "import"}
     assert steps["recruiters"]["done"] is True  # the fixture named a recruiter
-    assert not steps["first_job"]["done"] and not steps["careers"]["done"] and not steps["wording"]["done"]
+    assert not steps["first_job"]["done"] and not steps["careers"]["done"] and not steps["privacy"]["done"]
+    assert not steps["wording"]["done"]  # ticks when an admin turns the app's email on
 
     _job(_client(world["editor"]))
     AppInstallation.objects.filter(pk=hiring.pk).update(public=True)
-    r = admin.post(f"{H}/setup", {"step": "wording", "done": True}, content_type=J)
+    r = admin.post(f"{H}/setup", {"step": "privacy", "done": True}, content_type=J)
     assert r.status_code == 200
     steps = {s["id"]: s for s in r.json()["steps"]}
-    assert steps["first_job"]["done"] and steps["careers"]["done"] and steps["wording"]["done"]
+    assert steps["first_job"]["done"] and steps["careers"]["done"] and steps["privacy"]["done"]
     # A step the app checks for itself cannot be ticked by hand.
     assert admin.post(f"{H}/setup", {"step": "first_job"}, content_type=J).status_code == 422
-    assert admin.post(f"{H}/setup", {"step": "wording", "done": False}, content_type=J).json()["steps"][2]["done"] is False
+    assert admin.post(f"{H}/setup", {"step": "privacy", "done": False}, content_type=J).json()["steps"][3]["done"] is False
     assert admin.post(f"{H}/setup", {"hidden": True}, content_type=J).json()["hidden"] is True
     # Only someone who maintains the app sees it.
     assert _client(world["viewer"]).get(f"{H}/setup").status_code == 403
@@ -128,11 +129,12 @@ def test_the_store_names_each_email_and_who_gets_it(world):
     assert r.status_code == 200, r.content
     emails = {e["name"]: e for e in r.json()["emails"]}
     assert emails["Not moving forward"]["to"] == "to the applicant" and emails["Not moving forward"]["delayable"]
-    assert emails["Interview invitation"]["to"] == "to the candidate and the interviewers"
+    assert emails["Interview invitation"]["to"] == "to the candidate"
+    assert emails["Interview to give"]["to"] == "to the interviewers"
     assert "Apply" not in emails  # an action's button label is not an email's name
 
 
 def test_today_comes_first_and_every_member_reaches_it(world, hiring):
     pages = [p["slug"] for p in _client(world["viewer"]).get(H).json()["pages"]]
     assert pages[0] == "today"
-    assert hiring.manifest["version"] == "2.2.0"
+    assert hiring.manifest["version"] == "2.3.0"

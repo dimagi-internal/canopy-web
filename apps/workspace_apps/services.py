@@ -222,6 +222,8 @@ def setup_status(inst: AppInstallation) -> dict:
                                             collection=arg["collection"])[:arg["min"]].count() >= arg["min"]
         elif kind == "public":
             done = inst.public
+        elif kind == "email":
+            done = (row := email_control.app_row(inst)) is not None and row.on
         else:
             done = s["id"] in (inst.setup_done or [])
         steps.append({"id": s["id"], "title": s["title"], "body": s["body"], "go": s["go"],

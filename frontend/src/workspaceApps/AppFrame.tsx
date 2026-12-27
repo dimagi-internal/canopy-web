@@ -32,7 +32,7 @@ interface Props {
   /** On a test copy also: `practice`, the practice this page runs on instead of the live app; `samples`, the made-up
    *  answers its manifest declares, for what the live app would ask of the world; `vault`, the copy's encrypted
    *  collections, kept in this page (`pageVault.ts`). */
-  app: { key: string; name: string; samples?: unknown; practice?: { id: number } | null; vault?: PageVault | null }
+  app: { key: string; name: string; email_on?: boolean; samples?: unknown; practice?: { id: number } | null; vault?: PageVault | null }
   /** The live version being drawn, for the app's page totals. */
   version?: number
   page: AppPage
@@ -95,9 +95,10 @@ export function AppFrame({ workspace, app, version, page, roles, params, surface
     () => ({
       key: app.key, name: app.name, page: page.slug, params, roles, public: surface !== 'member',
       dataModel, settings, fills: (page.fills ?? {}) as AppContext['fills'], draft: !!draft, practice: !!practice,
+      emailOn: surface === 'member' && !draft && !practice ? app.email_on : undefined,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [app.key, app.name, page.slug, paramsKey, rolesKey, surface, modelKey, draft, practice],
+    [app.key, app.name, page.slug, paramsKey, rolesKey, surface, modelKey, draft, practice, app.email_on],
   )
 
   // UI analytics (lib/uiAnalytics.ts): the frame is sandboxed with an opaque origin, so nothing

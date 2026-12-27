@@ -66,6 +66,8 @@ export interface AppContext {
   draft: boolean
   /** Drawn in practice mode: the live version on made-up records of the viewer's own. */
   practice?: boolean
+  /** Whether this app's email can go at all (a message may still be held). Undefined where nobody is told. */
+  emailOn?: boolean
 }
 
 /**
