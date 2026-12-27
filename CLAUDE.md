@@ -45,6 +45,7 @@ gh workflow run "Deploy to Labs (AWS)" --ref main -f reason="<what ships>" -f se
 
 ```bash
 uv run --extra dev pytest -n 4 tests/test_agents.py     # the files you touched; seconds, not minutes
+uv run --extra dev python scripts/ci_local.py           # before the first push: lists what its checks and the queue will run, in parts; add a number to run one
 uv run --extra dev python scripts/guards.py             # the structural guards, once before a PR (busy machine: --part 1/4 … 4/4, in turn)
 uv run --extra dev pytest --migrations -m needs_migrations <file>  # only a test that walks the migrations
 cd frontend && npm run build                     # frontend type check + build

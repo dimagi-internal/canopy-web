@@ -156,6 +156,9 @@ def _answer(lines: list[str]) -> None:
 
 
 def not_on_main() -> list[str]:
+    if base := os.environ.get("CI_SCOPE_BASE"):  # scripts/ci_local.py, on a branch: no GitHub to ask
+        return subprocess.run(["git", "diff", "--name-only", "--no-renames", f"{base}...HEAD"],
+                              capture_output=True, text=True, check=True).stdout.splitlines()
     if os.environ.get("GITHUB_EVENT_NAME") != "merge_group":
         return []
     path = f"repos/{os.environ['GITHUB_REPOSITORY']}/compare/main...{os.environ['GITHUB_SHA']}"

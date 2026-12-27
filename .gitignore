@@ -32,6 +32,7 @@ media/
 node_modules/
 .gstack/
 frontend/openapi.json
+frontend/slow-mocks.json
 
 # Claude Code local state (only ignore ephemeral lock files; walkthroughs are tracked)
 .claude/scheduled_tasks.lock
