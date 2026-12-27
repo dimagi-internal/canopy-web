@@ -20,7 +20,8 @@ end on made-up answers. Top level, optional, template-only (no overlay op reache
   body. It must sit inside a call the app declares: a sample never makes an undeclared call work.
 * An `ai` entry fits on `feature` and `contains` (text somewhere in the request). Its answer is `text`, `json`, or
   `tool_use` ({name, input}: the model asking the page to run its tool; skipped once the page has answered one).
-* `tasks` rows are what the page reads; its task actions change them in the page's memory only.
+* `tasks` rows are what the page reads; its task actions change them in the page's memory only. A row's
+  `category` follows from its `status`, as a live task's does.
 
 Connections and tasks are answered in the browser (`frontend/src/workspaceApps/sampleAnswers.ts`), AI here
 (`ai_answer`). A template update that changes samples changes no access. Live pages never see them.

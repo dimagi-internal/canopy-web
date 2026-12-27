@@ -7,8 +7,10 @@ starts an agent turn, and history names the person (or "<agent> for <person>")."
 from __future__ import annotations
 
 import copy
+import re
 
 import pytest
+from django.conf import settings
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
@@ -425,3 +427,10 @@ def test_the_page_is_told_what_is_declared(chores):
 def test_a_user_with_no_login_reaches_nothing():
     user = _user("ghost")
     assert _tasks(_client(user)).status_code == 404
+
+
+@pytest.mark.guard
+def test_a_test_copys_tasks_have_the_live_categories():
+    code = (settings.BASE_DIR / "frontend/src/workspaceApps/sampleAnswers.ts").read_text()
+    told = code.split("const CATEGORY", 1)[1].split("= {", 1)[1].split("}", 1)[0]
+    assert dict(re.findall(r"(\w+): '(\w+)'", told)) == AgentTask.CATEGORY
