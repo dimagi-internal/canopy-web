@@ -84,7 +84,7 @@ def test_a_frontend_change_runs_the_related_tests_the_source_walks_and_the_whole
     parts, _ = branch("frontend/src/App.tsx")
     names = [s.name for _, steps in parts for s in steps]
     assert "src/App.tsx" in _step(parts, "Vitest (files related to this PR's changes)").env["FILES"]
-    assert {"Type check", "Vitest (every test that walks the source)", "Build"} <= set(names)
+    assert {"Type check", "Vitest (every test that walks the source, or reads what changed outside it)", "Build"} <= set(names)
     assert [s.run for _, steps in parts for s in steps if s.name == "Run vitest"] == [
         f"npm run test -- --shard={i}/3" for i in (1, 2, 3)]
     assert "Run cloud_runner tests" not in names

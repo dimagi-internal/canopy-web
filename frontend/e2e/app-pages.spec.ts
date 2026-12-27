@@ -104,8 +104,11 @@ test('a page makes many records, reads them a page at a time, and its error is c
     const frame = page.frameLocator('iframe[title="Dynamic view"]')
     await frame.getByRole('button', { name: 'Make' }).click()
     await expect(frame.locator('#said')).toHaveText('100 true 120 20 false')
+    // Leaving before the page's error is counted would lose it.
+    const counted = page.waitForResponse((r) => r.url().endsWith('/opened') && r.request().postDataJSON().error === 'TypeError')
     await frame.getByRole('button', { name: 'Break' }).click()
     await expect(frame.getByText('This view crashed')).toBeVisible()
+    await counted
     await page.goto(`/w/dimagi/apps/${key}/customize`)
     const row = page.getByRole('row').filter({ hasText: 'TypeError' })
     await expect(row).toContainText('Many')
