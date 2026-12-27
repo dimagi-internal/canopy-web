@@ -64,7 +64,11 @@ the browser (`frontend/src/workspaceApps/sealedCalls.ts`), which reads the whole
 `MAX_SEARCH` records. Such a page's cursor holds a field's value, so it stays in the browser. An update names the
 `updated_at` it read and is refused if the record changed since, since the server cannot merge what it cannot read.
 
-A draft's test copy, its fixtures and its scenarios hold sample data and are stored as they are. A page shown on a host
+On a test copy (a draft's, or practice mode) the page keeps these collections in its own memory (`pageVault.ts`): the made-up
+records, and whatever somebody types or reads from a file, are sealed under key pairs made there and never sent, and the
+same screens and flows run over that stand-in (`VaultServer` in `appVault.ts`) with no passkey, real key or trusted person
+involved. So a builder tries the locking end to end with no role in the live app. Fixtures and scenarios on the server
+hold sample data, stored as they are; practice refuses these collections there (`practice.refuse_encrypted`). A page shown on a host
 site or in the browser extension cannot open encrypted records and says to open the app on canopy; and an app with
 encrypted collections offers canopy's agent panel nothing about its page.
 

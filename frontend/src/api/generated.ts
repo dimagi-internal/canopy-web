@@ -4823,6 +4823,46 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspace-apps/{workspace}/{key}/practice": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Practise on the app: its live version on made-up records of your own
+         * @description Pass its `id` as `?practice=` to read, act and upload there. It sends no email, asks no connected account, AI
+         *     model or task (the manifest's `samples` answer), and only you see it. `empty` starts with no made-up records.
+         *     Starting again ends the one you had; it ends by itself after 12 hours. Encrypted collections are not here: a
+         *     page keeps their practice records in the browser.
+         */
+        readonly post: operations["start_workspace_app_practice"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-apps/{workspace}/{key}/practice/{practice_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** Leave a practice: everything in it is deleted */
+        readonly delete: operations["end_workspace_app_practice"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspace-apps/{workspace}/{key}/tasks": {
         readonly parameters: {
             readonly query?: never;
@@ -4885,7 +4925,8 @@ export interface paths {
          * @description `canopy.ai.complete` from a member page: the app's manifest must declare `ai`. `model` is
          *     an alias (`fast`, `smart`), never a model id. Answers `{text, content, stop_reason, model,
          *     usage}` (plus `json` when `json_schema` was asked). 403 without the declaration, 429 over
-         *     the per-viewer limit, 502/503 when the model fails or AI is off.
+         *     the per-viewer limit, 502/503 when the model fails or AI is off. In a draft's test copy the answer
+         *     is the app's own made-up one (its manifest's `samples.ai`), never the model's: 409 when none fits.
          */
         readonly post: operations["ai_complete_workspace_app"];
         readonly delete?: never;
@@ -35843,6 +35884,22 @@ export interface components {
             readonly host_events: readonly {
                 readonly [key: string]: unknown;
             }[];
+            /** Samples */
+            readonly samples?: {
+                readonly [key: string]: unknown;
+            } | null;
+            readonly practice?: components["schemas"]["PracticeOut"] | null;
+            /**
+             * May Practice
+             * @default false
+             */
+            readonly may_practice: boolean;
+            /** Page Records */
+            readonly page_records?: {
+                readonly [key: string]: readonly {
+                    readonly [key: string]: unknown;
+                }[];
+            } | null;
             /**
              * App Member Roles
              * @default []
@@ -35954,6 +36011,18 @@ export interface components {
              * @default false
              */
             readonly code_left_out: boolean;
+        };
+        /** PracticeOut */
+        readonly PracticeOut: {
+            /** Id */
+            readonly id: number;
+            /** Empty */
+            readonly empty: boolean;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            readonly ends_at: string;
         };
         /**
          * BundleFileIn
@@ -36319,6 +36388,14 @@ export interface components {
              * @default
              */
             readonly confirm_email: string;
+        };
+        /** PracticeIn */
+        readonly PracticeIn: {
+            /**
+             * Empty
+             * @default false
+             */
+            readonly empty: boolean;
         };
         /** TaskActionIn */
         readonly TaskActionIn: {
@@ -81335,6 +81412,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly draft?: number | null;
+                readonly practice?: number | null;
                 readonly code?: string | null;
             };
             readonly header?: never;
@@ -81861,6 +81939,7 @@ export interface operations {
                 readonly order?: string;
                 readonly limit?: number;
                 readonly draft?: number | null;
+                readonly practice?: number | null;
                 readonly as_public?: boolean;
                 readonly after?: string;
                 readonly count?: boolean;
@@ -81891,6 +81970,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly draft?: number | null;
+                readonly practice?: number | null;
                 readonly as_public?: boolean;
             };
             readonly header?: never;
@@ -81920,6 +82000,55 @@ export interface operations {
             };
         };
     };
+    readonly start_workspace_app_practice: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PracticeIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PracticeOut"];
+                };
+            };
+        };
+    };
+    readonly end_workspace_app_practice: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+                readonly practice_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     readonly query_workspace_app_tasks: {
         readonly parameters: {
             readonly query?: {
@@ -81932,6 +82061,7 @@ export interface operations {
                 readonly q?: string;
                 readonly limit?: number;
                 readonly draft?: number | null;
+                readonly practice?: number | null;
             };
             readonly header?: never;
             readonly path: {
@@ -81959,6 +82089,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly draft?: number | null;
+                readonly practice?: number | null;
             };
             readonly header?: never;
             readonly path: {
@@ -82002,6 +82133,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly draft?: number | null;
+                readonly practice?: number | null;
             };
             readonly header?: never;
             readonly path: {
@@ -82033,6 +82165,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly draft?: number | null;
+                readonly practice?: number | null;
             };
             readonly header?: never;
             readonly path: {
@@ -82061,6 +82194,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly draft?: number | null;
+                readonly practice?: number | null;
             };
             readonly header?: never;
             readonly path: {
@@ -82100,6 +82234,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly draft?: number | null;
+                readonly practice?: number | null;
             };
             readonly header?: never;
             readonly path: {
@@ -82379,6 +82514,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly draft?: number | null;
+                readonly practice?: number | null;
             };
             readonly header?: never;
             readonly path: {
@@ -82411,6 +82547,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly draft?: number | null;
+                readonly practice?: number | null;
             };
             readonly header?: never;
             readonly path: {
@@ -82443,6 +82580,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly draft?: number | null;
+                readonly practice?: number | null;
             };
             readonly header?: never;
             readonly path: {

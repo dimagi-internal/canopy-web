@@ -9,7 +9,7 @@ vi.mock(import('@/api/workspaceApps'), () => {
   const took = (what: string) => async (_w: string, _k: string, body: unknown) => { seen.sent.push({ what, body }); return seen.state }
   return {
   enableAppVault: took('enable'), addAppVaultWraps: took('wraps'), rotateAppVault: took('rotate'), approveAppVersion: took('approve'),
-  getAppReseal: vi.fn<typeof AppsApi.getAppReseal>(), postAppReseal: vi.fn<typeof AppsApi.postAppReseal>(),
+  getAppVault: vi.fn<typeof AppsApi.getAppVault>(), getAppReseal: vi.fn<typeof AppsApi.getAppReseal>(), postAppReseal: vi.fn<typeof AppsApi.postAppReseal>(),
   }
 })
 
@@ -17,11 +17,11 @@ import type * as VaultApi from '@/api/vault'
 import type * as AppsApi from '@/api/workspaceApps'
 import type { AppVault } from '@/api/workspaceApps'
 import { getAppReseal, postAppReseal } from '@/api/workspaceApps'
-import { approveVersion, changeAppKey, letIn, openAppVault, resealAll, setUpAppVault, waitingFor } from './appVault'
+import { approveVersion, changeAppKey, letIn, liveServer, openAppVault, resealAll, setUpAppVault, waitingFor } from './appVault'
 import type { Unlocked } from './userKey'
 import { generateKeyPair, jkt } from './zk'
 
-const REF = { workspace: 'w', key: 'k' }
+const REF = liveServer('w', 'k')
 const ID = 'vault:1'
 
 async function person(userId: string) {

@@ -11,7 +11,7 @@
  * for code that reads `location.search`. Design: docs/architecture/workspace-apps.md.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { callApp, type AppPage, type CollectionSource } from '@/api/workspaceApps'
+import { callApp, type AppPage, type CollectionSource, type TestCopy } from '@/api/workspaceApps'
 import { getDynamicViewGuide, type DynamicViewSource } from '@/api/dynamicViews'
 import { DynamicViewFrame, readSources, type BrowserHost } from '@/dynamicViews/DynamicViewFrame'
 import type { DeclaredConnection } from '@/dynamicViews/connectionCalls'
@@ -20,13 +20,18 @@ import type { AppContext, AppOp, ViewScope } from '@/dynamicViews/protocol'
 import { trackAppView } from '@/lib/uiAnalytics'
 import type { EmailOutcome } from '@/api/appEmail'
 import { EmailNotice, outcomesOf, useEmailAsk } from './appEmail'
+import { sampleConnections, sampleTasks, type AppSamples, type SampleTasks } from './sampleAnswers'
+import type { PageVault } from './pageVault'
 import { sealedCalls, type AppKey } from './sealedCalls'
 
 export type Surface = 'member' | 'preview' | 'public' | 'link'
 
 interface Props {
   workspace: { slug: string; name: string }
-  app: { key: string; name: string }
+  /** On a test copy also: `practice`, the practice this page runs on instead of the live app; `samples`, the made-up
+   *  answers its manifest declares, for what the live app would ask of the world; `vault`, the copy's encrypted
+   *  collections, kept in this page (`pageVault.ts`). */
+  app: { key: string; name: string; samples?: unknown; practice?: { id: number } | null; vault?: PageVault | null }
   page: AppPage
   roles: string[]
   params: Record<string, string>
@@ -69,11 +74,15 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
   // canopy's own words about the emails this app writes: the frame can neither draw nor hide them.
   const [written, setWritten] = useState<EmailOutcome[]>([])
   const { ask, confirmed } = useEmailAsk(app.name)
+  const samples = app.samples as AppSamples | null | undefined
   // Read through a ref, so a new function from the host each render keeps the frame's `app` the same.
   const paramsTo = useRef(onParams)
   paramsTo.current = onParams
   const opened = useRef<AppKey | null>(null)
   opened.current = appKey ?? null
+  const practice = app.practice?.id ?? null
+  const vault = app.vault ?? null
+  const copy: TestCopy | null = draft ? { draft } : practice ? { practice } : null
   const encrypted = Object.values(dataModel).some((c) => (c as { encrypted?: boolean } | null)?.encrypted === true)
   const paramsKey = JSON.stringify(params)
   const rolesKey = roles.join(',')
@@ -82,10 +91,10 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
   const context: AppContext = useMemo(
     () => ({
       key: app.key, name: app.name, page: page.slug, params, roles, public: surface !== 'member',
-      dataModel, settings, fills: (page.fills ?? {}) as AppContext['fills'], draft: !!draft,
+      dataModel, settings, fills: (page.fills ?? {}) as AppContext['fills'], draft: !!draft, practice: !!practice,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [app.key, app.name, page.slug, paramsKey, rolesKey, surface, modelKey, draft],
+    [app.key, app.name, page.slug, paramsKey, rolesKey, surface, modelKey, draft, practice],
   )
 
   // UI analytics (lib/uiAnalytics.ts): the frame is sandboxed with an opaque origin, so nothing
@@ -104,16 +113,21 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
       // On a host site the page's token reaches the app's own routes only (delegation.reaches_app).
       if (embed && op.op === 'ai') throw new Error('canopy\'s AI is not available on a page shown inside another site')
       if (embed && op.op === 'link') throw new Error('a private link is made on canopy, not on a page shown inside another site')
-      if (surface !== 'member' || draft || (op.op !== 'act' && op.op !== 'bulk')) {
-        return callApp(workspace.slug, app.key, op, surface, draft, link?.token)
+      if (vault?.takes(op)) return vault.run(op)
+      if (copy && surface === 'member' && (op.op === 'tasks_query' || op.op === 'tasks_act')) {
+        return sampleTasks(`${workspace.slug}/${app.key}/${JSON.stringify(copy)}`, samples)
+          .run(op, dataModel._tasks as Parameters<SampleTasks['run']>[1], roles, viewer.name || viewer.email)
       }
-      const out = await confirmed((yes) => callApp(workspace.slug, app.key, op, surface, draft, undefined, yes))
+      if (surface !== 'member' || copy || (op.op !== 'act' && op.op !== 'bulk')) {
+        return callApp(workspace.slug, app.key, op, surface, copy, link?.token)
+      }
+      const out = await confirmed((yes) => callApp(workspace.slug, app.key, op, surface, copy, undefined, yes))
       const emails = outcomesOf(out)
       if (emails.length) setWritten(emails)
       return out
     }
-    // A draft's test copy holds sample records only, stored as they are.
-    const call = draft ? raw : sealedCalls(raw, dataModel, () => opened.current)
+    // A draft's public page, or a role that reads no encrypted collection, has none of it to open.
+    const call = draft && !vault ? raw : sealedCalls(raw, dataModel, () => opened.current)
     return {
       context,
       call,
@@ -121,9 +135,10 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
       setParams: onParams ? (p: Record<string, string>) => paramsTo.current?.(p) : undefined,
       href: pageHref,
       // A draft may be a version nobody approved yet: it reads made-up records, never canopy as the viewer.
-      canopyReads: surface === 'member' && !embed && !draft,
+      canopyReads: surface === 'member' && !embed && !copy,
       canConnect: surface === 'member' && !embed,
       connections: surface === 'member' && !embed ? connections : undefined,
+      samples: copy ? sampleConnections(samples) : undefined,
       async load() {
         if (surface === 'link') return { record: link?.record ?? {} }
         const sources = page.sources as Record<string, unknown>[]
@@ -139,8 +154,8 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
         const data: Record<string, unknown> = Object.fromEntries(entries)
         if (canopy.length && embed) {
           for (const s of canopy) data[s.alias] = { error: 'canopy reads are not available on a page shown inside another site' }
-        } else if (canopy.length && draft) {
-          for (const s of canopy) data[s.alias] = { error: "a draft's test copy reads no live canopy data" }
+        } else if (canopy.length && copy) {
+          for (const s of canopy) data[s.alias] = { error: 'a test copy reads no live canopy data' }
         } else if (canopy.length && surface === 'member') {
           const guide = await getDynamicViewGuide()
           Object.assign(data, await readSources(guide.catalog, { workspace: workspace.slug, project: null }, canopy))
@@ -149,7 +164,7 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
       },
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [context, page, workspace.slug, surface, draft, link?.token, connections, !!onParams, !!embed])
+  }, [context, page, workspace.slug, surface, draft, practice, vault, samples, link?.token, connections, !!onParams, !!embed])
 
   const scope: ViewScope = useMemo(
     () => ({ workspace, project: null, view: { id: 0, slug: page.slug, title: page.title, version: 0 }, viewer }),
@@ -184,9 +199,9 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
           <EmailNotice workspace={workspace.slug} app={app.key} rows={written} onClose={() => setWritten([])} />
         </div>
       )}
-      <DynamicViewFrame view={view} scope={scope} onError={setError} app={hosted} pagePanel={surface === 'member' && !draft && !embed && !encrypted}
-        browser={surface === 'member' && !draft ? browser : undefined} fill={fill}
-        host={surface === 'member' && !draft ? embed?.host : undefined} frameQuery={frameQuery} />
+      <DynamicViewFrame view={view} scope={scope} onError={setError} app={hosted} pagePanel={surface === 'member' && !copy && !embed && !encrypted}
+        browser={surface === 'member' && !copy ? browser : undefined} fill={fill}
+        host={surface === 'member' && !copy ? embed?.host : undefined} frameQuery={frameQuery} />
     </>
   )
 }

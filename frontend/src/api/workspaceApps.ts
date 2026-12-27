@@ -75,10 +75,13 @@ export async function listInstalledApps(workspace: string): Promise<InstalledApp
   return Array.from(unwrap(res, "Failed to load the workspace's apps"));
 }
 
+/** The made-up copy of an app a page runs on instead of the live one: a draft's, or the viewer's own practice. */
+export type TestCopy = { draft: number } | { practice: number };
+
 /** `code`: the slug of the one page whose code to send (the rest say `code_left_out`, and there is no manifest). */
-export async function getInstalledApp(workspace: string, key: string, draft?: number | null, code?: string): Promise<InstalledApp> {
+export async function getInstalledApp(workspace: string, key: string, copy?: TestCopy | null, code?: string): Promise<InstalledApp> {
   const res = await apiV2.GET("/api/workspace-apps/{workspace}/{key}", {
-    params: { path: P(workspace, key), query: { draft: draft ?? undefined, code } },
+    params: { path: P(workspace, key), query: { ...copy, code } },
   });
   return unwrap(res, "Failed to load the app") as unknown as InstalledApp;
 }
@@ -202,6 +205,22 @@ export async function removeChange(workspace: string, key: string, opId: string)
 export async function runChecks(workspace: string, key: string): Promise<AppDraft> {
   const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/draft/checks", { params: { path: P(workspace, key) } });
   return unwrap(res, "Failed to run the checks") as unknown as AppDraft;
+}
+
+/** Open the live version on made-up records of the viewer's own (`empty`: on none), ending the practice they had. */
+export async function startPractice(workspace: string, key: string, empty = false): Promise<number> {
+  const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/practice", {
+    params: { path: P(workspace, key) }, body: { empty },
+  });
+  return unwrap(res, "Could not start practising").id;
+}
+
+/** Leave a practice: everything in it is deleted. */
+export async function endPractice(workspace: string, key: string, id: number): Promise<void> {
+  const res = await apiV2.DELETE("/api/workspace-apps/{workspace}/{key}/practice/{practice_id}", {
+    params: { path: { ...P(workspace, key), practice_id: id } },
+  });
+  if (res.error) unwrap(res, "Could not end the practice");
 }
 
 /** `digest`: the draft the person looked at. One changed since is refused rather than published in their name. */
@@ -363,13 +382,13 @@ function rowsOf(res: Parameters<typeof unwrap>[0] & { response: Response }, fall
 
 /**
  * Answer a page's task call: the ONE project the app declares, as the viewer. Live work only —
- * never on a public or link page, and never in a draft's test copy (its records are samples; the
+ * never on a public or link page, and never in a test copy (its records are made up; the
  * project's tasks are real).
  */
 async function callTasks(workspace: string, key: string, op: Extract<AppOp, { op: "tasks_query" | "tasks_act" }>,
-                         surface: "member" | "preview" | "public", draft?: number | null): Promise<unknown> {
+                         surface: "member" | "preview" | "public", copy?: TestCopy | null): Promise<unknown> {
   if (surface !== "member") throw new Error("not available on a public page");
-  if (draft) throw new Error("a draft's test copy has no tasks: the app's tasks are live work");
+  if (copy) throw new Error("a test copy never reaches the app's tasks: they are live work");
   const path = P(workspace, key);
   if (op.op === "tasks_query") {
     const res = await apiV2.GET("/api/workspace-apps/{workspace}/{key}/tasks", {
@@ -385,21 +404,21 @@ async function callTasks(workspace: string, key: string, op: Extract<AppOp, { op
 
 /**
  * Answer an app page's call. `surface`:
- * - `member`: as the viewer, on the live app or (with `draft`) a draft's test copy;
+ * - `member`: as the viewer, on the live app or (with `copy`) a test copy;
  * - `preview`: a public page previewed by a maintainer on a draft's test copy,
  *   with the visitor's rules (`as_public`);
  * - `public`: an anonymous visitor on the live public page.
  * - `link`: the holder of a private link, running that link's actions on its one record.
  */
 export async function callApp(workspace: string, key: string, op: AppOp,
-                              surface: "member" | "preview" | "public" | "link", draft?: number | null,
+                              surface: "member" | "preview" | "public" | "link", copy?: TestCopy | null,
                               token?: string, confirmEmail?: string): Promise<unknown> {
   if (surface === "link") return callLink(workspace, key, token ?? "", op);
-  if (op.op === "tasks_query" || op.op === "tasks_act") return callTasks(workspace, key, op, surface, draft);
+  if (op.op === "tasks_query" || op.op === "tasks_act") return callTasks(workspace, key, op, surface, copy);
   if (op.op === "ai") {
     if (surface !== "member") throw new Error("AI is not available on a public page");
     const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/ai/complete", {
-      params: { path: P(workspace, key), query: { draft: draft ?? undefined } },
+      params: { path: P(workspace, key), query: { ...copy } },
       body: op.request as never,
     });
     return unwrap(res, "The AI call failed");
@@ -407,7 +426,6 @@ export async function callApp(workspace: string, key: string, op: AppOp,
   const path = P(workspace, key);
   const isPublic = surface === "public";
   const asPublic = surface === "preview" ? true : undefined;
-  const d = draft ?? undefined;
   const base = isPublic ? `/api/public-apps/${encodeURIComponent(workspace)}/${encodeURIComponent(key)}`
     : `/api/workspace-apps/${encodeURIComponent(workspace)}/${encodeURIComponent(key)}`;
   if (op.op === "query") {
@@ -415,7 +433,7 @@ export async function callApp(workspace: string, key: string, op: AppOp,
       ...(op.after ? { after: op.after } : {}), ...(op.count ? { count: true } : {}) };
     const res = isPublic
       ? await apiV2.GET("/api/public-apps/{workspace}/{key}/query", { params: { path, query } })
-      : await apiV2.GET("/api/workspace-apps/{workspace}/{key}/query", { params: { path, query: { ...query, draft: d, as_public: asPublic } } });
+      : await apiV2.GET("/api/workspace-apps/{workspace}/{key}/query", { params: { path, query: { ...query, ...copy, as_public: asPublic } } });
     return rowsOf(res, "The read failed");
   }
   if (op.op === "act") {
@@ -423,36 +441,37 @@ export async function callApp(workspace: string, key: string, op: AppOp,
     const res = isPublic
       ? await apiV2.POST("/api/public-apps/{workspace}/{key}/actions/{action}", { params: { path: { ...path, action: op.action } }, body })
       : await apiV2.POST("/api/workspace-apps/{workspace}/{key}/actions/{action}", {
-        params: { path: { ...path, action: op.action }, query: { draft: d, as_public: asPublic } }, body,
+        params: { path: { ...path, action: op.action }, query: { ...copy, as_public: asPublic } }, body,
       });
     return unwrap(res, "The action failed");
   }
-  const q = d ? `?draft=${d}` : "";
+  const q = copy ? `?${new URLSearchParams(Object.entries(copy).map(([k, v]) => [k, String(v)])).toString()}` : "";
   if (op.op === "upload") return postFile(`${base}/files${isPublic ? "" : q}`, op);
   if (isPublic || surface === "preview") throw new Error("not available on a public page");
   if (op.op === "bulk") {
     const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/actions/{action}/bulk", {
-      params: { path: { ...path, action: op.action }, query: { draft: d } },
+      params: { path: { ...path, action: op.action }, query: { ...copy } },
       body: { records: op.records, input: op.input ?? {}, params: op.params ?? {}, confirm_email: confirmEmail ?? "" },
     });
     return unwrap(res, "The bulk action failed");
   }
   if (op.op === "create_many") {
     const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/actions/{action}/create-many", {
-      params: { path: { ...path, action: op.action }, query: { draft: d } },
+      params: { path: { ...path, action: op.action }, query: { ...copy } },
       body: { inputs: op.inputs, params: op.params ?? {} },
     });
     return unwrap(res, "The records were not saved");
   }
   if (op.op === "link") {
+    if (copy && "practice" in copy) throw new Error("a private link opens a real record, so practice makes none");
     const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/links/{link}/{record_id}", {
-      params: { path: { ...path, link: op.link, record_id: op.record }, query: { draft: d } },
+      params: { path: { ...path, link: op.link, record_id: op.record }, query: { ...copy } },
     });
     return unwrap(res, "Could not make the link");
   }
   if (op.op === "open_file") return openFile(`${base}/files/${op.id}${q}`);
   const res = await apiV2.GET("/api/workspace-apps/{workspace}/{key}/records/{record_id}/history", {
-    params: { path: { ...path, record_id: op.record }, query: { draft: d } },
+    params: { path: { ...path, record_id: op.record }, query: { ...copy } },
   });
   return unwrap(res, "Failed to load the history");
 }

@@ -368,6 +368,7 @@ export interface AppApi {
   roles: string[]
   public: boolean
   draft: boolean
+  practice?: boolean
   dataModel: Record<string, unknown>
   settings: Record<string, unknown>
   fills: Record<string, { key: string; code: string }[]>

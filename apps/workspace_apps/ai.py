@@ -35,6 +35,7 @@ from django.utils import timezone
 
 from apps.contacts import embeddings
 
+from . import samples
 from .models import AppAiCall, AppInstallation
 
 logger = logging.getLogger(__name__)
@@ -346,6 +347,20 @@ def check_rate(user) -> None:
         raise RateLimited(f"you have made {settings.APP_AI_PER_HOUR} AI calls in the last hour; try again later")
     if mine.filter(created_at__gte=now - timedelta(days=1)).count() >= settings.APP_AI_PER_DAY:
         raise RateLimited(f"you have made {settings.APP_AI_PER_DAY} AI calls today; try again tomorrow")
+
+
+def test_copy_answer(raw, *, manifest: dict) -> dict:
+    """What a page on a test copy is told: the app's own made-up answer (`samples.ai`), never the model's.
+    The request is checked as a live one is, so a malformed one fails here too. Nothing is logged or counted."""
+    if not manifest.get("ai"):
+        raise Refused(403, "this app does not declare AI use (its manifest's \"ai\")")
+    req = clean(raw)
+    answer = samples.ai_answer(manifest, req)
+    if answer is None:
+        named = f" (feature '{req['feature']}')" if req["feature"] else ""
+        raise Refused(409, "a test copy never asks the AI model, and this app declares no made-up answer for this "
+                           f"request{named}: add one to `samples.ai` in its manifest")
+    return answer
 
 
 def complete(inst: AppInstallation, user, raw, *, space: str, manifest: dict) -> dict:

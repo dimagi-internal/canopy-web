@@ -25,8 +25,9 @@ ready.then(async ({ app }) => {
 })
 `
 
-const release = (key: string, version: string, heading: string) => ({
+const release = (key: string, version: string, heading: string, fixtures = {}) => ({
   manifest: {
+    fixtures,
     key, name: 'Ledger e2e', version,
     roles: { keeper: { description: 'Reads and writes the ledger' } },
     collections: { entry: { read: 'keeper', encrypted: true, fields: { title: { type: 'text', required: true } } } },
@@ -164,5 +165,46 @@ test('an encrypted app: set up, written, let in, updated and re-keyed, with noth
     await expect(a.locator('iframe[title="Home"]')).toHaveCount(0)
   } finally {
     await api(a, 'DELETE', at)
+  }
+})
+
+test('practice: someone with no role in an encrypted app tries it and its locking screens, all in their browser', async ({ signedIn }) => {
+  const page = await (await signedIn(seeded('app-practice'))).newPage()
+  await page.goto('/')
+  const key = `prac-${Date.now().toString(36)}`
+  const at = `/api/workspace-apps/dimagi/${key}`
+  await api(page, 'POST', '/api/workspace-apps/dimagi/', release(key, '1', 'One', { entry: [{ title: 'made-up row' }] }))
+  try {
+    const text = page.frameLocator('iframe[title="Home"]').locator('p')
+    await page.goto(`/w/dimagi/apps/${key}`)
+    await page.getByTestId('app-practice').click()
+    await expect(page.getByTestId('test-copy-banner')).toContainText('PRACTICE')
+    await expect(text).toHaveText('rows: made-up row', { timeout: 20_000 })
+
+    // What they add is in this page only: every request that left it is searched for the words.
+    const sent: string[] = []
+    page.on('request', (r) => sent.push(r.url() + (r.postData() ?? '')))
+    await page.frameLocator('iframe[title="Home"]').getByRole('button', { name: 'Add' }).click()
+    await expect(text).toHaveText(`rows: ${SECRET}|made-up row`)
+    expect(sent.join()).not.toContain(SECRET)
+
+    // The real locking screens, with test keys and no passkey asked.
+    await page.getByTestId('locking-scenario').selectOption('setup')
+    await page.getByTestId('app-key-setup').click()
+    await expect(text).toHaveText('rows: made-up row', { timeout: 20_000 })
+    await page.getByTestId('locking-scenario').selectOption('admit')
+    await page.getByTestId('app-key-unlock').click()
+    await page.getByRole('button', { name: 'Let them in' }).click()
+    await page.getByTestId('person-trust-ok').click()
+    await expect(page.getByTestId('app-key-status')).toContainText('made-up colleague', { timeout: 20_000 })
+
+    // Started empty, then left.
+    await page.getByTestId('practice-restart').click()
+    await expect(text).toHaveText('rows:', { timeout: 20_000 })
+    await page.getByTestId('practice-leave').click()
+    await expect(page.getByTestId('test-copy-banner')).toHaveCount(0)
+    await expect(page.getByTestId('app-practice')).toBeVisible()
+  } finally {
+    await api(page, 'DELETE', at)
   }
 })

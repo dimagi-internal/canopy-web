@@ -18,7 +18,7 @@ packages (docs/architecture/workspace-apps.md):
 An app is DATA, never server code, so installing or changing one — even one a
 workspace wrote — runs nothing on the server. Records (`AppRecord`), their history
 (`AppRecordEvent`) and files (`AppFile`) belong to the installation, and to a
-`space`: "live", or one draft's private test copy.
+`space`: "live", one draft's private test copy, or one person's practice.
 """
 from __future__ import annotations
 
@@ -160,6 +160,21 @@ class AppVersion(models.Model):
     def space(self) -> str:
         """Where this version's test copy keeps its records."""
         return LIVE if self.status != self.DRAFT else f"draft-{self.pk}"
+
+
+class AppPractice(models.Model):
+    """One person practising on the live version of an app, on made-up records of their own (`practice.py`).
+    Gone, with everything in its space, when they leave or after a few hours."""
+
+    installation = models.ForeignKey(AppInstallation, on_delete=models.CASCADE, related_name="practices")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    #: Started with no made-up records, to try the app with files of one's own.
+    empty = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def space(self) -> str:
+        return f"practice-{self.pk}"
 
 
 class AppRoleGrant(models.Model):
