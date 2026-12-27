@@ -214,3 +214,12 @@ def test_an_unused_app_of_ours_can_be_removed_and_nothing_else(world, sales, hir
     assert not AppTemplate.objects.filter(key="dimagi/sales").exists()
     # The key is free again.
     assert admin.post(f"{BASE}/", {"manifest": APP}, content_type=J).status_code == 201
+
+
+def test_a_long_note_is_refused_and_the_draft_already_open_stays(world, sales):
+    admin = _client(world["admin"])
+    first = _try(admin, _version("2")).json()
+    r = admin.post(f"{S}/draft", {"manifest": _version("3"), "note": "a" * 301}, content_type=J)
+    assert r.status_code == 422 and "at most 300" in r.json()["detail"]
+    assert services.open_draft(sales).pk == first["id"]
+    assert admin.get(f"{S}/query", {"collection": "note", "draft": first["id"]}).json()[0]["body"] == "made up"
