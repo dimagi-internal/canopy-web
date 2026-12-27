@@ -42,6 +42,7 @@ ONLY_IN_CI = {
     "Browser specs (${{ matrix.suite }})": "a browser against PostgreSQL",
     "Turn broker": "a throwaway machine with systemd, as root",
     "Job broker": "a throwaway machine with systemd, as root",
+    "Runner on Windows": "a Windows machine",
 }
 #: Run here only where `POSTGRES` is set up.
 ONLY_ON_POSTGRES = "Run the migration tests"

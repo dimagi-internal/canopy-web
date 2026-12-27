@@ -178,7 +178,8 @@ a pattern. To see them: `echo docs/architecture/runner-jobs.md | python3 scripts
 A test that walks every doc is marked `guard`, so it runs on every PR.
 
 **A PR that changes what a runner's root broker runs waits for that broker on a real systemd** (`BROKERS` in
-`scripts/ci_scope.py`; about a minute). For any other PR those jobs are skipped, which takes no machine.
+`scripts/ci_scope.py`; about a minute). **One that changes the runner's code waits for its suites on real
+Windows** (`REAL_MACHINES`, about 4 minutes), and one that changes its installer for that too (about 12). For any other PR those jobs are skipped, which takes no machine.
 
 **A failure main already has is named as main's** (`scripts/ci_new_failures.py` runs the failed files again on
 the commit the PR was merged onto). Don't copy its fix into your branch: find the open PR, or open one alone.

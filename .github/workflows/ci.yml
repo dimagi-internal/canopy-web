@@ -456,6 +456,8 @@ jobs:
     outputs:
       turn_broker: ${{ steps.changes.outputs.turn_broker }}
       job_broker: ${{ steps.changes.outputs.job_broker }}
+      windows: ${{ steps.changes.outputs.windows }}
+      windows_installer: ${{ steps.changes.outputs.windows_installer }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -583,7 +585,7 @@ jobs:
         run: uv run --extra dev python scripts/gen_api_types.py --check
 
       # A test may read a doc: a PR that changes one runs the tests whose code names it, the
-      # runner's included. And whether it changes what a root broker on a runner box runs.
+      # runner's included. And whether it changes what is tested on a real machine: a root broker, or the runner.
       - name: What this PR's changes need
         id: changes
         env:
@@ -801,9 +803,19 @@ jobs:
     if: github.event_name == 'pull_request' && needs.pr-fast-checks.outputs.job_broker != 'false'
     uses: ./.github/workflows/job-broker-systemd.yml
 
+  # The runner's own suites on real Windows, the same way: about 4 minutes. Its installer too, about 12, only when
+  # the PR changes that. On the PR and not in the queue, where it would hold up every entry behind it.
+  pr-windows:
+    name: Runner on Windows
+    needs: pr-fast-checks
+    if: github.event_name == 'pull_request' && needs.pr-fast-checks.outputs.windows != 'false'
+    uses: ./.github/workflows/runner-windows.yml
+    with:
+      installer: ${{ needs.pr-fast-checks.outputs.windows_installer != 'false' }}
+
   test-backend-gate:
     name: Backend tests
-    needs: [test-backend, test-migrations-and-packages, test-frontend, test-e2e, pr-fast-checks, pr-frontend-checks, pr-turn-broker, pr-job-broker]
+    needs: [test-backend, test-migrations-and-packages, test-frontend, test-e2e, pr-fast-checks, pr-frontend-checks, pr-turn-broker, pr-job-broker, pr-windows]
     # always(): without it a failed `needs` SKIPS this job, and a skipped
     # required check counts as passing — the gate would wave failures through.
     # Not on push: there the suites do not run, and the commit already carries
@@ -824,10 +836,11 @@ jobs:
           # see the top of this file); everywhere else everything but them runs.
           # A job that was expected must have SUCCEEDED: skipped is not passed.
           on_pr = os.environ["EVENT"] == "pull_request"
-          pr_only = {"pr-fast-checks", "pr-frontend-checks", "pr-turn-broker", "pr-job-broker"}
-          # A broker job may be skipped only when the fast checks said this PR does not need it.
+          pr_only = {"pr-fast-checks", "pr-frontend-checks", "pr-turn-broker", "pr-job-broker", "pr-windows"}
+          # A job on a real machine may be skipped only when the fast checks said this PR does not need it.
           said = needs["pr-fast-checks"].get("outputs") or {}
-          not_needed = {f"pr-{b}-broker" for b in ("turn", "job") if said.get(f"{b}_broker") == "false"}
+          not_needed = {f"pr-{name}".replace("_", "-") for name in ("turn_broker", "job_broker", "windows")
+                        if said.get(name) == "false"}
           bad = {}
           for job, n in needs.items():
               result = n["result"]

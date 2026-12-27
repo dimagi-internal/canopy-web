@@ -108,9 +108,10 @@ def test_a_prs_changes_answer_with_their_readers_and_brokers(monkeypatch, tmp_pa
     said = _answers(monkeypatch, tmp_path, "docs/architecture/runner-jobs.md")
     assert said["others"] == "runner/ec2 tests/test_plain_jobs.py"
     assert _answers(monkeypatch, tmp_path, "apps/agents/models.py") == {
-        "turn_broker": "false", "job_broker": "false", "backend": "", "others": ""}
+        "turn_broker": "false", "job_broker": "false", "windows": "false", "windows_installer": "false",
+        "backend": "", "others": ""}
     said = _answers(monkeypatch, tmp_path, "docs/a.md", "runner/ec2/turn_self_check.py")
-    assert (said["turn_broker"], said["job_broker"]) == ("true", "false")
+    assert (said["turn_broker"], said["job_broker"], said["windows"]) == ("true", "false", "false")
 
 
 def _jobs() -> dict:
@@ -121,7 +122,7 @@ def test_a_pr_runs_what_was_picked_for_its_changes():
     job = _jobs()["pr-fast-checks"]
     assert any("ci_scope.py --pr" in step.get("run", "") for step in job["steps"])
     assert all(f"steps.changes.outputs.{name}" in str(job["steps"]) for name in ("backend", "others"))
-    assert set(job["outputs"]) == set(ci_scope.BROKERS)
+    assert set(job["outputs"]) == set(ci_scope.REAL_MACHINES)
 
 
 @pytest.mark.parametrize("job", ["pr-fast-checks", "test-migrations-and-packages"])
@@ -134,13 +135,13 @@ def test_the_docs_checks_run_on_every_pr_and_on_the_merged_result(job):
     assert [f for f in ci_scope.DOC_CHECKS if not (ROOT / f).is_file()] == []
 
 
-def _gate(event: str, broker: str = "false", **results: str) -> int:
+def _gate(event: str, needed: str = "false", **results: str) -> int:
     """The required check's own program, on these job results."""
     jobs = _jobs()
     on_pr = event == "pull_request"
     needs = {key: {"result": "success" if key.startswith("pr-") == on_pr else "skipped", "outputs": {}}
              for key in jobs["test-backend-gate"]["needs"]}
-    needs["pr-fast-checks"]["outputs"] = {b: broker for b in ci_scope.BROKERS} if on_pr else {}
+    needs["pr-fast-checks"]["outputs"] = {name: needed for name in ci_scope.REAL_MACHINES} if on_pr else {}
     for key, result in results.items():
         needs[key.replace("_", "-")]["result"] = result
     run = jobs["test-backend-gate"]["steps"][0]["run"]
@@ -148,15 +149,23 @@ def _gate(event: str, broker: str = "false", **results: str) -> int:
                           env={**os.environ, "RESULTS": json.dumps(needs), "EVENT": event}).returncode
 
 
-def test_the_required_check_waits_for_a_broker_only_when_the_pr_changes_one():
-    assert _gate("pull_request", pr_turn_broker="skipped", pr_job_broker="skipped") == 0
-    assert _gate("pull_request", broker="true") == 0
-    assert _gate("pull_request", broker="true", pr_turn_broker="failure") == 1
+@pytest.mark.parametrize("name", ["turn_broker", "job_broker", "windows"])
+def test_the_required_check_waits_for_a_real_machine_only_when_the_pr_needs_it(name):
+    job = f"pr_{name}"
+    assert _gate("pull_request", **{job: "skipped"}) == 0
+    assert _gate("pull_request", needed="true") == 0
+    assert _gate("pull_request", needed="true", **{job: "failure"}) == 1
     # Skipped though the PR needs it, or though nobody said it does not.
-    assert _gate("pull_request", broker="true", pr_turn_broker="skipped") == 1
-    assert _gate("pull_request", broker="", pr_turn_broker="skipped") == 1
-    assert _gate("pull_request", pr_fast_checks="failure", pr_turn_broker="skipped", pr_job_broker="skipped") == 1
+    assert _gate("pull_request", needed="true", **{job: "skipped"}) == 1
+    assert _gate("pull_request", needed="", **{job: "skipped"}) == 1
+    assert _gate("pull_request", pr_fast_checks="failure", **{job: "skipped"}) == 1
+    # Never in the queue, where the job is skipped.
     assert _gate("merge_group") == 0
+    condition = _jobs()[f"pr-{name.replace('_', '-')}"]["if"]
+    assert condition == f"github.event_name == 'pull_request' && needs.pr-fast-checks.outputs.{name} != 'false'"
+
+
+def test_the_queue_refuses_a_suite_that_did_not_run():
     assert _gate("merge_group", test_frontend="skipped") == 1
 
 
