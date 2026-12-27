@@ -170,6 +170,7 @@ def _action_changes(old: dict, new: dict) -> list[str]:
                 if sorted(a.get("input") or []) != sorted(b.get("input") or []):
                     out.append(f"changes what {_who(role)} submits with “{label}”")
                 if _outside_does(a) != _outside_does(b) or _looser_where(a.get("when"), b.get("when")) \
+                        or (a.get("offered") and a["offered"] != b.get("offered")) \
                         or (b.get("per_hour") or 0) > (a.get("per_hour") or 0):
                     out.append(f"changes what {_who(role)} can do with “{label}”")
             if deletes and (a["op"], a["collection"]) != (b["op"], coll):

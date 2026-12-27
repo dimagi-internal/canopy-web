@@ -53,6 +53,11 @@
      {"act": "add_scorecard", "as": "interviewer", "input": {"application": "@cand_interview", "interview": "@int_tech", "rating": "Strong yes", "attribute_ratings": "Problem solving: Strong yes"}},
      {"expect": {"collection": "scorecard", "where": {"application": "@cand_interview"}, "count": 2}},
      {"expect": {"collection": "interview", "where": {"id": "@int_tech", "status": "Done"}, "count": 1}}]},
+  {"name": "A candidate cannot book a time they were not offered",
+   "steps": [
+     {"act": "pick_slot", "record": "@int_requested", "input": {"date": "2026-11-04", "time": "03:00"}, "expect_error": true},
+     {"act": "pick_slot", "record": "@int_requested", "input": {"date": "2026-11-04"}, "expect_error": true},
+     {"expect": {"collection": "interview", "where": {"id": "@int_requested", "status": "Requested"}, "count": 1}}]},
   {"name": "A candidate picks a time from their link and the interview is scheduled",
    "steps": [
      {"act": "pick_slot", "record": "@int_requested", "input": {"date": "2026-11-04", "time": "15:00"}},

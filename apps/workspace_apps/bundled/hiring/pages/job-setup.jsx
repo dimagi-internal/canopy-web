@@ -15,18 +15,6 @@ const BOARDS = [
 const STATUS_TONE = { draft: 'default', pending_approval: 'warning', open: 'success', closed: 'default' }
 const APPROVAL_TONE = { pending: 'warning', approved: 'success', declined: 'destructive' }
 
-function inputsOf(app, action, fallback) {
-  const a = (app.dataModel && app.dataModel._actions) || {}
-  return (a[action] && a[action].input) || fallback
-}
-function blank(v) { return v == null || v === '' }
-function money(n) { return Number(n).toLocaleString('en-US') }
-function payText(j, app) {
-  if (blank(j.pay_min) && blank(j.pay_max)) return ''
-  const per = app.optionLabel('job', 'pay_period', j.pay_period || 'YEAR')
-  const range = !blank(j.pay_min) && !blank(j.pay_max) ? `${money(j.pay_min)}–${money(j.pay_max)}` : money(blank(j.pay_min) ? j.pay_max : j.pay_min)
-  return `${j.pay_currency || 'USD'} ${range} per ${per}`
-}
 function hostOrigin() {
   try {
     const a = window.location.ancestorOrigins
@@ -103,7 +91,7 @@ function Details({ app, job, onSave }) {
 function ReadOnlyDetails({ app, job }) {
   const rows = [['Requisition ID', job.requisition_id], [app.fieldLabel('job', 'department'), job.department], [app.fieldLabel('job', 'office'), job.office],
     ['Location', [job.location, job.workplace, job.employment_type].filter(Boolean).join(' · ')], ['Countries', job.country],
-    ['Pay range', payText(job, app)], ['Openings', job.openings], ['Hiring manager', job.hiring_manager], ['Recruiter', job.recruiter],
+    ['Pay range', payRange(job, app)], ['Openings', job.openings], ['Hiring manager', job.hiring_manager], ['Recruiter', job.recruiter],
     ['Coordinator', job.coordinator], ['Interviewers', job.hiring_team], ['Applications close', job.valid_through]].filter(([, v]) => !blank(v))
   return (
     <div>
@@ -163,9 +151,9 @@ function View({ app, scope }) {
     const rows = await app.query('job', { where: { id } })
     setJob(rows[0] || null)
     if (!rows[0]) return
-    app.query('opening', { where: { job: id }, order: 'created_at', limit: 200 }).then(setOpenings, () => setOpenings([]))
-    app.query('interview_step', { where: { job: id }, order: 'position', limit: 100 }).then(setSteps, () => setSteps([]))
-    app.query('approval', { where: { job: id, kind: 'Job' }, order: 'created_at', limit: 100 }).then(setApprovals, () => setApprovals([]))
+    readAll(app, 'opening', { where: { job: id }, order: 'created_at' }).then(setOpenings, () => setOpenings([]))
+    readAll(app, 'interview_step', { where: { job: id }, order: 'position' }).then(setSteps, () => setSteps([]))
+    readAll(app, 'approval', { where: { job: id, kind: 'Job' }, order: 'created_at' }).then(setApprovals, () => setApprovals([]))
   }
   useEffect(() => { load().catch((e) => { setErr({ at: 'top', msg: e.message }); setJob(null) }) }, [id])
 
@@ -199,7 +187,7 @@ function View({ app, scope }) {
       job.title,
       [app.settings.company_name, job.location, job.workplace, job.employment_type].filter(Boolean).join(' · '),
       job.country && job.workplace !== 'On-site' ? `Open to people living in: ${job.country}` : '',
-      payText(job, app) ? `Pay: ${payText(job, app)}` : '',
+      payRange(job, app) ? `Pay: ${payRange(job, app)}` : '',
       job.valid_through ? `Apply by ${job.valid_through}` : '',
     ].filter(Boolean).join('\n'),
     job.description || '',
@@ -395,7 +383,7 @@ function View({ app, scope }) {
               : <Button size="sm" onClick={() => run('approvals', () => app.act('reset_approval', { record: a.id }))}>Ask again</Button> }] : []),
           ]} />
           {recruiter && !job.is_template && (
-            <Form onSubmit={async () => { if (await run('approvals', () => app.act('add_approver', { input: { kind: 'Job', job: job.id, approver, summary: `Open the job “${job.title}”${job.department ? ` (${job.department})` : ''}${job.pay_min != null ? `, pay ${job.pay_currency || ''} ${job.pay_min}–${job.pay_max ?? ''} per ${String(job.pay_period || 'YEAR').toLowerCase()}` : ''}, ${job.openings || 1} opening(s).` } }))) setApprover('') }}>
+            <Form onSubmit={async () => { if (await run('approvals', () => app.act('add_approver', { input: { kind: 'Job', job: job.id, approver, summary: `Open the job “${job.title}”${job.department ? ` (${job.department})` : ''}${payRange(job, app) ? `, pay ${payRange(job, app)}` : ''}, ${job.openings || 1} opening(s).` } }))) setApprover('') }}>
               <div className="flex flex-wrap items-end gap-2">
                 <Input label="Add an approver (email)" type="email" required value={approver} onChange={setApprover} />
                 <Button type="submit">Add approver</Button>

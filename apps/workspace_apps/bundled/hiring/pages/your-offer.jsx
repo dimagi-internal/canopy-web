@@ -2,34 +2,12 @@
 // Decline, each with an optional note to the hiring team. Declining asks for a
 // confirmation first. Once answered — or if the offer was withdrawn — the link
 // shows where it stands instead of the buttons. Built for a phone.
-const FOCUS = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2'
 const BIG = `min-h-12 rounded-lg px-4 py-3 text-base font-semibold ${FOCUS}`
 
-function money(n, currency) {
-  if (n == null || n === '') return ''
-  try {
-    return Number(n).toLocaleString(undefined, { style: 'currency', currency: currency || 'USD', maximumFractionDigits: 0 })
-  } catch (e) {
-    return `${currency || ''} ${Number(n).toLocaleString()}`.trim()
-  }
-}
-
-function longDate(d) {
-  if (!d) return ''
-  const x = new Date(`${d}T12:00:00`)
-  return Number.isNaN(x.getTime()) ? d : x.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
-}
-
-function Shell({ app, children }) {
-  const company = (app.settings && app.settings.company_name) || ''
-  return (
-    <main className="min-h-screen bg-background px-4 py-8 text-foreground sm:py-12">
-      <div className="mx-auto max-w-xl">
-        {company && <div className="mb-6 text-sm font-semibold tracking-wide text-muted-foreground">{company}</div>}
-        {children}
-      </div>
-    </main>
-  )
+// "$120,000" or "$45.50", as the reader writes money.
+function pay(offer) {
+  const places = money.compare(offer.salary, money.round(offer.salary, 0)) === 0 ? 0 : undefined
+  return money.format(offer.salary, { currency: offer.currency || 'USD', places })
 }
 
 const STATE_TEXT = {
@@ -63,8 +41,8 @@ function View({ data, app }) {
   const terms = [
     ['Role', o.title || job.title],
     ['Location', job.location],
-    ['Start date', longDate(o.start_date)],
-    ['Pay', o.salary != null && o.salary !== '' ? `${money(o.salary, o.currency)} per ${o.pay_period || 'year'}` : ''],
+    ['Start date', dates.format(o.start_date, 'long')],
+    ['Pay', o.salary != null && o.salary !== '' ? `${pay(o)} per ${o.pay_period || 'year'}` : ''],
     ['Engagement', o.employment_type],
   ].filter(([, v]) => v)
 

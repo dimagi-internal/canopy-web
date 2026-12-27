@@ -32,7 +32,6 @@ const COUNTRIES = ('Afghanistan|Albania|Algeria|Andorra|Angola|Antigua and Barbu
   + 'Tanzania|Thailand|Timor-Leste|Togo|Tonga|Trinidad and Tobago|Tunisia|Turkey|Turkmenistan|Tuvalu|Uganda|Ukraine|'
   + 'United Arab Emirates|United Kingdom|United States|Uruguay|Uzbekistan|Vanuatu|Vatican City|Venezuela|Vietnam|Yemen|'
   + 'Zambia|Zimbabwe').split('|')
-const FOCUS = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2'
 
 function regionOf(country) {
   if (!country) return 'Other'
@@ -40,17 +39,6 @@ function regionOf(country) {
   if (EU_UK.has(country)) return 'EU/UK'
   if (['India', 'Kenya', 'South Africa'].includes(country)) return country
   return 'Other'
-}
-
-function payRange(j, app) {
-  const min = j.pay_min == null || j.pay_min === '' ? null : Number(j.pay_min)
-  const max = j.pay_max == null || j.pay_max === '' ? null : Number(j.pay_max)
-  if (min == null && max == null) return ''
-  const n = (v) => v.toLocaleString('en-US')
-  const range = min != null && max != null && min !== max ? `${n(min)}–${n(max)}` : n(min ?? max)
-  const period = j.pay_period || 'YEAR'
-  const label = app.optionLabel('job', 'pay_period', period)
-  return `${j.pay_currency || 'USD'} ${range} / ${label && label !== period ? label : period.toLowerCase()}`
 }
 
 function choices(app, name) {
@@ -125,7 +113,7 @@ function View({ app }) {
       </main>
     )
   }
-  const pay = payRange(job, app)
+  const pay = payRange(job, app, '/')
   const paragraphs = String(job.description || '').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
 
   return (

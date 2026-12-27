@@ -238,8 +238,9 @@ get_workspace_app with code=<page slug>.
 
 WHAT THE TEMPLATE DECLARES (read it in the manifest; a workspace change cannot add these):
   an action's `when` (it applies only to a record in that state — offer the button only then),
-  `actor_field` (only the person the record names may run it: an approver approves), `params` (values
-  it uses but never stores, e.g. an email's wording), `then` (records the app writes after it), and
+  `actor_field` (only the person the record names may run it: an approver approves), `offered` (what
+  the person picks must be one of the lines the record holds in a field: the interview times they were sent),
+  `params` (values it uses but never stores, e.g. an email's wording), `then` (records the app writes after it), and
   `links` (a private page for one record — a candidate picking a time), and `tasks` (which canopy
   tasks the pages act on; its project is a setting, and changing that setting needs an admin). A field with `read` is
   readable by that role only (self-ID answers: compliance) and is absent for everyone else: never

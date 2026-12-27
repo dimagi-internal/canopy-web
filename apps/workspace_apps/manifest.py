@@ -36,7 +36,9 @@ An app declares what it is, and can do nothing it did not declare:
   deleted, so personal data does not outlive its purpose.
 
 An action may also guard on the record's state (``when``), on who the record
-names (``actor_field``: only the approver approves), take ``params`` that are
+names (``actor_field``: only the approver approves), on what the record offers
+(``offered``: a link holder picks one of the interview times on it, `services.is_offered`),
+take ``params`` that are
 used but never stored (the wording of one email), and declare ``then`` steps —
 records the platform writes after it (a stage-change log row; a job opening once
 no approval is pending). A field may be readable by one role only (``read``): a
@@ -645,6 +647,24 @@ def _validate_then(where: str, raw, coll: str, collections: dict, params: dict) 
     return out
 
 
+def _validate_offered(where: str, raw, op: str, inputs: list, fields: dict) -> dict:
+    """`{"field": "slot_options", "inputs": ["date", "time"]}`: the caller's inputs must be one of the lines the
+    record already holds in `field` (`services.is_offered`)."""
+    if not isinstance(raw, dict) or set(raw) != {"field", "inputs"}:
+        _fail(where, "must be {field, inputs}: the record's list of choices, one per line, and the inputs that pick one")
+    if op != "update":
+        _fail(where, "checks what the existing record offers, so only an update takes one")
+    if not isinstance(raw["field"], str) or fields.get(raw["field"], {}).get("type") != "longtext":
+        _fail(f"{where}.field", "must name a longtext field of the collection, one choice per line")
+    if raw["field"] in inputs:
+        _fail(f"{where}.field", "is also an input: the caller would write the list they choose from")
+    picks = raw["inputs"]
+    if not isinstance(picks, list) or not picks or any(p not in inputs or fields[p]["type"] not in ("text", "date")
+                                                       for p in picks):
+        _fail(f"{where}.inputs", "must list text or date inputs of the action, in the order a line gives them")
+    return {"field": raw["field"], "inputs": list(picks)}
+
+
 def _validate_actions(raw, roles: set[str], collections: dict, settings: dict, links: dict) -> dict:
     if raw in (None, ""):
         return {}
@@ -726,6 +746,8 @@ def _validate_actions(raw, roles: set[str], collections: dict, settings: dict, l
         if actor_field is not None:
             if op == "create" or actor_field not in fields or fields[actor_field]["type"] not in ("email", "text"):
                 _fail(f"{where}.actor_field", "must name an email field of the record (update/delete only)")
+        offered = _validate_offered(f"{where}.offered", spec["offered"], op, inputs, fields) \
+            if spec.get("offered") is not None else None
         effects_raw = spec.get("effects") or []
         if not isinstance(effects_raw, list) or len(effects_raw) > 5:
             _fail(f"{where}.effects", "must be a list of at most 5")
@@ -748,6 +770,8 @@ def _validate_actions(raw, roles: set[str], collections: dict, settings: dict, l
             entry["job"] = spec["job"]
         if when is not None:
             entry["when"] = _validate_where(f"{where}.when", when, fields, lists=True)
+        if offered is not None:
+            entry["offered"] = offered
         if actor_field is not None:
             entry["actor_field"] = actor_field
             # A role that may act on any record regardless (an admin standing in for an approver).
@@ -1555,7 +1579,7 @@ def _validate_encrypted(collections: dict, actions: dict, links: dict, retention
         spec = collections[a["collection"]]
         if a["role"] not in (spec["read"], *(spec.get("read_also") or [])):
             _fail(f"{where}.role", "writes an encrypted collection, so its role must be one that reads it (they hold the key)")
-        for k in ("set", "when", "then", "effects", "actor_field", "job", "params"):
+        for k in ("set", "when", "offered", "then", "effects", "actor_field", "job", "params"):
             if a.get(k):
                 _fail(f"{where}.{k}", "runs on the server, which cannot read an encrypted record")
     for i, r in enumerate(retention):

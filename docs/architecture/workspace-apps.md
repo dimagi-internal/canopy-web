@@ -96,7 +96,7 @@ permission** via `permissions.can`, or grant-only; no workspace role is named, p
 `tests/test_roles_named_only_in_workspaces.py`), `collections`, `actions` (the ONLY
 writes), `pages`, `settings`, `fixtures`, `scenarios`, `links`, `retention`, and the
 guards on actions (`when` is a 409 on a record in the wrong state, `actor_field`,
-`params`, `then`, `bulk`) and on fields (`read`: absent from queries, history, emails and
+`offered`: the inputs must be one of the lines the record offers in a field, `params`, `then`, `bulk`) and on fields (`read`: absent from queries, history, emails and
 links). A field's name is one key of the record's data, never a lookup path: queries alias
 it (`services._data_keys`), and a NEW field may not hold `__` (`manifest.refuse_new_dunder_fields`,
 asked at install, release and draft changes, never on re-validation, so a field an app

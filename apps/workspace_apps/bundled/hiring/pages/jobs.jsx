@@ -19,11 +19,6 @@ const FALLBACK_CREATE = ['title', 'department', 'office', 'location', 'country',
   'requisition_id', 'openings', 'confidential', 'is_template', 'copied_from', 'pay_min', 'pay_max', 'pay_currency', 'pay_period',
   'hiring_manager', 'recruiter', 'coordinator', 'hiring_team', 'valid_through']
 
-function inputsOf(app, action, fallback) {
-  const a = (app.dataModel && app.dataModel._actions) || {}
-  return (a[action] && a[action].input) || fallback
-}
-
 function today() { return new Date().toISOString().slice(0, 10) }
 
 function daysBetween(from, to) {
@@ -31,8 +26,6 @@ function daysBetween(from, to) {
   const ms = new Date(to || today()).getTime() - new Date(from).getTime()
   return Number.isFinite(ms) ? Math.max(0, Math.round(ms / 86400000)) : null
 }
-
-function blank(v) { return v == null || v === '' }
 
 function CreateJob({ app, jobs, onCancel }) {
   const templates = jobs.filter((j) => j.is_template)
@@ -62,7 +55,7 @@ function CreateJob({ app, jobs, onCancel }) {
       const job = await app.act('create_job', { input })
       if (source) {
         setBusy('Copying the interview plan…')
-        const steps = await app.query('interview_step', { where: { job: source.id }, order: 'position', limit: 100 })
+        const steps = await readAll(app, 'interview_step', { where: { job: source.id }, order: 'position' })
         for (const s of steps) {
           const step = { job: job.id }
           for (const k of STEP_FIELDS) if (!blank(s[k])) step[k] = s[k]
@@ -138,7 +131,7 @@ function CreateJob({ app, jobs, onCancel }) {
 }
 
 function View({ data, app }) {
-  const jobs = Array.isArray(data.jobs) ? data.jobs : []
+  const jobs = useEvery(app, data.jobs, 'job', {})
   const recruiter = app.roles.includes('recruiter')
   const canSeeCandidates = app.roles.includes('interviewer') || recruiter
   const [creating, setCreating] = useState(false)
@@ -146,16 +139,18 @@ function View({ data, app }) {
   const [office, setOffice] = useState('')
   const [q, setQ] = useState('')
   const [counts, setCounts] = useState({})
+  const [counted, setCounted] = useState([])
   const [openSeats, setOpenSeats] = useState(null)
 
   useEffect(() => {
     if (!canSeeCandidates) return
-    app.query('application', { where: { kind: 'applicant', status: 'active' }, limit: 2000 }).then((rows) => {
+    readAll(app, 'application', { where: { kind: 'applicant', status: 'active' } }).then((rows) => {
       const c = {}
       for (const a of rows) c[a.job] = (c[a.job] || 0) + 1
       setCounts(c)
+      setCounted(rows)
     }, () => {})
-    app.query('opening', { where: { status: 'open' }, limit: 2000 }).then((rows) => {
+    readAll(app, 'opening', { where: { status: 'open' } }).then((rows) => {
       const c = {}
       for (const o of rows) c[o.job] = (c[o.job] || 0) + 1
       setOpenSeats(c)
@@ -198,6 +193,7 @@ function View({ data, app }) {
 
   return (
     <Stack gap={4}>
+      <ReadNote lists={[jobs, counted]} />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap items-end gap-3">
           <Input label="Search" value={q} onChange={setQ} placeholder="Title, requisition ID, location" />

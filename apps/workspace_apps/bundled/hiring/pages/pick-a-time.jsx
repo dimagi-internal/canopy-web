@@ -2,7 +2,6 @@
 // offered, grouped by day, choose one, confirm it, and get a calendar invite by
 // email. Once a time is chosen (or the interview is cancelled) the link says so.
 // Built for a phone: big real buttons, a visible focus ring, no canopy chrome.
-const FOCUS = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2'
 
 function parseSlots(text) {
   const out = []
@@ -23,18 +22,6 @@ function timeLabel(time) {
   const [h, m] = time.split(':').map(Number)
   if (!Number.isFinite(h)) return time
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
-}
-
-function Shell({ app, children }) {
-  const company = (app.settings && app.settings.company_name) || ''
-  return (
-    <main className="min-h-screen bg-background px-4 py-8 text-foreground sm:py-12">
-      <div className="mx-auto max-w-xl">
-        {company && <div className="mb-6 text-sm font-semibold tracking-wide text-muted-foreground">{company}</div>}
-        {children}
-      </div>
-    </main>
-  )
 }
 
 function View({ data, app }) {

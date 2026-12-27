@@ -6,8 +6,9 @@ const REFER_BUILT_IN = ['job', 'name', 'email', 'linkedin', 'note']
 
 function View({ data, app, scope }) {
   // Only roles with a live public post: a confidential search is never shown to the whole workspace.
-  const jobs = (Array.isArray(data.jobs) ? data.jobs : []).filter((j) => !j.confidential && !j.is_template && j.post_status !== 'offline')
-  const referrals = Array.isArray(data.referrals) ? data.referrals : []
+  const openJobs = useEvery(app, data.jobs, 'job', { where: { status: 'open' }, order: 'title' })
+  const jobs = openJobs.filter((j) => !j.confidential && !j.is_template && j.post_status !== 'offline')
+  const referrals = useEvery(app, data.referrals, 'referral', {})
   const me = String(scope?.viewer?.email || '').toLowerCase()
   const mine = referrals.filter((r) => String(r.referrer || '').toLowerCase() === me)
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
@@ -22,13 +23,13 @@ function View({ data, app, scope }) {
   const missing = [...new Set(mine.map((r) => r.job).filter((id) => id && !jobTitle[id]))]
   useEffect(() => {
     if (missing.length === 0) return
-    app.query('job', { where: { id: missing }, limit: 2000 })
+    byIds(app, 'job', missing)
       .then((rows) => setExtraJobs(Object.fromEntries(rows.map((j) => [j.id, j.title]))), () => {})
   }, [missing.join(',')])
   // Candidate stages are readable only by the hiring team; others just see the referral.
   useEffect(() => {
     if (!me) return
-    app.query('application', { where: { referrer: scope.viewer.email }, limit: 2000 })
+    readAll(app, 'application', { where: { referrer: scope.viewer.email } })
       .then((rows) => setProgress(rows), () => setProgress(null))
   }, [me, mine.length])
 
@@ -92,6 +93,7 @@ function View({ data, app, scope }) {
       </Card>
 
       <Card title={`My referrals (${mine.length})`}>
+        <ReadNote lists={[referrals]} />
         <Table
           rows={mine}
           empty="You haven't referred anyone yet."

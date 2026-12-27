@@ -3,18 +3,6 @@
 // for location, workplace and type. Each card shows the pay range, which several
 // US states require on every posting. A `?src=` tag on the portal's own link is
 // carried into the job page so the application records where it came from.
-const FOCUS = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2'
-
-function payRange(j, app) {
-  const min = j.pay_min == null || j.pay_min === '' ? null : Number(j.pay_min)
-  const max = j.pay_max == null || j.pay_max === '' ? null : Number(j.pay_max)
-  if (min == null && max == null) return ''
-  const n = (v) => v.toLocaleString('en-US')
-  const range = min != null && max != null && min !== max ? `${n(min)}–${n(max)}` : n(min ?? max)
-  const period = j.pay_period || 'YEAR'
-  const label = app.optionLabel('job', 'pay_period', period)
-  return `${j.pay_currency || 'USD'} ${range} / ${label && label !== period ? label : period.toLowerCase()}`
-}
 
 function uniq(list) {
   return [...new Set(list.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)))
@@ -23,7 +11,7 @@ function uniq(list) {
 function View({ data, app }) {
   const s = app.settings || {}
   const today = new Date().toISOString().slice(0, 10)
-  const all = Array.isArray(data.jobs) ? data.jobs : []
+  const all = useEvery(app, data.jobs, 'job', { order: 'title' })
   // A job whose closing date has passed is no longer advertised.
   const jobs = all.filter((j) => !j.valid_through || String(j.valid_through) >= today)
   const src = app.params?.src
@@ -58,6 +46,7 @@ function View({ data, app }) {
           {s.careers_intro && <p className="mt-3 whitespace-pre-line leading-relaxed text-muted-foreground">{s.careers_intro}</p>}
         </header>
         <Slot name="header" jobs={jobs} />
+        <ReadNote lists={[all]} />
 
         {jobs.length === 0 ? (
           <div className="rounded-lg border border-border bg-card p-6 text-center">
@@ -104,7 +93,7 @@ function View({ data, app }) {
                   </h2>
                   <ul className="overflow-hidden rounded-lg border border-border bg-card">
                     {teams[team].sort((a, b) => String(a.title).localeCompare(String(b.title))).map((j) => {
-                      const pay = payRange(j, app)
+                      const pay = payRange(j, app, '/')
                       const meta = uniq([j.location, j.workplace && app.optionLabel('job', 'workplace', j.workplace),
                         j.employment_type && app.optionLabel('job', 'employment_type', j.employment_type)])
                       return (

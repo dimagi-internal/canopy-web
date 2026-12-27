@@ -4,7 +4,7 @@
 // open requisitions. Each report states its formula under it. Filters: job,
 // team, date applied. Downloads aren't possible in the sandbox, so each report
 // can be copied as CSV from a text box.
-const TODAY = new Date().toISOString().slice(0, 10)
+const TODAY = dates.today()
 const DAY = 86400000
 
 function dayMs(v) {
@@ -56,34 +56,41 @@ function Formula({ children }) {
 }
 
 function View({ data, app }) {
-  const base = (k) => (Array.isArray(data[k]) ? data[k] : [])
-  const jobs = base('jobs').filter((j) => !j.is_template)
-  const offers = base('offers')
-  const openings = base('openings')
+  const everyJob = useEvery(app, data.jobs, 'job', {})
+  const everyApp = useEvery(app, data.applications, 'application', { where: { kind: 'applicant' } })
+  const everyChange = useEvery(app, data.changes, 'stage_change', { order: 'created_at' })
+  const offers = useEvery(app, data.offers, 'offer', {})
+  const openings = useEvery(app, data.openings, 'opening', {})
+  const jobs = everyJob.filter((j) => !j.is_template)
   const [jobId, setJobId] = useState(app.params?.job ? String(app.params.job) : '')
   const [dept, setDept] = useState('')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [tab, setTab] = useState('pipeline')
   const [mode, setMode] = useState('both')
-  const [forJob, setForJob] = useState(null) // {apps, changes} read for one job, past the 2000-row source cap
+  const [forJob, setForJob] = useState(null) // {apps, changes} of the job picked, when all jobs' are not here
   const [steps, setSteps] = useState([])
 
   useEffect(() => {
-    app.query('interview_step', { limit: 2000 }).then(setSteps, () => setSteps([]))
+    readAll(app, 'interview_step', {}).then(setSteps, () => setSteps([]))
   }, [])
+  // One job's candidates come on their own while the whole workspace's are still being read, or are too many.
+  const partial = !!(everyApp.state || everyChange.state)
   useEffect(() => {
-    if (!jobId) { setForJob(null); return }
-    const id = Number(jobId)
+    setForJob(null)
+    if (!jobId || !partial) return undefined
+    let live = true
+    const job = Number(jobId)
     Promise.all([
-      app.query('application', { where: { job: id, kind: 'applicant' }, limit: 2000 }),
-      app.query('stage_change', { where: { job: id }, order: 'created_at', limit: 2000 }),
-    ]).then(([apps, changes]) => setForJob({ id, apps, changes }), () => setForJob(null))
-  }, [jobId])
+      readAll(app, 'application', { where: { job, kind: 'applicant' } }),
+      readAll(app, 'stage_change', { where: { job }, order: 'created_at' }),
+    ]).then(([apps, changes]) => { if (live) setForJob({ apps, changes }) }, () => {})
+    return () => { live = false }
+  }, [jobId, partial])
 
-  const allApps = forJob ? forJob.apps : base('applications')
-  const allChanges = forJob ? forJob.changes : base('changes')
-  const capped = !forJob && (base('applications').length >= 2000 || base('changes').length >= 2000)
+  const allApps = forJob ? forJob.apps : everyApp
+  const allChanges = forJob ? forJob.changes : everyChange
+  const cut = [allApps, allChanges].some((l) => l.state === 'cut')
 
   const stages = (() => {
     const o = app.options('application', 'stage').map((x) => x.value)
@@ -104,7 +111,8 @@ function View({ data, app }) {
   const history = {}
   for (const c of allChanges) if (appIds.has(c.application)) (history[c.application] ||= []).push(c)
   for (const list of Object.values(history)) list.sort((x, y) => String(x.at || x.created_at).localeCompare(String(y.at || y.created_at)))
-  const entered = (a) => new Set([...(history[a.id] || []).map((c) => c.to_stage), a.stage].filter(Boolean))
+  const been = {}
+  const entered = (a) => (been[a.id] ||= new Set([...(history[a.id] || []).map((c) => c.to_stage), a.stage].filter(Boolean)))
   // Where a candidate got to: the last stage of the flow they were moved into (a move backwards lowers it).
   const position = (a) => {
     let p = 0
@@ -253,7 +261,8 @@ function View({ data, app }) {
         <Input label="Applied from" type="date" value={from} onChange={setFrom} />
         <Input label="Applied to" type="date" value={to} onChange={setTo} />
       </div>
-      {capped && <p className="text-sm text-warning">This workspace has more than 2,000 candidates or stage changes; totals across all jobs count the first 2,000. Pick a job for exact numbers.</p>}
+      <ReadNote lists={[everyJob, offers, openings, allApps, allChanges]} />
+      {cut && !jobId && <p className="text-sm text-warning">Pick a job for exact numbers.</p>}
 
       <Grid cols={4}>
         <Stat label="Applications" value={appsF.length} />
