@@ -40,7 +40,6 @@ DIRECT_MAIL = {
     "apps/common/auth_adapter.py": "sign-in and account mail (allauth)",
     "apps/mail/agent_mail.py": "the mail product: a person's or agent's own message",
     "apps/mail/product_mail.py": "the mail product: a product's own automatic message to one person",
-    "apps/workspace_apps/services.py": "mail a workspace app's author configured it to send",
 }
 
 

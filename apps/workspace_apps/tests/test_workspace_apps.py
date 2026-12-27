@@ -5,11 +5,11 @@ import copy
 import json
 
 import pytest
-from django.core import mail
+
 
 from apps.workspace_apps import manifest as mf
 from apps.workspace_apps import services
-from apps.workspace_apps.models import AppRecord, AppRecordEvent
+from apps.workspace_apps.models import AppEmail, AppRecord, AppRecordEvent
 
 pytestmark = pytest.mark.django_db
 
@@ -144,24 +144,29 @@ def test_an_action_validates_input_and_records_history(world, hiring):
     assert log[0]["changes"]["stage"] == ["Applied", "Screen"]
 
 
-def test_reject_and_email_sends_only_when_email_is_on(world, hiring, settings):
+def test_reject_and_email_writes_an_email_only_when_email_is_on(world, hiring):
     editor = _client(world["editor"])
     job = _job(editor, title="Designer")
     cand = _act(editor, "add_candidate", {"job": job, "name": "Kofi", "email": "kofi@example.org"}).json()["id"]
     out = _act(editor, "reject_and_email", {"rejection_reason": "Position filled"}, record=cand).json()
     assert out["stage"] == "Rejected"
-    assert out["_effects"][0]["status"].startswith("not sent") and mail.outbox == []
-    settings.WORKSPACE_APPS_SEND_EMAIL = True
-    cand2 = _act(editor, "add_candidate", {"job": job, "name": "Ama", "email": "ama@example.org"}).json()["id"]
+    assert out["_effects"][0]["status"].startswith("not sent") and not AppEmail.objects.exists()
+
+
+def test_reject_and_email_goes_out_worded_for_its_candidate(world, hiring, emailing):
+    editor = _client(world["editor"])
+    job = _job(editor, title="Designer")
+    cand2 = _act(editor, "add_candidate", {"job": job, "name": "Ama", "email": "ama@applicants.dev"}).json()["id"]
     out = _act(editor, "reject_and_email", {"rejection_reason": "Withdrew"}, record=cand2).json()
-    assert out["_effects"][0]["status"] == "sent"
-    assert mail.outbox[0].to == ["ama@example.org"]
-    assert mail.outbox[0].subject == "Your application for Designer"
-    assert "Hi Ama," in mail.outbox[0].body and "at Dimagi" in mail.outbox[0].body
+    assert out["_effects"][0]["state"] == "queued" and emailing.sent == []
+    assert emailing.go() == {"sent": 1}
+    assert emailing.to == ["ama@applicants.dev"]
+    assert emailing.sent[0]["msg"]["Subject"] == "Your application for Designer"
+    assert "Hi Ama," in emailing.text() and "at Dimagi" in emailing.text()
     # Rejecting without email sends nothing.
     cand3 = _act(editor, "add_candidate", {"job": job, "name": "Bo", "email": "bo@example.org"}).json()["id"]
     assert _act(editor, "reject", {"rejection_reason": "Other"}, record=cand3).json()["_effects"] == []
-    assert len(mail.outbox) == 1
+    assert AppEmail.objects.count() == 1
 
 
 # --- the life cycle: draft, change, test copy, checks, publish -----------------------------

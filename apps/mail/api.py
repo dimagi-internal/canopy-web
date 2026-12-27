@@ -1144,6 +1144,13 @@ def ses_events(request: HttpRequest):
     if event is None:
         return 200, {"ignored": "non-JSON notification"}
     try:
+        # Mail canopy sent for something other than a mail domain (a workspace app) is its own sender's to record.
+        if reputation.claimed(event):
+            return 200, {}
+    except Exception:  # noqa: BLE001 — a bounce must not be lost: SNS tells it again
+        logger.exception("ses events: a sender did not store its event; SNS will retry")
+        return 500, {"detail": "try again"}
+    try:
         reputation.record(event, sns_message_id=str(msg.get("MessageId") or "")[:128])
     except (OperationalError, InterfaceError):
         logger.exception("ses events: transient db error; SNS will retry")

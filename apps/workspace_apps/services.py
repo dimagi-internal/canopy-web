@@ -18,7 +18,6 @@ from xml.sax.saxutils import escape
 
 from django.conf import settings as django_settings
 from django.core import signing
-from django.core.mail import EmailMessage
 from django.db import transaction
 from django.db.models import Q, TextField
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
@@ -30,13 +29,15 @@ from apps.canopy_sessions import attachment_storage
 from . import bundles, encrypted_records, paging, template_diff
 from . import manifest as mf
 from . import overlay as ov
+from .app_email import control as email_control
+from .app_email import outbox
 from .models import (
     LIVE,
+    AppEmail,
     AppFile,
     AppInstallation,
     AppRecord,
     AppRecordEvent,
-    AppScheduledEmail,
     AppTemplate,
     AppTemplateVersion,
     AppVersion,
@@ -46,7 +47,7 @@ from .scope import Scope
 BUNDLED_DIR = Path(__file__).parent / "bundled"
 MAX_QUERY_LIMIT = 2000
 #: The longest an action's email may be held back (two weeks).
-MAX_DELAY_HOURS = 14 * 24
+MAX_DELAY_HOURS = outbox.MAX_DELAY_HOURS
 MAX_NOTE = 300
 #: Files one person (or, on a public page, one address) may upload to an app in an hour.
 UPLOADS_PER_HOUR = 20
@@ -1005,8 +1006,10 @@ def history(inst: AppInstallation, *, roles: set[str], record_id: int, space: st
     if sc and not sc.sees(rec.collection, rec.pk):
         raise Refused(f"record {record_id} not found", status=404)
     shown = set(readable(spec, roles))
+    events = list(rec.events.all())
     return [{"action": e.action, "op": e.op, "changes": {k: v for k, v in (e.changes or {}).items() if k in shown},
-             "effects": e.effects, "actor": e.actor_label, "at": e.at.isoformat()} for e in rec.events.all()]
+             "effects": effects, "actor": e.actor_label, "at": e.at.isoformat()}
+            for e, effects in zip(events, outbox.as_now([e.effects for e in events]), strict=True)]
 
 
 # --- writes ------------------------------------------------------------------------------
@@ -1130,140 +1133,10 @@ def setting(m: dict, key: str):
     return s.get("value", s.get("default"))
 
 
-def render_text(text: str, rec: AppRecord, m: dict, inst: AppInstallation, *, params: dict | None = None,
-                link: str = "") -> str:
-    """`{{field}}`, `{{ref_field.field}}` (one hop), `{{settings.key}}`,
-    `{{param.name}}` (this send's own words) and `{{link}}` (the record's private link)."""
-    fields = m["collections"][rec.collection]["fields"]
-
-    def one(match):
-        path = match.group(1).split(".")
-        if path == ["link"]:
-            return link
-        if path[0] == "settings" and len(path) == 2:
-            return str(setting(m, path[1]) or "")
-        if path[0] == "param" and len(path) == 2:
-            return str((params or {}).get(path[1], "") or "")
-        if len(path) == 1:
-            if fields.get(path[0], {}).get("read") or fields.get(path[0], {}).get("type") == "json":
-                return ""  # a restricted field is never mailed, nor a json one
-            return str(rec.data.get(path[0], "") or "")
-        f = fields.get(path[0])
-        if f and f["type"] == "ref" and rec.data.get(path[0]):
-            other = AppRecord.objects.filter(installation=inst, space=rec.space, pk=rec.data[path[0]]).first()
-            ofields = m["collections"].get(f["collection"], {}).get("fields", {})
-            if ofields.get(path[1], {}).get("read"):
-                return ""
-            return str((other.data if other else {}).get(path[1], "") or "")
-        return ""
-
-    return _PLACEHOLDER.sub(one, text or "")
-
-
 def fill(text: str, data: dict) -> str:
     """`text` with each `{{field}}` as the record holds it, on one line."""
     out = _PLACEHOLDER.sub(lambda m: str(data.get(m.group(1), "")), text or "")
     return " ".join(out.split())[:300]
-
-
-def _recipients(e: dict, rec: AppRecord, inst: AppInstallation, params: dict) -> list[str]:
-    if e.get("to_param"):
-        raw = params.get(e["to_param"]) or ""
-    else:
-        head, _, tail = e["to_field"].partition(".")
-        if tail:
-            other = AppRecord.objects.filter(installation=inst, space=rec.space, pk=rec.data.get(head) or 0).first()
-            raw = (other.data if other else {}).get(tail) or ""
-        else:
-            raw = rec.data.get(head) or ""
-    out = []
-    for part in re.split(r"[,;\s]+", str(raw)):
-        part = part.strip().lower()
-        if part and _EMAIL.match(part) and part not in out:
-            out.append(part)
-    return out[:20]
-
-
-def ics_invite(*, uid: str, title: str, day: str, at: str, minutes: int, location: str = "",
-               description: str = "") -> str:
-    """A minimal iCalendar request: every calendar (Google, Outlook, Apple)
-    offers to add it, so an interview reaches calendars without a calendar API."""
-    try:
-        hh, mm = (int(x) for x in str(at or "09:00").split(":")[:2])
-    except ValueError:
-        hh, mm = 9, 0
-    start = timezone.datetime.fromisoformat(f"{day}T{hh:02d}:{mm:02d}:00")
-    end = start + timedelta(minutes=minutes or 45)
-
-    def esc(s: str) -> str:
-        return str(s or "").replace("\\", "\\\\").replace(";", r"\;").replace(",", r"\,").replace("\n", r"\n")
-
-    fmt = "%Y%m%dT%H%M%S"
-    return "\r\n".join([
-        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//canopy//workspace apps//EN", "METHOD:REQUEST",
-        "BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{timezone.now().strftime('%Y%m%dT%H%M%SZ')}",
-        f"DTSTART:{start.strftime(fmt)}", f"DTEND:{end.strftime(fmt)}", f"SUMMARY:{esc(title)}",
-        f"LOCATION:{esc(location)}", f"DESCRIPTION:{esc(description)}", "END:VEVENT", "END:VCALENDAR", "",
-    ])
-
-
-def _effects(inst: AppInstallation, m: dict, spec: dict, rec: AppRecord, space: str,
-             params: dict | None = None) -> list[dict]:
-    """The email an action sends. Only ever to an address ON the record (or one
-    ref away, or one the member typed for this send), worded by the app's
-    settings or this send's params, and only from the live space on a server
-    with app email switched on — a test copy and a scenario run never send."""
-    params = params or {}
-    done = []
-    for e in spec.get("effects") or []:
-        if e.get("enabled_setting") and not setting(m, e["enabled_setting"]):
-            continue
-        if not _matches(rec.data, e.get("when") or {}):
-            continue
-        to = _recipients(e, rec, inst, params)
-        if not to:
-            continue
-        link = link_url(inst, mint_link(inst, e["link"], rec)) if e.get("link") else ""
-
-        def word(k):
-            if e.get(f"{k}_param") and params.get(e[f"{k}_param"]):
-                return params[e[f"{k}_param"]]
-            return setting(m, e.get(f"{k}_setting") or "") or ""
-
-        subject = render_text(word("subject"), rec, m, inst, params=params, link=link).strip()[:200]
-        body = render_text(word("body"), rec, m, inst, params=params, link=link)
-        out = {"type": "email", "to": ", ".join(to), "subject": subject, "body": body}
-        ics = None
-        if e.get("ics") and rec.data.get(e["ics"]["date_field"]):
-            dur = rec.data.get(e["ics"].get("duration_field") or "") or 45
-            ics = ics_invite(uid=f"app-{inst.pk}-{rec.pk}@canopy", title=subject, day=rec.data[e["ics"]["date_field"]],
-                             at=rec.data.get(e["ics"]["time_field"]) or "09:00",
-                             minutes=int(dur) if str(dur).isdecimal() else 45,
-                             location=str(rec.data.get(e["ics"].get("location_field") or "") or ""), description=body)
-            out["invite"] = True
-        hours = float(params.get(e["delay_param"]) or 0) if e.get("delay_param") else 0
-        if space != LIVE:
-            out["status"] = "test copy — not sent"
-        elif hours > 0:
-            at = timezone.now() + timedelta(hours=hours)
-            literal = {k: v for k, v in (spec.get("set") or {}).items() if not (isinstance(v, str) and v.startswith("$"))}
-            AppScheduledEmail.objects.create(installation=inst, record=rec, action=str(spec.get("label") or "")[:40],
-                                             to=out["to"], subject=subject, body=body,
-                                             when={**(e.get("when") or {}), **literal}, send_at=at)
-            out["status"] = f"scheduled for {at:%Y-%m-%d %H:%M} UTC"
-        elif not getattr(django_settings, "WORKSPACE_APPS_SEND_EMAIL", False):
-            out["status"] = "not sent — app email is off on this server"
-        else:
-            try:
-                msg = EmailMessage(subject, body, django_settings.DEFAULT_FROM_EMAIL, to)
-                if ics:
-                    msg.attach("invite.ics", ics, "text/calendar; method=REQUEST")
-                msg.send()
-                out["status"] = "sent"
-            except Exception as exc:  # pragma: no cover — SES outage
-                out["status"] = f"failed: {exc}"[:200]
-        done.append(out)
-    return done
 
 
 def _actor_named(rec: AppRecord, field: str, user, label: str) -> bool:
@@ -1339,13 +1212,15 @@ def _ask_for_job(jobs, inst: AppInstallation, m: dict, name: str, rec: AppRecord
 def act(inst: AppInstallation, *, roles: set[str], action: str, record_id: int | None, input: dict,
         user, client_ip: str | None = None, public: bool = False, space: str = LIVE,
         manifest: dict | None = None, label: str = "", params: dict | None = None,
-        link: dict | None = None, acting_agent=None) -> dict:
+        link: dict | None = None, acting_agent=None, asks: outbox.Asks | None = None) -> dict:
     """Run one declared action. Returns the written record (as its writer may
     see it: whole for a member, `{id}` alone for an anonymous visitor or a link
     holder). `link` is a verified link (`verify_link`): its holder runs only
     that link's actions, on that link's record alone. `acting_agent`: an agent
     running it FOR `user` (an app entry, `agent_host`): `user`'s roles decide,
-    and the record's history says "<agent> for <user>"."""
+    and the record's history says "<agent> for <user>". `asks`: what the person already confirmed about
+    its emails; without it, an action whose email a person must see first raises
+    `outbox.NeedsConfirmation` and writes nothing."""
     m = manifest or manifest_for(inst, space)
     spec = m["actions"].get(action)
     if spec is None or not spec.get("enabled", True):
@@ -1454,16 +1329,26 @@ def act(inst: AppInstallation, *, roles: set[str], action: str, record_id: int |
     file_ids = [v for k, v in values.items() if k in fields and fields[k]["type"] == "file" and v]
     if file_ids:
         AppFile.objects.filter(installation=inst, space=space, pk__in=file_ids).update(claimed=True)
-    effects = [] if op == "delete" else _effects(inst, m, spec, rec, space, pvals)
-    AppRecordEvent.objects.create(
+    event = AppRecordEvent.objects.create(
         installation=inst, space=space, record=None if op == "delete" else rec, record_ref=rec.pk,
         collection=spec["collection"], action=action, op=op, changes=_masked(changes, fields, op),
-        effects=effects, actor=user if authed else None, actor_label=label, client_ip=client_ip,
+        effects=[], actor=user if authed else None, actor_label=label, client_ip=client_ip,
     )
     if op == "delete":
+        outbox.forget(outbox.about(inst, m, [rec]))
         rec.delete()
         return {"id": record_id}
     _then(inst, m, action, spec, rec, pvals, user, label, space)
+    effects = []
+    if spec.get("effects"):
+        # After the steps, so an email is written from the record as the action leaves it.
+        rec.refresh_from_db()
+        mine = asks or outbox.Asks()
+        effects = outbox.write(inst, m, action, rec, space=space, params=pvals, user=user, asks=mine)
+        if asks is None:
+            mine.settle()
+        event.effects = outbox.kept(effects)
+        event.save(update_fields=["effects"])
     if m.get("jobs"):
         from . import jobs  # noqa: PLC0415 — jobs reads this module
 
@@ -1481,11 +1366,14 @@ def act(inst: AppInstallation, *, roles: set[str], action: str, record_id: int |
 MAX_BULK = 200
 
 
+@transaction.atomic
 def act_bulk(inst: AppInstallation, *, roles: set[str], action: str, record_ids: list[int], input: dict,
-             params: dict | None, user, space: str = LIVE, manifest: dict | None = None) -> dict:
+             params: dict | None, user, space: str = LIVE, manifest: dict | None = None,
+             confirmed: bool = False) -> dict:
     """One action over many records (bulk reject): each runs alone, so one that
     is refused (already rejected) does not undo the others. Its emails render
-    per record, so each candidate's own name and job are filled in."""
+    per record, so each candidate's own name and job are filled in. More emails than
+    `outbox.BULK_CONFIRM` raise `NeedsConfirmation`, and nothing is written, until `confirmed`."""
     m = manifest or manifest_for(inst, space)
     spec = m["actions"].get(action)
     if spec is None or not spec.get("bulk"):
@@ -1493,15 +1381,18 @@ def act_bulk(inst: AppInstallation, *, roles: set[str], action: str, record_ids:
     ids = list(dict.fromkeys(int(i) for i in record_ids))
     if not ids or len(ids) > MAX_BULK:
         raise ValueError(f"name 1 to {MAX_BULK} records")
-    done, failed = [], []
+    done, failed, emails = [], [], []
+    asks = outbox.Asks(confirmed=confirmed)
     for rid in ids:
         try:
-            act(inst, roles=roles, action=action, record_id=rid, input=dict(input), params=params, user=user,
-                space=space, manifest=m)
+            out = act(inst, roles=roles, action=action, record_id=rid, input=dict(input), params=params, user=user,
+                space=space, manifest=m, asks=asks)
             done.append(rid)
+            emails += [e for e in out.get("_effects") or [] if e["type"] == "email"]
         except (Refused, ValueError) as exc:
             failed.append({"id": rid, "error": str(exc)})
-    return {"done": done, "failed": failed}
+    asks.settle(records=len(ids))
+    return {"done": done, "failed": failed, "_effects": outbox.told(emails)}
 
 
 @transaction.atomic
@@ -1739,6 +1630,20 @@ def retention_preview(inst: AppInstallation, now=None) -> list[dict]:
     return out
 
 
+def _forget_history(inst: AppInstallation, m: dict, recs: list[AppRecord]) -> None:
+    """The history kept the old values, and who its emails were to: those go too, keeping that each thing happened."""
+    outbox.forget(outbox.about(inst, m, recs))
+    events = AppRecordEvent.objects.filter(record__in=recs)
+    events.update(changes={})
+    # A visitor is labelled by the address they typed.
+    events.filter(actor__isnull=True, actor_label__contains="@").update(actor_label=ANONYMIZED)
+    AppRecord.objects.filter(pk__in=[r.pk for r in recs], created_by__isnull=True, created_by_label__contains="@") \
+        .update(created_by_label=ANONYMIZED)
+    for e in events.exclude(effects=[]):
+        e.effects = [{k: v for k, v in x.items() if k not in ("to", "subject", "body")} for x in e.effects]
+        e.save(update_fields=["effects"])
+
+
 @transaction.atomic
 def retention_apply(inst: AppInstallation, now=None) -> dict:
     """Run the installation's retention rules on its live records. Each change
@@ -1754,11 +1659,12 @@ def retention_apply(inst: AppInstallation, now=None) -> dict:
                 cc, _, cf = c.partition(".")
                 kids, key = _data_keys(AppRecord.objects.filter(installation=inst, space=LIVE, collection=cc), cf)
                 kids = kids.filter(**{key(cf): rec.pk})
-                AppRecordEvent.objects.filter(record__in=kids).update(changes={})
+                _forget_history(inst, m, list(kids))
                 kids.delete()
             if rule.get("delete"):
                 file_ids = [rec.data[k] for k, f in fields.items() if f["type"] == "file" and rec.data.get(k)]
                 AppFile.objects.filter(installation=inst, pk__in=file_ids).delete()
+                _forget_history(inst, m, [rec])
                 AppRecordEvent.objects.create(installation=inst, space=LIVE, record=None, record_ref=rec.pk,
                                               collection=rec.collection, action=f"retention:{rule['name']}",
                                               op="delete", changes={}, effects=[], actor_label="retention")
@@ -1776,8 +1682,7 @@ def retention_apply(inst: AppInstallation, now=None) -> dict:
                 data["_anonymized"] = rule["name"]
                 rec.data = data
                 rec.save(update_fields=["data"])
-                # The history kept the old values; it goes too, keeping that an event happened.
-                AppRecordEvent.objects.filter(record=rec).update(changes={})
+                _forget_history(inst, m, [rec])
                 AppRecordEvent.objects.create(installation=inst, space=LIVE, record=rec, record_ref=rec.pk,
                                               collection=rec.collection, action=f"retention:{rule['name']}",
                                               op="update", changes={k: "removed" for k in rule["anonymize"]},
@@ -1794,38 +1699,6 @@ def retention_sweep(now=None) -> dict:
         if manifest_for(inst, LIVE).get("retention"):
             out[f"{inst.workspace.slug}/{inst.key}"] = retention_apply(inst, now=now)
     return out
-
-
-def send_scheduled(now=None) -> dict:
-    """Send every held-back email that is due (the clock's entry point). One whose record
-    no longer matches what the action left it as (an un-rejected candidate, an
-    anonymized address) is cancelled, not sent; each outcome lands in the
-    record's history."""
-    now = now or timezone.now()
-    counts = {"sent": 0, "cancelled": 0, "failed": 0}
-    due = (AppScheduledEmail.objects.filter(status=AppScheduledEmail.SCHEDULED, send_at__lte=now)
-           .select_related("installation", "record"))
-    for row in due[:500]:
-        rec, inst = row.record, row.installation
-        to = [a.strip() for a in row.to.split(",") if _EMAIL.match(a.strip())]
-        if not inst.enabled or not _matches(rec.data, row.when) or not to:
-            row.status, row.note = AppScheduledEmail.CANCELLED, "the record changed before it was due"
-        elif not getattr(django_settings, "WORKSPACE_APPS_SEND_EMAIL", False):
-            row.status, row.note = AppScheduledEmail.FAILED, "not sent — app email is off on this server"
-        else:
-            try:
-                EmailMessage(row.subject, row.body, django_settings.DEFAULT_FROM_EMAIL, to).send()
-                row.status, row.sent_at = AppScheduledEmail.SENT, now
-            except Exception as exc:  # noqa: BLE001 — one failed send must not stop the rest
-                row.status, row.note = AppScheduledEmail.FAILED, f"failed: {exc}"[:200]
-        row.save(update_fields=["status", "note", "sent_at"])
-        counts[row.status] += 1
-        AppRecordEvent.objects.create(
-            installation=inst, space=LIVE, record=rec, record_ref=rec.pk, collection=rec.collection,
-            action=f"{row.action}"[:31] + " (email)", op="email", changes={},
-            effects=[{"type": "email", "to": row.to, "subject": row.subject,
-                      "status": row.status if not row.note else row.note}], actor_label="scheduled")
-    return counts
 
 
 def subject_export(inst: AppInstallation, *, email: str) -> dict:
@@ -1867,6 +1740,9 @@ def subject_export(inst: AppInstallation, *, email: str) -> dict:
     for cname, recs in found.items():
         out["records"][cname] = [{**_row(r), "history": [
             {"action": e.action, "at": e.at.isoformat(), "by": e.actor_label} for e in r.events.all()]} for r in recs]
+    out["emails"] = [{"name": e.name, "to": e.to, "subject": e.subject, "text": e.body, "status": outbox.status(e),
+                      "at": e.created_at.isoformat()}
+                     for e in AppEmail.objects.filter(installation=inst, to_hash=email_control.to_hash(email))]
     if encrypted_records.collections(m):
         # canopy cannot look inside these: someone who holds the key must.
         out["not_searched_encrypted"] = sorted(encrypted_records.collections(m))

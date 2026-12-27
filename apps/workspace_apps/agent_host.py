@@ -16,6 +16,7 @@ from apps.workspaces import permissions as perms
 
 from . import access, encrypted_records, services
 from . import tasks as app_tasks
+from .app_email.outbox import NeedsConfirmation
 from .models import AppInstallation
 
 LIVE = services.LIVE
@@ -134,8 +135,12 @@ class Host:
         inst = _inst(workspace, key)
         roles = _roles(inst, user)
         _refuse_encrypted(inst, (inst.manifest["actions"].get(action) or {}).get("collection", ""))
-        return _call(services.act, inst, roles=roles, action=action, record_id=record, input=input or {},
-                     user=user, space=LIVE, params=params, acting_agent=agent)
+        try:
+            return _call(services.act, inst, roles=roles, action=action, record_id=record, input=input or {},
+                         user=user, space=LIVE, params=params, acting_agent=agent)
+        except NeedsConfirmation as exc:
+            raise app_entries.Refused("this sends an email the person must read first: they run it themselves in "
+                                      "the app, where canopy shows them who gets it and what it says") from exc
 
     def tasks_query(self, workspace: str, key: str, user, *, status: str = "", category: str = "",
                     due_after: str = "", due_before: str = "", template: str = "", recurring: str = "",

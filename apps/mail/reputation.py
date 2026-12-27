@@ -31,6 +31,20 @@ _STATUS = {"Delivery": MailMessage.DELIVERED, "Bounce": MailMessage.BOUNCED,
            "Complaint": MailMessage.COMPLAINED, "Reject": MailMessage.REJECTED}
 
 
+#: Callables `event -> bool`: who sent mail through canopy's configuration set for something other than a mail
+#: domain (a workspace app), registered from an AppConfig.ready. True: the event was theirs, and is stored.
+_SENDERS: list = []
+
+
+def register_sender(fn) -> None:
+    if fn not in _SENDERS:
+        _SENDERS.append(fn)
+
+
+def claimed(event: dict) -> bool:
+    return any(fn(event) for fn in _SENDERS)
+
+
 def _domain_of(source) -> MailDomain | None:
     """Exact-match the sending domain; subdomain senders (bounce.x.com) are not tenant sends."""
     if not isinstance(source, str):

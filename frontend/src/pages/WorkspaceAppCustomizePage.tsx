@@ -165,6 +165,10 @@ export default function WorkspaceAppCustomizePage() {
       <PageHeader title={`Customize ${app.name}`} subtitle={<>
           Live: version {app.live_version}, on the {app.template} template {app.template_version}. Your changes are kept apart from the
           template, so its updates still reach you.</>} />
+      {Object.values(app.manifest?.actions ?? {}).some((x) => ((x as { effects?: unknown[] }).effects ?? []).length > 0) && (
+        <p className="text-sm">This app can write to people. <Link className="font-medium underline" to={scoped(`/apps/${app.key}/customize/email`)}>
+          {app.email_on ? 'Its email is on: see what it sends' : 'Its email is off: read the messages and turn it on'}</Link>.</p>
+      )}
       {error && <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
       {notice && <div className="rounded-md border border-border bg-muted p-3 text-sm">{notice}</div>}
 
