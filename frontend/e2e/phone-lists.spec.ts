@@ -35,3 +35,12 @@ for (const path of LISTS) {
     expect(wide).toEqual([])
   })
 }
+
+test('a workspace with a long name keeps the top bar on the screen', async ({ page }) => {
+  await page.goto('/w/dimagi/agents')
+  const picker = page.getByRole('combobox', { name: 'Workspace' })
+  await picker.evaluate((el: HTMLSelectElement) => { el.selectedOptions[0].text = 'A workspace with quite a long name' })
+  const menu = await page.getByRole('button', { name: 'Toggle navigation menu' }).boundingBox()
+  expect(menu!.x + menu!.width).toBeLessThanOrEqual(390)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})

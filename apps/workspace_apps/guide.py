@@ -270,7 +270,7 @@ LIMITS: canopy refuses what is over one and says so; it never shortens it. Up to
 one, 150 actions, 30 pages. A label or title 120 characters, a help text 300, the app's description 2,000, a
 version's `note` 300, a change's `intent` 1,000. A delayed email waits at most 336 hours (14 days): offer no
 longer choice. One person may upload 20 files an hour to an app. One request carries at most 2.5 MB, so a
-bundle's files go in batches (…/bundle-blobs) and one file is at most about 1.9 MB.
+bundle's files go in batches (POST /api/workspace-app-bundles/{workspace}/blobs) and one file is at most about 1.9 MB.
 
 A WHOLE NEW VERSION: changes never reach an app's `connections`, `browser` or `host_events`. For an app the
 workspace installed from its own manifest, a maintainer (a person or an agent an admin named on

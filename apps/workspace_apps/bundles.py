@@ -4,7 +4,7 @@ JSX file, so an existing web UI runs in canopy almost unchanged (docs/architectu
 
 * **Upload is a plain list.** `[{path, content_base64 | text | sha256}]`, the same for every route
   that releases a template version (`attach`). A file given by `sha256` was sent earlier through
-  `POST /api/workspace-apps/{ws}/bundle-blobs` (`store_blobs`), which is how a bundle larger than one
+  `POST /api/workspace-app-bundles/{ws}/blobs` (`store_blobs`), which is how a bundle larger than one
   request body (`DATA_UPLOAD_MAX_MEMORY_SIZE`) arrives: blobs in batches, then the list by hash.
 * **The server writes the manifest's `bundle`, never the author.** `attach` drops whatever `bundle`
   a raw manifest carries and sets `{id, size, files}` from the files it stored, so a manifest cannot
@@ -182,7 +182,7 @@ def build(raw) -> dict:
             sha = str(item["sha256"])
             blob = AppBundleBlob.objects.filter(sha256=sha).values_list("size", flat=True).first() if _SHA.match(sha) else None
             if blob is None:
-                _fail(f"{where}.sha256", "no uploaded file has that hash (send it to bundle-blobs first)")
+                _fail(f"{where}.sha256", "no uploaded file has that hash (send it to POST /api/workspace-app-bundles/{workspace}/blobs first)")
             size = blob
         else:
             sha, size = _store(data), len(data)

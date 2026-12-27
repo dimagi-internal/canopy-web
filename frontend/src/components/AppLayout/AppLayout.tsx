@@ -268,7 +268,8 @@ function WorkspaceSwitcher() {
     return (
       <select
         aria-label="Workspace"
-        className="max-w-40"
+        // It gives way when the bar is full (a phone); the buttons beside it never do.
+        className="min-w-0 max-w-40"
         value={onHome ? (homeScope && shown(homeScope)) : (active ? shown(active) : '')}
         onChange={(e) => {
           const v = e.target.value

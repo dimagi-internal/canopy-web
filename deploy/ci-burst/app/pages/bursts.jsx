@@ -1,23 +1,23 @@
 // Ask for a burst, watch it, wind it down. Asking makes a request a workspace owner approves with a passkey;
 // then canopy runs the job (canopy-web: deploy/ci-burst/burst.py), which does the work and reports the numbers back.
-const RATE = 0.25 // dollars per machine-hour: a 4-core machine, its disk and address
+const RATE = '0.25' // dollars per machine-hour: a 4-core machine, its disk and address
 const LIVE = ['asked', 'requested', 'running', 'winding_down']
 const LABEL = { asked: 'Waiting for approval', requested: 'Starting', running: 'On', winding_down: 'Winding down', done: 'Finished', failed: "Didn't work", cancelled: 'Cancelled' }
 const TONE = { asked: 'warning', requested: 'warning', running: 'success', winding_down: 'warning', done: 'default', failed: 'destructive', cancelled: 'default' }
-const money = (n) => `$${n < 10 ? n.toFixed(2) : Math.round(n)}`
+const dollars = (n) => money.format(n, { currency: 'USD', places: money.compare(n, 10) < 0 ? 2 : 0 })
 const clock = (t) => (t ? new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '')
 const day = (t) => (t ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '')
 const names = (t) => (t || '').split(/[\s,]+/).filter(Boolean)
 const tokenLink = (n) => 'https://github.com/settings/personal-access-tokens/new?' + new URLSearchParams({
   name: n, target_name: 'dimagi-internal', expires_in: '90', administration: 'write', actions_variables: 'write', actions: 'read' })
-const spent = (b) => ((b.machine_minutes || 0) / 60) * RATE
+const spent = (b) => money.divide(money.times(b.machine_minutes, RATE), 60, 4)
 
 function Start({ act, busy, repos }) {
   const [hours, setHours] = useState('3')
   const [machines, setMachines] = useState('16')
   const [off, setOff] = useState([])
   const picked = repos.filter((r) => !off.includes(r))
-  const most = Number(hours) * Number(machines) * RATE
+  const most = money.times(money.times(hours, machines), RATE)
   return (
     <Card title="Start a burst">
       <Stack gap={3}>
@@ -38,7 +38,7 @@ function Start({ act, busy, repos }) {
         <div>
           <Button tone="primary" disabled={busy || !picked.length}
             onClick={() => act('start', { input: { hours: Number(hours), machines: Number(machines), repos: picked.join(', ') } })}>
-            Ask to start, up to {money(most)}
+            Ask to start, up to {dollars(most)}
           </Button>
         </div>
         <p className="text-sm text-muted-foreground">Nothing starts until a workspace owner approves it with a passkey. It winds itself down when the time is up, and you can stop it sooner.</p>
@@ -96,7 +96,7 @@ function Now({ b, act, busy, may }) {
           <Stat label="Machines ready" value={`${b.online || 0} of ${b.machines}`} />
           <Stat label="Running a job" value={b.busy || 0} />
           <Stat label="Jobs waiting for one" value={b.waiting || 0} />
-          <Stat label="Spent so far" value={money(spent(b))} hint="estimate" />
+          <Stat label="Spent so far" value={dollars(spent(b))} hint="estimate" />
         </Grid>
         <p className="text-sm text-muted-foreground">Started by {b.requested_by} at {clock(b.requested_at)}{b.seen_at ? `. Updated ${clock(b.seen_at)}.` : '.'}</p>
       </Stack>
@@ -137,7 +137,7 @@ function View({ data, app, canopy }) {
           { key: 'requested_at', label: 'Started', render: (b) => day(b.requested_at) },
           { key: 'requested_by', label: 'By' },
           { key: 'machines', label: 'Machines' },
-          { key: 'cost', label: 'Cost', render: (b) => money(spent(b)) },
+          { key: 'cost', label: 'Cost', render: (b) => dollars(spent(b)) },
           { key: 'status', label: 'Result', render: (b) => <Badge tone={TONE[b.status]}>{LABEL[b.status]}</Badge> },
           { key: 'message', label: 'Note' },
         ]} />
