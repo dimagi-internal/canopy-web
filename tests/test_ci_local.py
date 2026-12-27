@@ -26,6 +26,9 @@ def branch(tmp_path):
     shutil.copy(ROOT / ".github/workflows/ci.yml", tmp_path / ".github/workflows/ci.yml")
     (tmp_path / "scripts").mkdir()
     shutil.copy(ROOT / "scripts/ci_scope.py", tmp_path / "scripts/ci_scope.py")
+    for reader in ("tests/test_reads_the_guide.py", "runner/ec2/tests/test_reads_the_guide.py"):
+        (tmp_path / reader).parent.mkdir(parents=True)
+        (tmp_path / reader).write_text('GUIDE = "docs/guide.md"\n')
     git("init", "-q")
     git("add", "-A")
     git("commit", "-qm", "main")
@@ -57,8 +60,8 @@ GUARDS = ["Guard tests, 1 of 2", "Guard tests, 2 of 2"]
 
 def test_a_backend_change_runs_its_test_files_and_the_whole_backend_suite(branch):
     parts, only_ci = branch("apps/agents/models.py", "tests/test_agents.py")
-    assert _titles(parts) == ["PR fast checks", *GUARDS, "The test files this PR changed", *BACKEND]
-    assert _step(parts, "The test files this PR changed").env["CHANGED"] == "tests/test_agents.py"
+    assert _titles(parts) == ["PR fast checks", *GUARDS, "The test files this PR changed, or that read a doc it changed", *BACKEND]
+    assert _step(parts, "The test files this PR changed, or that read a doc it changed").env["CHANGED"] == "tests/test_agents.py"
     assert "PR frontend checks" not in _titles(parts) and "Frontend tests" not in _titles(parts)
     assert only_ci == {"Browser specs", "Run the migration tests"}
 
@@ -82,10 +85,20 @@ def test_a_frontend_change_runs_the_related_tests_the_source_walks_and_the_whole
     assert "Run cloud_runner tests" not in names
 
 
+def test_a_doc_change_runs_the_docs_checks_and_the_tests_that_read_it(branch):
+    parts, _ = branch("docs/guide.md")
+    assert "tests/test_docs_evidence.py" in _step(parts, "The docs' own checks").env["CHECKS"]
+    changed = _step(parts, "The test files this PR changed, or that read a doc it changed")
+    assert changed.env["CHANGED"] == "tests/test_reads_the_guide.py"
+    others = _step(parts, "The runner and package tests that read those docs")
+    assert others.env["OTHERS"] == "runner/ec2 tests/test_reads_the_guide.py"
+
+
 def test_every_step_a_merge_waits_for_runs_here_or_is_named_with_its_reason(branch):
     """With everything changed, each shell step of the jobs behind the required check is in a part, chose
     the parts, prepares the machine, or is one only CI can run."""
-    parts, only_ci = branch("a_new_directory/x.py", "frontend/src/App.test.tsx", "tests/test_agents.py")
+    parts, only_ci = branch("a_new_directory/x.py", "frontend/src/App.test.tsx", "tests/test_agents.py",
+                            "docs/guide.md")
     placed = {s.name for _, steps in parts for s in steps} | ci_local.SETUP | set(ci_local.ONLY_IN_CI)
     left_out = set()
     for event in (ci_local.PR, ci_local.QUEUE):

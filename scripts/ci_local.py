@@ -43,7 +43,7 @@ ONLY_IN_CI = {
 #: Steps that only prepare GitHub's machine; `_prepare` does what is needed here.
 SETUP = {"Set up Python", "Sync dependencies", "Install dependencies", "Start PostgreSQL for the changed test files"}
 #: Steps long enough to be parts of their own: how many. The backend suite is `backend_parts`.
-PARTS = {"Guard tests": 2, "The test files this PR changed": 1}
+PARTS = {"Guard tests": 2, "The test files this PR changed, or that read a doc it changed": 1}
 BACKEND = "Run pytest"
 #: The whole frontend suite, and into how many: one process running all of it can outgrow node's memory.
 VITEST, VITEST_PARTS = "npm run test", 3
@@ -146,12 +146,12 @@ def plan(base: str, root: Path = ROOT) -> tuple[list[tuple[str, list[Step]]], di
             context: dict[str, object] = {"github.event_name": event, "github.event.pull_request.base.sha": base,
                                           "matrix.shard": 1}
             choosers = decided_by(job)
-            chosen = [s for s in job["steps"] if s.get("id") in choosers and "run" in s]
-            for step in steps_of({**job, "steps": chosen}, context):
-                code, answers = _shell(step, base, root, quiet=True)
-                if code:
-                    sys.exit(f"ci_local: `{step.name}` of `{job['name']}` failed, so what CI would run is unknown")
-                context |= {f"steps.{step.id}.outputs.{k}": v for k, v in answers.items()}
+            for chooser in (s for s in job["steps"] if s.get("id") in choosers and "run" in s):
+                for step in steps_of({**job, "steps": [chooser]}, context):  # one may use the answers before it
+                    code, answers = _shell(step, base, root, quiet=True)
+                    if code:
+                        sys.exit(f"ci_local: `{step.name}` of `{job['name']}` failed, so what CI would run is unknown")
+                    context |= {f"steps.{step.id}.outputs.{k}": v for k, v in answers.items()}
             if job["name"] in ONLY_IN_CI:
                 if steps_of({**job, "steps": [s for s in job["steps"] if s.get("id") not in choosers]}, context):
                     only_ci[job["name"].partition(" (")[0]] = ONLY_IN_CI[job["name"]]
