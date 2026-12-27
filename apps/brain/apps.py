@@ -20,7 +20,7 @@ class BrainConfig(AppConfig):
         ticks.register("brain.disclosure", _disclosure, 60 * 60)
         # The shadow auto-decider says what it would decide for each open finding, and changes nothing (`autodecide`).
         ticks.register("brain.autodecide.shadow", _shadow, 60 * 60)
-        # Each week's random audits are drawn once per target (`audits.draw`; a later call that week draws nothing).
+        # Each week's round of random audits is drawn once per workspace (`audits.draw`; a later call draws nothing).
         ticks.register("brain.audits.draw", _draw_audits, 6 * 60 * 60)
         # The knowledge graph follows its origins (outputs, projects, HCP entries); only an origin that changed is
         # written. Then the consolidation pass proposes merges and contradictions for a person to decide.

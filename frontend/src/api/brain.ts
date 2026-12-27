@@ -78,22 +78,12 @@ export async function setBrainLevel(ws: string, level: BrainLevelName, days: num
   return unwrap(res, 'Could not change how hard learning works') as BrainAutonomy
 }
 
-export type BrainAudits = components['schemas']['BrainAuditsOut']
-export type BrainAudit = components['schemas']['BrainAuditOut']
-export type BrainAuditLabel = components['schemas']['BrainAuditLabelIn']
+export type BrainProgress = components['schemas']['BrainProgressOut']
 
-/** The randomly drawn findings and sessions waiting for you to label (`GET /api/brain/audits`). */
-export async function getBrainAudits(ws: string): Promise<BrainAudits> {
-  const res = await apiV2.GET('/api/brain/audits', { headers: pin(ws) })
-  return unwrap(res, 'Failed to load your audits') as BrainAudits
-}
-
-/** Label one drawn finding (right / wrong / unsure) or session (issues with their types / none). */
-export async function labelBrainAudit(ws: string, id: number, label: BrainAuditLabel): Promise<BrainAudit> {
-  const res = await apiV2.POST('/api/brain/audits/{audit_id}/label', {
-    params: { path: { audit_id: id } }, body: label, headers: pin(ws),
-  })
-  return unwrap(res, 'Could not save the label') as BrainAudit
+/** Is Brain getting better, part by part: now against before (`GET /api/brain/progress`). */
+export async function getBrainProgress(ws: string): Promise<BrainProgress> {
+  const res = await apiV2.GET('/api/brain/progress', { headers: pin(ws) })
+  return unwrap(res, 'Could not load how Brain is doing') as BrainProgress
 }
 
 export type LearningReads = components['schemas']['LearningReadsOut']

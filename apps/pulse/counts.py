@@ -87,9 +87,10 @@ class Counts:
     #: weighted squared error of the stated confidence against right (1) or wrong (0), and its weight
     audit_brier: float = 0.0
     audit_brier_weight: float = 0.0
-    #: sessions audited, problems the person named in them, and how many of those the learner also found (by type)
+    #: sessions audited, problems named in them, those in sessions Brain had read, and how many of these it had found
     audit_sessions: float = 0.0
     audit_issues: float = 0.0
+    audit_read_issues: float = 0.0
     audit_caught: float = 0.0
 
 
@@ -316,8 +317,10 @@ def _count_outcomes(out: dict[str, Counts], slugs: list[str], weeks: list[Week],
 
 
 def _count_audit(c: Counts, meta: dict) -> None:
-    """One labelled audit into its week, weighted. Recall matches by type: each problem the person named counts as
-    caught when the learner raised a finding of that type citing the session (as many times as it did)."""
+    """One finished label into the week it was made, weighted. Those about the weeks before a round's are left out:
+    they are there to be compared within the round (`brain.progress`). Recall counts only sessions Brain had read."""
+    if meta.get("before"):
+        return
     w = float(meta.get("weight") or 1.0)
     if meta.get("kind") == "finding":
         verdict = meta.get("verdict")
@@ -331,11 +334,9 @@ def _count_audit(c: Counts, meta: dict) -> None:
             c.audit_brier += w * (conf - right) ** 2
             c.audit_brier_weight += w
     elif meta.get("kind") == "session":
+        n = int(meta.get("issues") or 0)
         c.audit_sessions += w
-        named = list(meta.get("issue_types") or [])
-        found = list(meta.get("learner_types") or [])
-        c.audit_issues += w * len(named)
-        for t in named:
-            if t in found:
-                found.remove(t)
-                c.audit_caught += w
+        c.audit_issues += w * n
+        if meta.get("read"):
+            c.audit_read_issues += w * n
+            c.audit_caught += w * int(meta.get("caught") or 0)

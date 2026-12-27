@@ -33,7 +33,7 @@ procedure) reads and writes layer 3 through the API and never reaches past it.
   it was true in the world, `recorded_at`/`superseded_at` when canopy believed it. A change in the world closes
   `valid_to`; a correction supersedes. Nothing is overwritten: `as_of` answers what was true then (as canopy believes now), `known_at` what
   canopy itself believed then.
-  `confidence` comes from the finding's judgment; `verification` from a blind audit's label first, then people's
+  `confidence` comes from the finding's judgment; `verification` from people's
   decisions (accepted or done: confirmed; dismissed: refuted). `basis` is HCP's `declarationType`: `inferred` (a
   learner concluded it), `attested` (a decided status, a fix, a project's record), `declared` (an agent's own lesson,
   a person's own HCP entry). Every fact is cited as `fact:<id>` (`cite`), so an answer built on the graph names what
@@ -146,7 +146,7 @@ The graph serves dedicated Brain runs and questions someone asks; it is not put 
   `knowledge_learned`), from an agent's own login in its own turn, for an output it may read: `agent:<slug> learned
   <problem|practice|pattern|risk>` in the agent's namespace, read by the agent and its owner while they may read the
   output. Which lessons reached which agents, and whether the problem came back after, is then a query.
-* **Audits verify**: a blind random audit's label (right/wrong) outranks a person's decision as a fact's verification.
+* **Audits do not verify**: a random audit's label is an agent's; it measures learning and confirms no fact.
 
 ## What comes next
 

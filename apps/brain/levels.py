@@ -13,7 +13,7 @@ manager pins and the workspaces below it they manage:
 * **output**: what was raised in the window, and every live output by kind;
 * **loop**: decided and done in the window (first decisions and fixes, from Brain's record, `facts`), open now and
   open past `STALE_DAYS`, and the median days to decide and to fix;
-* **quality**, where it exists: predictions checked and held, and audit precision once labels exist.
+* **quality**, where it exists: predictions checked and held, and how many findings a random audit found right.
 
 The agent and app levels have no learner of their own: they are system findings grouped by what the finding says the
 fix belongs to (`body.fix_belongs.agent` / `.repo`), each name folded conservatively (`agent_of`, `repo_of`). Teams

@@ -78,7 +78,7 @@ def started_today(slugs, now=None) -> int:
 
 def fixes_judged(slugs, now=None, *, days: int = opinions.WATCH_DAYS) -> tuple[int, int]:
     """(held, judged) over the recent fixes in the workspaces `slugs` that have had `days` to fail."""
-    got = _judged(slugs, now, days)
+    got = judged(slugs, now, days)
     return sum(held for *_, held in got), len(got)
 
 
@@ -86,7 +86,7 @@ def reasons(slugs, now=None) -> list[dict]:
     """The fixes `fixes_judged` counts, by whether each held and what the last check that agrees said (`judgment.MISSED`,
     `HELD`). It explains the count and is no part of it."""
     said = Counter()
-    for out, at, held in _judged(slugs, now, opinions.WATCH_DAYS):
+    for out, at, held in judged(slugs, now, opinions.WATCH_DAYS):
         checks = [s for s in (out.judgment or {}).get("scored") or [] if isinstance(s, dict) and s.get("at")
                   and bool(s.get("held")) == held and dt.datetime.fromisoformat(s["at"]) > at]
         said[held, (checks[-1].get("because") or "not_said") if checks else "unchecked"] += 1
@@ -94,7 +94,7 @@ def reasons(slugs, now=None) -> list[dict]:
             sorted(said.items(), key=lambda x: (x[0][0], -x[1], x[0][1]))]
 
 
-def _judged(slugs, now, days: int) -> list[tuple[BrainOutput, dt.datetime, bool]]:
+def judged(slugs, now, days: int) -> list[tuple[BrainOutput, dt.datetime, bool]]:
     """(the finding, when it was marked done, whether that fix held) per judged fix."""
     now = now or timezone.now()
     history: dict[int, list] = defaultdict(list)

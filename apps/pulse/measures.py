@@ -165,15 +165,15 @@ MEASURES: tuple[Measure, ...] = (
             "The effective number of people whose sessions Brain read: 1 when it learns from one person, more when "
             "evenly from more.", _effective_people_measure, href="brain"),
     Measure("audit_precision_pct", LEARNING, "Findings right (random audit)", PERCENT, UP,
-            "Of findings drawn at random from everything Brain raised and labelled by a person who did not see how "
-            "sure it was, the weighted share that were right. Unlike acceptance, nobody chose which to judge.",
+            "Of findings drawn at random from everything Brain raised and judged by an agent that did not see how "
+            "sure it was, the weighted share that were real problems. Unlike acceptance, nobody chose which to judge.",
             lambda c, p: _pct(c.audit_right, c.audit_right + c.audit_wrong), headline=True, href="brain"),
     Measure("audit_recall_pct", LEARNING, "Problems Brain caught (random audit)", PERCENT, UP,
-            "Of the problems a person named in sessions drawn at random from what Brain read, without seeing what it "
-            "found, the weighted share Brain had also raised.",
-            lambda c, p: _pct(c.audit_caught, c.audit_issues), headline=True, href="brain"),
+            "Of the problems an agent named in sessions drawn at random, without seeing what Brain found, the weighted "
+            "share Brain had also raised, over the sessions it had read.",
+            lambda c, p: _pct(c.audit_caught, c.audit_read_issues), headline=True, href="brain"),
     Measure("audit_incidence", LEARNING, "Problems per audited session", NUMBER, DOWN,
-            "Problems a person named per randomly drawn session: the outcome Brain exists to bring down.",
+            "Problems an agent named per session drawn at random, read by Brain or not: the outcome Brain exists to bring down.",
             lambda c, p: round(c.audit_issues / c.audit_sessions, 2) if c.audit_sessions else None, href="brain"),
     Measure("audit_brier", LEARNING, "Calibration error", NUMBER, DOWN,
             "How far Brain's stated confidence was from whether audited findings were right (the Brier score: 0 is "

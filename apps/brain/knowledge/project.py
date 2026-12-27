@@ -26,7 +26,7 @@ from apps.events import activity
 from apps.events.models import Activity
 from apps.products.models import ProductArea
 
-from ..models import BrainAudit, BrainOutput, KnowledgeAssertion, KnowledgeEvidence, LearningGroup
+from ..models import BrainOutput, KnowledgeAssertion, KnowledgeEvidence, LearningGroup
 from . import vocabulary as v
 from .postgres import PostgresGraphStore
 from .store import Desired, Evidence, GraphStore, Ref, signature_of
@@ -62,13 +62,9 @@ def _confidence(out: BrainOutput) -> float | None:
     return float(c) if isinstance(c, (int, float)) and 0 <= c <= 1 else None
 
 
-def _verification(out: BrainOutput, audited: str | None) -> str:
-    """A blind random audit's label outranks a decision: it was drawn without choosing and labelled without seeing the
-    learner's confidence (`audits`). Then a person's decision: accepted or done confirms, dismissed refutes."""
-    if audited == BrainAudit.RIGHT:
-        return KnowledgeAssertion.CONFIRMED
-    if audited == BrainAudit.WRONG:
-        return KnowledgeAssertion.REFUTED
+def _verification(out: BrainOutput) -> str:
+    """A person's decision: accepted or done confirms, dismissed refutes. A random audit's label (`audits`) is an
+    agent's: it measures learning and confirms nothing."""
     return _VERIFIED.get(out.status, KnowledgeAssertion.UNVERIFIED)
 
 
@@ -90,16 +86,15 @@ def stated(out: BrainOutput, agents: dict, names: dict) -> list[tuple[str, Ref]]
 
 
 def output_facts(out: BrainOutput, *, first_decided=None, agents: dict | None = None, names: dict | None = None,
-                 roots: dict | None = None, audited: str | None = None) -> list[Desired]:
+                 roots: dict | None = None) -> list[Desired]:
     """The facts output `out` states now. `first_decided` is when it first left `open`; `agents` slug -> exists;
-    `names` (type, key) -> name for records; `roots` output pk -> the output it was merged into; `audited` its latest
-    audit label; all prefetched by `sync`."""
+    `names` (type, key) -> name for records; `roots` output pk -> the output it was merged into; all prefetched by `sync`."""
     if out.kind not in v.OUTPUT_TYPES or out.merged_into_id:
         return []
     agents, names, roots = agents or {}, names or {}, roots or {}
     me = output_ref(out.pk, out.kind)
     ev = (Evidence(KnowledgeEvidence.OUTPUT, out.pk),)
-    common = {"evidence": ev, "confidence": _confidence(out), "verification": _verification(out, audited),
+    common = {"evidence": ev, "confidence": _confidence(out), "verification": _verification(out),
               "state": _STATE.get(out.state, KnowledgeAssertion.WITHDRAWN)}
     t0 = out.created_at
     facts = [Desired(me, "observed_in", object=Ref(v.WORKSPACE, out.workspace_id, name=out.workspace_id),
@@ -267,16 +262,11 @@ def _origins(output_ids=None, project_ids=None, hcp_ids=None) -> dict[str, tuple
     stated_projects = {key for o in outs for pred, (typ, key) in _stated_raw(o) if typ == v.PROJECT}
     names.update({(v.PROJECT, str(pk)): n for pk, n in AgentProject.objects.filter(
         pk__in=[int(k) for k in stated_projects if k.isdecimal()]).values_list("pk", "name")})
-    audited = {}
-    for oid, verdict in (BrainAudit.objects.filter(kind=BrainAudit.FINDING, output__in=[o.pk for o in outs])
-                         .exclude(verdict__in=["", BrainAudit.UNSURE]).order_by("labelled_at")
-                         .values_list("output_id", "verdict")):
-        audited[oid] = verdict                     # the latest label wins
     names.update({(v.GROUP, str(pk)): n for pk, n in LearningGroup.objects.filter(
         pk__in=[int(o.subject) for o in outs if o.subject_type == "group" and o.subject.isdecimal()])
         .values_list("pk", "name")})
     origins = {f"output:{o.pk}": (o.workspace_id, output_facts(o, first_decided=decided.get(o.pk), agents=agents,
-                                                                names=names, roots=roots, audited=audited.get(o.pk)))
+                                                                names=names, roots=roots))
                for o in outs}
     projects = AgentProject.objects.prefetch_related("member_agents", "people")
     if project_ids is not None:
