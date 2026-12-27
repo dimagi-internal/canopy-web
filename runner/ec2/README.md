@@ -447,7 +447,7 @@ the live stack, not an edge case.
 ## Disk
 A box fills with plugin versions, package caches and checkouts, so it cleans up after itself:
 - bootstrap step 4b (`prune_caches.py`, every service start and daily self-refresh)
-  keeps each plugin's installed version(s) plus the newest one other and deletes
+  keeps each plugin's installed version(s), the newest one other and any a live session uses, and deletes
   the rest (nothing at all if `installed_plugins.json` is unreadable), cleans npm's
   cache past 500 MB, runs `uv cache prune` and `pre-commit gc`. The sweep's own run
   passes `--idle` (no turn is running), and then a uv cache past 2 GB (`--uv-max-mb`)

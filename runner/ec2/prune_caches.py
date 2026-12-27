@@ -12,7 +12,8 @@ every self-refresh, which turns may be running beside:
 
   * plugin cache: per plugin, keep every version `installed_plugins.json` points
     at (any scope) plus the newest KEEP_NEWEST others by mtime — a margin for a
-    session that started on the previous version — and delete the rest. If the
+    session that started on the previous version — and any a live session is using
+    (`in_use`), and delete the rest. If the
     install record cannot be read, delete NOTHING: guessing what is installed is
     how a prune deletes the plugin a turn is about to load.
   * npm: `npm cache clean --force` once ~/.npm/_cacache passes NPM_MAX_MB. It is
@@ -85,6 +86,35 @@ def installed_paths(record: pathlib.Path) -> set[pathlib.Path] | None:
     return out
 
 
+def in_use(version: pathlib.Path, *, proc: pathlib.Path = pathlib.Path("/proc")) -> bool:
+    """Is a live session using this version? Claude Code leaves `.in_use/<pid>` in each version it
+    loads, `{"pid", "procStart"}` (the process's start, /proc/<pid>/stat field 22), and takes it
+    away when it ends; a killed one leaves it, so the process itself is asked. What cannot be told
+    counts as in use, so it is kept."""
+    try:
+        marks = list((version / ".in_use").iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    for mark in marks:
+        if not mark.name.isdigit():
+            continue
+        try:
+            started = (proc / mark.name / "stat").read_text().rsplit(")", 1)[1].split()[19]
+        except (FileNotFoundError, ProcessLookupError):
+            continue   # it ended
+        except (OSError, IndexError):
+            return True
+        try:
+            said = str(json.loads(mark.read_text()).get("procStart") or "")
+        except (OSError, ValueError, AttributeError):
+            said = ""
+        if not said or said == started:
+            return True   # else the pid is another process's now
+    return False
+
+
 def plan_plugin_prune(cache: pathlib.Path, installed: set[pathlib.Path],
                       keep_newest: int = KEEP_NEWEST) -> list[pathlib.Path]:
     """The version directories to delete. Layout: cache/<mp>/<plugin>/<version>/."""
@@ -96,7 +126,7 @@ def plan_plugin_prune(cache: pathlib.Path, installed: set[pathlib.Path],
             versions = [v for v in plugin.iterdir() if v.is_dir() and not v.is_symlink()]
             spare = [v for v in versions if v.resolve() not in installed]
             spare.sort(key=lambda v: v.stat().st_mtime, reverse=True)
-            doomed.extend(spare[keep_newest:])
+            doomed.extend(v for v in spare[keep_newest:] if not in_use(v))
     return doomed
 
 

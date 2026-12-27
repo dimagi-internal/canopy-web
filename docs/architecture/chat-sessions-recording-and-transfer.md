@@ -195,7 +195,7 @@ and ignored files never travel.
   chat one turn per try (`handoff.fetch_late_clones`), and closes again a chat that was closed.
 - **What the person sees.** A move's prompt opens with `handoff.MOVE_MARK` and one plain
   line (`handoff.move_notice`: where to, by fleet and short machine id, and whether the
-  work came); the chat draws that line and folds the rest under "What the agent was told"
+  work came, with up to three clones or temporary files that stayed named and the rest counted); the chat draws that line and folds the rest under "What the agent was told"
   (`frontend/packages/canopy-ui/src/chat/MessageItem.tsx::describeMove`). An idle session's agent is told to answer a clean move
   in one line (`handoff.REPLY_RULE`).
 - **The transfer turn runs first.** Until it has been claimed, the claim holds every

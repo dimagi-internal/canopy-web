@@ -88,6 +88,9 @@ def all_full(runners) -> Full | None:
 ROOM_MB = 6 * 1024
 #: ... and while work on it waited for a processor less than this share of the last minute.
 BUSY_CPU_WAIT_PCT = 50.0
+#: Badly short of processors: work already there runs slowly or times out, so a new turn is held
+#: for a moment while another machine can have it (`routing_orders._spared`).
+STARVED_CPU_WAIT_PCT = 80.0
 #: What a turn claimed since the box's last sample is taken to hold, as that sample cannot
 #: show it (the 95th percentile of a turn's average). So a burst inside one minute spreads.
 NEW_TURN_MB = 1024
@@ -128,6 +131,12 @@ class Room:
     def has(self) -> bool:
         """It could take a heavy turn now."""
         return self.has_memory and (self.cpu_wait_pct or 0) < BUSY_CPU_WAIT_PCT
+
+    @property
+    def starved(self) -> bool:
+        """Its own numbers say work there waits badly for a processor. Never a guess: a machine
+        that said nothing lately is not."""
+        return self.known and (self.cpu_wait_pct or 0) >= STARVED_CPU_WAIT_PCT
 
     def short_of(self, other: Room) -> str:
         """What it would lack for a heavy turn with everything `other` runs now on it too

@@ -784,6 +784,10 @@ class BootstrapReportOut(StrictModel):
     env_ok: bool | None = None
     detail: str = ""
     reported_at: datetime | None = None
+    #: What stands against "ready", in plain words with the step that fixes each: the
+    #: agent's code could not be brought up to date there, the report is older than the
+    #: agent's newest credential change, or the agent has no canopy login. Empty: none known.
+    problems: list[str] = []
 
 
 class VaultWaitOut(StrictModel):

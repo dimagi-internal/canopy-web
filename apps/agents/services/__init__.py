@@ -52,6 +52,7 @@ from .agents import (
 from .box_reports import (
     bootstrap_reports,
     record_bootstrap_report,
+    report_problems,
 )
 from .projects import (
     _PROJECT_FIELDS,
@@ -260,6 +261,7 @@ __all__ = [
     "promote_project",
     "prune_cross_tree_shares",
     "record_bootstrap_report",
+    "report_problems",
     "record_credential_reads",
     "replace_skills",
     "resolve_assignee",

@@ -9830,8 +9830,9 @@ export interface paths {
          *
          *     `mailbox_ok` can be true while an email turn blocks at preflight, because
          *     the box verifies the client whose token AUTHENTICATES while a turn presents
-         *     the client its config DECLARES. Read `turn_ready` for "can this agent run a
-         *     turn"; `mailbox_ok` only says some client works.
+         *     the client its config DECLARES. Read `turn_ready` for "can a turn use the mailbox";
+         *     `mailbox_ok` only says some client works. Neither speaks of the agent's code, its
+         *     canopy login or the report's age: read `problems` for those before calling a box ready.
          */
         readonly get: operations["agent_readiness"];
         readonly put?: never;
@@ -45548,6 +45549,11 @@ export interface components {
             readonly detail: string;
             /** Reported At */
             readonly reported_at?: string | null;
+            /**
+             * Problems
+             * @default []
+             */
+            readonly problems: readonly string[];
         };
         /** AgentSetupStepOut */
         readonly AgentSetupStepOut: {

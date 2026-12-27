@@ -436,6 +436,9 @@ CASCADE_GRACE_SECONDS = 60
 #: The machines of one fleet are equals: rank says nothing between them, `capacity.Room.order`
 #: does. How long the one that should take a turn has to do it before any of them may.
 PEER_GRACE_SECONDS = 10
+#: The longest a new turn is held off a machine badly short of processors (`capacity.Room.starved`)
+#: for a peer that has room or is starting. Past it this machine takes it, however busy.
+STARVED_HOLD_SECONDS = 180
 
 
 def _peers(a: Runner, b: Runner) -> bool:
@@ -454,7 +457,7 @@ def _held_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
 
     waited = (now - turn.created_at).total_seconds()
     if waited >= CASCADE_GRACE_SECONDS:
-        return None
+        return spared_for(runner, rows, turn, now)
     mine = next(i for i, r in enumerate(rows) if r.pk == runner.pk)
     for i, r in enumerate(rows):
         peer = _peers(r, runner)
@@ -467,7 +470,27 @@ def _held_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
             continue
         if not peer or room.order(r.name) < capacity.room_of(rows[mine]).order(runner.name):
             return r
-    return None
+    return spared_for(runner, rows, turn, now)
+
+
+def spared_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
+    """The peer a new turn is held for because `runner`'s machine is badly short of processors, or
+    None: no peer has room or is starting, or the turn has waited STARVED_HOLD_SECONDS. So a turn
+    no other machine can take runs here. Only routed work: a chat that lives here, a pinned turn
+    and a thread held here never ask."""
+    from . import capacity  # noqa: PLC0415 — capacity reads this module's EXECUTING
+
+    if runner.fleet_id is None or (now - turn.created_at).total_seconds() >= STARVED_HOLD_SECONDS:
+        return None
+    peers = [r for r in rows if _peers(r, runner)]
+    if not peers or not capacity.room_of(next(r for r in rows if r.pk == runner.pk)).starved:
+        return None
+    for r in peers:
+        if _comes_first(r) and not _yields_to(r, runner):
+            room = capacity.room_of(r)
+            if room.known and room.has:
+                return r
+    return next((r for r in peers if r.power == Runner.POWER_WAKING and r.wakeable), None)
 
 
 def _comes_first(better: Runner) -> bool:

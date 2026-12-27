@@ -390,6 +390,32 @@ def test_the_person_reads_one_line_and_the_agent_answers_in_one(ctx):
     assert "canopy-handoff.json" in h.turn.prompt and "The work came with you" in h.turn.prompt
 
 
+def test_a_move_names_the_working_files_that_stayed(ctx):
+    """The person was told "Your work came with it." while a finished PDF was gone."""
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    sid = "0b8f5f8e-1111-2222-3333-444455556666"
+    left = [{"path": f"{sid}/node_modules/", "why": "dependencies, caches or build output"},
+            {"path": f"{sid}/out/report\n\nfinal.pdf", "why": "over 8 MB"},
+            {"path": f"{sid}/frames.zip", "why": "over 8 MB"}, {"path": f"{sid}/db.sqlite", "why": "over 8 MB"}]
+    manifest = {**_manifest(), "scratch": {"files": {}, "left": left, "left_count": 9},
+                "clones_left": [{"path": "/tmp/x/labs", "repo": "", "why": "too big"}]}
+    h = _upload(ctx, s.handoffs.get(), manifest=manifest)
+    line = h.turn.prompt.split("\n")[1]
+    assert line == ("Moved to jj-mbp-cdp. Your work came with it, except the clone labs, out/report final.pdf, "
+                    "frames.zip and 6 more.")
+    assert "never say nothing was lost" in h.turn.prompt
+
+
+def test_folders_an_install_makes_again_are_not_said_to_be_lost(ctx):
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    manifest = {**_manifest(), "scratch": {"files": {}, "left_count": 1, "left": [
+        {"path": "0b8f/node_modules/", "why": "dependencies, caches or build output"}]}}
+    h = _upload(ctx, s.handoffs.get(), manifest=manifest)
+    assert h.turn.prompt.split("\n")[1].endswith("Your work came with it.")
+
+
 def test_a_move_whose_work_did_not_come_says_so_in_its_line(ctx):
     s = _session(ctx)
     session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
