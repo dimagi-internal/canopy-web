@@ -121,10 +121,8 @@ role the box merely names.
 refuses an agent's runner for any other agent, any repo turn and any agentless chat, and refuses any other
 live runner on that `machine_id` for that agent. Both are restrictions a box declares on itself, so
 neither a pin nor a session binding gets past it: a pinned or bound turn would otherwise hand the box the
-agent's secrets through `device_keys.runner_serves_agent`. The same refusal is asked by `claim_next_turn`,
-the coverage check (`claim_reach._refined_allows`), `unclaimable_queued_turns`, `runner_routes_agent`,
-`agents_routed_to`, `inherited_orders` and the routing writes
-(`apps/agents/api_routing.py::_runners_for_routing`, 422 with the reason).
+agent's secrets through `device_keys.runner_serves_agent`. Claims, the coverage check and the routing
+writes (`apps/agents/api_routing.py::_runners_for_routing`, 422 with the reason) all ask it.
 `prime_machine_runners` loads the siblings once per claim and per report.
 A runner's token reaches only itself and the agents it serves: `tests/test_runner_serves.py`,
 `tests/test_runners_on_one_machine.py`.
@@ -245,8 +243,7 @@ worktree's gitdir and a transcript's cwd read the same to both.
   (the agent's own and those other agents load) from there, and a turn sees it read-only at `/run/canopy-agent-clone`. The
   agent's is on root's side (`turn_folders.own_clone`), mounted in its turns at `~/agents/<slug>`, and takes its commits from
   the runner's. Every git command in the agent's clone or a turn's worktree is `agent_git.py`, run by the broker's `git` op
-  as the agent's user with no network. A machine that had one clone between them splits it at the next daemon start
-  (`cloud_runner.take_back_agent_clones`).
+  as the agent's user with no network.
 - **The agent's folders, adopted** (`turn_folders.adopt`, asked by the runner before the spawn,
   `cloud_runner.turn_user_adoptions`): the worktree the turn runs in (a chat's session, or the
   turn's own when no chat is behind it), that cwd's Claude transcripts, its gog home, `~/.<slug>`, its lent
@@ -277,8 +274,7 @@ worktree's gitdir and a transcript's cwd read the same to both.
   go in refuses the turn user.
 - **Processes and IPC:** a turn sees no other user's processes (`ProtectProc=invisible`) and has message queues and
   System V shared memory of its own (`PrivateIPC`).
-- **Its name:** `broker_base.turn_user`, a hash when it would be too long. Two agents whose names read alike never share
-  a user: its home says whose it is, and the second agent's turn is refused (`turn_users.ensure_user`).
+- **Its name:** `broker_base.turn_user`. Two agents never share one: the second's turn is refused (`turn_users.ensure_user`).
 - **Who:** every agent's full-profile turns. A turn with no agent (work in a repo) stays the runner's: a turn user, its
   folders, its clone and the credentials it may ask for all hang off an agent's name. A
   confined or sensitive-data turn stays the runner's. One whose Claude login is a folder of the runner's fails: that
@@ -292,9 +288,7 @@ Running it, and what to do when a box's self check fails: [`docs/runbooks/turn-u
 
 ### The shared toolchain (`canopy-shared-env`)
 
-Without it every runner user keeps its own uv, gog, Claude Code, ACP adapter, tsx, canopy CLI and Playwright
-browsers (~10 GB a home, the same bytes in each), and a turn user can see none of them.
-`runner/ec2/shared_env.py` (root, a timer) builds them ONCE under `/opt/canopy-shared`, from public sources
+`runner/ec2/shared_env.py` (root, a timer) builds the tools every runner and turn user needs ONCE under `/opt/canopy-shared`, from public sources
 only (release checksums checked), with every package manager and install script run as an unprivileged
 build user (`canopy-shared-build`). Each build is a generation, `gens/<id>/`, made `current` only when whole
 and passing its audit (root-owned, nothing group/other-writable, no setuid, no hard link out of the tree);
@@ -309,8 +303,7 @@ On unless switched off from canopy-web (below), or with `RUNNER_SHARED_ENV=1` in
 (`cloud_runner.install_shared_env`). Each runner puts the
 generation's `tools/` (all of it but the canopy CLI, which a runner keeps in step with its own plugin) first
 on PATH, `bootstrap_agents.sh` stops updating a Claude Code of its own, and the runner reads root's
-`/opt/canopy-web` instead of keeping and fetching an updater clone of its own. The copies already in runners'
-homes are left where they are: removing them is the step after a box has run on the shared toolchain.
+`/opt/canopy-web` instead of keeping and fetching an updater clone of its own.
 
 ### Switching them off or on from canopy-web (`box_features`)
 
@@ -322,8 +315,7 @@ reads them with the egress answer (`box-egress`'s `features`) every minute (`clo
 and applies them: that runner's env is rewritten and it restarts while it carries no turn, or, busy with
 turns a handoff carries (`runner_hands_off`, the markers the updater reads), its supervisor hands off at once
 and the next daemon starts with the rewritten env file while the turns run on (a lock change still waits for
-idle: its rules could cut a running turn off). A busy fleet member is rarely idle, so waiting for idle alone
-left a switch unapplied for hours. A fleet's owner sets the same for every machine of the fleet at once,
+idle: its rules could cut a running turn off). A fleet's owner sets the same for every machine of the fleet at once,
 the ones that join later included: `PUT /api/harness/runner-fleets/{id}/box-features`
 (`RunnerFleet.box_features`, the fleet's own tree only), and each other tree the fleet serves has the same for its
 runners, `PUT /api/harness/runner-fleets/trees/{id}/box-features` (`RunnerFleetTree.box_features`), set by the tree's
@@ -345,34 +337,7 @@ broker, `cloud_runner.py`, the shared toolchain, the runner's env), every 6 hour
 failing. It leaves the result in `/opt/canopy-runner/turn-self-check/<runner>.json`, which the runner reports as
 its `turn_users` check (amber once the last self check is 12 hours old), and the toolchain's last build as `shared_env`.
 
-### The Claude Code a turn runs on
-
-Every ACP turn runs on the machine's own `claude`, never on the one the ACP adapter bundles (an adapter
-pins an Agent SDK that pins a Claude Code, so its bundled CLI is as old as the adapter pin).
-`canopy_acp.AcpAgent` sets `CLAUDE_CODE_EXECUTABLE` to it when it is at `CLAUDE_MIN_VERSION` or newer
-(`runner/packaging/versions.json` `claude_code.min_version`); below that, the turn falls back to the bundled
-CLI and the runner's `claude_cli` health check fails with the reason. A cloud box keeps its `claude` current on
-every runner start (bootstrap's `ensure_claude_current`, or `shared_env.py` on a shared toolchain), 48 hours
-behind Claude Code's releases and only onto one that passes a start check; a laptop's updates itself. Versions, bumps and rollback: `docs/runbooks/upgrading-the-runner-stack.md`.
-
-### Claude artifacts in every turn
-
-Claude Code leaves its `claude-artifacts` MCP server (Slides, Design System, Docs and the other artifact
-types, made with its create_from_type tool) out of every Agent SDK session. Canopy always turns it on: every
-full turn, on a cloud box or a laptop runner, gets `CLAUDE_CODE_ARTIFACT=1` with `CLAUDE_CODE_EXECUTABLE`
-set to the machine's own `claude` (`canopy_acp.AcpAgent`, and `cloud_runner._artifact_env` for a cloud box),
-when that `claude` meets the minimum. There is no per-agent or per-box switch. In a cloud chat, every
-permission prompt about an artifact is answered yes without asking the person (`blocked-agent-menus.md`).
-
-A confined (caller's) turn gets Claude Code's own off switch, `CLAUDE_CODE_DISABLE_ARTIFACT=1`
-(`cloud_runner.CONFINED_ARTIFACT_ENV`): the artifacts tools act as the claude.ai account behind the runner's
-Claude credential, which every agent on the runner shares, so a caller could list and read that account's
-private artifacts, and whatever their turn made would be private to it, a link they could not open.
-
-The runner's setup-token is enough, but what it makes belongs to the claude.ai account that minted that
-token: private to it. A runner with several tokens in its cascade switches account as it moves down the
-list. To make one in a person's own account, or to see a Design System shared with them, the turn has to
-run on that person's claude.ai login.
+Which Claude Code a turn runs on, and the artifacts tools it gets: [runner-updates.md](runner-updates.md).
 
 ## Opted-in projects (`ProjectOptIn`)
 
