@@ -1,41 +1,55 @@
-"""Random audits: Brain judged on samples nobody chose, the only unbiased way to know if it is right and what it
-misses.
+"""Random audits: Brain judged on samples nobody chose, by an agent that does not know what it is looking at. The only
+unbiased way to know whether Brain is right, what it misses, and whether there are fewer problems than before.
 
-Precision on the findings people happened to decide flatters a learner: people decide what looks clear. So each week,
-for each learning target, `draw` picks uniformly at random, with a seed it can reproduce:
+Once a week, `LAG_DAYS` after a week ends, each workspace whose whole tree a system learner covers gets one ROUND
+(`draw`), uniformly at random with a seed it can reproduce:
 
-  `FINDINGS_PER_WEEK` findings from ALL the target raised in the last `FINDING_WINDOW_DAYS` days (open, faded and
-  decided alike) — a person says whether each is right (unbiased precision; with its hidden stated confidence, the
-  calibration error);
-  `SESSIONS_PER_WEEK` sessions the target read in the last week — a person says what went wrong in it, without seeing
-  what the learner found (recall: how much of what the person saw the learner also found; incidence: problems per
-  session).
+  `SESSIONS` sessions started in that week, and as many started in the `BEFORE_WEEKS` weeks before it, from every session
+  the learner may read, read or not — what went wrong in it? Then, only once that is saved, how much of it had Brain found?
+  Half are ones a person typed in and half ran with nobody in them, in both spans: when automatic runs double, a plain
+  sample would show the mix changing, not Brain. One of fewer than `MIN_ROWS` rows had no chance of a problem and is left out;
+  `FINDINGS` findings raised in that week, and as many from the weeks before — is the problem real, the cause right, and
+  would the fix stop it?
 
-The labeller is the person the target's learner acts for (`registry.accountable`). Only what they may already see is
-drawn: findings `outputs.visible_to` them as themselves, sessions they may read (`access.readable_sessions`) and that
-are open to learning (`participants.sealed_reason`). That narrows the frame, and `frame` records its size so every label
-carries its weight (frame / drawn). Labels become `brain.audit.labelled` facts; Pulse's Learning lens estimates from
-them (pulse.md). A person's labels never change a finding's status: an audit measures, it does not decide.
-"""
+**Now and before are judged in the same round, mixed together.** A model that grades more strictly next month would look
+like Brain getting worse; comparing only labels one round made (`progress`) takes that away.
+
+**Blind.** The labeller is never told the week, how sure the learner was, nor, before it has answered, what the learner
+found in a session. It is the learner's operator agent, whose skill hands the cases to a fresh agent that knows none of it.
+What Brain found in a session, or had read, counts only up to `LAG_DAYS` after that session's week, so an older session has
+not had longer to be found.
+
+A label is a measurement: it changes no finding, earns learning no level (`autonomy`) and confirms no knowledge
+(`knowledge.project`). Only sessions open to learning are drawn (`eligibility.eligible_sources`), and of them only what
+the labeller may read. No word of a session is kept, only counts and types."""
 from __future__ import annotations
 
 import datetime as dt
 import random
 
 from django.db import IntegrityError, transaction
+from django.db.models import Exists, F, OuterRef
 from django.utils import timezone
 
 from apps.canopy_sessions import access
+from apps.canopy_sessions.models import Message
+from apps.workspaces import services as wsvc
 
-from . import budget, facts, findings, outputs, participants, registry
-from .knowledge import project as knowledge
-from .models import BrainAudit, BrainOutput, BrainRunRead, BrainTarget, OutputLineage
+from . import budget, eligibility, facts, findings
+from .models import SYSTEM, BrainAudit, BrainOutput, BrainRunRead, BrainTarget, OutputLineage
 
-FINDINGS_PER_WEEK = 5
-SESSIONS_PER_WEEK = 3
-FINDING_WINDOW_DAYS = 28
-#: The problem types a person may name in a session: the same closed words findings use.
+SESSIONS = 40
+MIN_ROWS = 10
+FINDINGS = 25
+BEFORE_WEEKS = 4
+LAG_DAYS = 2
+#: The most problems one session may be said to have.
+MAX_ISSUES = 20
+#: The problem types a session's problems are named by: the same closed words findings use.
 TYPES = tuple(budget.FADE_BY_TYPE)
+#: What a finding's cause and fix may be said to be.
+CAUSES = ("right", "wrong", "none", "unsure")
+FIXES = ("right", "weak", "wrong", "none", "unsure")
 
 
 class AuditError(ValueError):
@@ -47,121 +61,178 @@ def monday(at: dt.datetime) -> dt.date:
     return day - dt.timedelta(days=day.weekday())
 
 
-def _rng(week: dt.date, target: BrainTarget, kind: str) -> random.Random:
-    """Reproducible: the same week, target and kind always draw the same items from the same frame."""
-    return random.Random(f"{week.isoformat()}:{target.pk}:{kind}")
+def start_of(week: dt.date) -> dt.datetime:
+    return dt.datetime.combine(week, dt.time.min, tzinfo=dt.UTC)
 
 
-def _finding_frame(target: BrainTarget, labeller, now) -> list[BrainOutput]:
-    since = now - dt.timedelta(days=FINDING_WINDOW_DAYS)
-    return list(outputs.visible_to(labeller, as_person=True)
-                .filter(run__target=target, kind=findings.FINDING, created_at__gte=since, state=BrainOutput.ACTIVE)
-                .exclude(status=findings.DUPLICATE).order_by("pk"))
+def round_week(now: dt.datetime) -> dt.date:
+    """The Monday of the last week that ended at least `LAG_DAYS` ago: the one a round asks about."""
+    return monday(now - dt.timedelta(days=LAG_DAYS)) - dt.timedelta(weeks=1)
 
 
-def _session_frame(target: BrainTarget, labeller, now) -> list:
-    since = now - dt.timedelta(days=7)
-    reads = list(BrainRunRead.objects.filter(run__target=target, received=True, read_at__gte=since,
-                                             source__session__isnull=False)
-                 .select_related("source__session").order_by("source_id"))
-    readable = access.readable_ids(labeller, {r.source.session_id for r in reads})
-    seen, frame = set(), []
-    for r in reads:
-        s = r.source
-        if s.pk in seen or s.session_id not in readable or participants.sealed_reason(s.session):
-            continue
-        seen.add(s.pk)
-        frame.append(s)
-    return frame
+def counted_until(at: dt.datetime) -> dt.datetime:
+    """Until when what Brain did about a session started `at` counts."""
+    return start_of(monday(at) + dt.timedelta(weeks=1)) + dt.timedelta(days=LAG_DAYS)
 
 
-def learner_types(target: BrainTarget, source) -> list[str]:
-    """The finding types the target's learner raised citing `source`: what the labeller must not be shown."""
-    cited = OutputLineage.objects.filter(output_kind="brain.output", source=source, cited=True).values_list(
-        "output_id", flat=True)
-    bodies = BrainOutput.objects.filter(pk__in=[int(i) for i in cited if str(i).isdecimal()],
-                                        capability_id=target.capability_id, kind=findings.FINDING).values_list(
-        "body", flat=True)
-    return sorted(t for t in (budget.finding_type(b) for b in bodies) if t)
+def _whole_workspaces() -> list[BrainTarget]:
+    """The targets that cover a whole workspace with a system learner, one per learner and workspace."""
+    found = {}
+    for t in (BrainTarget.objects.filter(schedule__enabled=True, capability__enabled=True, capability__purpose_class=SYSTEM,
+                                         project=None, group=None, person=None, agent=None)
+              .select_related("capability", "schedule__agent__user").order_by("pk")):
+        found.setdefault((t.capability_id, t.workspace_id), t)
+    return list(found.values())
+
+
+def _finding_frame(target: BrainTarget, start, end) -> list[int]:
+    return list(BrainOutput.objects.filter(
+        capability=target.capability, kind=findings.FINDING, state=BrainOutput.ACTIVE, created_at__gte=start,
+        created_at__lt=end, workspace_id__in=wsvc.descendant_slugs({target.workspace_id}) | {target.workspace_id})
+        .exclude(status=findings.DUPLICATE).order_by("pk").values_list("pk", flat=True))
+
+
+def _session_frame(target: BrainTarget, labeller, start, end, *, person: bool) -> list[int]:
+    """The sessions to draw from: with a person's own words in them, or with none."""
+    cap, words = target.capability, Message.objects.filter(session=OuterRef("session_id"))
+    rows = list(eligibility.eligible_sources(cap, (cap.purposes or [""])[0]).filter(
+        session__workspace_id__in=wsvc.descendant_slugs({target.workspace_id}) | {target.workspace_id},
+        session__created_at__gte=start, session__created_at__lt=end).filter(
+        Exists(words.filter(turn_index__gte=MIN_ROWS - 1)), Exists(words.filter(typed=True)) if person
+        else ~Exists(words.filter(typed=True))).order_by("pk").values_list("pk", "session_id"))
+    readable = access.readable_ids(labeller, {sid for _, sid in rows})
+    return [pk for pk, sid in rows if sid in readable]
 
 
 def draw(now=None) -> int:
-    """Draw this week's audits for every enabled learning target that has none yet. Returns how many were drawn."""
+    """Draw the round of the last complete week for every workspace that has none yet. Returns how many were drawn."""
     now = now or timezone.now()
-    week = monday(now)
-    made = 0
-    for target in (BrainTarget.objects.filter(schedule__enabled=True, capability__enabled=True)
-                   .select_related("capability")):
-        labeller = registry.accountable(target.capability)
-        if labeller is None or BrainAudit.objects.filter(target=target, week=week).exists():
+    week, made = round_week(now), 0
+    start, end = start_of(week), start_of(week + dt.timedelta(weeks=1))
+    spans = ((False, start, end), (True, start - dt.timedelta(weeks=BEFORE_WEEKS), start))
+    for target in _whole_workspaces():
+        labeller = target.schedule.agent.user
+        if labeller is None or BrainAudit.objects.filter(capability=target.capability, workspace=target.workspace_id,
+                                                         week=week).exists():
             continue
-        frame = _unaudited(_finding_frame(target, labeller, now), labeller, BrainAudit.FINDING, target)
-        picked = _rng(week, target, BrainAudit.FINDING).sample(frame, min(FINDINGS_PER_WEEK, len(frame)))
-        made += _draw(target, labeller, week, BrainAudit.FINDING, len(frame),
-                      [{"output": o, "confidence": (o.judgment or {}).get("confidence")} for o in picked])
-        frame = _unaudited(_session_frame(target, labeller, now), labeller, BrainAudit.SESSION, target)
-        picked = _rng(week, target, BrainAudit.SESSION).sample(frame, min(SESSIONS_PER_WEEK, len(frame)))
-        made += _draw(target, labeller, week, BrainAudit.SESSION, len(frame),
-                      [{"source": s, "learner_types": learner_types(target, s)} for s in picked])
+        rng = random.Random(f"{week.isoformat()}:{target.capability_id}:{target.workspace_id}")
+        items = []
+        for before, a, b in spans:
+            for kind, field, frame, size in (
+                    (BrainAudit.SESSION, "source_id", _session_frame(target, labeller, a, b, person=True), SESSIONS // 2),
+                    (BrainAudit.SESSION, "source_id", _session_frame(target, labeller, a, b, person=False), SESSIONS // 2),
+                    (BrainAudit.FINDING, "output_id", _finding_frame(target, a, b), FINDINGS)):
+                done = set(BrainAudit.objects.filter(kind=kind, labeller=labeller, capability=target.capability)
+                           .values_list(field, flat=True))                     # each is judged once by one labeller
+                frame = [pk for pk in frame if pk not in done]
+                picked = rng.sample(frame, min(size, len(frame)))
+                items += [{"kind": kind, field: pk, "before": before, "frame": len(frame), "drawn": len(picked)}
+                          for pk in picked]
+        rng.shuffle(items)                                 # the order they are shown in says nothing of the week
+        sure = dict(BrainOutput.objects.filter(pk__in=[i["output_id"] for i in items if "output_id" in i])
+                    .values_list("pk", "judgment"))
+        for item in items:
+            conf = (sure.get(item.get("output_id")) or {}).get("confidence")
+            try:
+                with transaction.atomic():
+                    BrainAudit.objects.create(
+                        capability=target.capability, workspace_id=target.workspace_id, target=target, labeller=labeller,
+                        week=week, confidence=conf if isinstance(conf, (int, float)) else None, **item)
+                made += 1
+            except IntegrityError:                         # a concurrent draw made the same pick
+                continue
     return made
-
-
-def _unaudited(frame: list, labeller, kind: str, target: BrainTarget) -> list:
-    """`frame` without what `labeller` was already given to label (each item is audited once): the draw is uniform
-    over what is left, so `frame` / `drawn` stays each label's weight."""
-    if kind == BrainAudit.FINDING:
-        done = set(BrainAudit.objects.filter(kind=kind, labeller=labeller).values_list("output_id", flat=True))
-    else:
-        done = set(BrainAudit.objects.filter(kind=kind, labeller=labeller, capability=target.capability)
-                   .values_list("source_id", flat=True))
-    return [x for x in frame if x.pk not in done]
-
-
-def _draw(target, labeller, week, kind, frame: int, items: list[dict]) -> int:
-    """Store one target's draw of `kind`; `drawn` is how many were stored, so the weights hold even if one is lost to a
-    concurrent draw."""
-    made = []
-    for fields in items:
-        conf = fields.pop("confidence", None)
-        try:
-            with transaction.atomic():
-                made.append(BrainAudit.objects.create(
-                    capability=target.capability, workspace_id=target.workspace_id, target=target, kind=kind,
-                    labeller=labeller, week=week, frame=frame, drawn=len(items),
-                    confidence=conf if isinstance(conf, (int, float)) else None, **fields).pk)
-        except IntegrityError:      # given to this labeller by a concurrent draw
-            continue
-    if made and len(made) != len(items):
-        BrainAudit.objects.filter(pk__in=made).update(drawn=len(made))
-    return len(made)
 
 
 def pending(user):
     return (BrainAudit.objects.filter(labeller=user, labelled_at__isnull=True)
-            .select_related("output", "source__session", "capability").order_by("-week", "pk"))
+            .select_related("output", "source__session", "capability").order_by("pk"))
 
 
-def label(audit: BrainAudit, *, by, verdict: str, issue_types=()) -> BrainAudit:
-    """`by` (the labeller, only) says a finding is right, wrong or that they cannot tell; or what went wrong in a
-    session (`issues` with its types) or that nothing did (`none`). Once: a label is a measurement, not an opinion to
-    revise."""
+def cited_sessions(audit: BrainAudit) -> list[str]:
+    """The sessions a drawn finding came from that its labeller may read, oldest first."""
+    ids = list(OutputLineage.objects.filter(output_kind="brain.output", output_id=str(audit.output_id), cited=True,
+                                            source__session__isnull=False)
+               .order_by("source__session__created_at").values_list("source__session_id", flat=True))
+    ok = access.readable_ids(audit.labeller, ids)
+    return list(dict.fromkeys(str(i) for i in ids if i in ok))
+
+
+def was_read(audit: BrainAudit) -> bool:
+    """Had a run of the learner read this session in time."""
+    return BrainRunRead.objects.filter(source_id=audit.source_id, run__capability=audit.capability_id, received=True,
+                                       read_at__lt=counted_until(audit.source.session.created_at)).exists()
+
+
+def found_in(audit: BrainAudit) -> list[BrainOutput]:
+    """The findings the learner had made from a drawn session in time: raised, or seen again there."""
+    until = counted_until(audit.source.session.created_at)
+    ids = [int(i) for i in OutputLineage.objects.filter(output_kind="brain.output", source_id=audit.source_id, cited=True,
+                                                         created_at__lt=until).values_list("output_id", flat=True) if str(i).isdecimal()]
+    return list(BrainOutput.objects.filter(pk__in=ids, capability_id=audit.capability_id, kind=findings.FINDING)
+                .order_by("pk"))
+
+
+def _claim(audit: BrainAudit, by) -> None:
     if getattr(by, "pk", None) != audit.labeller_id:
-        raise AuditError("only the person this audit was drawn for may label it")
-    if audit.labelled_at is not None:
-        raise AuditError("this audit is labelled already")
-    allowed = ((BrainAudit.RIGHT, BrainAudit.WRONG, BrainAudit.UNSURE) if audit.kind == BrainAudit.FINDING
-               else (BrainAudit.ISSUES, BrainAudit.NONE))
-    if verdict not in allowed:
-        raise AuditError(f"a {audit.kind} audit's verdict is one of {', '.join(allowed)}")
-    kinds = list(issue_types or ())
-    if audit.kind == BrainAudit.SESSION and verdict == BrainAudit.ISSUES:
-        if not kinds or any(k not in TYPES for k in kinds):
-            raise AuditError(f"name what went wrong with one or more of: {', '.join(TYPES)}")
+        raise AuditError("only the one this audit was drawn for may label it")
+
+
+def label(audit: BrainAudit, *, by, verdict: str, issue_types=(), issues: int = 0, cause: str = "",
+          fix: str = "") -> BrainAudit:
+    """`by` (the labeller, only) judges a finding (`right`, `wrong` or `unsure`, and when it is right its `cause` and
+    `fix`), or says how many `issues` a session had, and of which types, or that it had `none`. Once: a label is a
+    measurement, not an opinion to revise."""
+    _claim(audit, by)
+    if audit.kind == BrainAudit.FINDING:
+        if verdict not in (BrainAudit.RIGHT, BrainAudit.WRONG, BrainAudit.UNSURE):
+            raise AuditError("a finding audit's verdict is one of right, wrong, unsure")
+        if verdict == BrainAudit.RIGHT and (cause not in CAUSES or fix not in FIXES):
+            raise AuditError(f"a real problem also takes cause ({', '.join(CAUSES)}) and fix ({', '.join(FIXES)})")
+        kinds, answers = [], {"cause": cause, "fix": fix} if verdict == BrainAudit.RIGHT else {}
     else:
-        kinds = []
-    BrainAudit.objects.filter(pk=audit.pk).update(verdict=verdict, issue_types=kinds, labelled_at=timezone.now())
+        if verdict not in (BrainAudit.ISSUES, BrainAudit.NONE):
+            raise AuditError("a session audit's verdict is one of issues, none")
+        kinds = sorted(set(issue_types or ())) if verdict == BrainAudit.ISSUES else []
+        if verdict == BrainAudit.ISSUES and (not kinds or any(k not in TYPES for k in kinds)
+                                             or not len(kinds) <= issues <= MAX_ISSUES):
+            raise AuditError(f"say how many problems (`issues`, up to {MAX_ISSUES}) and name each kind there was: "
+                             f"{', '.join(TYPES)}")
+        n, read = issues if verdict == BrainAudit.ISSUES else 0, was_read(audit)
+        answers = {"issues": n, "read": read}
+        if n and read and not found_in(audit):
+            answers["caught"] = 0                          # nothing to compare them with
+    if not BrainAudit.objects.filter(pk=audit.pk, labelled_at__isnull=True).update(
+            verdict=verdict, issue_types=kinds, answers=answers, labelled_at=timezone.now()):
+        raise AuditError("this audit is labelled already")
     audit.refresh_from_db()
-    facts.audit_labelled(audit)
-    if audit.output_id:                            # a blind label verifies the finding's facts (`knowledge.project`)
-        knowledge.after_commit(output_ids=[audit.output_id])
+    if not waits_for_match(audit):
+        facts.audit_labelled(audit)
     return audit
+
+
+def waits_for_match(audit: BrainAudit) -> bool:
+    """Is it still to be said how many of this session's problems the learner had found."""
+    said = audit.answers
+    return bool(audit.kind == BrainAudit.SESSION and said.get("issues") and said.get("read") and "caught" not in said)
+
+
+def match(audit: BrainAudit, *, by, caught: int) -> BrainAudit:
+    """How many of the problems `by` named the learner had found too, once `label` has shown what it found. Once."""
+    _claim(audit, by)
+    with transaction.atomic():
+        audit = BrainAudit.objects.select_for_update().get(pk=audit.pk)
+        if not waits_for_match(audit):
+            raise AuditError("this audit has nothing to match: it is not labelled yet, or it is finished")
+        if not 0 <= caught <= audit.answers["issues"]:
+            raise AuditError(f"caught is 0 to {audit.answers['issues']}, the problems you named")
+        audit.answers = {**audit.answers, "caught": caught}
+        audit.save(update_fields=["answers"])
+    facts.audit_labelled(audit)
+    return audit
+
+
+def labelled(slugs):
+    """Every finished label about the workspaces `slugs`, oldest round first."""
+    rows = BrainAudit.objects.filter(workspace_id__in=list(slugs), labelled_at__isnull=False).order_by(F("week"), "pk")
+    return [a for a in rows if not waits_for_match(a)]

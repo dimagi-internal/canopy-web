@@ -15,8 +15,7 @@ const getBrainOutput = vi.fn<typeof BrainApi.getBrainOutput>()
 const getBrainAutonomy = vi.fn<typeof BrainApi.getBrainAutonomy>()
 const getBrainLately = vi.fn<typeof BrainApi.getBrainLately>()
 const setBrainLevel = vi.fn<typeof BrainApi.setBrainLevel>()
-const getBrainAudits = vi.fn<typeof BrainApi.getBrainAudits>()
-const labelBrainAudit = vi.fn<typeof BrainApi.labelBrainAudit>()
+const getBrainProgress = vi.fn<typeof BrainApi.getBrainProgress>()
 const runTargetNow = vi.fn<typeof BrainApi.runTargetNow>()
 const addTarget = vi.fn<typeof BrainApi.addTarget>()
 const removeTarget = vi.fn<typeof BrainApi.removeTarget>()
@@ -33,7 +32,7 @@ const listLearningGroups = vi.fn<typeof BrainApi.listLearningGroups>()
 const createLearningGroup = vi.fn<typeof BrainApi.createLearningGroup>()
 const deleteLearningGroup = vi.fn<typeof BrainApi.deleteLearningGroup>()
 vi.mock(import('@/api/brain'), () => ({
-  getBrainScorecard, getFixPlan, askFix, getBrainAutonomy, getBrainLately, setBrainLevel, getBrainAudits, labelBrainAudit,
+  getBrainScorecard, getFixPlan, askFix, getBrainAutonomy, getBrainLately, setBrainLevel, getBrainProgress,
   getBrainState, getBrainLinks, getBrainRuns, listBrainOutputs, getBrainOutput, runTargetNow, addTarget, removeTarget, setLearningReads,
   listLearningGroups, createLearningGroup, deleteLearningGroup,
   configureLearner, acknowledgeFlag, setOutputStatus, setTargetBudget, whyNotRead, OUTPUTS_READ: 500 as const,
@@ -177,8 +176,11 @@ function setup(owner = false, url = '/w/dimagi/brain?tab=setup') {
     { name: 'Careful', now: false, earned: true, judged: 0, held: 0, days: 7, sure: 0.5, sure_once: null },
     { name: 'Bold', now: false, earned: true, judged: 40, held: 0.75, days: 30, sure: 0.4, sure_once: 0.7 },
     { name: 'Maximum', now: true, earned: false, judged: 0, held: 0, days: null, sure: 0.25, sure_once: 0.25 }] })
-  getBrainAudits.mockResolvedValue({ pending: [], types: ['friction', 'wrong_fact'] })
-  labelBrainAudit.mockImplementation(async (_ws: string, id: number) => partial({ id }))
+  getBrainProgress.mockResolvedValue({ week: '2026-12-14', waiting: 3, parts: [
+    { key: 'problems', more_is_better: false, now: { count: 12, of: 40 }, before: { count: 24, of: 40 }, verdict: 'improved',
+      earlier: [{ week: '2026-11-30', count: 28, of: 40 }, { week: '2026-12-07', count: 26, of: 40 }] },
+    { key: 'held', more_is_better: true, now: { count: 4, of: 8 }, before: { count: 0, of: 0 }, verdict: 'too_few', earlier: [] },
+  ] })
   listLearningGroups.mockResolvedValue([{ workspace: 'dimagi', handle: 'kc-and-mbw', name: 'KC and MBW', about: 'Photos',
     projects: [{ handle: 'kc', name: 'KC', read: true }, { handle: 'mbw', name: 'MBW', read: true }],
     can_manage: owner, targets: [] }])
@@ -375,24 +377,15 @@ describe('BrainPage', () => {
     expect(await screen.findByRole('region', { name: 'Findings' })).toBeTruthy()
   })
 
-  it('asks for blind labels on audits drawn at random, and a label clears the card', async () => {
-    getBrainAudits.mockResolvedValueOnce({ types: ['friction', 'wrong_fact'], pending: [
-      { id: 7, kind: 'finding', week: '2026-12-14', learner: 'system-learning', title: 'Tokens lapse mid-run',
-        what_happened: 'The caller token expired while waiting.', evidence: [{ quote: 'it lapsed again' }], url: '' },
-      { id: 8, kind: 'session', week: '2026-12-14', learner: 'system-learning', title: 'Deploy chat', what_happened: '',
-        evidence: [], url: 'https://canopy.example/w/dimagi/sessions/s1' }] })
-    setup(false, '/w/dimagi/brain')
-    const audits = await screen.findByTestId('brain-audits')
-    expect(within(audits).getByText(/2 quick checks wait for you/)).toBeTruthy()
-    expect(screen.getByTestId('brain-audit-7').textContent).not.toMatch(/%|sure|confiden/i)
-    fireEvent.click(within(screen.getByTestId('brain-audit-7')).getByRole('button', { name: 'Right' }))
-    await waitFor(() => expect(screen.queryByTestId('brain-audit-7')).toBeNull())
-    expect(labelBrainAudit).toHaveBeenCalledWith('dimagi', 7, { verdict: 'right', issue_types: [] })
-    const session = screen.getByTestId('brain-audit-8')
-    expect(within(session).getByRole('button', { name: 'Save what you saw' }).hasAttribute('disabled')).toBe(true)
-    fireEvent.click(within(session).getByLabelText('A wrong fact'))
-    fireEvent.click(within(session).getByRole('button', { name: 'Save what you saw' }))
-    await waitFor(() => expect(labelBrainAudit).toHaveBeenCalledWith('dimagi', 8, { verdict: 'issues', issue_types: ['wrong_fact'] }))
+  it('says part by part whether Brain is getting better, and when it is too soon to say', async () => {
+    setup(true)
+    const card = within(await screen.findByRole('region', { name: 'Is Brain getting better?' }))
+    const row = (name: string) => card.getByText(name).closest('tr')?.textContent
+    expect(await card.findByText('Sessions with a problem')).toBeTruthy()
+    expect(row('Sessions with a problem')).toMatch(/30%.*12 of 40.*60%.*24 of 40.*Better/)
+    expect(row('Fixes that held')).toMatch(/50%.*4 of 8.*None yet.*Too few to say/)
+    expect(card.getByText(/Rounds before: 70%, 65%/)).toBeTruthy()
+    expect(card.getByText(/3 are still being checked/)).toBeTruthy()
   })
 
   it('says how learning went lately: what it read and used, what it fixed and which fixes did not hold', async () => {

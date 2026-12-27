@@ -40,6 +40,7 @@ from . import (
     outputs,
     pace,
     person,
+    progress,
     recheck,
     registry,
     reporting,
@@ -51,7 +52,8 @@ from . import (
 from .models import AGGREGATE, BrainAudit, BrainCapability, BrainOutput, OutputLineage, SourceLink
 from .schemas import (
     BrainAuditLabelIn,
-    BrainAuditOut,
+    BrainAuditLabelOut,
+    BrainAuditMatchIn,
     BrainAuditsOut,
     BrainAutonomyOut,
     BrainOutputFixIn,
@@ -61,6 +63,7 @@ from .schemas import (
     BrainOutputOut,
     BrainOutputRefsIn,
     BrainOutputStatusIn,
+    BrainProgressOut,
     BrainRestateIn,
     BrainReviewOut,
     BrainUncountIn,
@@ -365,51 +368,88 @@ def autonomy_out(request: HttpRequest) -> dict:
 
 
 def _audit_out(a) -> dict:
-    if a.kind == a.FINDING:
-        body = a.output.body or {}
-        return {"id": a.pk, "kind": a.kind, "week": a.week, "learner": a.capability.slug, "title": a.output.title,
-                "what_happened": str(body.get("what_happened") or "")[:2000],
-                "evidence": [e for e in body.get("evidence") or [] if isinstance(e, dict)][:5]}
-    session = a.source.session
-    return {"id": a.pk, "kind": a.kind, "week": a.week, "learner": a.capability.slug,
-            "title": (session.title if session is not None else "") or "A session",
-            "url": scoped_url(session.workspace_id, f"/sessions/{session.pk}") if session is not None else ""}
+    if a.kind == a.SESSION:
+        return {"id": a.pk, "kind": a.kind, "title": "", "session_ids": [str(a.source.session_id)]}
+    body = a.output.body or {}
+    belongs = body.get("fix_belongs")
+    return {"id": a.pk, "kind": a.kind, "title": a.output.title, "session_ids": audits.cited_sessions(a),
+            "what_happened": str(body.get("what_happened") or "")[:2000],
+            "evidence": [str(e.get("quote") or "")[:500] for e in body.get("evidence") or [] if isinstance(e, dict)][:5],
+            "suggested_fix": str(body.get("suggested_fix") or "")[:2000],
+            "belongs_to": belongs if isinstance(belongs, dict) else {}}
 
 
-@router.get("/brain/audits", response=BrainAuditsOut,
-            summary="Randomly drawn findings and sessions for you to label")
-@gate("self")  # only the audits drawn for the caller, as themselves
-def my_audits(request: HttpRequest) -> dict:
-    """The audits drawn for you and not yet labelled: findings picked at random from everything a learner raised (is it
-    right?) and sessions picked at random from what it read (what went wrong?). Never the learner's stated confidence,
-    nor what it found in a session: you judge blind, which is what makes Brain's measured precision and recall
-    unbiased. As yourself only."""
-    if not manager_leg_open(request):
-        return {"pending": [], "types": list(audits.TYPES)}
-    rows = [a for a in audits.pending(request.user)[:20] if (a.output_id or (a.source_id and a.source.session_id))]
-    return {"pending": [_audit_out(a) for a in rows], "types": list(audits.TYPES)}
+def _auditor(request: HttpRequest):
+    """The agent whose own turn this is, as the labeller of what was drawn for it, or None."""
+    actor = actor_mod.resolve(request)[0]
+    return actor.user if actor is not None and actor.is_agent else None
 
 
-@router.post("/brain/audits/{audit_id}/label", response={200: BrainAuditOut, **refusals(403, 404, 422)},
-             summary="Label an audit drawn for you")
+@router.get("/brain/audits", response=BrainAuditsOut, summary="Randomly drawn findings and sessions for you to judge")
+@gate("self")  # only the audits drawn for the calling agent, in its own turn
+def my_audits(request: HttpRequest, limit: int = 200) -> dict:
+    """For the agent that operates a workspace's learner, in its own turn: the findings and sessions drawn at random and
+    not judged yet. Judge blind: no week, no stated confidence and nothing of what the learner found in a session is
+    here, and that is what makes the result worth anything. Anyone else gets none."""
+    me = _auditor(request)
+    rows = [] if me is None else [a for a in audits.pending(me)[:max(1, min(limit, 500))]
+                                  if a.output_id or a.source.session_id]
+    return {"pending": [_audit_out(a) for a in rows], "types": list(audits.TYPES), "causes": list(audits.CAUSES),
+            "fixes": list(audits.FIXES)}
+
+
+def _my_audit(request: HttpRequest, audit_id: int) -> BrainAudit:
+    me = _auditor(request)
+    a = (BrainAudit.objects.filter(pk=audit_id, labeller=me).select_related("output", "source__session", "capability")
+         .first() if me is not None else None)
+    if a is None or (a.kind == a.SESSION and a.source.session_id is None):
+        raise ProblemError(404, "No such audit", type_=TYPE_NOT_FOUND, detail="No audit with that id was drawn for you.")
+    return a
+
+
+@router.post("/brain/audits/{audit_id}/label", response={200: BrainAuditLabelOut, **refusals(404, 422)},
+             summary="Judge an audit drawn for you")
 @gate("self", kind="telemetry")  # the labeller only (audits.label); a measurement, never a finding's status
 def label_audit(request: HttpRequest, audit_id: int, payload: BrainAuditLabelIn):
-    """Say whether a drawn finding is `right`, `wrong` or `unsure`, or for a drawn session that it had `issues` (name
-    their types) or `none`. Once, by the person it was drawn for, as themselves. It changes no finding: it is how
-    Brain is measured."""
-    if not manager_leg_open(request):
-        raise ProblemError(403, "Label an audit as yourself", type_=TYPE_FORBIDDEN,
-                           detail="An audit is labelled by the person it was drawn for, never a token.")
-    a = (BrainAudit.objects.filter(pk=audit_id, labeller=request.user)
-         .select_related("output", "source__session", "capability").first())
-    if a is None:
-        raise ProblemError(404, "No such audit", type_=TYPE_NOT_FOUND,
-                           detail="No audit with that id was drawn for you.")
+    """Say whether a drawn finding is `right`, `wrong` or `unsure`, and when it is right its `cause` and `fix`; or how many
+    `issues` a drawn session had and their `issue_types`, or `none`. Once. For a session with problems the answer then
+    shows what the learner had `found` there: say how many of yours are among them (`match_audit`). It changes no finding:
+    it is how Brain is measured."""
+    a = _my_audit(request, audit_id)
     try:
-        a = audits.label(a, by=request.user, verdict=payload.verdict, issue_types=payload.issue_types)
+        a = audits.label(a, by=a.labeller, verdict=payload.verdict, issue_types=payload.issue_types,
+                         issues=payload.issues, cause=payload.cause, fix=payload.fix)
     except audits.AuditError as e:
         raise ProblemError(422, "Not a label this audit takes", type_=TYPE_VALIDATION, detail=str(e)) from e
-    return _audit_out(a)
+    wait = audits.waits_for_match(a)
+    return {"id": a.pk, "match": wait, "found": [
+        {"id": o.pk, "title": o.title, "what_happened": str((o.body or {}).get("what_happened") or "")[:1000]}
+        for o in (audits.found_in(a) if wait else [])]}
+
+
+@router.post("/brain/audits/{audit_id}/match", response={200: BrainAuditLabelOut, **refusals(404, 422)},
+             summary="Say how many of a session's problems learning had found")
+@gate("self", kind="telemetry")  # the labeller only (audits.match); a measurement
+def match_audit(request: HttpRequest, audit_id: int, payload: BrainAuditMatchIn):
+    """After `label_audit` answered with `match`: how many of the problems you named are among what the learner had found.
+    The same problem, in whatever words; not one of the same kind. Once."""
+    a = _my_audit(request, audit_id)
+    try:
+        a = audits.match(a, by=a.labeller, caught=payload.caught)
+    except audits.AuditError as e:
+        raise ProblemError(422, "Nothing to match", type_=TYPE_VALIDATION, detail=str(e)) from e
+    return {"id": a.pk, "match": False, "found": []}
+
+
+@router.get("/brain/progress", response=BrainProgressOut, summary="Is Brain getting better, part by part")
+@gate("authenticated")  # counts only, in workspaces whose learning you manage (actor.managed)
+def get_progress(request: HttpRequest) -> dict:
+    """Each part of Brain's work as a share now against before, with whether the difference is more than chance: fewer
+    problems, sessions read, problems caught, findings that are real, causes and fixes that are right, fixes that held,
+    runs that went well. Most come from random audits judged blind (`week` is the latest). Pinned to a workspace, that
+    workspace's and the ones below it, where you manage learning."""
+    actor = actor_mod.of(request)
+    return progress.progress(actor.managed(scope.of_request(request)))
 
 
 def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:

@@ -1367,27 +1367,80 @@ class BrainPaceIn(StrictModel):
 
 
 class BrainAuditOut(StrictModel):
-    """What a labeller is shown of a randomly drawn finding or session — never the learner's stated confidence, and for
-    a session never what the learner found in it (`apps/brain/audits.py`)."""
+    """What a labeller is shown of a randomly drawn finding or session (`apps/brain/audits.py`): never the week, how sure
+    the learner was, nor, for a session, what the learner found in it."""
 
     id: int
     kind: Literal["finding", "session"]
-    week: dt.date
-    learner: str
-    title: str = Field(description="The finding's title, or the session's.")
+    title: str = Field(description="The finding's title; empty for a session.")
     what_happened: str = Field(default="", description="A finding's account of what went wrong.")
-    evidence: list[dict] = Field(default_factory=list, description="A finding's quoted evidence.")
-    url: str = Field(default="", description="Where to read the session, for a session audit.")
+    evidence: list[str] = Field(default_factory=list, description="A finding's quotes.")
+    suggested_fix: str = Field(default="", description="What the finding says would fix it.")
+    belongs_to: dict = Field(default_factory=dict, description="Where the finding says the fix belongs.")
+    session_ids: list[str] = Field(description="The session to judge, or the ones a finding came from, as far as you may "
+                                   "read them.")
 
 
 class BrainAuditsOut(StrictModel):
     pending: list[BrainAuditOut]
     types: list[str] = Field(description="The problem types a session audit may name.")
+    causes: list[str] = Field(description="What a real finding's cause may be said to be.")
+    fixes: list[str] = Field(description="What a real finding's fix may be said to be.")
 
 
 class BrainAuditLabelIn(StrictModel):
-    verdict: Literal["right", "wrong", "unsure", "issues", "none"]
-    issue_types: list[str] = Field(default_factory=list)
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: Literal["right", "wrong", "unsure", "issues", "none"] = Field(
+        description="A finding: is the problem real. A session: did anything go wrong.")
+    cause: str = Field(default="", description="A real finding: is the cause it gives right (`causes`).")
+    fix: str = Field(default="", description="A real finding: would its fix stop the problem (`fixes`).")
+    issues: int = Field(default=0, ge=0, description="A session with issues: how many separate problems.")
+    issue_types: list[str] = Field(default_factory=list, description="A session with issues: each kind there was.")
+
+
+class BrainAuditFound(StrictModel):
+    id: int
+    title: str
+    what_happened: str
+
+
+class BrainAuditLabelOut(StrictModel):
+    id: int
+    match: bool = Field(description="Whether it is still to be said how many of the problems you named are in `found`.")
+    found: list[BrainAuditFound] = Field(description="What the learner had found in the session, when `match`.")
+
+
+class BrainAuditMatchIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    caught: int = Field(ge=0, description="How many of the problems you named the learner had found too.")
+
+
+class BrainProgressShare(StrictModel):
+    count: int
+    of: int
+
+
+class BrainProgressWeek(BrainProgressShare):
+    week: dt.date
+
+
+class BrainProgressPart(StrictModel):
+    key: Literal["problems", "read", "caught", "real", "cause", "fix", "held", "runs"]
+    more_is_better: bool
+    now: BrainProgressShare
+    before: BrainProgressShare
+    verdict: Literal["improved", "no_change", "worse", "too_few"]
+    earlier: list[BrainProgressWeek] = Field(description="`now` of the rounds before, oldest first.")
+
+
+class BrainProgressOut(StrictModel):
+    """Is Brain getting better, part by part (`apps/brain/progress.py`)."""
+
+    week: dt.date | None = Field(description="The Monday of the week the latest round of audits asked about.")
+    waiting: int = Field(description="Audits drawn and not judged yet.")
+    parts: list[BrainProgressPart]
 
 
 # ---- Brain by level (`apps/brain/levels.py`) ------------------------------------------------------------------------

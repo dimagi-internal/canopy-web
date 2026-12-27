@@ -78,7 +78,7 @@ BRAIN_FINDING_DONE = "brain.finding.done"
 BRAIN_FINDING_SHADOWED = "brain.finding.shadowed"
 BRAIN_PREDICTION_CHECKED = "brain.prediction.checked"
 BRAIN_RUN_FINISHED = "brain.run.finished"
-#: A person labelled a randomly drawn finding or session (`apps/brain/audits.py`): what Brain's unbiased precision,
+#: An agent labelled a randomly drawn finding or session (`apps/brain/audits.py`): what Brain's unbiased precision,
 #: recall, incidence and calibration are estimated from.
 BRAIN_AUDIT_LABELLED = "brain.audit.labelled"
 #: References to what fixed a finding were added after it was done (`apps/brain/evidence.py`): a fix found later.

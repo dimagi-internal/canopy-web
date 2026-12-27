@@ -604,14 +604,11 @@ class BrainRunRead(models.Model):
 
 
 class BrainAudit(models.Model):
-    """One randomly drawn item a person labels, so Brain is judged on a sample nobody chose (`apps/brain/audits.py`).
-
-    A `finding` audit asks whether a finding drawn uniformly from ALL a learner raised (open, faded, decided alike) is
-    right: unbiased precision and calibration. A `session` audit asks what went wrong in a session the learner read,
-    without showing what the learner found: recall and defect incidence. What the labeller must not see is kept here
-    and never sent to them: the finding's stated `confidence`, and the types the learner found in the session
-    (`learner_types`). `frame` and `drawn` are the size of the population it was drawn from and of the draw, so each
-    label carries its weight (frame / drawn)."""
+    """One randomly drawn item its labeller, an agent, judges blind, so Brain is measured on a sample nobody chose
+    (`apps/brain/audits.py`, which says what is drawn, asked and hidden; `progress` reads the answers). `week` is the
+    Monday of the week its round asks about, and `before` marks the ones drawn from the weeks before that. `frame` and
+    `drawn` are the size of the population it was drawn from and of the draw. The finding's stated `confidence` is kept
+    here and never sent to the labeller."""
 
     FINDING, SESSION = "finding", "session"
     KIND_CHOICES = [(FINDING, "A finding"), (SESSION, "A session")]
@@ -629,12 +626,16 @@ class BrainAudit(models.Model):
     output = models.ForeignKey(BrainOutput, null=True, blank=True, on_delete=models.CASCADE, related_name="audits")
     source = models.ForeignKey(BrainSource, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
     labeller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
-    #: The Monday of the week it was drawn for.
     week = models.DateField()
+    before = models.BooleanField(default=False, db_default=False)
     frame = models.PositiveIntegerField()
     drawn = models.PositiveIntegerField()
     confidence = models.FloatField(null=True, blank=True)
+    #: Unused since rounds: what the learner found is matched after the label (`audits.match`). Migrations are additive.
     learner_types = models.JSONField(default=list, blank=True)
+    #: What the label said beyond its verdict: a finding's `cause` and `fix`; a session's `issues` (how many), `read`
+    #: (whether the learner had read it in time) and `caught` (how many of them it had found too).
+    answers = models.JSONField(default=dict, blank=True, db_default={})
     verdict = models.CharField(max_length=8, blank=True, default="")
     issue_types = models.JSONField(default=list, blank=True)
     labelled_at = models.DateTimeField(null=True, blank=True)

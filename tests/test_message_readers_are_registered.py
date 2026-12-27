@@ -28,6 +28,8 @@ PRESENCE = "asks whether any row exists; reads no words"
 READERS: dict[str, str] = {
     "apps/agents/credentials/secret_requests.py": PLUMBING,
     "apps/agents/move.py": PLUMBING,
+    "apps/brain/audits.py": ("whether a session drawn for a random audit has enough rows and a line a person typed, only over "
+                             "`eligibility.eligible_sources`: two yes-or-no questions, never a word"),
     "apps/brain/lineage.py": ("a learning run's own conversation, for the links its turn reported making (URLs only, "
                               "stored as ids and links, never a word: `lineage.record_reported`)"),
     "apps/brain/happened.py": ("when each message a finding already quotes was written: times only, never a word, for a "
