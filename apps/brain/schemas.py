@@ -1302,7 +1302,7 @@ class BrainLatelyFinding(StrictModel):
     id: int
     title: str
     status: str
-    why: str = Field("", description="For a fix that did not hold, what the check saw.")
+    why: str = Field("", description="For a fix that did not hold, what the check saw; for an unfinished one, why it was left.")
 
 
 class BrainLatelyFixing(StrictModel):

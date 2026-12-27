@@ -73617,7 +73617,7 @@ export interface components {
             readonly status: string;
             /**
              * Why
-             * @description For a fix that did not hold, what the check saw.
+             * @description For a fix that did not hold, what the check saw; for an unfinished one, why it was left.
              * @default
              */
             readonly why: string;
