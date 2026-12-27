@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import threading
 
 import pytest
 
@@ -24,7 +25,11 @@ def box(cloud_runner, monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_runner, "_aws_instance_credentials", lambda: CREDS)
     monkeypatch.setattr(cloud_runner, "_ecdh_public_key", lambda: {})
     sleeps: list[float] = []
-    monkeypatch.setattr(cloud_runner.time, "sleep", lambda s: sleeps.append(s))
+    # `cloud_runner.time` is the time module itself, so this replaces sleep for the whole process. A thread another
+    # test left running (the machine sampler) must really sleep and stay out of the list.
+    real_sleep, test_thread = cloud_runner.time.sleep, threading.get_ident()
+    monkeypatch.setattr(cloud_runner.time, "sleep",
+                        lambda s: sleeps.append(s) if threading.get_ident() == test_thread else real_sleep(s))
     logs: list[str] = []
     monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logs.append(m))
     cloud_runner._test = {"sleeps": sleeps, "logs": logs}
@@ -54,6 +59,13 @@ def test_waits_for_approval_then_pairs_and_writes_its_state(box, monkeypatch):
     assert body["proof"], "the instance role's proof rides the body"
     assert box._test["sleeps"] == [box.POLL_SECONDS]
     assert any("waiting for the pairing invitation to be approved" in m for m in box._test["logs"])
+
+
+def test_another_threads_sleep_is_not_counted(box):
+    other = threading.Thread(target=lambda: box.time.sleep(0.001))
+    other.start()
+    other.join()
+    assert box._test["sleeps"] == []
 
 
 def test_the_proof_is_bound_to_the_pair_by_role_url(box, monkeypatch):
