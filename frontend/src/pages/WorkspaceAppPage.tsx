@@ -11,6 +11,7 @@ import { withHashParams, withParams } from '@/dynamicViews/frameOut'
 import { AppFrame } from '@/workspaceApps/AppFrame'
 import { AppHeader } from '@/workspaceApps/AppHeader'
 import { readFolded, setAppChrome, useScrollAway, writeFolded } from '@/workspaceApps/appChrome'
+import { useOpenPage } from '@/workspaceApps/openPage'
 import { SetupList } from '@/workspaceApps/SetupList'
 import { useAppEncryption } from '@/workspaceApps/useAppEncryption'
 import { useWorkspaceList } from '@/workspace/WorkspaceProvider'
@@ -61,10 +62,14 @@ export default function WorkspaceAppPage() {
   const [loads, setLoads] = useState(0)
   useInlineLauncher()
 
+  // The page the address names, for the first load; a page opened later is fetched by `useOpenPage`.
+  const openedAt = useRef(pageSlug)
+  openedAt.current = pageSlug
+
   useEffect(() => {
     let cancelled = false
     setApp(null)
-    getInstalledApp(workspace, appKey, draft).then(
+    getInstalledApp(workspace, appKey, draft, openedAt.current).then(
       (a) => !cancelled && setApp(a),
       (e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)),
     )
@@ -78,6 +83,7 @@ export default function WorkspaceAppPage() {
   // In a test copy, public pages are tabs too (previewed as a visitor).
   const tabs = draft ? [...memberPages, ...publicPages] : memberPages
   const page = tabs.find((p) => p.slug === pageSlug) ?? tabs.find((p) => p.nav) ?? tabs[0]
+  const opening = useOpenPage(workspace, app, page, draft, setApp)
   const fullBleed = !!app && !!page && page.layout === 'full' && page.audience === 'member' && !draft && app.enabled
     && !app.needs_key
 
@@ -140,7 +146,9 @@ export default function WorkspaceAppPage() {
     window.history.replaceState(window.history.state, '', (unsent ? withHashParams : withParams)(window.location.href, p))
   const tabHref = (slug: string) => scoped(`/apps/${app.key}/${slug}${draft ? `?draft=${draft}` : ''}`)
 
-  const frameFor = (p: NonNullable<typeof page>, fill = false) => (
+  const frameFor = (p: NonNullable<typeof page>, fill = false) => opening.error ? (
+    <div className="p-3 text-sm text-destructive">Couldn’t open this page: {opening.error}</div>
+  ) : !opening.ready ? <Loading rows={5} className="p-3" /> : (
     <AppFrame
       key={`${draft}:${p.slug}?${search.toString()}${unsent ? hash : ''}`}
       workspace={{ slug: workspace, name: workspaceName }}

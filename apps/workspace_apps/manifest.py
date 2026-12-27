@@ -132,6 +132,11 @@ MAX_COLLECTIONS = 24
 MAX_FIELDS = 60
 MAX_ACTIONS = 80
 MAX_PAGES = 30
+#: One JSX page's code. Measured in a browser: the frame compiles 500 kB in under a second of a mid-range
+#: phone's time (about 0.75 s, a slow phone 1.1 s), once each time the page opens. A slot fill keeps a view's limit.
+MAX_PAGE_CODE_BYTES = 500_000
+#: Past this the publisher is told (`page_warnings`), long before a version is refused.
+WARN_PAGE_CODE_BYTES = 250_000
 MAX_THEN = 5
 MAX_LINK_DAYS = 60
 MAX_FILE_MB = 10
@@ -154,12 +159,14 @@ def check_page_code(where: str, code: str, *, fill: bool = False) -> str:
     if fill:
         code = code or ""
         if not code.strip() or len(code.encode()) > dv_services.MAX_CODE_BYTES:
-            _fail(where, "a slot fill is JSX defining `function Fill(props)`, under 200 kB")
+            _fail(where, "a slot fill is JSX defining `function Fill(props)`, at most "
+                         f"{dv_services.MAX_CODE_BYTES:,} bytes")
         if not _DEFINES_FILL.search(code):
             _fail(where, "a slot fill must define `function Fill(props)`")
     else:
         try:
-            code = dv_services.validate_code(code)
+            code = dv_services.validate_code(code, max_bytes=MAX_PAGE_CODE_BYTES, instead=(
+                "Split it into pages, or make it a bundle page (\"kind\": \"bundle\"); don't shorten the code to fit"))
         except ValueError as exc:
             _fail(where, str(exc))
     if _MODAL.search(code):
@@ -170,6 +177,31 @@ def check_page_code(where: str, code: str, *, fill: bool = False) -> str:
         _fail(where, "use the kit's <Form onSubmit>, not <form>: the sandbox has no allow-forms, "
                      "so a <form> never submits — its button would silently do nothing")
     return code
+
+
+_DECLARED = re.compile(r"\b(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)")
+
+
+def looks_shortened(code: str) -> bool:
+    """Was this code shortened by a tool: nearly every name it declares is one or two characters. Judged only
+    with enough names to tell; a few short ones (`i`, `el`) are how people write."""
+    names = set(_DECLARED.findall(code))
+    return len(names) >= 40 and sum(len(n) <= 2 for n in names) >= 0.7 * len(names)
+
+
+def page_warnings(m: dict) -> list[str]:
+    """What the person publishing `m` should hear about its pages' code. Nothing here refuses it."""
+    out = []
+    for p in m.get("pages") or []:
+        code = p.get("code") or ""
+        size = len(code.encode())
+        if size > WARN_PAGE_CODE_BYTES:
+            out.append(f"page '{p['slug']}' is {size:,} bytes of code; at {MAX_PAGE_CODE_BYTES:,} it is refused. "
+                       "Split it into pages, or make it a bundle page, before then")
+        if looks_shortened(code):
+            out.append(f"page '{p['slug']}': its code looks shortened (its names are one or two letters). Publish it "
+                       "as it was written: people review the published copy, and changes are made to it")
+    return out
 
 
 def _validate_roles(raw) -> dict:

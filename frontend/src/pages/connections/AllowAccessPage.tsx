@@ -112,7 +112,7 @@ export function AllowAccessPage(): JSX.Element {
   useEffect(() => {
     if (!askerKey) return
     let cancelled = false
-    getInstalledApp(askerWorkspace, askerKey)
+    getInstalledApp(askerWorkspace, askerKey, null, '')
       .then((a) => { if (!cancelled) setApp({ name: a.name, uses: appUses(a.connections ?? [], provider, title) }) })
       .catch(() => { /* not an app this person can see: the page speaks for canopy, as before */ })
     return () => { cancelled = true }

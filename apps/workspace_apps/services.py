@@ -423,6 +423,7 @@ def review(v: AppVersion) -> dict:
                         "reason": q["reason"]} for q in quarantine],
         "template_change": template_change,
         "forked_pages": forked,
+        "warnings": mf.page_warnings(m),
         "checks": v.checks or {},
     }
 

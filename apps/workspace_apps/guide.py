@@ -185,6 +185,12 @@ rejects with a sentence to show. On canopy itself canopy.host.available is false
 fallback. An event carries no authority; the host checks everything again. A workspace change cannot
 add one, and a template update that adds one needs a workspace admin.
 
+A PAGE'S CODE is at most 500,000 bytes (a slot fill 200,000). Past 250,000 bytes, and when code looks
+shortened, the answer to a publish, a draft's review and an install carry `warnings`: read them. Publish
+code as it was written, never minified to fit: people review it, and changes are made to the published
+copy. Split a page that grows, or make it a bundle page. To read an app without every page's code, ask
+get_workspace_app with code=<page slug>.
+
 WHAT THE TEMPLATE DECLARES (read it in the manifest; a workspace change cannot add these):
   an action's `when` (it applies only to a record in that state — offer the button only then),
   `actor_field` (only the person the record names may run it: an approver approves), `params` (values

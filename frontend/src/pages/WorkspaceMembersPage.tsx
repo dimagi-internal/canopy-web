@@ -132,7 +132,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
     if (!slug || !canManage || isTeam) return
     let cancelled = false
     listInstalledApps(slug)
-      .then((summaries) => Promise.all(summaries.map((a) => getInstalledApp(slug, a.key).catch(() => null))))
+      .then((summaries) => Promise.all(summaries.map((a) => getInstalledApp(slug, a.key, null, '').catch(() => null))))
       .then((apps) => {
         if (cancelled) return
         setInvitableApps(apps.flatMap((a) => (a && a.may_maintain && (a.app_member_roles ?? []).length

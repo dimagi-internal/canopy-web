@@ -507,6 +507,7 @@ function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
             ))}
           </ul>
         )}
+        {(r.warnings ?? []).map((w) => <p key={w} className="mt-2 text-xs text-warning">{w}.</p>)}
         {r.forked_pages.length > 0 && (
           <p className="mt-2 text-xs text-warning">Replaced pages ({r.forked_pages.join(', ')}) no longer receive template updates.</p>
         )}
