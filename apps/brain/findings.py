@@ -462,14 +462,18 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
 def reopen(out: BrainOutput, run: BrainRun, *, why: str) -> BrainOutput:
     """Open `out` again when a check by `run` found its problem still there after its fix was in place; `out` as it is
     when it is not done or was done too recently to tell (`opinions.missed_since`). What fixed it stays on it, so the
-    next fix is a different one (`opinions.tried`)."""
+    next fix is a different one (`opinions.tried`). The check saw it, so it is as fresh as a finding a run just re-saw:
+    by its last session alone an old fix that failed would open already faded, and nobody would work it."""
     from . import opinions  # noqa: PLC0415 — cycle: opinions -> findings
 
     if out.status != DONE or not opinions.missed_since(out, out.status_at or out.created_at):
         return out
     agent = run.session.agent if run.session_id else None
-    return set_status(out, OPEN, by=getattr(agent, "user", None), acting={"run": run.pk}, initiative=facts.UNPROMPTED,
-                      why=f"A later check found it still happening: {why}")
+    out = set_status(out, OPEN, by=getattr(agent, "user", None), acting={"run": run.pk}, initiative=facts.UNPROMPTED,
+                     why=f"A later check found it still happening: {why}")
+    BrainOutput.objects.filter(pk=out.pk).update(last_seen_at=timezone.now())
+    out.refresh_from_db()
+    return out
 
 
 def add_refs(out: BrainOutput, refs: list[dict], *, by, acting: dict | None = None,
