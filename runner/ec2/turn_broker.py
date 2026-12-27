@@ -448,6 +448,7 @@ class TurnBroker:
                   *clone_source(runner, slug, uid, run=self.host.run), *folder_mounts(copies, runner_home)]
             rw = [(str(home), str(runner_home)), *mirror_binds(self.root, runner, slug, cwd)[0],
                   *tmp_binds(self.root, runner, slug, cwd, uid, gid, mkdir=self.host.folder)]
+            env["TMPDIR"] = "/tmp"  # the conversation's own (tmp_binds), not whatever the runner has
             self._own_the_way_to(home, runner_home, [*rw, *ro], ATTACHMENTS_REL, uid=uid, gid=gid)
             sent = agent_state(self.root, rid, slug) / "attachments"
             if sent.is_dir():

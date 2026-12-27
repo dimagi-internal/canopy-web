@@ -10619,6 +10619,18 @@ def _job_cap_say(topic: str, line: str) -> None:
             _log(line)
 
 
+def _job_check(why: str, broken: bool = True) -> None:
+    """Why this box can't run jobs ("" when it can), in its log and as its `jobs` check: a service
+    that is down is red, so canopy-web's `runner_check` alert says so. A box that isn't meant to run
+    them (`broken` false) reports no such check."""
+    _job_cap_say("why", f"jobs: this box can't run them: {why}" if why else "")
+    if not why or broken:
+        _set_check("jobs", "fail" if why else "ok", why)
+    else:
+        with _HEALTH_LOCK:
+            _HEALTH.pop("jobs", None)
+
+
 def _job_can_run() -> bool:
     """Whether this box could run a job, each step failing closed: PyYAML is there, it is
     not a sensitive-data box (those never take a job), this runner isn't egress-locked, the
@@ -10643,7 +10655,7 @@ def _job_can_run() -> bool:
             break
         except JobRefused as exc:
             if wait is None:
-                _job_cap_say("why", f"jobs: this box can't run them: {exc}")
+                _job_check(str(exc))
                 return False
             time.sleep(wait)
     for key, want, why in (("job_user", True, f"the broker doesn't see {JOB_USER}"),
@@ -10651,12 +10663,12 @@ def _job_can_run() -> bool:
                            ("locked", False, "a runner on this box is egress-locked"),
                            ("wedged", False, f"a process of {JOB_USER} couldn't be stopped")):
         if status.get(key) is not want:
-            _job_cap_say("why", f"jobs: this box can't run them: {why}")
+            _job_check(why, broken=key in ("job_user", "wedged"))
             return False
     if status.get("uncleared"):   # not in the list above: a broker from before this says nothing of it
-        _job_cap_say("why", "jobs: this box can't run them: an earlier job's files couldn't be removed")
+        _job_check("an earlier job's files couldn't be removed")
         return False
-    _job_cap_say("why", "")
+    _job_check("")
     return True
 
 
@@ -11677,6 +11689,33 @@ _PREPARED_WITH_GITHUB: dict[str, float] = {}
 _LAZY_CLONER = _clone_agent_repo
 
 
+#: When an agent was last prepared again for its missing plugin, and how long until the next try: a
+#: turn waits for it, so a plugin that cannot be installed slows one turn an hour.
+_OWN_PLUGIN_TRIED: dict[str, float] = {}
+OWN_PLUGIN_RETRY = 3600
+
+
+def _own_plugin_due(slug: str) -> bool:
+    """Is `slug`'s clone here but not its own plugin, so its turns would have none of its skills? Then it
+    is prepared again (at most every OWN_PLUGIN_RETRY). Not when no plugin at all can be read."""
+    if time.time() - _OWN_PLUGIN_TRIED.get(slug, 0.0) < OWN_PLUGIN_RETRY:
+        return False
+    try:
+        manifest = json.loads((pathlib.Path(AGENT_ROOT) / slug / ".claude-plugin" / "plugin.json").read_text())
+        name = str(manifest["name"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False   # an agent with no plugin of its own
+    have = _installed_plugins()
+    return bool(have) and not any(key.partition("@")[0] == name for key in have)
+
+
+def _prepare_for_its_plugin(slug: str, env: dict | None) -> None:
+    """Holding _LAZY_BOOTSTRAP_LOCK."""
+    _OWN_PLUGIN_TRIED[slug] = time.time()
+    _log(f"agent {slug}: its own plugin is not installed on this box — preparing it again before its turn runs")
+    _LAZY_BOOTSTRAPPER(slug, env)
+
+
 def _ensure_agent_clone(slug: str, env: dict | None = None, *, stored: bool = False,
                         repo: str = "") -> None:
     """Set an agent up NOW if this box has no clone of it — before its turn runs.
@@ -11722,7 +11761,7 @@ def _ensure_agent_clone(slug: str, env: dict | None = None, *, stored: bool = Fa
         # after each box-wide bootstrap prepares it again with its own token.
         return github and _PREPARED_WITH_GITHUB.get(slug, 0.0) < _BOOTSTRAPPED_AT
 
-    if (pathlib.Path(AGENT_ROOT) / slug / ".git").is_dir() and not stale():
+    if (pathlib.Path(AGENT_ROOT) / slug / ".git").is_dir() and not stale() and not _own_plugin_due(slug):
         return
     # A pass running beside the claim loop may be cloning this agent right now: only
     # this turn waits for it to finish, as every turn once did.
@@ -11731,6 +11770,8 @@ def _ensure_agent_clone(slug: str, env: dict | None = None, *, stored: bool = Fa
         # Re-checked under the lock: a concurrent turn may have just done it.
         if (pathlib.Path(AGENT_ROOT) / slug / ".git").is_dir():
             if not stale():
+                if _own_plugin_due(slug):
+                    _prepare_for_its_plugin(slug, env)
                 return
             _PREPARED_WITH_GITHUB[slug] = time.time()  # first: a failure is not retried every turn
             _log(f"agent {slug}: preparing it again with this turn's GitHub identity")
@@ -11882,11 +11923,15 @@ def _ensure_stored_clone(slug: str, env: dict | None) -> None:
     """`_ensure_agent_clone` for a stored agent: prepare it when this box has no
     materialized clone of it, at most once per LAZY_BOOTSTRAP_RETRY."""
     clone = pathlib.Path(AGENT_ROOT) / slug
-    if _is_stored_clone(clone):
+    # No turn GitHub identity is passed: a stored agent's turn has none.
+    env = {k: v for k, v in (env or {}).items() if k not in _GITHUB_ENV_KEYS}
+    if _is_stored_clone(clone) and not _own_plugin_due(slug):
         return
     _BOOTSTRAP_DONE.wait(timeout=BOOTSTRAP_TIMEOUT_SECONDS)
     with _LAZY_BOOTSTRAP_LOCK:
         if _is_stored_clone(clone):
+            if _own_plugin_due(slug):
+                _prepare_for_its_plugin(slug, env)
             return
         if time.time() - _LAZY_BOOTSTRAP_TRIED.get(slug, 0.0) < LAZY_BOOTSTRAP_RETRY:
             return
@@ -11894,8 +11939,7 @@ def _ensure_stored_clone(slug: str, env: dict | None) -> None:
         _log(f"agent {slug}: a stored agent with no materialized clone on this box"
              f"{' (its clone is a GitHub checkout)' if (clone / '.git').exists() else ''} "
              "— preparing it before its turn runs")
-        # No turn GitHub identity is passed: a stored agent's turn has none.
-        _LAZY_BOOTSTRAPPER(slug, {k: v for k, v in (env or {}).items() if k not in _GITHUB_ENV_KEYS})
+        _LAZY_BOOTSTRAPPER(slug, env)
 
 
 def _turn_cwd(turn: dict, turn_id: str, env: dict | None = None) -> pathlib.Path:

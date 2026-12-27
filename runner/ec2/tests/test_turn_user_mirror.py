@@ -453,6 +453,7 @@ def test_a_mirror_spawn_mounts_the_agents_folders_and_its_files(tb, tmp_path, mo
     assert f"-{home / 'agents' / 'ada'}:{tb.CLONE_SOURCE}" in ro.split("=", 1)[1].split()
     written = json.loads((pathlib.Path(reply["attempt"]) / "env.json").read_text())
     assert written["HOME"] == str(home) and written["GIT_CONFIG_KEY_0"] == "safe.directory"
+    assert written["TMPDIR"] == "/tmp"
 
 
 def test_a_turn_user_owns_its_plugin_data_folders(tb, tmp_path):
