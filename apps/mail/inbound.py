@@ -20,7 +20,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from django.db import InterfaceError, OperationalError
 from django.utils import timezone
 
-from . import domains, parse, ses, team_mail
+from . import domains, parse, product_mail, ses, team_mail
 from .models import MailInboundLog, MailRoute
 
 logger = logging.getLogger(__name__)
@@ -177,6 +177,10 @@ def blocked(verdicts: dict) -> str | None:
 def deliver(parsed, raw: bytes, key: str, recipients: list[str], *, verdicts: dict) -> list[dict]:
     """One parsed message → one outcome per recipient, each isolated from the others.
     Raises Transient (carrying every outcome) if any recipient failed transiently."""
+    if product := product_mail.product_addresses([*recipients, *parsed.to, *parsed.cc]):
+        # No copy may hold what a product wrote: not the text, not the raw message, not a forward.
+        parsed, key = product_mail.without_quotes(parsed, product), ""
+        raw = product_mail.as_raw(parsed)
     out: list[dict] = []
     transient = False
     for rcpt in recipients:
@@ -213,6 +217,8 @@ def _spam(notification: dict, recipients: list[str], verdicts: dict, meta: dict)
     try:
         if valid_key(key):
             parsed = parse.parse(ses.get_object(key))
+            if product := product_mail.product_addresses([*recipients, *parsed.to, *parsed.cc]):
+                parsed = product_mail.without_quotes(parsed, product)
     except Exception:  # noqa: BLE001
         logger.warning("mail spam %s could not be read; dropping it", key, exc_info=True)
     out = []
@@ -245,6 +251,8 @@ def handle(notification: dict) -> list[dict]:
     verdicts = receipt_verdicts(receipt)
     reason = blocked(verdicts)
     meta = _common(notification)
+    if product_mail.product_addresses(recipients):
+        meta["subject"] = product_mail.without_links(meta["subject"])
 
     def dropped(why: str) -> list[dict]:
         for r in recipients:

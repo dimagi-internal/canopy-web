@@ -374,6 +374,8 @@ export interface AppApi {
   query: (collection: string, opts?: Opts) => Promise<Rows>
   act: (action: string, opts?: { record?: number | null; input?: Record<string, unknown>; params?: Record<string, unknown> }) => Promise<Record<string, unknown>>
   bulk: (action: string, opts: { records: number[]; input?: Record<string, unknown>; params?: Record<string, unknown> }) => Promise<{ done: number[]; failed: { id: number; error: string }[] }>
+  /** Up to 200 new records with one create action, all or none. */
+  createMany: (action: string, inputs: Record<string, unknown>[], params?: Record<string, unknown>) => Promise<Record<string, unknown>[]>
   link: (link: string, record: number) => Promise<{ url: string; days: number }>
   history: (record: number) => Promise<Record<string, unknown>[]>
   upload: (collection: string, field: string, file: File) => Promise<{ id: number; name: string }>

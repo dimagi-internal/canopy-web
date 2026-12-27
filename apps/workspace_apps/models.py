@@ -66,6 +66,9 @@ class AppTemplateVersion(models.Model):
     manifest = models.JSONField()
     changelog = models.TextField(blank=True, default="")
     released_at = models.DateTimeField(auto_now_add=True)
+    #: Held only by an open draft trying it (`services.start_release_draft`): not released, so the store,
+    #: installs and updates never offer it. Publishing that draft releases this same row; discarding deletes it.
+    pending = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         ordering = ["-released_at", "-id"]

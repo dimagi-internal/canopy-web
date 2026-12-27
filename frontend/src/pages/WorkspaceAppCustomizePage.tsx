@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { BackLink } from '@/components/BackLink'
 import { PageHeader } from '@/components/PageHeader'
 import { Link, useParams } from 'react-router-dom'
@@ -31,6 +31,7 @@ import {
   setMaintainer,
   runChecks,
   startDraft,
+  startVersionDraft,
   type AppDraft,
   type AppGrant,
   type AppMaintainer,
@@ -47,6 +48,7 @@ import { useScopedPath } from '@/lib/scopedLinks'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceList } from '@/workspace/WorkspaceProvider'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { readVersionFiles } from '@/workspaceApps/versionFiles'
 
 /**
  * Customize an installed app — built for someone who is not a developer (the
@@ -204,6 +206,17 @@ export default function WorkspaceAppCustomizePage() {
             setDraft(d)
             if (d) setDraftApp(await getInstalledApp(workspace, app.key, d.id))
           }} />
+      )}
+
+      {(!draft || draft.origin === 'release') && app.template === `${workspace}/${app.key}` && (
+        <Section title={draft ? 'Try a newer copy of this version' : 'Try a whole new version'}>
+          <p className="mb-3 text-sm text-muted-foreground">
+            Choose the app's manifest file, or its folder. It opens as a draft on made-up data; the live app stays as it is until you publish.
+            {draft ? ' It replaces the draft above.' : ''}
+          </p>
+          <VersionPicker busy={busy} onPick={(picked) => run(async () => { await startVersionDraft(workspace, app.key, await readVersionFiles(picked)) },
+            'The new version is open as a draft. Open its test copy, then publish it.')} />
+        </Section>
       )}
 
       <Section title="Versions">
@@ -438,7 +451,25 @@ function OwnClaude({ workspace, app, open }: { workspace: string; app: Installed
   )
 }
 
-function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
+function VersionPicker({ busy, onPick }: { busy: boolean; onPick: (files: File[]) => void }) {
+  const file = useRef<HTMLInputElement>(null)
+  const folder = useRef<HTMLInputElement>(null)
+  const pick = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? [])
+    e.target.value = '' // the same file, changed, can be chosen again
+    if (files.length) onPick(files)
+  }
+  return (
+    <div className="flex flex-wrap gap-2">
+      <input ref={file} type="file" accept=".json" hidden onChange={pick} aria-label="Manifest file" />
+      <input ref={folder} type="file" hidden onChange={pick} aria-label="App folder" {...{ webkitdirectory: '' }} />
+      <Button variant="outline" disabled={busy} onClick={() => file.current?.click()}>Choose a manifest file</Button>
+      <Button variant="outline" disabled={busy} onClick={() => folder.current?.click()}>Choose a folder</Button>
+    </div>
+  )
+}
+
+export function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
   workspace: string; app: InstalledApp; draft: AppDraft; m: Manifest; busy: boolean
   run: (fn: () => Promise<unknown>, done?: string) => Promise<void>; testHref: (slug: string) => string
   onPoll: () => Promise<void>
@@ -456,23 +487,26 @@ function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
   const updateRisks = r.template_change?.risks ?? []
   const needsAdmin = (r.risks.length > 0 || updateRisks.length > 0) && !app.may_manage
   const pages = m.pages.filter((p) => p.nav)
+  const whole = draft.origin === 'release'
 
   return (
     <>
-      <Section title={`Draft v${draft.number}${draft.origin === 'upgrade' ? ` — update to template ${draft.template_version}` : ''}`}
+      <Section title={`Draft v${draft.number}${draft.origin === 'upgrade' ? ` — update to template ${draft.template_version}` : whole ? `: the whole of version ${draft.template_version}` : ''}`}
         actions={<Button variant="link-danger" size="inline" className="text-sm" disabled={busy}
           onClick={async () => (await confirmAction({ title: 'Discard this draft and its test copy?', action: 'Discard', destructive: true })) && run(() => discardDraft(workspace, app.key), 'Draft discarded.')}>Discard draft</Button>}>
         {r.template_change && (
           <div className="mb-4 rounded-md border border-primary/30 bg-primary/10 p-3 text-sm">
-            <div className="font-medium">Template update {r.template_change.from} → {r.template_change.to}</div>
+            <div className="font-medium">{whole ? 'New version' : 'Template update'} {r.template_change.from} → {r.template_change.to}</div>
             {r.template_change.changelog && <div className="mt-1 whitespace-pre-wrap text-muted-foreground">{r.template_change.changelog}</div>}
             {updateRisks.length > 0 ? (
               <div className="mt-3 rounded-md border border-warning/40 bg-warning/10 p-2">
-                <div className="font-medium">This update changes who can see or do what — a workspace admin publishes it:</div>
+                <div className="font-medium">{whole
+                  ? 'This version changes what the app can reach, or who can see or do what. A workspace admin publishes it, or a maintainer allowed to change permissions:'
+                  : 'This update changes who can see or do what — a workspace admin publishes it:'}</div>
                 <ul className="mt-1 list-disc pl-5">{updateRisks.map((x) => <li key={x}>{x}</li>)}</ul>
               </div>
             ) : (
-              <div className="mt-2 text-xs text-muted-foreground">Compared with the version you run, this update changes no roles, no access to records or fields, nothing public, no email recipients and no retention.</div>
+              <div className="mt-2 text-xs text-muted-foreground">Compared with the version you run, this {whole ? 'version' : 'update'} changes no roles, no access to records or fields, nothing public, no email recipients and no retention.</div>
             )}
           </div>
         )}
@@ -495,7 +529,7 @@ function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
         )}
         <h3 className="mb-2 text-sm font-semibold">Changes ({r.changes.length})</h3>
         {r.changes.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No changes yet — this is the app as the template ships it.</p>
+          <p className="text-sm text-muted-foreground">{whole ? "None of the workspace's own changes: this is the version exactly as it was sent." : 'No changes yet — this is the app as the template ships it.'}</p>
         ) : (
           <ul className="divide-y divide-border rounded-md border border-border">
             {r.changes.map((c) => (
@@ -511,6 +545,7 @@ function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
             ))}
           </ul>
         )}
+        {(r.warnings ?? []).map((w) => <p key={w} className="mt-2 text-xs text-warning">{w}.</p>)}
         {r.forked_pages.length > 0 && (
           <p className="mt-2 text-xs text-warning">Replaced pages ({r.forked_pages.join(', ')}) no longer receive template updates.</p>
         )}
@@ -531,7 +566,7 @@ function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
       </Section>
 
       <Section title="Try it, then publish">
-        <p className="mb-2 text-sm">Open the draft's test copy — sample candidates, nothing is emailed or made live:</p>
+        <p className="mb-2 text-sm">Open the draft's test copy: made-up data, and nothing is emailed or made live.</p>
         <div className="mb-4 flex flex-wrap gap-2">
           {pages.map((p) => (
             <Link key={p.slug} className={buttonVariants({ variant: 'outline' })} to={testHref(p.slug)}>{p.title}{p.audience === 'public' ? ' (as a visitor)' : ''}</Link>
@@ -552,12 +587,12 @@ function DraftPanel({ workspace, app, draft, m, busy, run, testHref, onPoll }: {
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button  disabled={busy || r.quarantine.length > 0 || needsAdmin}
-            onClick={() => run(() => publishDraft(workspace, app.key), 'Published — the draft is now the live app.')}>
+            onClick={() => run(() => publishDraft(workspace, app.key, draft.digest), 'Published — the draft is now the live app.')}>
             Publish
           </Button>
-          {needsAdmin && <span className="text-sm text-muted-foreground">This draft{updateRisks.length > 0 ? '’s template update' : ''} changes what the public sees or who can do what, so a workspace admin publishes it.</span>}
+          {needsAdmin && <span className="text-sm text-muted-foreground">This draft{updateRisks.length > 0 && !whole ? '’s template update' : ''} changes what the public sees or who can do what, so a workspace admin publishes it.</span>}
           {r.quarantine.length > 0 && <span className="text-sm text-muted-foreground">Deal with the set-aside changes first.</span>}
-          <span className="text-xs text-muted-foreground">Publishing runs the checks again first.</span>
+          <span className="text-xs text-muted-foreground">Publishing runs the checks again first, and makes live exactly what this page shows.</span>
         </div>
       </Section>
     </>

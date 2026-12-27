@@ -10,7 +10,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('workspace_apps', '0013_appjobrun_opened_at'),
+        ('workspace_apps', '0014_template_version_pending'),
         ('workspaces', '0023_team_purpose'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

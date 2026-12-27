@@ -1,4 +1,4 @@
-"""Emails now live in `AppEmail` (0014). The old held-back ones are cancelled, never sent, and what the old rows
+"""Emails now live in `AppEmail` (0015). The old held-back ones are cancelled, never sent, and what the old rows
 and the history kept of addresses and texts is erased; that each thing happened stays."""
 from django.db import migrations
 
@@ -16,5 +16,5 @@ def retire(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("workspace_apps", "0014_app_email")]
+    dependencies = [("workspace_apps", "0015_app_email")]
     operations = [migrations.RunPython(retire, migrations.RunPython.noop)]

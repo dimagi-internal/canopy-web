@@ -70,13 +70,13 @@ def reaches(method: str, path: str) -> bool:
 
 #: An app-scoped token's routes (`DelegatedToken.app_scope`, minted for one app framed on a host site
 #: by `POST /api/embed/app-token`): what drawing that app's member pages needs, and nothing more —
-#: read the app, query, run an action (one or in bulk), a record's history, upload or open a file, and
+#: read the app, query, run an action (one, in bulk, or many new records), a record's history, upload or open a file, and
 #: the one project's tasks it declares. Never drafts, setup, grants, links, AI or any other app.
 #: `(methods, path after /api/workspace-apps/<ws>/<key>)`.
 _APP_SURFACE: list[tuple[frozenset[str], re.Pattern]] = [
     (frozenset({"GET", "HEAD"}), re.compile(r"^$")),
     (frozenset({"GET", "HEAD"}), re.compile(r"^/query$")),
-    (frozenset({"POST"}), re.compile(r"^/actions/[a-z][a-z0-9_]{0,39}(?:/bulk)?$")),
+    (frozenset({"POST"}), re.compile(r"^/actions/[a-z][a-z0-9_]{0,39}(?:/(?:bulk|create-many))?$")),
     (frozenset({"GET", "HEAD"}), re.compile(r"^/records/\d+/history$")),
     (frozenset({"POST"}), re.compile(r"^/files$")),
     (frozenset({"GET", "HEAD"}), re.compile(r"^/files/\d+$")),

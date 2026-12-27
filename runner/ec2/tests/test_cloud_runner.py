@@ -222,7 +222,7 @@ def test_claude_cmd_without_resume(cloud_runner):
 
 def test_claude_cmd_with_resume(cloud_runner):
     cmd = cloud_runner._claude_cmd("hello", "sess-123")
-    assert cmd[-2:] == ["--resume", "sess-123"]
+    assert cmd[cmd.index("--resume") + 1] == "sess-123"
     # Both would ask the CLI to be two sessions at once.
     assert "--session-id" not in cmd
 

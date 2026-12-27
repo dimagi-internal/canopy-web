@@ -4,6 +4,7 @@ session is running, and asking a runner for a backfill.
 """
 from __future__ import annotations
 
+import bisect
 import copy as _copy
 import datetime as _dt
 import json
@@ -15,7 +16,7 @@ from canopy_transcript import BLOCK_STRIDE, contract
 from django.db import transaction
 from django.db.models import BooleanField, ExpressionWrapper, F, OuterRef, Q, Subquery
 from django.db.models.fields.json import KT
-from django.db.models.functions import Coalesce
+from django.db.models.functions import MD5, Coalesce
 from django.utils import timezone
 
 from apps.agents.credentials import secret_requests
@@ -733,13 +734,15 @@ def view_messages(session: Session, view: str) -> list:
 @dataclass(frozen=True)
 class ReadResult:
     """One page of a session in a view. `next_after` is the turn_index to pass
-    back as `after` when `truncated`; None when the view is read to its end."""
+    back as `after` when `truncated`; None when the view is read to its end.
+    `through` is the last row the page got past, shown or skipped (None: no row)."""
 
     view: str
     messages: list
     truncated: bool
     chars: int
     next_after: int | None
+    through: int | None = None
 
 
 def _author(author) -> dict | None:
@@ -775,8 +778,37 @@ def _row(session, m, view: str, names: dict) -> dict:
     return row
 
 
+def repeated_rows(session: Session) -> set[int]:
+    """The `turn_index` of each row that is a second copy of an earlier one, however it got
+    there: a file stored again further up the session, a new file that opens with the old
+    one's history, or a file that repeats its own records.
+
+    A tool call's id is unique, so one seen twice marks a copy and how far it sits from
+    its original. A row is a copy only when the row that same distance back is identical
+    (role, words, tool call), so the same words said twice are never one."""
+    first: dict[str, int] = {}
+    marks: list[tuple[int, int]] = []       # (row, distance back to its original)
+    for index, call in (session.messages.filter(role=Message.TOOL_USE).order_by("turn_index")
+                        .values_list("turn_index", "content__id")):
+        if call and first.setdefault(call, index) != index:
+            marks.append((index, index - first[call]))
+    if not marks:
+        return set()
+    rows = {index: key for index, *key in session.messages.order_by().values_list(
+        "turn_index", "role", MD5("plaintext"), "content__id", "content__tool_use_id")}
+    at = [index for index, _ in marks]
+    out = set()
+    for index, key in rows.items():
+        i = bisect.bisect_left(at, index)
+        # The copy's marks on either side of the row: its first and last rows have one.
+        if any(rows.get(index - back) == key for _, back in marks[max(i - 1, 0):i + 1]):
+            out.add(index)
+    return out
+
+
 def read(session: Session, *, view: str = FULL, scrub: bool = False, after: int | None = None,
-         max_chars: int | None = None, limit: int | None = None, shape=None, measure=None) -> ReadResult:
+         max_chars: int | None = None, limit: int | None = None, shape=None, measure=None,
+         skip_repeats: bool = False) -> ReadResult:
     """THE read of a session's words, in a named view (`VIEWS`), oldest first.
 
     Each row is `{index, role, text, author, tool?}`: `author` is
@@ -785,21 +817,25 @@ def read(session: Session, *, view: str = FULL, scrub: bool = False, after: int 
     Pages by `after` (an exclusive turn_index) and `max_chars` / `limit`, never
     splitting a row: the first row of a page always comes, however long. `shape(row, message)`, when given, reshapes
     each row (e.g. clips it) before it is counted against `max_chars`; `measure(row)` says what a row counts for
-    (default: the length of its text)."""
+    (default: the length of its text). `skip_repeats` leaves out second copies (`repeated_rows`)."""
     out, chars, names = [], 0, {}
-    last = None
+    last = through = None
+    repeats = repeated_rows(session) if skip_repeats else ()
     for m in view_rows(session, view, after=after):
+        if m.turn_index in repeats:
+            through = m.turn_index
+            continue
         row = _row(session, scrubbed(m) if scrub else m, view, names)
         if shape is not None:
             row = shape(row, m)
         size = measure(row) if measure is not None else len(row["text"])
         if out and ((max_chars is not None and chars + size > max_chars)
                     or (limit is not None and len(out) >= limit)):
-            return ReadResult(view, out, True, chars, last)
+            return ReadResult(view, out, True, chars, last, last)
         out.append(row)
         chars += size
-        last = m.turn_index
-    return ReadResult(view, out, False, chars, None)
+        last = through = m.turn_index
+    return ReadResult(view, out, False, chars, None, through)
 
 
 # FALLBACK signal only: a binding whose runner cannot say what its engine is doing

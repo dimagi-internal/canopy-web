@@ -23,6 +23,9 @@ const OUTCOME: Record<ApprovalCard['status'], string> = {
  *  above them. */
 const STANDARD_PLAN: ReadonlySet<string> = new Set(['agent.act_as'])
 
+/** Kinds whose approval starts an agent's work, so "no agent involved" is not true of them. */
+const STARTS_AN_AGENT: ReadonlySet<string> = new Set(['agent.run_turns', 'agent.work_request'])
+
 function sameOrigin(url: string): boolean {
   try {
     return new URL(url).origin === window.location.origin
@@ -152,7 +155,7 @@ export function ApprovalPage(): JSX.Element | null {
       </h2>
       <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-[13px] text-foreground [overflow-wrap:anywhere]">
         {card.plan.map((s, i) => (
-          <li key={i}><PlanStep text={s} /></li>
+          <li key={i} className="whitespace-pre-wrap"><PlanStep text={s} /></li>
         ))}
       </ol>
     </div>
@@ -325,7 +328,7 @@ export function ApprovalPage(): JSX.Element | null {
         {standardPlan && plan}
         <p className="mt-2 text-[12px] text-muted-foreground">
           {standardPlan ? 'This' : 'The list above'} is exactly what runs — canopy does it as you, with no agent involved
-          {card.kind === 'agent.run_turns' ? ', except this kind, which starts the runs listed' : ''}.
+          {STARTS_AN_AGENT.has(card.kind) ? ', except this kind, which starts the runs listed' : ''}.
         </p>
         <div className="mt-3" data-testid="approval-if-decline">
           <h2 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">

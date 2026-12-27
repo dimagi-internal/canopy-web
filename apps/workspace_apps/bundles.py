@@ -56,6 +56,8 @@ CLIENT_FILE = Path(__file__).with_name("bundle_client.js")
 PDF_ENTRY = "src/dynamicViews/frame/bundlePdf.ts"
 
 MAX_BUNDLE_BYTES = 10 * 1024 * 1024
+#: A file arrives as base64 inside one request (`DATA_UPLOAD_MAX_MEMORY_SIZE`), so about 1.9 MB is the most one
+#: can be sent as: what the guide and the refusal (`apps/api/api.py`) say. This is the bound on one already stored.
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_FILES = 1000
 MAX_PATH = 200

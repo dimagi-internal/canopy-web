@@ -36,6 +36,7 @@ from apps.workspaces.gates import workspace_for
 from apps.workspaces.models import Workspace
 
 from . import agent_mail, auto_addresses, caller_thread, domains, earlier, inbound, parse, reputation, ses, sns, storage
+from .addresses import is_address
 from .models import (
     MailAttachment,
     MailDomain,
@@ -720,7 +721,7 @@ def _reply_recipients(t) -> list[str]:
     candidates = []
     for a in m.reply_to or []:
         a = (a or "").strip().lower()
-        if (a and a != own and len(a) <= 320 and a.isascii() and agent_mail._ADDR_RE.match(a)
+        if (a and a != own and is_address(a)
                 and a not in candidates):
             candidates.append(a)
     home = _host(m.from_addr or "")

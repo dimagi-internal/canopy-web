@@ -56,7 +56,8 @@ pages x-…, so a template update can never collide with them)
 CODE (fill_slot, add_page, fork_page) runs in canopy's sandbox: the dynamic-view kit (Card, Table,
 Stat, Badge, Form, Input, TextArea, Select, Button, FieldInputs, FieldValues, Slot …), props
 {data, app, scope}; app.query(collection, {where, order, limit, after, count}) → the records (see ROWS), app.act(action, {record, input, params}), app.bulk(action, {records, input, params}) for an
-action the template marks bulk, app.link(link, record) → {url} for a record's private link,
+action the template marks bulk, app.createMany(action, [input, …], params) → the new records (1 to 200
+in one call, all saved or none; the error names the row; not for an action that emails or starts a job), app.link(link, record) → {url} for a record's private link,
 app.go(page, params). When the manifest declares `tasks`: app.tasks.query({status, category,
 due_after, due_before, template, recurring, q, limit}) (rows.more says it was cut: ask for less, by status or due) reads the ONE bound project's tasks (each row:
 key, title, notes, status, category, due, priority, labels, assignee, recurrence, template, last_done,
@@ -145,7 +146,7 @@ BUNDLE PAGES: a page with "kind": "bundle" is the template's own static files (a
 its "entry" HTML plus JS, CSS, images, fonts, uploaded as `files` with the version, never as a
 change). You cannot fork it, fill it or add one; you can retitle it or take it off the menu
 (set_page). Its code uses the same calls through window.canopy, which canopy injects ahead of the
-page's own scripts: await canopy.ready (-> {app, scope, browser}), then canopy.app.query / act / bulk /
+page's own scripts: await canopy.ready (-> {app, scope, browser}), then canopy.app.query / act / bulk / createMany /
 link / history / upload / tasks, canopy.connection.request, canopy.browser, canopy.mode, canopy.google, canopy.page, and
 canopy.open(page, params, {newTab}) to open another page of the app by slug or by its entry path
 ("kanban/kanban.html?id=5"). It has no storage, no network but its own files, no eval, no
@@ -185,6 +186,12 @@ rejects with a sentence to show. On canopy itself canopy.host.available is false
 fallback. An event carries no authority; the host checks everything again. A workspace change cannot
 add one, and a template update that adds one needs a workspace admin.
 
+A PAGE'S CODE is at most 500,000 bytes (a slot fill 200,000). Past 250,000 bytes, and when code looks
+shortened, the answer to a publish, a draft's review and an install carry `warnings`: read them. Publish
+code as it was written, never minified to fit: people review it, and changes are made to the published
+copy. Split a page that grows, or make it a bundle page. To read an app without every page's code, ask
+get_workspace_app with code=<page slug>.
+
 WHAT THE TEMPLATE DECLARES (read it in the manifest; a workspace change cannot add these):
   an action's `when` (it applies only to a record in that state — offer the button only then),
   `actor_field` (only the person the record names may run it: an approver approves), `params` (values
@@ -212,6 +219,12 @@ EMAIL (an action's `effects`; docs/architecture/app-email.md). An action WRITES 
   Own words, a typed address or a bulk over 5 records make canopy ask the person first (409 `confirm-email`): its own
   dialog does it; a page needs no change and an agent cannot answer.
 
+LIMITS: canopy refuses what is over one and says so; it never shortens it. Up to 24 collections, 60 fields in
+one, 150 actions, 30 pages. A label or title 120 characters, a help text 300, the app's description 2,000, a
+version's `note` 300, a change's `intent` 1,000. A delayed email waits at most 336 hours (14 days): offer no
+longer choice. One person may upload 20 files an hour to an app. One request carries at most 2.5 MB, so a
+bundle's files go in batches (…/bundle-blobs) and one file is at most about 1.9 MB.
+
 A WHOLE NEW VERSION: changes never reach an app's `connections`, `browser` or `host_events`. For an app the
 workspace installed from its own manifest, a maintainer (a person or an agent an admin named on
 …/maintainers) publishes the whole manifest, pages included, as a new version: POST
@@ -222,6 +235,18 @@ longer is refused). It is validated like an install, must pass its scenarios, an
 change to who can see or do what; that needs the `permissions` level or an admin. A NEW thing counts
 too, in a version or a draft: an action that deletes, emails people or writes records after itself
 (`then`), a role's first write to a collection, a collection every member reads.
+
+TRY IT FIRST: that is the normal way to release a whole version.
+  1. start_workspace_app_draft with {manifest, note, files?} opens it as a draft, on a test copy of its
+     `fixtures`, with its scenarios already run. Nothing live changes, and the test copy reaches no
+     Salesforce, Google, AI model, tasks or email. Sent again, it replaces that draft with a new one.
+  2. Read the answer: `review.checks` (every scenario), `review.template_change.risks` (what the version
+     changes about what the app reaches and who can see or do what; tell the person each one) and
+     `review.quarantine` (the workspace's own changes that no longer fit). Open the pages with
+     ?draft=<id> and use them.
+  3. publish_workspace_app_draft with {digest}, the `digest` of the draft you tried. It publishes exactly
+     that: a draft changed since is a 409. discard_workspace_app_draft leaves nothing behind.
+publish_workspace_app_version goes straight to live: use it for a build that has already been tried.
 
 ALWAYS: one change per request item; tell the person in plain words what you changed and that they
 should open the draft's test copy and try it before publishing. Never claim it is live. If you were

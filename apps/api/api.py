@@ -10,6 +10,7 @@ import inspect
 import logging
 import re
 
+from django.conf import settings
 from django.core.exceptions import RequestDataTooBig
 from django.db import DataError
 from django.http import Http404, HttpRequest, HttpResponse
@@ -301,7 +302,9 @@ def _on_too_big(request: HttpRequest, exc: RequestDataTooBig) -> HttpResponse:
         type=TYPE_PAYLOAD_TOO_LARGE,
         title="Payload too large",
         status=413,
-        detail="That is too much to send in one request.",
+        detail="That is too much to send in one request: at most "
+               f"{settings.DATA_UPLOAD_MAX_MEMORY_SIZE:,} bytes. An app's files go in batches "
+               "(POST /api/workspace-apps/{workspace}/bundle-blobs), each file at most about 1.9 MB.",
         instance=request.path,
     )
     return _problem_response(request, problem)
@@ -420,6 +423,7 @@ from apps.attention.alerts_api import router as alerts_router  # noqa: E402
 from apps.attention.api import router as attention_router  # noqa: E402
 from apps.agents.api_login_requests import router as agent_login_requests_router  # noqa: E402
 from apps.approvals.api_act_as import router as act_as_router  # noqa: E402
+from apps.approvals.api_work_requests import router as work_requests_router  # noqa: E402
 from apps.beta_requests.api import router as beta_requests_router  # noqa: E402
 from apps.canopy_sessions.api import me_router as my_sessions_router  # noqa: E402
 from apps.canopy_sessions.api import router as canopy_sessions_router  # noqa: E402
@@ -490,6 +494,7 @@ from apps.huddles.checkins_api import router as checkins_router  # noqa: E402
 from apps.inbound.api import router as inbound_router  # noqa: E402
 from apps.issues.api import router as issues_router  # noqa: E402
 from apps.mail.api import router as mail_router  # noqa: E402
+from apps.mail.product_mail_api import product_router as product_mail_router, router as product_mail_admin_router  # noqa: E402
 from apps.oauth_server.api import router as oauth_connected_router  # noqa: E402
 from apps.passkeys.api import router as passkeys_router  # noqa: E402
 from apps.passkeys.api_vault import router as vault_keyset_router  # noqa: E402
@@ -555,6 +560,8 @@ api.add_router("/events", mcp_audit_router)  # the MCP call log, read where the 
 api.add_router("/events", events_settings_router)
 api.add_router("/inbound", inbound_router)
 api.add_router("/mail", mail_router)
+api.add_router("/mail", product_mail_admin_router)  # which products send their own mail from a domain
+api.add_router("/product", product_mail_router)  # /api/product/v1/mail: a product sends its own automatic mail
 api.add_router("/slack-config", slack_config_router)
 api.add_router("/slack-ingests", slack_ingests_router)
 api.add_router("/storyboards", storyboards_router)
@@ -723,6 +730,7 @@ api.add_router("/huddles", huddles_router)
 api.add_router("/me/attention", attention_router)
 api.add_router("/me/agent-login-requests", agent_login_requests_router)
 api.add_router("/me/act-as-requests", act_as_router)  # an agent acting as its turn's person
+api.add_router("/me/work-requests", work_requests_router)  # an agent asking its person to hand work to another agent
 api.add_router("/me/alerts", alerts_router)
 api.add_router("/engagement", engagement_router)  # what people do with projects + huddles
 # Project check-ins across projects, and their runs (apps/huddles/checkins.py).

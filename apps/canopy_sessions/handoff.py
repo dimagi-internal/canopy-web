@@ -656,7 +656,7 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
             # A fresh Claude session: ordinals restart, so lift them above the history.
             transcript_ingest._open_epoch(binding, session)
             binding.transcript_id = ""
-        binding.save(update_fields=["transcript_id", "index_offset", "updated_at"])
+        binding.save(update_fields=["transcript_id", "index_offset", "transcript_epochs", "updated_at"])
 
         if h.to_cli:
             # Held to the new CLI from here: its history starts with this turn.

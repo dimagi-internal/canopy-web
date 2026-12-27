@@ -101,6 +101,20 @@ describe('DynamicViewFrame outside the frame', () => {
   })
 })
 
+describe('data-app-drawn', () => {
+  it('is set once the page has its data and something to show, not for an empty frame', async () => {
+    const { frame, send } = setup()
+    await send({ type: 'resize', height: 120 })
+    expect(frame.hasAttribute('data-app-drawn')).toBe(false)
+    await send({ type: 'resize', height: 0 })
+    await send({ type: 'ready' })
+    await act(async () => { await Promise.resolve() })
+    expect(frame.hasAttribute('data-app-drawn')).toBe(false)
+    await send({ type: 'resize', height: 120 })
+    expect(frame.hasAttribute('data-app-drawn')).toBe(true)
+  })
+})
+
 describe('canopy.browser in the extension panel', () => {
   // The panel's real gate, over a link that has a Gmail tab in front and answers every request.
   function panel() {

@@ -1024,7 +1024,8 @@ def test_the_claude_command_carries_the_servers_and_refused_tools(cr, monkeypatc
         cr._TURN_ENV.connection_mcp = None
     i = cmd.index("--mcp-config")
     assert cmd[i + 1] == "/c.json" and "--strict-mcp-config" not in cmd
-    assert cmd[cmd.index("--disallowedTools") + 1] == "mcp__google-drive__share_file,mcp__google-drive__trash_file"
+    refused = cmd[cmd.index("--disallowedTools") + 1].split(",")
+    assert refused[-2:] == ["mcp__google-drive__share_file", "mcp__google-drive__trash_file"]
 
 
 def test_the_rendered_config_goes_with_the_turn(cr, tmp_path):

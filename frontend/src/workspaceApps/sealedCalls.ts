@@ -266,16 +266,32 @@ export function sealedCalls(raw: Call, dataModel: Record<string, unknown>, key: 
     return { ...data, id: saved.id, created_at: saved.created_at, updated_at: saved.updated_at, _effects: [] }
   }
 
+  async function createMany(op: Extract<AppOp, { op: 'create_many' }>, spec: Action, coll: Collection): Promise<Row[]> {
+    if (spec.op !== 'create') return raw(op) as Promise<Row[]>  // refused there, in its own words
+    const k = open()
+    const rows = op.inputs.map((input, i) => {
+      try {
+        return applyInput(coll, op.action, spec, input ?? {}, null)
+      } catch (e) {
+        throw new Error(`row ${i + 1}: ${e instanceof Error ? e.message : String(e)}. Nothing was saved`)
+      }
+    })
+    const inputs = await Promise.all(rows.map((data) => sealRecord(k, spec.collection, data))) as unknown as Row[]
+    const saved = await raw({ ...op, inputs }) as Row[]
+    return saved.map((r, i) => ({ ...rows[i], id: r.id, created_at: r.created_at, updated_at: r.updated_at, _effects: [] }))
+  }
+
   return async (op) => {
     if (op.op === 'query') {
       const coll = encrypted(op.collection)
       return coll ? query(op, coll) : raw(op)
     }
-    if (op.op !== 'act' && op.op !== 'bulk') return raw(op)
+    if (op.op !== 'act' && op.op !== 'bulk' && op.op !== 'create_many') return raw(op)
     const spec = Object.prototype.hasOwnProperty.call(actions, op.action) ? actions[op.action] : undefined
     const coll = encrypted(spec?.collection)
     if (!spec || !coll) return raw(op)
     if (op.op === 'act') return act(op, spec, coll)
+    if (op.op === 'create_many') return createMany(op, spec, coll)
     if (spec.op === 'delete') return raw(op)
     // Each record is its own sealed write, one at a time; one refused does not undo the others.
     const done: number[] = []

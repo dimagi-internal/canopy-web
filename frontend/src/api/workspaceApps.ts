@@ -1,4 +1,5 @@
 /** API client for workspace apps: /api/workspace-apps (members) and /api/public-apps (anyone). */
+import { batches, type AppVersionFiles } from "@/workspaceApps/versionFiles";
 import { apiV2 } from "./client.v2";
 import { apiUrl, getCsrfToken } from "./base";
 import type { components } from "./generated";
@@ -33,6 +34,8 @@ export interface Review {
   /** `risks`: what the update itself changes about who can see or do what; any one needs an admin. */
   template_change: { from: string; to: string; changelog: string; risks: string[] } | null;
   forked_pages: string[];
+  /** What the publisher should know about the pages' code: near the size limit, or shortened. */
+  warnings?: string[];
   checks: { ok?: boolean; ran_at?: string; quarantined?: number; results?: { name: string; ok: boolean; error?: string; origin: string }[] };
 }
 export type AppDraft = Omit<components["schemas"]["DraftOut"], "review"> & { review: Review };
@@ -53,6 +56,14 @@ export async function getAppStoreDetail(workspace: string, template: string): Pr
   return unwrap(res, "Failed to load the app") as unknown as StoreAppDetail;
 }
 
+/** Remove one of the workspace's own apps, installed nowhere, from its store. `confirm` repeats its key. */
+export async function removeStoreApp(workspace: string, template: string, confirm: string): Promise<void> {
+  const res = await apiV2.DELETE("/api/workspace-app-store/{workspace}/detail", {
+    params: { path: { workspace }, query: { template, confirm } },
+  });
+  if (!res.response.ok) unwrap(res, "Could not remove the app");
+}
+
 /** A store app's screenshot, as a URL an <img> can load (same-origin, the session's cookie). */
 export function appStoreScreenshotUrl(workspace: string, template: string, file: string): string {
   const q = new URLSearchParams({ template, file });
@@ -64,9 +75,10 @@ export async function listInstalledApps(workspace: string): Promise<InstalledApp
   return Array.from(unwrap(res, "Failed to load the workspace's apps"));
 }
 
-export async function getInstalledApp(workspace: string, key: string, draft?: number | null): Promise<InstalledApp> {
+/** `code`: the slug of the one page whose code to send (the rest say `code_left_out`, and there is no manifest). */
+export async function getInstalledApp(workspace: string, key: string, draft?: number | null, code?: string): Promise<InstalledApp> {
   const res = await apiV2.GET("/api/workspace-apps/{workspace}/{key}", {
-    params: { path: P(workspace, key), query: { draft: draft ?? undefined } },
+    params: { path: P(workspace, key), query: { draft: draft ?? undefined, code } },
   });
   return unwrap(res, "Failed to load the app") as unknown as InstalledApp;
 }
@@ -74,7 +86,7 @@ export async function getInstalledApp(workspace: string, key: string, draft?: nu
 export async function installApp(workspace: string, template: string): Promise<InstalledApp> {
   const res = await apiV2.POST("/api/workspace-apps/{workspace}/", {
     params: { path: { workspace } },
-    body: { template, manifest: null },
+    body: { template, manifest: null, enabled: true },
   });
   return unwrap(res, "Failed to install the app") as unknown as InstalledApp;
 }
@@ -149,6 +161,24 @@ export async function startDraft(workspace: string, key: string, opts: { upgrade
   return unwrap(res, "Failed to start a draft") as unknown as AppDraft;
 }
 
+/** Open a whole new version of the workspace's own app as a draft with its own test copy. Its bundle files go
+ *  first, a few at a time, so no request is over the body limit. */
+export async function startVersionDraft(workspace: string, key: string, version: AppVersionFiles): Promise<AppDraft> {
+  const files: { path: string; sha256: string }[] = [];
+  for (const batch of batches(version.files, 1_500_000)) {
+    const res = await apiV2.POST("/api/workspace-app-bundles/{workspace}/blobs", {
+      params: { path: { workspace } },
+      body: { files: batch.map((f) => ({ path: f.path, content_base64: f.base64 })) },
+    });
+    files.push(...Array.from(unwrap(res, "Could not send the app's files")).map((b) => ({ path: b.path, sha256: b.sha256 })));
+  }
+  const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/draft", {
+    params: { path: P(workspace, key) },
+    body: { upgrade: false, note: "", manifest: version.manifest, files: files.length ? files : null },
+  });
+  return unwrap(res, "Could not open this version") as unknown as AppDraft;
+}
+
 export async function discardDraft(workspace: string, key: string): Promise<void> {
   const res = await apiV2.DELETE("/api/workspace-apps/{workspace}/{key}/draft", { params: { path: P(workspace, key) } });
   if (res.error) unwrap(res, "Failed to discard the draft");
@@ -174,8 +204,11 @@ export async function runChecks(workspace: string, key: string): Promise<AppDraf
   return unwrap(res, "Failed to run the checks") as unknown as AppDraft;
 }
 
-export async function publishDraft(workspace: string, key: string): Promise<InstalledApp> {
-  const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/draft/publish", { params: { path: P(workspace, key) } });
+/** `digest`: the draft the person looked at. One changed since is refused rather than published in their name. */
+export async function publishDraft(workspace: string, key: string, digest: string): Promise<InstalledApp> {
+  const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/draft/publish", {
+    params: { path: P(workspace, key), query: { digest } },
+  });
   return unwrap(res, "Could not publish") as unknown as InstalledApp;
 }
 
@@ -403,6 +436,13 @@ export async function callApp(workspace: string, key: string, op: AppOp,
       body: { records: op.records, input: op.input ?? {}, params: op.params ?? {}, confirm_email: confirmEmail ?? "" },
     });
     return unwrap(res, "The bulk action failed");
+  }
+  if (op.op === "create_many") {
+    const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/actions/{action}/create-many", {
+      params: { path: { ...path, action: op.action }, query: { draft: d } },
+      body: { inputs: op.inputs, params: op.params ?? {} },
+    });
+    return unwrap(res, "The records were not saved");
   }
   if (op.op === "link") {
     const res = await apiV2.POST("/api/workspace-apps/{workspace}/{key}/links/{link}/{record_id}", {

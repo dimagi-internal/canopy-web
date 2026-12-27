@@ -3,7 +3,7 @@
 An **approval request** asks a person to approve ONE specific action. It is an explicit record
 (`ApprovalRequest`, `apps/approvals/models.py`) with a `kind` from a closed registry; approving
 runs that kind's hard-coded handler, as the approver. No model is involved in approving or
-declining. The one exception is the kind that says so, `agent.run_turns`, which starts agent turns.
+declining. The exceptions are the kinds that say so, `agent.run_turns`, `agent.outbound` and `agent.work_request`, which start agent turns.
 
 Code: `apps/approvals` (framework tier, L2 features), `apps/slack/approvals.py` (the Slack DM and
 its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalPage.tsx`).
@@ -54,6 +54,10 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   (`cards.url`); `POST /api/approvals/` refuses to file one; it reaches them whatever their
   approval-card preference (`delivery.deliver`). `Kind.lapsed` closes one whose ask is over (the turn
   ended), as `expired` with its reason, which the page and the asking conversation show, and `Kind.closed` carries a decline, withdrawal or expiry back to its own record.
+- **Work for an agent in another organisation is handed over by the person who asked for it.** `agent.work_request`
+  (`kinds/agent_work_request.py`, personal, `step_up`, filed only by `POST /api/me/work-requests/`,
+  `api_work_requests.py`) starts one turn of that agent as the person's own request, after they read the whole brief
+  and what their yes covers: [dispatch-approval.md](dispatch-approval.md) § Another organisation.
 - **Connecting a site is filled in by an agent and signed by an owner.** `workspace.host_site.connect`
   (`kinds/host_site_connect.py`, `step_up`) stands in for registering a host site and linking it to a product. An owner
   of the workspace approves it. The agent reads the values with `discover_site` before it files (a workspace admin's

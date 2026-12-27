@@ -1885,6 +1885,94 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/mail/domains/{workspace}/{domain_id}/products": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Which products send their own mail from a domain (admin or owner)
+         * @description The workspace's products, whether each may send, how its mail went, and the addresses canopy stopped writing
+         *     to. An address is shown as a hint, and nothing a product wrote is kept to show.
+         */
+        readonly get: operations["list_product_mail"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/mail/domains/{workspace}/{domain_id}/products/{slug}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Let a product send its own mail, from one address and up to a daily limit (admin or owner)
+         * @description The product sends as `<local_part>@<domain>` and cannot choose another. `daily_cap` is its own limit; all
+         *     products together may use at most half of the domain's.
+         */
+        readonly put: operations["set_product_mail"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/mail/domains/{workspace}/{domain_id}/products/{slug}/suppressed/{suppressed_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** Let a product write to an address again after a bounce or complaint (admin or owner) */
+        readonly delete: operations["allow_product_mail_address"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/product/v1/mail": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Whether this product could send mail now
+         * @description Checks the set-up and today's limit and sends nothing. `code` is the refusal a send would get now, "" when
+         *     `ready`.
+         */
+        readonly get: operations["product_get_mail"];
+        readonly put?: never;
+        /**
+         * Send one automatic message to one person
+         * @description Off until an admin of the product's workspace turns it on and names the address it sends from. Plain text, one
+         *     person. The same `idempotency_key` never sends twice: a retry answers what became of the first. Canopy keeps no copy
+         *     of what it says. A refusal's `detail` starts with its code: `not_enabled`, `suppressed`, `key_reused`,
+         *     `in_progress`, `outcome_unknown`, `domain_suspended`, `domain_not_verified`, `bad_recipient`, `daily_limit`,
+         *     `domain_limit`, `provider_refused` or `mail_off`.
+         */
+        readonly post: operations["product_send_mail"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/slack-config/{workspace}": {
         readonly parameters: {
             readonly query?: never;
@@ -4274,7 +4362,12 @@ export interface paths {
         readonly get: operations["get_app_store_detail"];
         readonly put?: never;
         readonly post?: never;
-        readonly delete?: never;
+        /**
+         * Remove one of the workspace's own apps from its store: only one installed nowhere
+         * @description For a trial app nobody needs: deletes `template` (`<workspace>/<key>`) and every version of it, for good.
+         *     409 while it is installed (uninstall it first) and for canopy's own apps. `confirm` repeats the key.
+         */
+        readonly delete: operations["remove_app_store_entry"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -4313,7 +4406,7 @@ export interface paths {
         /**
          * Install an app
          * @description `template` installs one from the store (`list_app_store`); `manifest`
-         *     installs one you wrote. Either way it starts enabled and NOT public.
+         *     installs one you wrote. Either way it starts NOT public, and enabled unless `enabled` is false.
          *
          *     `files` carries a manifest's bundle pages (`"kind": "bundle"`, `"entry": "<file>.html"`): a list
          *     of `{path, content_base64 | text | sha256}`, at most 10 MB in all. Files over one request's size
@@ -4349,6 +4442,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspace-app-checks/{workspace}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Check an app's manifest as publishing it would, keeping nothing
+         * @description Runs the whole release of `manifest` (validation, what it changes about who sees and does what, its
+         *     scenarios) and undoes it. `ok: false` carries the refusal in `problem`. For whoever could publish it: the
+         *     app's maintainers, and for an app not installed yet, those who manage the workspace's apps.
+         */
+        readonly post: operations["check_workspace_app_version"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspace-apps/{workspace}/{key}": {
         readonly parameters: {
             readonly query?: never;
@@ -4358,7 +4473,9 @@ export interface paths {
         };
         /**
          * One installed app: its pages for you, your roles, its fields and settings
-         * @description `draft=<id>` describes that draft's test copy instead (maintainers).
+         * @description `draft=<id>` describes that draft's test copy instead (maintainers). `code=<page slug>` sends
+         *     only that page's code (the app's first page's, when it names none of yours) and leaves the
+         *     manifest out: every other page is listed with `code_left_out`. Without it, everything is sent.
          */
         readonly get: operations["get_workspace_app"];
         readonly put?: never;
@@ -4411,7 +4528,8 @@ export interface paths {
          *     maintainers and admins. A version that changes who can see or do what (403 names
          *     each change) needs a workspace admin, or a maintainer at the `permissions` level;
          *     409 while a draft is open, a check fails or the version string is taken; 422 for
-         *     a manifest that does not validate.
+         *     a manifest that does not validate. It goes live at once: to look at it first, send the
+         *     same manifest to `start_workspace_app_draft`.
          */
         readonly post: operations["publish_workspace_app_version"];
         readonly delete?: never;
@@ -4431,10 +4549,16 @@ export interface paths {
         readonly get: operations["get_workspace_app_draft"];
         readonly put?: never;
         /**
-         * Start a draft (a change, or the template's update) with its own test copy
+         * Start a draft (a change, the template's update, or a whole new version) with its own test copy
          * @description The draft starts as the live app. Its test copy holds the template's sample
          *     records — never live data — and sends nothing. `upgrade=true` puts the same
          *     changes over the newest template version.
+         *
+         *     `manifest` (with `files` for its bundle pages) opens a whole new version of your workspace's own
+         *     app, in the shape installing takes: try it on its test copy, then publish it exactly as tried
+         *     (`publish_workspace_app_draft` with the draft's `digest`). Sent again, it replaces that draft with a
+         *     new one. 409 while a draft of the app's own changes is open or the version string is taken; 422 for a
+         *     manifest that does not validate.
          */
         readonly post: operations["start_workspace_app_draft"];
         /** Throw a draft away, with its test copy */
@@ -4575,7 +4699,8 @@ export interface paths {
          * Publish the draft: it becomes the live app
          * @description Refused while a change is set aside or a check fails. A change to what the
          *     public sees or who can do what needs a workspace admin, or a maintainer an admin
-         *     allowed to change this app's permissions.
+         *     allowed to change this app's permissions. `digest` (from the draft) says which draft you
+         *     tried: 409 if it was changed or replaced since. Required for a whole new version.
          */
         readonly post: operations["publish_workspace_app_draft"];
         readonly delete?: never;
@@ -4982,6 +5107,28 @@ export interface paths {
         readonly put?: never;
         /** Run one of an app's bulk actions over many records (bulk reject) */
         readonly post: operations["bulk_act_workspace_app"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-apps/{workspace}/{key}/actions/{action}/create-many": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Create up to 200 records with one of an app's create actions, all or none
+         * @description `inputs` holds one action input per record (1 to 200). Each is checked and recorded in the history as if created
+         *     alone; if one is refused none is saved, and the error names its row, counted from 1. An action that sends email or
+         *     starts a job is refused: call it once per record. Answers the new records in the order given.
+         */
+        readonly post: operations["create_many_workspace_app"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -20913,6 +21060,52 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/me/work-requests/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Ask your person to hand work to another of their agents
+         * @description For an agent in another organisation, which your own login cannot dispatch to. Call it with the
+         *     login canopy-web issued for your turn; canopy-web works out who the turn is for and asks them. They
+         *     read the whole `brief` and what their yes `covers`, and approve with their passkey (`approve_url`);
+         *     canopy then starts that agent's turn as their own request, approved for what it covers. The work is
+         *     yours to follow: it reports back to this conversation, which is also told if they decline. Send the
+         *     same request again and you get the first one back (200). 403 when no verified person is behind your
+         *     turn; 422 when `agent` is not one they can approve work for; 409 past five waiting.
+         */
+        readonly post: operations["create_work_request"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/me/work-requests/{request_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Where a work request stands
+         * @description For the agent that asked, and for the person it asked: whether it was approved, and the turn it started.
+         */
+        readonly get: operations["get_work_request"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/me/alerts/": {
         readonly parameters: {
             readonly query?: never;
@@ -31156,6 +31349,116 @@ export interface components {
             /** Deleted */
             readonly deleted: number;
         };
+        /** ProductMailAdminListOut */
+        readonly ProductMailAdminListOut: {
+            /** Most */
+            readonly most: number;
+            /** Items */
+            readonly items: readonly components["schemas"]["ProductMailAdminOut"][];
+        };
+        /** ProductMailAdminOut */
+        readonly ProductMailAdminOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Enabled */
+            readonly enabled: boolean;
+            /** Local Part */
+            readonly local_part: string;
+            /** Address */
+            readonly address: string;
+            /** Daily Cap */
+            readonly daily_cap: number;
+            /** Sends Elsewhere */
+            readonly sends_elsewhere: string;
+            /** Sent Today */
+            readonly sent_today: number;
+            /** Last 7 Days */
+            readonly last_7_days: {
+                readonly [key: string]: number;
+            };
+            /** Suppressed */
+            readonly suppressed: readonly components["schemas"]["ProductMailSuppressedOut"][];
+        };
+        /** ProductMailSuppressedOut */
+        readonly ProductMailSuppressedOut: {
+            /** Id */
+            readonly id: number;
+            /** Address */
+            readonly address: string;
+            /** Reason */
+            readonly reason: string;
+            /** At */
+            readonly at: string;
+        };
+        /** ProductMailSettingIn */
+        readonly ProductMailSettingIn: {
+            /** Enabled */
+            readonly enabled: boolean;
+            /**
+             * Local Part
+             * @description The one address it sends from, before the @.
+             */
+            readonly local_part: string;
+            /**
+             * Daily Cap
+             * @description The most messages it may send in 24 hours.
+             */
+            readonly daily_cap: number;
+        };
+        /** ProductMailSentOut */
+        readonly ProductMailSentOut: {
+            /** Status */
+            readonly status: string;
+            /** Duplicate */
+            readonly duplicate: boolean;
+            /** Sent Today */
+            readonly sent_today: number;
+            /** Daily Limit */
+            readonly daily_limit: number;
+        };
+        /**
+         * ProductMailIn
+         * @description One message from a product to one person. There is no sender to name: an admin named it.
+         */
+        readonly ProductMailIn: {
+            /**
+             * To
+             * @description One email address.
+             */
+            readonly to: string;
+            /**
+             * Subject
+             * @description One line. Mail programs show it in lists, so it holds no link or code.
+             */
+            readonly subject: string;
+            /**
+             * Text
+             * @description Plain text. Canopy keeps no copy.
+             */
+            readonly text: string;
+            /**
+             * Idempotency Key
+             * @description Yours, one per message: the same key never sends twice for 30 days, however often you retry.
+             */
+            readonly idempotency_key: string;
+        };
+        /** ProductMailReadyOut */
+        readonly ProductMailReadyOut: {
+            /** Ready */
+            readonly ready: boolean;
+            /** Code */
+            readonly code: string;
+            /** Reason */
+            readonly reason: string;
+            /** From Address */
+            readonly from_address: string;
+            /** Sent Today */
+            readonly sent_today: number;
+            /** Daily Limit */
+            readonly daily_limit: number;
+        };
         /** SlackChannelAllowOut */
         readonly SlackChannelAllowOut: {
             /** Id */
@@ -35272,6 +35575,11 @@ export interface components {
             readonly versions: readonly components["schemas"]["StoreVersionOut"][];
             /** Installed */
             readonly installed: boolean;
+            /**
+             * Own
+             * @default false
+             */
+            readonly own: boolean;
             /** Ai */
             readonly ai?: string | null;
         };
@@ -35530,6 +35838,11 @@ export interface components {
              * @default false
              */
             readonly needs_key: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            readonly warnings: readonly string[];
         };
         /** MenuGroupOut */
         readonly MenuGroupOut: {
@@ -35621,6 +35934,11 @@ export interface components {
              * @default fixed
              */
             readonly chrome: string;
+            /**
+             * Code Left Out
+             * @default false
+             */
+            readonly code_left_out: boolean;
         };
         /**
          * BundleFileIn
@@ -35650,6 +35968,11 @@ export interface components {
             } | null;
             /** Files */
             readonly files?: readonly components["schemas"]["BundleFileIn"][] | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            readonly enabled: boolean;
         };
         /** BundleBlobOut */
         readonly BundleBlobOut: {
@@ -35664,6 +35987,64 @@ export interface components {
         readonly BundleBlobsIn: {
             /** Files */
             readonly files: readonly components["schemas"]["BundleFileIn"][];
+        };
+        /**
+         * AppCheckOut
+         * @description What publishing a manifest would do. Nothing was kept.
+         */
+        readonly AppCheckOut: {
+            /** Ok */
+            readonly ok: boolean;
+            /** Problem */
+            readonly problem: string;
+            /** Key */
+            readonly key: string;
+            /** Installed */
+            readonly installed: boolean;
+            /** Live Version */
+            readonly live_version?: string | null;
+            /** Draft Open */
+            readonly draft_open: boolean;
+            /** Needs Approval */
+            readonly needs_approval: readonly string[];
+            /** Scenarios */
+            readonly scenarios: readonly components["schemas"]["AppCheckScenarioOut"][];
+            /** Ignored */
+            readonly ignored: readonly string[];
+            /** Pages */
+            readonly pages: readonly components["schemas"]["AppCheckPageOut"][];
+        };
+        /** AppCheckPageOut */
+        readonly AppCheckPageOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Title */
+            readonly title: string;
+            /** Audience */
+            readonly audience: string;
+            /** Kind */
+            readonly kind: string;
+        };
+        /** AppCheckScenarioOut */
+        readonly AppCheckScenarioOut: {
+            /** Name */
+            readonly name: string;
+            /** Ok */
+            readonly ok: boolean;
+            /**
+             * Error
+             * @default
+             */
+            readonly error: string;
+        };
+        /** AppCheckIn */
+        readonly AppCheckIn: {
+            /** Manifest */
+            readonly manifest: {
+                readonly [key: string]: unknown;
+            };
+            /** Files */
+            readonly files?: readonly components["schemas"]["BundleFileIn"][] | null;
         };
         /** InstallationPatch */
         readonly InstallationPatch: {
@@ -35718,6 +36099,11 @@ export interface components {
              * @default
              */
             readonly published_under: string;
+            /**
+             * Warnings
+             * @default []
+             */
+            readonly warnings: readonly string[];
         };
         /** ReleaseIn */
         readonly ReleaseIn: {
@@ -35758,6 +36144,8 @@ export interface components {
             readonly review: {
                 readonly [key: string]: unknown;
             };
+            /** Digest */
+            readonly digest: string;
         };
         /** DraftIn */
         readonly DraftIn: {
@@ -35771,6 +36159,12 @@ export interface components {
              * @default
              */
             readonly note: string;
+            /** Manifest */
+            readonly manifest?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Files */
+            readonly files?: readonly components["schemas"]["BundleFileIn"][] | null;
         };
         /** SetupOut */
         readonly SetupOut: {
@@ -36478,6 +36872,20 @@ export interface components {
              * @default
              */
             readonly confirm_email: string;
+        };
+        /** CreateManyIn */
+        readonly CreateManyIn: {
+            /** Inputs */
+            readonly inputs: readonly {
+                readonly [key: string]: unknown;
+            }[];
+            /**
+             * Params
+             * @default {}
+             */
+            readonly params: {
+                readonly [key: string]: unknown;
+            };
         };
         /** LinkOut */
         readonly LinkOut: {
@@ -63750,6 +64158,44 @@ export interface components {
             /** Token */
             readonly token?: string | null;
         };
+        /** WorkRequestOut */
+        readonly WorkRequestOut: {
+            /** Id */
+            readonly id: number;
+            /** Status */
+            readonly status: string;
+            /** Agent */
+            readonly agent: string;
+            /** Title */
+            readonly title: string;
+            /** Covers */
+            readonly covers: string;
+            /** Approve Url */
+            readonly approve_url: string;
+            /**
+             * Turn Id
+             * @default
+             */
+            readonly turn_id: string;
+            /**
+             * Outcome
+             * @default
+             */
+            readonly outcome: string;
+            /** Expires At */
+            readonly expires_at?: string | null;
+        };
+        /** WorkRequestIn */
+        readonly WorkRequestIn: {
+            /** Agent */
+            readonly agent: string;
+            /** Title */
+            readonly title: string;
+            /** Covers */
+            readonly covers: string;
+            /** Brief */
+            readonly brief: string;
+        };
         /** AlertActionOut */
         readonly AlertActionOut: {
             /** Id */
@@ -77422,6 +77868,279 @@ export interface operations {
             };
         };
     };
+    readonly list_product_mail: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly domain_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductMailAdminListOut"];
+                };
+            };
+        };
+    };
+    readonly set_product_mail: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly domain_id: number;
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProductMailSettingIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductMailAdminOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly allow_product_mail_address: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly domain_id: number;
+                readonly slug: string;
+                readonly suppressed_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductMailAdminOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly product_get_mail: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductMailReadyOut"];
+                };
+            };
+            /** @description Unauthorized */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly product_send_mail: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProductMailIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProductMailSentOut"];
+                };
+            };
+            /** @description Unauthorized */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bad Gateway */
+            readonly 502: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly get_config: {
         readonly parameters: {
             readonly query?: never;
@@ -80424,6 +81143,29 @@ export interface operations {
             };
         };
     };
+    readonly remove_app_store_entry: {
+        readonly parameters: {
+            readonly query: {
+                readonly template: string;
+                readonly confirm?: string;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     readonly get_app_store_screenshot: {
         readonly parameters: {
             readonly query: {
@@ -80521,10 +81263,37 @@ export interface operations {
             };
         };
     };
+    readonly check_workspace_app_version: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AppCheckIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppCheckOut"];
+                };
+            };
+        };
+    };
     readonly get_workspace_app: {
         readonly parameters: {
             readonly query?: {
                 readonly draft?: number | null;
+                readonly code?: string | null;
             };
             readonly header?: never;
             readonly path: {
@@ -80916,7 +81685,9 @@ export interface operations {
     };
     readonly publish_workspace_app_draft: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly digest?: string;
+            };
             readonly header?: never;
             readonly path: {
                 readonly workspace: string;
@@ -81586,6 +82357,38 @@ export interface operations {
                     readonly "application/json": {
                         readonly [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    readonly create_many_workspace_app: {
+        readonly parameters: {
+            readonly query?: {
+                readonly draft?: number | null;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+                readonly action: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["CreateManyIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly {
+                        readonly [key: string]: unknown;
+                    }[];
                 };
             };
         };
@@ -102551,6 +103354,79 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ActAsRequestOut"];
+                };
+            };
+        };
+    };
+    readonly create_work_request: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["WorkRequestIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WorkRequestOut"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WorkRequestOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly get_work_request: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly request_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WorkRequestOut"];
                 };
             };
         };

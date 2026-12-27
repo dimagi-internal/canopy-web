@@ -76,6 +76,19 @@ draft is open, for a version string already used, for release notes over
 `manifest.MAX_CHANGELOG`, and for canopy's own templates (theirs
 arrive as updates). Nothing is kept when it is refused.
 
+**Trying it first** is the normal way (`POST …/draft` with `manifest`, `services.start_release_draft`): the
+same version opens as a draft with a test copy, its scenarios run, and what it would reach is listed
+(`review.template_change.risks`: the composed new manifest against the live one, the same judgement as a
+direct release). Its `AppTemplateVersion` is stored `pending`, which the store, installs and updates skip
+(`services.released_versions`); publishing releases that same row, and discarding or uninstalling deletes
+it. Publishing names the draft's `digest` (its template manifest and overlay), so a draft replaced or
+changed since somebody tried it is a 409. Sending a manifest again replaces the open draft with a NEW one,
+never one of the workspace's own changes. The Customize page takes a manifest file or an app's folder
+(`frontend/src/workspaceApps/versionFiles.ts`).
+
+**A trial app nobody needs** leaves the store with `DELETE /api/workspace-app-store/{ws}/detail`
+(`services.remove_listing`): an admin, the workspace's own template, installed nowhere, its key repeated.
+
 ## The manifest (`manifest.py`)
 
 Its module docstring lists what an app can declare: `roles` (each a **workspace
@@ -292,6 +305,13 @@ says what exists (the data model's `_tasks`). A row is `tasks.task_out`; a query
 `comments` (the newest `ROW_COMMENTS`, oldest first), read for the whole page in two queries
 (`tasks.annotate_activity`). An action's response leaves them null / empty.
 
+## Creating many records in one call (`services.create_many`)
+
+`app.createMany(action, inputs)` in a page, `POST …/actions/{action}/create-many` over REST: any member create action, up
+to `MAX_BULK` rows, in one transaction. Each row runs through `services.act`, so roles, checks, limits and history are
+those of one create; one refused row undoes the rest and the error names it. An action that sends email or starts a job
+is refused, as are a visitor's and a link's. For an encrypted collection the page seals each row first (`sealedCalls.ts`).
+
 ## Reading more than one page (`paging.py`)
 
 Every read of records or tasks says when it was cut. The body stays a plain list; whether more match, where the next
@@ -348,7 +368,9 @@ Template pages draw what the workspace adds without knowing it (`FieldInputs` /
 ## The life cycle (`services.py`, routes in `api.py`)
 
 1. **Draft** starts as the live app with a **test copy** seeded from `fixtures`: never
-   live data, nothing is emailed, the maintainer holds every app role.
+   live data, nothing is emailed, the maintainer holds every app role. Its pages may be code nobody
+   approved, so they reach nothing real: no connected account, AI model, task or live canopy read
+   (`AppFrame.tsx`, `connectionCalls.ts::usableSurface`, `api.py::_live_only`, `ai_complete_workspace_app`).
 2. **Change** into the same draft by an agent the maintainer lets onto THIS draft
    (`AppVersion.helpers`: read the guide, add/remove ops, open the test copy, run checks;
    never publish, discard, roll back or start a draft; publishing or discarding ends
@@ -363,15 +385,29 @@ Template pages draw what the workspace adds without knowing it (`FieldInputs` /
 5. **Restore** (`services.rollback`): an earlier version becomes live again as a new
    version; overlays only add, so it reads today's records. Judged like a publish.
 
-A template update is taken as a draft (`upgrade=true`), then the same steps.
+A template update is taken as a draft (`upgrade=true`), and so is a whole new version (`manifest`), then the same steps.
 
 ## Reused, not rebuilt
 
 - **Access**: every route declares `@gate`.
+- **A limit refuses; it never shortens** (`manifest._words`, `services.checked_note`, `overlay.new_op`): the message gives
+  the size, the limit and what to do. Every compose validates the stored definition again, so before lowering
+  a limit check that what is stored fits it. A member's uploads are counted per person (an office shares one
+  address), a visitor's per address. A delayed email over `MAX_DELAY_HOURS` is refused before anything is written.
+  A bundle file is sent as base64 in one request, so about 1.9 MB is the most one can be.
 - **Pages**: the dynamic-view sandbox (`apps/dynamic_views/frame.py`: opaque origin,
   `connect-src 'none'`, no `allow-forms`), compiler, kit and protocol. An app page gets an
   `app` prop; a plain view still refuses writes. A bundle page is the same protocol from
   its own files (§ Bundle pages).
+- **A page's code has its own limit** (`manifest.MAX_PAGE_CODE_BYTES`, 500,000 bytes; views and slot fills keep
+  `dynamic_views.services.MAX_CODE_BYTES`). The frame compiles it on the reader's device each time the page
+  opens: 500 kB took 0.7 to 0.8 s at a mid-range phone's speed and 1.1 to 1.2 s at a slow one's (Chromium's
+  page-thread time, slowed 4 and 6 times). Past `WARN_PAGE_CODE_BYTES`, and for code whose names were
+  shortened, the publisher gets `warnings` (`manifest.page_warnings`); neither refuses.
+- **The browser gets the open page's code only**: `GET …/{key}?code=<slug>` sends that page's and marks the
+  rest `code_left_out`; `useOpenPage` fetches another when it is opened. A page from a newer version never
+  joins the app opened before it: the whole app is replaced, so an encrypted app asks about the version
+  first. Without `code` the answer is whole, as agents and the Customize page read it.
 - **Seeing a page as an agent**: an agent QAs an app page it builds by opening
   `/w/<ws>/apps/<key>/<page>` in a headless browser that sends `Authorization: Bearer
   <its own PAT>` on every request (Playwright `extraHTTPHeaders`, gstack `browse` headers);
