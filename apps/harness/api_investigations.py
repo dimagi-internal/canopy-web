@@ -32,7 +32,7 @@ from apps.canopy_sessions import faults
 from apps.canopy_sessions.models import Session
 from apps.workspaces import services as wsvc
 
-from . import auto_debug
+from . import auto_debug, own_release
 from .alerts import left_over
 from . import investigation_view as investigation_view_mod
 from .models import FailureInvestigation, Turn
@@ -172,6 +172,16 @@ def _refuse_unfinished(same_cause: list[FailureInvestigation], payload: ResolveI
                          "is stuck, then send the message again), or say so in `still_broken`")
 
 
+def _refuse_not_live(resolved: list[FailureInvestigation], number: str) -> None:
+    """ValueError when canopy-web's own fix is merged but not running, unless each of `resolved` waits for it anyway."""
+    if number and any(inv.status == FailureInvestigation.RESOLVED for inv in resolved):
+        raise ValueError(
+            f"canopy-web#{number} is not in the canopy-web that is running, so nothing is fixed yet. Deploy it: "
+            f"`gh workflow run \"Deploy to Labs (AWS)\" --repo {own_release.REPO} --ref main -f reason=\"<what ships>\" "
+            "-f session=\"<who is deploying>\"`, and resolve once that run has finished. If another agent will deploy it, "
+            "name that agent in your report and leave this open: it stays in your alerts until it is resolved")
+
+
 @router.post("/{investigation_id}/resolve", response=FailureInvestigationOut,
              summary="Resolve a failure investigation")
 @gate("logs.read", "agent-admin", kind="content")
@@ -189,21 +199,26 @@ def resolve_failure_investigation(request: HttpRequest, investigation_id: int,
 
     An agent also says what the fix leaves broken for someone in `still_broken` ("" for nothing): that person gets it
     as an alert of their own, and the failure is still resolved. It may not resolve with a `pr` that is not merged
-    (409): merge it and put it live first, or hand it off."""
+    (409): merge it and put it live first, or hand it off. For canopy-web's own `pr`, live is checked: 409 while what is
+    running does not have it (a runner fix with its `fix_commit` is kept as pending deploy instead)."""
     same_cause = [_investigation_or_404(request, pk) for pk in dict.fromkeys([investigation_id, *payload.also])]
     left = (payload.still_broken or "").strip()
     try:
+        not_live = ""
         if Agent.objects.filter(user=request.user).exists():
             _refuse_unfinished(same_cause, payload, left)
+            not_live = own_release.not_live(payload.pr)   # asks GitHub: before the transaction
         with transaction.atomic():
             note = payload.note
             if left:
                 left_over.tell(same_cause[0], left, to=_person(payload.still_broken_with))
                 note = f"{note.rstrip()}\n\nStill broken, and a person was told: {left}"
-            return [auto_debug.resolve(inv, note=note, by=request.user,
-                                       fix_commit=payload.fix_commit,
-                                       fix_committed_at=payload.fix_committed_at,
-                                       pr=payload.pr, merged=payload.merged) for inv in same_cause][0]
+            resolved = [auto_debug.resolve(inv, note=note, by=request.user,
+                                           fix_commit=payload.fix_commit,
+                                           fix_committed_at=payload.fix_committed_at,
+                                           pr=payload.pr, merged=payload.merged) for inv in same_cause]
+            _refuse_not_live(resolved, not_live)
+            return resolved[0]
     except ValueError as exc:
         raise HttpError(409, str(exc)) from exc
 
