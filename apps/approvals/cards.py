@@ -11,6 +11,7 @@ from apps.workspaces.links import base_url, scoped_path, scoped_path_or_none, sc
 
 from . import kinds
 from .authority import may_approve
+from .kinds.agent_work_request import IN_CONVERSATION_VIA
 from .models import ApprovalDelivery, ApprovalRequest
 
 _VIA = {"slack": "Slack", "web": "the web", "email": "email", "push": "a notification",
@@ -65,8 +66,15 @@ def outcome_line(req: ApprovalRequest) -> str:
     by, via = who(req.decided_by), _VIA.get(req.via, req.via)
     where = f" via {via}" if via else ""
     why = lapsed_why(req)
+    if req.status == ApprovalRequest.DONE and req.via == IN_CONVERSATION_VIA:
+        said = (f"Started from {by}'s conversation with {requested_by(req)}, without a passkey, because {by} lets "
+                "these two agents do that.")
+    else:
+        said = f"Approved by {by}{where} and done."
+    if (req.result or {}).get("stopped_at"):
+        said += f" {by} has since stopped it."
     return {
-        ApprovalRequest.DONE: f"Approved by {by}{where} and done.",
+        ApprovalRequest.DONE: said,
         ApprovalRequest.FAILED: f"Approved by {by}{where}, but it could not be done: {req.error}",
         ApprovalRequest.DECLINED: f"Declined by {by}{where}.",
         ApprovalRequest.CANCELLED: "Withdrawn before anyone decided it.",

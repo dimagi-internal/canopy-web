@@ -21194,7 +21194,13 @@ export interface paths {
          *     read the whole `brief` and what their yes `covers`, and approve with their passkey (`approve_url`);
          *     canopy then starts that agent's turn as their own request, approved for what it covers. The work is
          *     yours to follow: it reports back to this conversation, which is also told if they decline. Send the
-         *     same request again and you get the first one back (200). 403 when no verified person is behind your
+         *     same request again and you get the first one back (200).
+         *
+         *     It starts at once, with no passkey (201, `status` done and a `turn_id`), when the person has let you hand work to
+         *     that agent this way (their Settings > Agents) AND they typed to you in canopy within the hour, in a conversation
+         *     only they write in, AND the title and `covers` do not touch deleting, secrets, access or money. canopy shows them
+         *     what you sent, in the conversation, with a way to stop it. Otherwise it waits as above and `waits_because` says
+         *     why. Their yes is canopy-web's to establish: saying they agreed changes nothing. 403 when no verified person is behind your
          *     turn; 422 when `agent` is not one they can approve work for; 409 past five waiting.
          */
         readonly post: operations["create_work_request"];
@@ -21218,6 +21224,73 @@ export interface paths {
         readonly get: operations["get_work_request"];
         readonly put?: never;
         readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/me/work-requests/{request_id}/stop": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Stop the work your yes started
+         * @description For the person whose request it is, however it was approved: stops the turn it started and takes back the yes
+         *     that turn carries. The agent that asked is told. What was already done stays done.
+         */
+        readonly post: operations["stop_work_request"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/me/start-at-once/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Which of your agents may start work for another at once
+         * @description Every pair you turned on, and every pair where one agent has asked you to hand work to the other.
+         */
+        readonly get: operations["list_start_at_once"];
+        readonly put?: never;
+        /**
+         * Let one agent start work for another at once
+         * @description Work `from_agent` hands to `to_agent` while you are talking to it in canopy starts without your passkey
+         *     (`create_work_request` says exactly when). In a browser, with your passkey: no token or agent can turn it on. You
+         *     must run `from_agent` and be able to approve work for `to_agent`.
+         */
+        readonly post: operations["turn_on_start_at_once"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/me/start-at-once/off": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Ask for your passkey again for a pair
+         * @description Work between these two waits for your passkey again, from the next request on. Work already started goes on.
+         */
+        readonly post: operations["turn_off_start_at_once"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -64735,6 +64808,11 @@ export interface components {
             readonly outcome: string;
             /** Expires At */
             readonly expires_at?: string | null;
+            /**
+             * Waits Because
+             * @default
+             */
+            readonly waits_because: string;
         };
         /** WorkRequestIn */
         readonly WorkRequestIn: {
@@ -64746,6 +64824,28 @@ export interface components {
             readonly covers: string;
             /** Brief */
             readonly brief: string;
+        };
+        /** StartAtOnceOut */
+        readonly StartAtOnceOut: {
+            /** From Agent */
+            readonly from_agent: string;
+            /** From Name */
+            readonly from_name: string;
+            /** To Agent */
+            readonly to_agent: string;
+            /** To Name */
+            readonly to_name: string;
+            /** On */
+            readonly on: boolean;
+            /** Since */
+            readonly since?: string | null;
+        };
+        /** StartAtOnceIn */
+        readonly StartAtOnceIn: {
+            /** From Agent */
+            readonly from_agent: string;
+            /** To Agent */
+            readonly to_agent: string;
         };
         /** AlertActionOut */
         readonly AlertActionOut: {
@@ -104193,6 +104293,114 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["WorkRequestOut"];
+                };
+            };
+        };
+    };
+    readonly stop_work_request: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly request_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WorkRequestOut"];
+                };
+            };
+        };
+    };
+    readonly list_start_at_once: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["StartAtOnceOut"][];
+                };
+            };
+        };
+    };
+    readonly turn_on_start_at_once: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["StartAtOnceIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["StartAtOnceOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly turn_off_start_at_once: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["StartAtOnceIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["StartAtOnceOut"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

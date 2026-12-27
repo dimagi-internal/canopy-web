@@ -16,6 +16,9 @@ verified assurance), carrying the same record a dispatch's yes does, and managed
 asked, so it reports back to the conversation it came from. It grants nothing the person does not
 hold: they could type the same words to that agent themselves. Their standing is `dispatch_approval.standing`,
 asked when it is filed and again when they approve.
+
+A person may let one pair of their agents skip the passkey while they are in the conversation
+(`approvals/live_yes.py`); the request is then filed and started in one step, by the same `execute`.
 """
 from __future__ import annotations
 
@@ -36,6 +39,8 @@ from . import Described, ExecError, Kind, KindError, register, user_by_pk
 
 SLUG = "agent.work_request"
 TITLE_MAX, BRIEF_MAX = 160, 12000
+#: `ApprovalRequest.via` of one started on the person's words in a live conversation (`approvals.live_yes`).
+IN_CONVERSATION_VIA = "conversation"
 
 
 class Params(StrictModel):
@@ -102,7 +107,9 @@ class AgentWorkRequest(Kind):
         except KindError as exc:
             raise ExecError(str(exc)) from exc
         yes = dispatch_approval.record(user, parent_turn=p.turn, dispatched_by=p.asked_by, scope=p.covers,
-                                       auto=may_auto)
+                                       auto=may_auto, given=(dispatch_approval.IN_CONVERSATION
+                                                             if request.via == IN_CONVERSATION_VIA
+                                                             else dispatch_approval.PASSKEY))
         parent = {"turn": Turn.objects.filter(pk=p.turn).first(), "session": request.session}
         once = f"approval-{request.pk}"          # one turn per request, however often it is retried
         turn, _ = harness.enqueue_turn(

@@ -423,6 +423,7 @@ from apps.attention.alerts_api import router as alerts_router  # noqa: E402
 from apps.attention.api import router as attention_router  # noqa: E402
 from apps.agents.api_login_requests import router as agent_login_requests_router  # noqa: E402
 from apps.approvals.api_act_as import router as act_as_router  # noqa: E402
+from apps.approvals.api_start_at_once import router as start_at_once_router  # noqa: E402
 from apps.approvals.api_work_requests import router as work_requests_router  # noqa: E402
 from apps.beta_requests.api import router as beta_requests_router  # noqa: E402
 from apps.canopy_sessions.api import me_router as my_sessions_router  # noqa: E402
@@ -732,6 +733,7 @@ api.add_router("/me/attention", attention_router)
 api.add_router("/me/agent-login-requests", agent_login_requests_router)
 api.add_router("/me/act-as-requests", act_as_router)  # an agent acting as its turn's person
 api.add_router("/me/work-requests", work_requests_router)  # an agent asking its person to hand work to another agent
+api.add_router("/me/start-at-once", start_at_once_router)  # which agents may skip that ask while you talk to them
 api.add_router("/me/alerts", alerts_router)
 api.add_router("/engagement", engagement_router)  # what people do with projects + huddles
 # Project check-ins across projects, and their runs (apps/huddles/checkins.py).

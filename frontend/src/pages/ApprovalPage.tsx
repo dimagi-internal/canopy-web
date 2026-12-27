@@ -4,6 +4,7 @@ import { fmtDateTime } from '@/lib/format'
 import { scopedPath } from '@/lib/scopedLinks'
 import { Button, Loading } from 'canopy-ui/ui'
 import { approveWithPasskey, decideApproval, getApproval, type ApprovalCard } from '@/api/approvals'
+import { stopWorkRequest } from '@/api/startAtOnce'
 import { openInBrowser, PASSKEY_IN_BROWSER, passkeysWorkHere, useWhileAway } from '@/auth/passkeyHere'
 import { AwsSealedApprove } from '@/components/approvals/AwsSealedApprove'
 import { CredentialChangeApprove } from '@/components/approvals/CredentialChangeApprove'
@@ -145,13 +146,30 @@ export function ApprovalPage(): JSX.Element | null {
     }
   }
 
+  // Started on their words in a conversation (`apps/approvals/live_yes.py`): nobody approved it here.
+  const startedInChat = card.status === 'done' && card.decided?.via === 'conversation'
+  const canStop = card.kind === 'agent.work_request' && card.status === 'done' && !card.result.stopped_at
+
+  const stopWork = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await stopWorkRequest(card.id)
+      setCard(await getApproval(card.id))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not stop it')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   // Closed because the ask was over, not because its time ran out: `outcome` says why.
   const lapsed = card.status === 'expired' && !!card.result.lapsed
   const standardPlan = STANDARD_PLAN.has(card.kind)
   const plan = (
     <div className={standardPlan ? '' : 'mt-4'} data-testid="approval-plan">
       <h2 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
-        If you approve, this happens
+        {startedInChat ? 'What was started' : 'If you approve, this happens'}
       </h2>
       <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-[13px] text-foreground [overflow-wrap:anywhere]">
         {card.plan.map((s, i) => (
@@ -296,7 +314,7 @@ export function ApprovalPage(): JSX.Element | null {
         </section>
       ) : (
         <section className="rounded-lg border border-border bg-card p-4 text-[13px]" data-testid="approval-outcome">
-          <b>{lapsed ? 'Closed' : OUTCOME[card.status]}</b> — {card.outcome}
+          <b>{lapsed ? 'Closed' : startedInChat ? 'Started' : OUTCOME[card.status]}</b> — {card.outcome}
           {card.decided?.comment && <span className="block text-muted-foreground">“{card.decided.comment}”</span>}
           {card.status === 'failed' && <p className="mt-1 text-destructive">{card.error}</p>}
           {card.status === 'done' && newKeyStep && (
@@ -310,6 +328,13 @@ export function ApprovalPage(): JSX.Element | null {
           {card.status === 'done' && sealedStep && passkeysWorkHere() && (
             <div className="mt-3">
               <AwsSealedApprove card={card} step={sealedStep} comment="" renew onCard={setCard} />
+            </div>
+          )}
+          {canStop && (
+            <div className="mt-3">
+              <Button variant="outline" disabled={busy} data-testid="approval-stop-work" onClick={() => void stopWork()}>
+                Stop this work
+              </Button>
             </div>
           )}
           {error && <p className="mt-2 text-destructive">{error}</p>}
