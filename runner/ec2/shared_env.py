@@ -224,6 +224,40 @@ def pinned_playwright_versions(homes_glob: str = RUNNER_HOMES_GLOB) -> set[str]:
     return found
 
 
+#: Where a runner's repo checkouts say which Playwright they run their browser tests with: the lock
+#: file or pinned requirements of each `WORK_DIR/repos/*/*` (`cloud_runner.repo_worktree`).
+REPO_PINS = (
+    ("work/repos/*/*/package-lock.json", rb'"node_modules/playwright-core":\s*\{\s*"version":\s*"(\d+\.\d+\.\d+)"'),
+    ("work/repos/*/*/frontend/package-lock.json",
+     rb'"node_modules/playwright-core":\s*\{\s*"version":\s*"(\d+\.\d+\.\d+)"'),
+    ("work/repos/*/*/requirements*.txt", rb"(?m)^playwright==(\d+\.\d+\.\d+)\b"),
+    ("work/repos/*/*/requirements/*.txt", rb"(?m)^playwright==(\d+\.\d+\.\d+)\b"),
+)
+#: A version's browsers are about 600 MB, and an old branch may pin an old one: the newest few only.
+REPO_PINS_KEPT = 3
+
+
+def repo_playwright_versions(homes_glob: str = RUNNER_HOMES_GLOB) -> set[str]:
+    """The newest Playwright versions the repos checked out on this box pin. Without them a repo whose
+    version no plugin shares found no browser, and each session downloaded its own. Read as
+    `pinned_playwright_versions` reads: a version string or nothing."""
+    found: set[str] = set()
+    for home in sorted(pathlib.Path("/").glob(homes_glob.lstrip("/"))):
+        for pattern, pin in REPO_PINS:
+            for path in home.glob(pattern):
+                try:
+                    if not path.is_file():
+                        continue
+                    with open(path, "rb") as fh:
+                        m = re.search(pin, fh.read(8 << 20))
+                except OSError:
+                    continue
+                if m:
+                    found.add(m.group(1).decode())
+    newest = sorted(found, key=lambda v: tuple(map(int, v.split("."))), reverse=True)
+    return set(newest[:REPO_PINS_KEPT])
+
+
 # ── building a generation ───────────────────────────────────────────────────
 
 #: Package install scripts (npm, uv's build backends, Playwright's installer) run as this user,
@@ -489,6 +523,19 @@ def browser_system_packages(gen: pathlib.Path, versions: set[str], env: dict, *,
     return names
 
 
+#: What agents' own tools need from Ubuntu, besides the browsers' libraries. Java runs CommCare's
+#: command-line checker, which opens a released app the way a phone would.
+TOOL_PACKAGES = frozenset({"default-jre-headless"})
+
+
+def box_packages(conf: dict, gen: pathlib.Path, pins: set[str], env: dict, *, run=subprocess.run) -> set[str]:
+    """Every Ubuntu package this box should have: the browsers' libraries and what agents' tools
+    need. None on a sensitive-data box (`browsers: false`), which stays as small as it can."""
+    if conf.get("browsers") is False:
+        return set()
+    return TOOL_PACKAGES | (browser_system_packages(gen, pins, env, run=run) if pins else set())
+
+
 def install_system_packages(names: set[str], *, run=subprocess.run) -> list[str]:
     """ROOT: apt-get install the packages not yet installed. -> what it could not install."""
     missing = sorted(n for n in names if run(["dpkg-query", "-W", "-f=${Status}", n], capture_output=True,
@@ -732,19 +779,24 @@ def build(prefix: pathlib.Path = PREFIX, *, conf: dict | None = None, run=subpro
             # `browsers: false`: a sensitive-data box (`cloud_runner._shared_env_files`).
             pins = (set() if conf.get("browsers") is False
                     else set(playwright if playwright is not None else pinned_playwright_versions()))
+            # What the repos' own tests run with. A pin no Playwright release answers is theirs, not a fault here.
+            extra = (repo_playwright_versions() - pins
+                     if playwright is None and conf.get("browsers") is not False else set())
+            pins |= extra
             failed = install_browsers(prefix, cur, pins, env, run=brun, as_user=as_user) if pins else []
             _kill_build_user(run, as_user)
-            if pins and as_user:
-                # Box-wide, so root's: the libraries the browsers load (libatk, libgbm, fonts …).
-                unmet = install_system_packages(browser_system_packages(cur, pins, env, run=brun), run=run)
+            if as_user:
+                # Box-wide, so root's: the libraries the browsers load (libatk, libgbm, fonts …) and Java.
+                needed = box_packages(conf, cur, pins, env, run=brun)
                 _kill_build_user(run, as_user)
+                unmet = install_system_packages(needed, run=run)
                 if unmet:
-                    status["errors"].append(f"browser system packages not installed: {', '.join(unmet[:10])}")
+                    status["errors"].append(f"system packages not installed: {', '.join(unmet[:10])}")
             if (prefix / "ms-playwright").exists():
                 lock_down(prefix / "ms-playwright", chown=chown)
             status["browsers"] = sorted(pins - set(failed))
-            if failed:
-                status["errors"].append(f"playwright browsers failed: {', '.join(failed)}")
+            if set(failed) - extra:
+                status["errors"].append(f"playwright browsers failed: {', '.join(sorted(set(failed) - extra))}")
             status["pruned"] = prune_generations(prefix) + prune_browsers(prefix, now=now)
             status["ok"] = not status["errors"]
         except (BuildError, OSError, subprocess.SubprocessError) as exc:

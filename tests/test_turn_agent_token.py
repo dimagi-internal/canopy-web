@@ -14,7 +14,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentAdmin, AgentCredentialRead
-from apps.harness import claim, services, turn_agent_tokens
+from apps.harness import claim, services, turn_agent_tokens, turn_asker
 from apps.harness.models import (
     Runner,
     RunnerAccessToken,
@@ -29,6 +29,7 @@ from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.agents import operator_of_agent
 from tests.fixtures.built_once import built_once
+from tests.fixtures.mcp_calls import as_token, call_tool
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -265,6 +266,26 @@ def test_a_finished_laptop_turn_whose_session_is_live_gets_a_session_scoped_logi
     # Still held after the sweep: the session is live on this runner.
     assert turn_agent_tokens.revoke_stale() == 0
     assert _me(body["token"]).status_code == 200
+
+
+def test_what_a_turns_login_does_is_recorded_against_the_turn(agent, runner, operator):
+    """`turn_id_of`: the turn a login was issued for; for a session's login, the session's newest turn."""
+    from apps.mcp.models import MCPAuditLog
+
+    turn, raw = _issued(agent, runner)
+    with as_token(raw):
+        call_tool("list_workspaces")
+    row = MCPAuditLog.objects.get(tool="list_workspaces")
+    assert row.turn_id == str(turn.pk) and row.request_id
+
+    r, s, first = _laptop_session(agent, operator)
+    cred = {"type": "pat", "id": PersonalToken.lookup(_ask(r, first, _runner_token(r)).json()["token"]).pk}
+    assert turn_asker.turn_id_of(cred) == str(first.pk)
+    newest = _turn(None, runner=r, status=Turn.DONE, chat_session=s)
+    assert turn_asker.turn_id_of(cred) == str(newest.pk)
+    person, token = PersonalToken.create_for_user(user=operator, label="mine", ttl_days=1)
+    assert turn_asker.turn_id_of({"type": "pat", "id": token.pk}) == ""
+    assert turn_asker.turn_id_of(None) == ""
 
 
 def test_it_dies_when_the_session_leaves_the_runner_or_is_archived(agent, operator):

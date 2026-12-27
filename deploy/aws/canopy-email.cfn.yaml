@@ -48,6 +48,12 @@ Parameters:
     Type: String
     Default: labs-jj-email
     Description: Owned by connect-labs infra/labs-email.yml; matches CANOPY_SES_CONFIGURATION_SET.
+  AppConfigurationSetName:
+    Type: String
+    Default: canopy-tenant-mail
+    Description: >-
+      What workspace apps' email goes through (docs/architecture/workspace-apps.md). Owned by
+      canopy-mail.cfn.yaml: canopy hears its bounces and complaints itself, apart from the shared set.
 
 Resources:
   EmailIdentity:
@@ -82,6 +88,7 @@ Resources:
             Resource:
               - !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SendingDomain}'
               - !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/${ConfigurationSetName}'
+              - !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/${AppConfigurationSetName}'
 
 Outputs:
   # Already fully qualified: publish name -> value exactly, appending nothing.

@@ -57,6 +57,20 @@ export async function api(page: Page, method: 'GET' | 'POST' | 'DELETE', url: st
   return res.status() === 204 ? null : res.json()
 }
 
+/** A one-page PDF, each entry `[x, y from the bottom, text]`: made up here, so no real document is in the repo. */
+export function makePdf(texts: [number, number, string][]): string {
+  const body = texts.map(([x, y, t]) => `BT /F1 10 Tf ${x} ${y} Td (${t}) Tj ET`).join('\n')
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [4 0 R] /Count 1 >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> >>',
+    `<< /Length ${body.length} >>\nstream\n${body}\nendstream`]
+  let out = '%PDF-1.4\n'
+  const at = objects.map((o, i) => { const pos = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return pos })
+  const xref = out.length
+  out += `xref\n0 6\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`
+  return `${out}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`
+}
+
 const authenticators = new WeakMap<Page, { cdp: CDPSession; id: string }>()
 
 async function addAuthenticator(cdp: CDPSession, prf: boolean): Promise<string> {

@@ -21,7 +21,9 @@ import {
   type HostMessage,
   type ModeInfo,
   type ReadRequest,
+  type Rows,
   type ViewScope,
+  quietRows,
 } from '../protocol'
 import { compile, compileFill, type ViewComponent } from './compile'
 import { pdfText } from './pdf'
@@ -356,9 +358,10 @@ function appApi(ctx: AppContext): AppApi {
   const field = (collection: string, name: string): FieldSpec | undefined => model[collection]?.fields?.[name]
   return {
     ...ctx,
-    query: (collection, opts = {}) => call({ op: 'query', collection, ...opts }) as Promise<Record<string, unknown>[]>,
+    query: (collection, opts = {}) => call({ op: 'query', collection, ...opts }) as Promise<Rows>,
     act: (action, opts = {}) => call({ op: 'act', action, ...opts }) as Promise<Record<string, unknown>>,
     bulk: (action, opts) => call({ op: 'bulk', action, ...opts }) as Promise<{ done: number[]; failed: { id: number; error: string }[] }>,
+    createMany: (action, inputs, params) => call({ op: 'create_many', action, inputs, params }) as Promise<Record<string, unknown>[]>,
     link: (link, record) => call({ op: 'link', link, record }) as Promise<{ url: string; days: number }>,
     history: (record) => call({ op: 'history', record }) as Promise<Record<string, unknown>[]>,
     async upload(collection, name, file) {
@@ -380,7 +383,7 @@ function appApi(ctx: AppContext): AppApi {
     optionLabel: (collection, name, value) => field(collection, name)?.option_labels?.[String(value)] ?? String(value ?? ''),
     tasks: {
       declared: (ctx.dataModel as { _tasks?: AppApi['tasks']['declared'] })._tasks ?? null,
-      query: (filters: AppTaskFilters = {}) => call({ op: 'tasks_query', filters }) as Promise<Record<string, unknown>[]>,
+      query: (filters: AppTaskFilters = {}) => call({ op: 'tasks_query', filters }) as Promise<Rows>,
       act: (name, opts = {}) => call({ op: 'tasks_act', name, ...opts }) as Promise<Record<string, unknown>>,
     },
   }
@@ -412,6 +415,11 @@ function Failure({ title, message }: { title: string; message: string }) {
   )
 }
 
+const quietData = (data: Record<string, unknown> | undefined) => {
+  Object.values(data ?? {}).forEach(quietRows)
+  return data ?? {}
+}
+
 type State =
   | { kind: 'waiting' }
   | { kind: 'failed'; message: string }
@@ -438,14 +446,14 @@ function App() {
           const View = compile(msg.code)
           const api = msg.app ? appApi(msg.app) : null
           currentApp = api
-          setState({ kind: 'ready', View, data: msg.data ?? {}, scope: msg.scope, code: msg.code, api })
+          setState({ kind: 'ready', View, data: quietData(msg.data), scope: msg.scope, code: msg.code, api })
         } catch (e) {
           const message = e instanceof Error ? e.message : String(e)
           toHost({ channel: CHANNEL, type: 'error', message })
           setState({ kind: 'failed', message })
         }
       } else if (msg.type === 'data') {
-        setState((s) => (s.kind === 'ready' ? { ...s, data: msg.data ?? {} } : s))
+        setState((s) => (s.kind === 'ready' ? { ...s, data: quietData(msg.data) } : s))
       } else if (msg.type === 'agent-task-status') {
         try {
           statusListeners.get(msg.id)?.(msg.task)
@@ -475,7 +483,7 @@ function App() {
         const waiter = pending.get(msg.id)
         if (!waiter) return
         pending.delete(msg.id)
-        if (msg.ok) waiter.resolve(msg.data)
+        if (msg.ok) waiter.resolve(quietRows(msg.data))
         else waiter.reject(frameRejection(msg))
       }
     }

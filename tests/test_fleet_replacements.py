@@ -763,6 +763,24 @@ def test_the_alert_names_each_session_holding_work_and_how_to_settle_it(w, aws):
     assert alerts_handoff.reconcile(timezone.now()) == [], "with no leave, an old one is history"
 
 
+def test_code_canopy_is_fetching_itself_keeps_the_machine_but_is_nobodys_problem(w, aws, monkeypatch):
+    """The owner was mailed about a finished chat's one missing clone, which canopy could fetch."""
+    from apps.canopy_sessions import handoff
+
+    w.session(w.old[0], "export-audit")
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    w.tick()
+    SessionHandoff.objects.update(settled_at=timezone.now(), close_status=SessionHandoff.KEPT, close_error="a clone")
+    with monkeypatch.context() as m:
+        m.setattr(handoff, "fetching_late_clones", lambda h, now=None: True)
+        w.tick()
+        assert w.row().problem == "" and w.row().status == w.row().DRAINING
+    w.tick()
+    assert "1 moved session left work here" in w.row().problem
+
+
 def test_what_a_handover_did_names_each_session_by_agent_and_person(w, aws):
     """An alert read `"c6d14d8b-…" was left open on dimagi-fleet-1-045459acadd351330`: a task id
     and a machine nobody can name. Every line about the move names the session's agent, who

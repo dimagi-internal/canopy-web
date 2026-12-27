@@ -84,6 +84,17 @@ SCRATCH_DIR = ".canopy-scratch"
 
 #: How often the chat's turns try to put in clones its move could not, before a person is asked.
 LATE_CLONE_TRIES = 3
+#: A leaving machine's clones are fetched without telling anyone for this long (`fetching_late_clones`).
+FETCH_WITHIN = dt.timedelta(hours=1)
+#: The turn that brings them when nobody writes in the chat and the old machine is leaving.
+LATE_CLONES_PROMPT = (
+    "<!-- canopy:moved -->\n"     # MOVE_MARK
+    "Code this chat had been working on is coming across from its old computer.\n\n"
+    "canopy sent this message only to carry it: nothing is asked of you. Do no work, and change, push or "
+    "delete nothing. If a line below says the code arrived, your whole reply is one short line saying so; "
+    "if none does, say that it has not arrived.")
+#: `Session.metadata`: the turn a closed chat was opened for (`fetch_late_clones`). It is closed again after it.
+OPENED_FOR_CLONES_KEY = "opened_for_late_clones"
 
 #: The agent's first command on the target: wait for the runner's restore report.
 WAIT_COMMAND = (
@@ -343,7 +354,8 @@ RECAP_BUDGET = 24_000
 #: between these bounds, so every one of them is in the recap however long the thread.
 RECAP_USER_BUDGET = 16_000
 RECAP_USER_MAX, RECAP_USER_MIN = 2_000, 200
-#: The longest one agent reply is in the recap.
+#: The longest one agent reply is in the recap. The last one is kept whole instead, up to what the
+#: person's messages leave of the budget: it is where unfinished work is listed.
 RECAP_REPLY_MAX = 1_500
 #: How an earlier move's own prompt starts (`TRANSFER_PREAMBLE`, `CARRY_ON_PREAMBLE`,
 #: the resumed head, `restore_late`): a recap of a recap is noise.
@@ -395,14 +407,36 @@ def _speaker(m) -> str:
     return f"Person ({name})" if name else "Person"
 
 
-def conversation_recap(session: Session) -> str:
+def _may_read_on(session: Session, initiator) -> bool:
+    """Whether the agent of a turn in `session` that `initiator` asks for could open this conversation with
+    canopy's own tools: as its asker when its token is theirs (`caller_tokens.is_caller_scoped`), else as the
+    agent's own login, which does not read a person's chat with it."""
+    from apps.agents import turn_context  # noqa: PLC0415 — cycle: turn_context -> harness -> this
+    from apps.harness import caller_tokens  # noqa: PLC0415 — as above
+
+    from . import access  # noqa: PLC0415 — only a transfer's settle needs it
+
+    if initiator is None:
+        return False
+    turn = Turn(chat_session=session, origin=_origin(session), **initiator.fields())
+    agent = turn.acting_agent
+    if agent is not None and turn_context.for_turn(turn, agent).access != turn_context.FULL:
+        return False
+    reader = (turn.initiator_user if caller_tokens.is_caller_scoped(turn)
+              else agent.user if agent is not None else None)
+    return reader is not None and access.readable_sessions(reader).filter(pk=session.pk).exists()
+
+
+def conversation_recap(session: Session, *, initiator=None) -> str:
     """The conversation so far, for an agent that starts fresh on another box.
 
     The new box cannot resume the old one's Claude session, so without this the agent
     knows only the git state and the brief while the person, reading the history in
     canopy-web, assumes it knows the rest. Read from canopy-web's own copy (the
     session page's `conversation` view): every message the person sent, in order, and
-    the agent's replies newest first within `RECAP_BUDGET`, the oldest dropped first.
+    the agent's replies newest first within `RECAP_BUDGET`, the oldest dropped first and
+    the last one whole. When something was cut, it names the call that reads the rest, only
+    to a turn (`initiator`'s) that can make it (`_may_read_on`).
 
     A sensitive conversation's words reach only its own people: none are recapped,
     and the agent is told to ask. Nor are a deleted conversation's, a sealed row's (it
@@ -448,8 +482,8 @@ def conversation_recap(session: Session) -> str:
     replies = [i for i, (m, _t) in enumerate(rows) if m.role != Message.USER]
     omitted = 0
     for n, i in enumerate(reversed(replies)):
-        text = _cut(rows[i][1], RECAP_REPLY_MAX)
-        if len(text) > left:
+        text = _cut(rows[i][1], RECAP_REPLY_MAX if n else max(left, RECAP_BUDGET - RECAP_USER_BUDGET))
+        if n and len(text) > left:
             omitted = len(replies) - n
             break
         entries[i], left = text, left - len(text)
@@ -459,6 +493,10 @@ def conversation_recap(session: Session) -> str:
     if omitted:
         lines.append(f"[{omitted} earlier agent repl{'y' if omitted == 1 else 'ies'} omitted to "
                      "fit; every message from the person is below.]\n")
+    if (omitted or any(entries[i] != rows[i][1] for i in entries)) and _may_read_on(session, initiator):
+        lines.append("To read what was cut or left out: canopy-web's "
+                     f"`list_messages(session_id=\"{session.pk}\", before={rows[-1][0].turn_index + 1})`. For "
+                     "earlier ones, pass the lowest `turn_index` you got as `before`.\n")
     for i in sorted(entries):
         m = rows[i][0]
         when = timezone.localtime(m.created_at, dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -514,8 +552,8 @@ def move_notice(h: SessionHandoff) -> str:
     return f"Moved to {_where(target, same_fleet=same)}{why}. {work}"
 
 
-def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resumed: bool) -> str:
-    """What the agent is told on the target. A session that was idle reports and waits;
+def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resumed: bool, initiator=None) -> str:
+    """What the agent is told on the target, in a turn `initiator` asks for. A session that was idle reports and waits;
     one that was cut off to be moved (`h.carry_on`) does what its brief says."""
     from .placement import CARRY_ON_PREAMBLE, TRANSFER_PREAMBLE  # noqa: PLC0415 — cycle: placement imports this module
 
@@ -571,7 +609,7 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
                if h.carry_on else ", report what you find, and wait.\n"))
     prompt = head + work
     if not resumed:
-        prompt += conversation_recap(h.session)
+        prompt += conversation_recap(h.session, initiator=initiator)
     if h.brief.strip():
         prompt = f"{prompt}\n{h.brief.strip()}\n"
     return prompt
@@ -630,7 +668,7 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
             # A fresh Claude session: ordinals restart, so lift them above the history.
             transcript_ingest._open_epoch(binding, session)
             binding.transcript_id = ""
-        binding.save(update_fields=["transcript_id", "index_offset", "updated_at"])
+        binding.save(update_fields=["transcript_id", "index_offset", "transcript_epochs", "updated_at"])
 
         if h.to_cli:
             # Held to the new CLI from here: its history starts with this turn.
@@ -650,14 +688,15 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
         def enqueue(key: str, ref: dict, *, initiator, **asker) -> Turn:
             if resume:
                 ref = {**ref, "handoff": {**ref["handoff"], "cold_prompt": build_prompt(
-                    h, source_name=source_name, target_name=target.name, resumed=False)}}
+                    h, source_name=source_name, target_name=target.name, resumed=False,
+                    initiator=initiator)}}
             return harness_services.enqueue_turn(
                 session=session, origin=_origin(session),
                 # The handoff's own id: transferring back and forth (the normal shape
                 # of a failover) must never dedupe onto an earlier move's turn.
                 idempotency_key=f"transfer:{session.id.hex}:{h.id.hex}{key}{again}",
                 prompt=build_prompt(h, source_name=source_name, target_name=target.name,
-                                    resumed=resume),
+                                    resumed=resume, initiator=initiator),
                 origin_ref=ref, pinned_runner=target,
                 parent={"session": session}, provenance_extra={"transfer_from": source_name},
                 requested_cli=h.to_cli, initiator=initiator, **asker,
@@ -820,6 +859,7 @@ def settle_overdue(now=None) -> int:
             logger.exception("could not settle handoff %s", h.pk)
     wake_written()
     settle_superseded()
+    fetch_late_clones()
     drop_old_archives(now)
     return n
 
@@ -979,8 +1019,9 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
                                      "now: restore it into the session, or close it if it is not needed")
                 else:
                     h.close_status, h.close_error = SessionHandoff.PENDING, ""
-            elif late and h.close_status == SessionHandoff.PENDING and (manifest or {}).get("clones_left"):
-                # No restore will say so (`close_due`): what was left is only on the source.
+            elif (late or h.quiet) and h.close_status == SessionHandoff.PENDING and (manifest or {}).get("clones_left"):
+                # No restore will say so before the source closes (`close_due`; a quiet move's
+                # restore waits for the next message): what was left is only on the source.
                 h.close_status, h.close_error = SessionHandoff.KEPT, _left_note(manifest)
         else:
             HandoffArchive.objects.filter(handoff=h).delete()
@@ -1086,6 +1127,71 @@ def late_clones_for(turn) -> list[dict]:
             SessionHandoff.objects.filter(session_id=turn.chat_session_id, close_status=SessionHandoff.KEPT,
                                           restore_status=SessionHandoff.MISMATCH).select_related("session")
             if clones_on_their_way(h)]
+
+
+def _fetch_key(h: SessionHandoff) -> str:
+    return f"late-clones:{h.id.hex}:{int((h.restore_report or {}).get('late_tries') or 0)}"
+
+
+def fetching_late_clones(h: SessionHandoff, now=None) -> bool:
+    """Is `fetch_late_clones` still at work on `h`? No person is asked meanwhile. Not once a turn it
+    sent has ended and said nothing, nor past `FETCH_WITHIN` of the machine starting to leave."""
+    leave = getattr(h.source_runner, "leave", None) if h.source_runner_id else None
+    return (leave is not None and (now or timezone.now()) - leave.started_at < FETCH_WITHIN
+            and clones_on_their_way(h)
+            and not Turn.objects.filter(idempotency_key=_fetch_key(h))
+            .exclude(status__in=list(Turn.NON_TERMINAL)).exists())
+
+
+def fetch_late_clones() -> int:
+    """A machine that is leaving waits for clones that go in at their chat's next turn
+    (`clones_on_their_way`), and a finished chat never has one: give it that turn. One for each
+    try, so a turn that never reports is not sent again and the alert reaches a person. A chat
+    that was closed is closed again after it."""
+    from . import control  # noqa: PLC0415 — cycle: control reaches placement, which imports this module
+
+    _close_again()
+    n = 0
+    for h in (SessionHandoff.objects.filter(close_status=SessionHandoff.KEPT, restore_status=SessionHandoff.MISMATCH,
+                                            source_runner__leave__isnull=False)
+              .select_related("session", "requested_by")):
+        session = h.session
+        if (not clones_on_their_way(h)
+                or Turn.objects.filter(chat_session=session, status__in=list(Turn.NON_TERMINAL)).exists()):
+            continue
+        key = _fetch_key(h)
+        if Turn.objects.filter(idempotency_key=key).exists():
+            continue
+        try:
+            with transaction.atomic():
+                opened = control.unarchive_session(session, reason="its code is coming from a leaving machine")
+                turn, _ = harness_services.enqueue_turn(
+                    session=session, origin=_origin(session), prompt=LATE_CLONES_PROMPT, idempotency_key=key,
+                    origin_ref={"thread_key": session.runner_binding.thread_key or str(session.id),
+                                "chat_session_id": str(session.id)},
+                    enqueued_by=h.requested_by, initiator=_initiator_from(h.initiator, h.requested_by),
+                    parent={"session": session})
+                if opened:
+                    services._merge_metadata(session, {OPENED_FOR_CLONES_KEY: str(turn.pk)})
+            n += 1
+        except Exception:  # noqa: BLE001 — one bad row must not stop the rest
+            logger.exception("could not fetch the late clones of handoff %s", h.pk)
+    return n
+
+
+def _close_again() -> None:
+    """Close each chat `fetch_late_clones` opened, once that turn is over, unless someone has written since."""
+    from . import control  # noqa: PLC0415 — as in `fetch_late_clones`
+
+    for session in Session.objects.filter(metadata__has_key=OPENED_FOR_CLONES_KEY):
+        turn = Turn.objects.filter(pk=session.metadata[OPENED_FOR_CLONES_KEY]).first()
+        if turn is not None and turn.status in Turn.NON_TERMINAL:
+            continue
+        with transaction.atomic():
+            session.metadata = {k: v for k, v in session.metadata.items() if k != OPENED_FOR_CLONES_KEY}
+            session.save(update_fields=["metadata", "updated_at"])
+            if turn is not None and not Turn.objects.filter(chat_session=session, created_at__gt=turn.created_at).exists():
+                control.archive_session(session)
 
 
 def record_late_clones(h: SessionHandoff, report: dict) -> SessionHandoff:

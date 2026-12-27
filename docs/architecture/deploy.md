@@ -111,6 +111,19 @@ To roll back, pause schedules with a job from Triggers; a box whose `canopy-job-
 
 The workflow's `concurrency` group (`deploy-labs-canopy-web`) serialises runs and never cancels one mid-flight, but a newer pending run replaces an older pending one, and every run deploys main's tip as of when it starts. After merging, confirm what shipped rather than assuming your run landed: `gh run list --workflow="Deploy to Labs (AWS)" --limit 3 --json headSha,conclusion`, then check the feature is live (e.g. a new endpoint in `https://canopy.dimagi.com/api/openapi.json`).
 
+## Alarms
+
+`deploy/aws/canopy-web-alarms.cfn.yaml` defines them: a high share of 5xx answers, many ERROR log lines, no healthy task, and many refused requests for an agent's credentials. No pipeline deploys it, because canopy-web's deploy role may write only its autoscaling alarms. An admin of the labs account runs, from an up-to-date `main`:
+
+```bash
+TG=$(aws elbv2 describe-target-groups --profile labs --region us-east-1 --names labs-jj-canopy-web-tg \
+  --query 'TargetGroups[0].TargetGroupArn' --output text | sed 's/.*:targetgroup/targetgroup/')
+aws cloudformation deploy --profile labs --region us-east-1 --stack-name canopy-web-alarms \
+  --template-file deploy/aws/canopy-web-alarms.cfn.yaml --parameter-overrides "TargetGroupFullName=$TG"
+```
+
+That starts the two log counts (CloudWatch namespace `canopy-web`) and no alarm. After about a week, compare them with the limits in the template's parameters, then run the same `deploy` command with `AlarmTopicArn=<SNS topic ARN>` and any limit to change added to `--parameter-overrides`. The topic must be in the same account and region, with a confirmed subscription. The same command with `AlarmTopicArn=` switches the alarms off. The root brokers' own refusals stay in each machine's journal, so no alarm sees them.
+
 ## AWS IAM
 
 ### One deploy role per deployment
@@ -136,7 +149,7 @@ A grant canopy needs goes into the role stack, or into the owning stack's `TaskR
 
 CI (`.github/workflows/ci.yml`) runs on every PR and in the merge queue; a push to `main` runs only the jobs that save the migrated test and e2e DBs to main's cache (no tests) (main moves only through the queue, so the pushed commit is the one the queue already passed). Required check: **Backend tests**, one gate over every suite: backend, migrations, the in-repo packages, frontend and the browser specs (queue only; a flaky test does not fail it → `docs/architecture/testing.md` § Browser suite). On a PR it passes on `PR fast checks` (which also verifies `frontend/src/api/generated.ts` is fresh and the `dimagi-canopy`, `canopy-ui` and `canopy-client` version bumps) and `PR frontend checks`.
 
-The full suites run once, in the merge queue, sharded so no job sets the wait alone (`.github/workflows/ci.yml` lists the jobs), leaving out what the change cannot break; the whole suite runs on `main` every night (`docs/architecture/testing.md` § CI). On a PR the required check is a gate over the quick PR-only jobs: `PR fast checks` (ruff, migrations in sync, `generated.ts`, the source-walking ratchets, and the backend test files the PR changed) and `PR frontend checks` (`tsc -b` and `vitest related` on the PR's changed frontend files; the whole vitest suite when `package.json`, the lockfile or a vite/ts config changed; the design-token ratchet always). A queue failure ejects the PR and rebuilds every entry behind it, so whatever a PR can fail on its own belongs in these jobs.
+The full suites run once, in the merge queue, sharded so no job sets the wait alone (`.github/workflows/ci.yml` lists the jobs), leaving out what the change cannot break; the whole suite runs on `main` every night (`docs/architecture/testing.md` § CI). On a PR the required check is a gate over the quick PR-only jobs: `PR fast checks` (ruff, migrations in sync, `generated.ts`, the source-walking ratchets, the backend test files the PR changed, and for a changed doc its checks and the tests that read it) and `PR frontend checks` (`tsc -b` and `vitest related` on the PR's changed frontend files; the whole vitest suite when `package.json`, the lockfile or a vite/ts config changed; the design-token ratchet always). A queue failure ejects the PR and rebuilds every entry behind it, so whatever a PR can fail on its own belongs in these jobs.
 
 Tests marked `nightly` (the exhaustive access walks) are left out of the queue and run every night in `.github/workflows/nightly-walks.yml`, which keeps one open issue (label `nightly-walks`) while they fail. The queue's backend shards print every test over 5 seconds, so a shard that runs long names its cause.
 

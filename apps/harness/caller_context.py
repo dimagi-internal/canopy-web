@@ -561,20 +561,27 @@ def build(turn, *, reader_user=None) -> dict:
 
 
 def _managed_child(turn) -> dict | None:
+    """The turn's session says whether it is a managed child. A dispatched turn is claimed before its
+    runner makes the session, so until then the turn's own declaration answers, which the session is
+    born with (`ownership.adopt_from_turn`)."""
+    from apps.canopy_sessions import ownership  # noqa: PLC0415 — harness ↛ canopy_sessions at import
+
     session = getattr(turn, "chat_session", None) or getattr(turn, "canopy_session", None)
-    if session is None or session.ownership != MANAGED:
+    if (session or turn).ownership != MANAGED:
         return None
+    parent_id = (session or turn).parent_session_id
+    owner = session.owner_agent if session is not None else ownership.managing_agent(turn)
     return {
-        "session_id": str(session.pk),
-        "parent_session_id": str(session.parent_session_id) if session.parent_session_id else None,
-        "owner_agent": session.owner_agent.slug if session.owner_agent_id else None,
-        "reported_back": session.reported_back_at is not None,
+        "session_id": str(session.pk) if session is not None else None,
+        "parent_session_id": str(parent_id) if parent_id else None,
+        "owner_agent": owner.slug if owner is not None else None,
+        "reported_back": session is not None and session.reported_back_at is not None,
         "report_back": ("You own this work to done, and the conversation it came from is the one you "
                         "answer to: report_back_to_parent with this turn_id, a summary and its `kind` — "
                         "`blocked` the moment you need a decision (say what, and the options) rather than "
                         "asking a person on this session's own page, `decided` when a call is made, "
                         "`progress` for an update, `final` when the work is finished. Messages to other "
-                        "sessions are not reports." if session.parent_session_id else ""),
+                        "sessions are not reports." if parent_id else ""),
     }
 
 

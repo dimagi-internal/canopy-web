@@ -209,6 +209,26 @@ def test_a_clean_clone_is_named_not_carried_and_the_move_is_ok(session, origin, 
     assert [x["path"] for x in m["clones_clean"]] == [str(c)] and report["ok"] is True
 
 
+def test_past_the_limit_only_clones_that_hold_work_are_named_as_left(session, origin, tmp_path, monkeypatch):  # noqa: F811
+    wt, log = session
+    made = {n: beside(origin, tmp_path, log, wt, name=n)
+            for n in ("read", "commit", "branch", "changed", "new", "stashed")}
+    (made["commit"] / "app.py").write_text("x\n")
+    git(made["commit"], "commit", "-q", "-am", "never pushed")
+    git(made["branch"], "checkout", "-q", "-b", "side")
+    (made["branch"] / "app.py").write_text("x\n")
+    git(made["branch"], "commit", "-q", "-am", "on a side branch")
+    git(made["branch"], "checkout", "-q", "main")
+    (made["changed"] / "app.py").write_text("x\n")
+    (made["new"] / "new.py").write_text("x\n")
+    (made["stashed"] / "app.py").write_text("x\n")
+    git(made["stashed"], "stash", "-q")
+    monkeypatch.setattr(handoff, "MAX_CLONES", 0)
+    _, m = handoff.capture(wt, session_log=log)
+    assert [x["path"] for x in m["clones_clean"]] == [str(made.pop("read"))]
+    assert {x["path"] for x in m["clones_left"]} == {str(p) for p in made.values()}
+
+
 def test_no_token_from_a_remote_url_is_carried_or_reported(session, origin, tmp_path):  # noqa: F811
     wt, log = session
     c = beside(origin, tmp_path, log, wt, spelled=f"git clone https://x-access-token:{TOKEN}@github.com/o/canopy.git "

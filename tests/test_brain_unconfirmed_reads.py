@@ -247,3 +247,13 @@ def test_a_session_whose_answer_was_lost_is_served_again_by_name(w, monkeypatch)
     with pytest.raises(reading.NotDueError):                                  # it arrived: not served a third time
         monkeypatch.undo()
         reading.read_next(run, after=again["next_after"], source=b.pk)
+
+
+def test_a_read_that_ends_in_second_copies_leaves_nothing_due(w, monkeypatch):
+    """The copies are not served, and the read still counts as having got past them, so no later run is sent back."""
+    src = _chat(w, "twice", 4)
+    monkeypatch.setattr(reading.transcript_read, "repeated_rows", lambda session: {2, 3})
+    run = _run(w)
+    page = reading.read_next(run, source=src.pk)
+    assert [m["index"] for m in page["sources"][0]["messages"]] == [0, 1] and page["next_index"] is None
+    assert _row(run, src).through == 3

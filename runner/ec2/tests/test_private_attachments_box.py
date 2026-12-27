@@ -51,7 +51,7 @@ def _box(load_cloud_runner, monkeypatch, tmp_path, *, served=None, guard=4):
     monkeypatch.setattr(mod, "_api", lambda m, p, b=None, **k: calls["api"].append((m, p, b)) or (200, {}))
     monkeypatch.setattr(mod, "_record_session_resume", lambda *a: None)
     monkeypatch.setattr(mod, "_ship_transcript_rows", lambda *a: None)
-    monkeypatch.setattr(mod, "_log", lambda msg: calls["log"].append(msg))
+    monkeypatch.setattr(mod, "_log", lambda msg, **_k: calls["log"].append(msg))
     monkeypatch.setattr(mod, "profiles_supported", lambda plugin_root=None: guard)
     monkeypatch.setattr(mod, "_native_settings", lambda turn, c, caller: str(_leave(
         tmp_path / "profiles" / f"cloud-{turn['id']}.settings.json", "{}")))

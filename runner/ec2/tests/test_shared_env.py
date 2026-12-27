@@ -294,6 +294,43 @@ def test_pinned_playwright_versions_are_read_as_versions_only(se, tmp_path):
     assert se.pinned_playwright_versions(str(tmp_path / "home" / "cu-*")) == {"1.59.1"}
 
 
+def _lock(version):
+    return json.dumps({"packages": {"node_modules/playwright-core": {"version": version}}}, indent=2)
+
+
+def _checkout(home, name, path, text):
+    f = home / "work/repos" / name / path
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text)
+
+
+def test_the_browsers_the_checked_out_repos_test_with_are_installed_too(se, tmp_path):
+    """A repo pins its own Playwright, and only the plugins' versions were on the machine: every
+    session that ran that repo's browser tests found none and downloaded one."""
+    home = tmp_path / "home/cu-dimagi"
+    _checkout(home, "ada-1/web", "frontend/package-lock.json", _lock("1.61.0"))
+    _checkout(home, "labs/ada-2", "requirements/dev.txt", "pytest==8\nplaywright==1.63.0\npytest-playwright==0.3.0\n")
+    _checkout(home, "ada-3/tool", "package-lock.json", _lock("1.9.1"))
+    _checkout(home, "ada-4/old", "package-lock.json", _lock("1.8.0"))       # past the newest three
+    _checkout(home, "ada-5/planted", "package-lock.json", _lock("1.70.0; rm -rf /"))
+    assert se.repo_playwright_versions(str(tmp_path / "home" / "cu-*")) == {"1.63.0", "1.61.0", "1.9.1"}
+
+
+def test_a_repo_s_browsers_are_built_and_a_pin_with_no_release_is_not_a_fault(se, tmp_path, monkeypatch):
+    monkeypatch.setattr(se, "pinned_playwright_versions", lambda: {"1.59.1"})
+    monkeypatch.setattr(se, "repo_playwright_versions", lambda: {"1.61.0", "1.62.9"})
+    asked = []
+
+    def install(prefix, gen, versions, env, **kw):
+        asked.extend(sorted(versions))
+        return ["1.62.9"]
+
+    monkeypatch.setattr(se, "install_browsers", install)
+    status = _build(se, tmp_path, World(se), playwright=None)
+    assert asked == ["1.59.1", "1.61.0", "1.62.9"]
+    assert status["browsers"] == ["1.59.1", "1.61.0"] and status["errors"] == []
+
+
 def test_browser_system_packages_are_names_root_installs_itself(se, tmp_path):
     out = ('sudo -- sh -c "apt-get update&& apt-get install -y --no-install-recommends '
            'libatk1.0-0t64 libgbm1 fonts-liberation"\n')
@@ -315,6 +352,16 @@ def test_browser_system_packages_are_names_root_installs_itself(se, tmp_path):
     assert se.install_system_packages(names, run=root_run) == []
     assert installed == [["apt-get", "install", "-y", "-qq", "--no-install-recommends",
                           "fonts-liberation", "libatk1.0-0t64"]]
+
+
+def test_a_box_gets_java_with_or_without_browsers_unless_it_is_kept_small(se, tmp_path):
+    """ACE's check that a released CommCare app opens is a Java program."""
+    def run(argv, **kw):
+        return subprocess.CompletedProcess(argv, 0, "apt-get install -y --no-install-recommends libgbm1\n", "")
+    env = {"PATH": "/usr/bin"}
+    assert se.box_packages({}, tmp_path, set(), env, run=run) == {"default-jre-headless"}
+    assert se.box_packages({}, tmp_path, {"1.59.1"}, env, run=run) == {"default-jre-headless", "libgbm1"}
+    assert se.box_packages({"browsers": False}, tmp_path, set(), env, run=run) == set()
 
 
 def test_turn_env_points_at_the_published_generation(se, tmp_path):

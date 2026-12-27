@@ -1236,6 +1236,22 @@ def own_turn_session(user, turn_id):
     belongs to. Grants nothing to read; the callers decide what acting means
     (`share.share_session`, `share.detach_session`, `share.start_new_thread`).
     """
+    turn = _own_live_turn(user, turn_id)
+    session = turn.chat_session if turn is not None else None
+    if session is None or session.workspace_id not in _tenant_slugs(user):
+        return None
+    return session
+
+
+def own_turn_awaits_session(user, turn_id) -> bool:
+    """`turn_id` is a live turn this agent's login is running, and canopy has not been told
+    yet which session it runs in. False for anyone else's turn, which says nothing of it."""
+    turn = _own_live_turn(user, turn_id)
+    return turn is not None and not turn.chat_session_id and not turn.canopy_session_id
+
+
+def _own_live_turn(user, turn_id):
+    """The turn `turn_id` when it is in flight and runs AS the agent whose own login `user` is."""
     import uuid
 
     from apps.harness.models import Turn
@@ -1246,16 +1262,10 @@ def own_turn_session(user, turn_id):
         pk = uuid.UUID(str(turn_id))
     except ValueError:
         return None
-    turn = (Turn.objects.select_related("chat_session", "chat_session__agent", "agent")
-            .filter(pk=pk, chat_session__isnull=False,
-                    status__in=list(Turn.NON_TERMINAL - {Turn.QUEUED}))
+    turn = (Turn.objects.select_related("chat_session", "chat_session__agent", "canopy_session", "agent")
+            .filter(pk=pk, status__in=list(Turn.NON_TERMINAL - {Turn.QUEUED}))
             .first())
-    if turn is None:
-        return None
-    agent = turn.acting_agent
+    agent = turn.acting_agent if turn is not None else None
     if agent is None or agent.user_id is None or agent.user_id != user.pk:
         return None
-    session = turn.chat_session
-    if session.workspace_id not in _tenant_slugs(user):
-        return None
-    return session
+    return turn

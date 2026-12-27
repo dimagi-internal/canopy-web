@@ -71,6 +71,7 @@ for _name in list(os.environ):
     if _name.upper().endswith(SECRET_ENV_SUFFIXES) or _name.startswith("GIT_CONFIG_"):
         os.environ.pop(_name)
 os.environ["RUNNER_HOME"] = os.path.join(_BOX_DIR, "runner-home")
+os.environ["CANOPY_TURNS_ROOT"] = os.path.join(_BOX_DIR, "turn-users")
 os.environ["STATE_FILE"] = os.path.join(_BOX_DIR, "home", ".canopy-cloud-runner.json")
 # The runner keeps its own files under `~/.canopy` and `~/.canopy-runner`. An agent's real home holds
 # that agent's, which a test may neither meet nor change, and may not be able to.

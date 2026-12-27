@@ -117,15 +117,17 @@ class Host:
                 "tasks": tasks}
 
     def query(self, workspace: str, key: str, user, *, collection: str, where: dict | None, order: str,
-              limit: int) -> list[dict]:
+              limit: int, after: str = "", count: bool = False) -> dict:
         inst = _inst(workspace, key)
         roles = _roles(inst, user)
         if where is not None and not isinstance(where, dict):
-            raise ValueError("where is an object of field equalities")
+            raise ValueError("where is an object of fields to match")
         _refuse_encrypted(inst, collection)
-        return _call(services.query, inst, roles=roles, collection=collection, where=where or {},
+        page = _call(services.read_page, inst, roles=roles, collection=collection, where=where or {},
                      order=order or "-created_at", limit=max(1, min(int(limit or 50), MAX_ROWS)), space=LIVE,
-                     user=user)
+                     user=user, after=after, count=count)
+        return {"records": page.rows, "more": page.more, **({"next": page.next} if page.next else {}),
+                **({"count": page.count} if page.count is not None else {})}
 
     def act(self, workspace: str, key: str, user, agent, *, action: str, record: int | None,
             input: dict | None, params: dict | None) -> dict:
@@ -137,13 +139,14 @@ class Host:
 
     def tasks_query(self, workspace: str, key: str, user, *, status: str = "", category: str = "",
                     due_after: str = "", due_before: str = "", template: str = "", recurring: str = "",
-                    q: str = "", limit: int = 100) -> list[dict]:
+                    q: str = "", limit: int = 100) -> dict:
         inst = _inst(workspace, key)
         if recurring not in ("", "true", "false"):
             raise ValueError("recurring is true or false")
-        return _call(app_tasks.query, inst, user, status=status, category=category,
+        page = _call(app_tasks.query, inst, user, status=status, category=category,
                      due_after=_date(due_after, "due_after"), due_before=_date(due_before, "due_before"),
                      template=template, recurring=recurring, q=q, limit=limit)
+        return {"tasks": page.rows, "more": page.more}
 
     def tasks_act(self, workspace: str, key: str, user, agent, *, name: str, task: str | None,
                   input: dict | None) -> dict:

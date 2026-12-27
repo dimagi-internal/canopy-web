@@ -96,7 +96,7 @@ def test_every_resolve_carries_the_proof(cloud_runner, monkeypatch):
     monkeypatch.setattr(cloud_runner, "_aws_instance_credentials", lambda: CREDS)
     seen = []
 
-    def api(method, path, body=None, *, prefix="/api/harness", headers=None):
+    def api(method, path, body=None, *, prefix="/api/harness", headers=None, **_k):
         seen.append(dict(headers or {}))
         return 200, {"zk": True}
 
@@ -161,7 +161,7 @@ def test_enrollment_posts_the_role_and_a_proof(cloud_runner, monkeypatch, tmp_pa
     monkeypatch.setattr(cloud_runner, "_aws_role_arn", lambda creds: ROLE)
     monkeypatch.setattr(cloud_runner, "BASE_URL", "https://canopy.example")
     posts, logs = [], []
-    monkeypatch.setattr(cloud_runner, "_log", logs.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logs.append(m))
 
     def api(method, path, body=None, *, prefix="/api/harness", headers=None):
         posts.append((method, prefix + path, body))
@@ -188,7 +188,7 @@ def test_enrollment_posts_the_role_and_a_proof(cloud_runner, monkeypatch, tmp_pa
 
 def test_enrollment_off_ec2_is_one_log_line(cloud_runner, monkeypatch):
     logs = []
-    monkeypatch.setattr(cloud_runner, "_log", logs.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logs.append(m))
     assert cloud_runner.enroll_aws_device_key("r-1") == {"error": "no instance role"}
     assert len(logs) == 1
 
@@ -197,7 +197,7 @@ def test_enrollment_survives_an_older_canopy_web(cloud_runner, monkeypatch):
     monkeypatch.setattr(cloud_runner, "_aws_instance_credentials", lambda: CREDS)
     monkeypatch.setattr(cloud_runner, "_aws_role_arn", lambda creds: ROLE)
     monkeypatch.setattr(cloud_runner, "_api", lambda *a, **k: (422, None))
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     assert cloud_runner.enroll_aws_device_key("r-1") == {"error": "HTTP 422"}
 
 
@@ -210,7 +210,7 @@ ECDH_JWK = {"kty": "EC", "crv": "P-256", "x": "a_hdX-hFmLEMphmewJzNfTXc1xlf3R3Hc
 def test_enrollment_sends_the_ecdh_key_canopy_made(cloud_runner, monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_runner, "_aws_instance_credentials", lambda: CREDS)
     monkeypatch.setattr(cloud_runner, "_aws_role_arn", lambda creds: ROLE)
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     monkeypatch.setattr(cloud_runner, "_ecdh_public_key",
                         lambda: {"jwk": ECDH_JWK, "jkt": "PypibSbF5m1Gccn93S70AQoOITKZeDXpPTyfRY-cAHc"})
     posts = []
@@ -230,7 +230,7 @@ def test_enrollment_says_where_the_ecdh_key_lives(cloud_runner, monkeypatch, tmp
     """Settings shows "key held by AWS" from this — display only."""
     monkeypatch.setattr(cloud_runner, "_aws_instance_credentials", lambda: CREDS)
     monkeypatch.setattr(cloud_runner, "_aws_role_arn", lambda creds: ROLE)
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     monkeypatch.setattr(cloud_runner, "_ecdh_public_key",
                         lambda: {"jwk": ECDH_JWK, "jkt": "K", "kind": "aws-kms"})
     posts = []
@@ -264,7 +264,7 @@ def test_ecdh_key_comes_from_the_canopy_cli(cloud_runner, monkeypatch, _no_canop
         return subprocess.CompletedProcess(argv, rc, out, "Error: No such option" if rc else "")
 
     monkeypatch.setattr(cloud_runner.subprocess, "run", run)
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     assert cloud_runner._ecdh_public_key() == want
     assert seen[0][1:] == ["vault", "device", "--ecdh-jwk", "--kind", "aws-iam"]
 
@@ -275,7 +275,7 @@ def test_a_zk_agent_without_a_wrap_is_a_named_health_failure(cloud_runner, monke
     monkeypatch.setattr(cloud_runner, "_aws_proof_headers",
                         lambda url: {cloud_runner.AWS_PROOF_HEADER: "p"})
     logs = []
-    monkeypatch.setattr(cloud_runner, "_log", logs.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda line, **_k: logs.append(line))
     cloud_runner._VAULT_PROBE_AT.pop("eva", None)
     cloud_runner._probe_agent_vault("eva")
     assert any("grant" in line for line in logs)

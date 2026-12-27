@@ -121,10 +121,8 @@ role the box merely names.
 refuses an agent's runner for any other agent, any repo turn and any agentless chat, and refuses any other
 live runner on that `machine_id` for that agent. Both are restrictions a box declares on itself, so
 neither a pin nor a session binding gets past it: a pinned or bound turn would otherwise hand the box the
-agent's secrets through `device_keys.runner_serves_agent`. The same refusal is asked by `claim_next_turn`,
-the coverage check (`claim_reach._refined_allows`), `unclaimable_queued_turns`, `runner_routes_agent`,
-`agents_routed_to`, `inherited_orders` and the routing writes
-(`apps/agents/api_routing.py::_runners_for_routing`, 422 with the reason).
+agent's secrets through `device_keys.runner_serves_agent`. Claims, the coverage check and the routing
+writes (`apps/agents/api_routing.py::_runners_for_routing`, 422 with the reason) all ask it.
 `prime_machine_runners` loads the siblings once per claim and per report.
 A runner's token reaches only itself and the agents it serves: `tests/test_runner_serves.py`,
 `tests/test_runners_on_one_machine.py`.
@@ -195,7 +193,7 @@ taking the runner off the machine or giving it a new key. The AWS side agrees se
 names only the instance roles allowed (`RunnerRoleNamePattern`). So no long-lived key is on the box
 or in canopy-web, and neither canopy-web nor another agent's runner can get the role this way.
 **It never makes a session of a write role** (`labs-readwrite`, `labs-config`): those need the live grant a person approved
-(`apps/agents/api_aws.py`, `apps/agents/aws_grants.py`). The canopy CLI asks `canopy aws credentials --role`,
+(`apps/agents/api_aws.py`, `apps/agents/aws_grants.py`). Each set of keys handed out is its own `agent.aws.issued` event, and those are never pruned. The canopy CLI asks `canopy aws credentials --role`,
 which tries this broker first; for a fenced role the agent does not stand for it
 first asks `canopy aws request --role <name> --reason "..."`, and a workspace owner approves it with a passkey.
 **A sealed grant never passes through canopy-web usable** (`apps/agents/aws_sealed.py`): the approver's browser
@@ -233,7 +231,8 @@ What a turn leaves in its own attempt is that turn's word. The runner opens only
 a link (`cloud_runner._Attempt`), takes whose attempt it is from where it is, stops it only through the broker, and
 keeps its own notes elsewhere. The broker's parts are the `turn_*.py` files beside it, and what it shares with the job and
 AWS brokers (the socket, one request, the unit) is `broker_base.py`. Together they are one bundle (`turn_broker.BUNDLE`): the unit names all of
-its code, and a box replaces it when any file differs (`cloud_runner.turn_broker_stale`).
+its code, and a box replaces it when any file differs (`cloud_runner.turn_broker_stale`). Every broker, the KMS one too,
+records each use and refusal, and root sends those to canopy-web's log: [logging.md](logging.md) § What a machine's root brokers did.
 
 A turn user sees a **mirror** of its runner's home (`turn_folders.mirror_binds`): its own writable home mounted at
 the runner's home path, and in it only what is that agent's or that turn's, at the runner's own paths, so a
@@ -244,18 +243,19 @@ worktree's gitdir and a transcript's cwd read the same to both.
   (the agent's own and those other agents load) from there, and a turn sees it read-only at `/run/canopy-agent-clone`. The
   agent's is on root's side (`turn_folders.own_clone`), mounted in its turns at `~/agents/<slug>`, and takes its commits from
   the runner's. Every git command in the agent's clone or a turn's worktree is `agent_git.py`, run by the broker's `git` op
-  as the agent's user with no network. A machine that had one clone between them splits it at the next daemon start
-  (`cloud_runner.take_back_agent_clones`).
+  as the agent's user with no network.
 - **The agent's folders, adopted** (`turn_folders.adopt`, asked by the runner before the spawn,
   `cloud_runner.turn_user_adoptions`): the worktree the turn runs in (a chat's session, or the
   turn's own when no chat is behind it), that cwd's Claude transcripts, its gog home, `~/.<slug>`, its lent
   logins, connections and coaching ledger under `~/.canopy`, and the turn's attachments are moved to `/var/lib/canopy-turns/<runner>/agents/<slug>/` (closed to everyone but
   the agent's turn user and its runner), a symlink left where each was (the runner goes on using the same paths), with an ACL for the agent's turn user and the
-  runner. Every step opens its folder without following a link, and every mount's source is on root's side,
-  so a runner cannot point root, or a mount, into another home. Only this turn's session is mounted, never
+  runner. Every step opens its folder without following a link, root shares a tree by files it holds open rather than by
+  path (`turn_folders.grant_both`; a file with a second name only when it is the turn's own), and every mount's source is on
+  root's side, so neither a runner nor a turn can point root, or a mount, into another home. Only this turn's session is mounted, never
   another of the agent's. The agent's own sweep names its idle chats and root takes their links away
   (`turn_upkeep.let_go`) and, a day later, the folders. `--release <runner> <slug>` moves them all back. Claude Code makes its files 0600,
-  which masks the ACL, so the turn's relay opens them again (`cloud_runner.open_to_runner`).
+  which masks the ACL, so the turn's relay opens them again (`cloud_runner.open_to_runner`). The runner reads a transcript
+  only as a plain file below its project's folder, every step opened without following a link (`canopy_transcript.files`).
 - **`/tmp`** is the conversation's own, kept between its turns (`turn_folders.tmp_binds`, `gc_tmp`).
 - **Read-only:** the box's shared toolchain (below) first on PATH, with a command named by a path in the
   runner's home swapped for the shared copy; Playwright's shared browsers; the runner's plugins, plugins'
@@ -264,17 +264,23 @@ worktree's gitdir and a transcript's cwd read the same to both.
   as its manifest and installed plugins (`_farm_manifests`); and the turn's own files
   (`CANOPY_AGENT_ENV_FILE`, `CANOPY_CALLER`, `--mcp-config`, its canopy login, a colleague's, its chat's
   key: `turn_login_paths`), copied in as the runner and taken over by root.
+  Only that runner may pass into `share/`; a turn has its farm mounted.
   A farm no running turn has mounted is removed by the broker's own minute loop, one a pass (`prune_farms`).
   `/run/canopy` is an empty tmpfs; the runner's token, state and gog secret stay out of sight.
 - **Its own download caches** are trimmed, and its old work folders swept in a sandbox (`sweep_home`), at most hourly, as the agent's own user, while it has no process (`trim_caches`).
 - **Egress:** on a locked runner (root's `egress.state.json`; no record counts as locked) the turn user may
   reach only its runner's proxy, in the broker's own chain (`CANOPY-TURN-EGRESS`), set at each spawn and
-  every minute. A rule that will not go in refuses the turn user.
-- **Who:** every agent's full-profile turns. A
+  every minute, each time in one load that replaces that user's rules or leaves them as they were. A rule that will not
+  go in refuses the turn user.
+- **Processes and IPC:** a turn sees no other user's processes (`ProtectProc=invisible`) and has message queues and
+  System V shared memory of its own (`PrivateIPC`).
+- **Its name:** `broker_base.turn_user`. Two agents never share one: the second's turn is refused (`turn_users.ensure_user`).
+- **Who:** every agent's full-profile turns. A turn with no agent (work in a repo) stays the runner's: a turn user, its
+  folders, its clone and the credentials it may ask for all hang off an agent's name. A
   confined or sensitive-data turn stays the runner's. One whose Claude login is a folder of the runner's fails: that
   runner's logins must be tokens.
   A chat that has both kinds of turn gives the runner's a folder of its own (`<session>-r`). The `turn_users` check
-  counts, per agent, the last day's turns that ran as their own user and those left to the runner by design, and turns
+  counts, per agent, the last day's turns that ran as their own user and those left to the runner by design (one with no agent under `(no agent)`), and turns
   amber for any that could not run.
   A turn with no plugins to give it is refused (`plugin_share`): canopy's gating guard is one of them.
 
@@ -282,14 +288,12 @@ Running it, and what to do when a box's self check fails: [`docs/runbooks/turn-u
 
 ### The shared toolchain (`canopy-shared-env`)
 
-Without it every runner user keeps its own uv, gog, Claude Code, ACP adapter, tsx, canopy CLI and Playwright
-browsers (~10 GB a home, the same bytes in each), and a turn user can see none of them.
-`runner/ec2/shared_env.py` (root, a timer) builds them ONCE under `/opt/canopy-shared`, from public sources
+`runner/ec2/shared_env.py` (root, a timer) builds the tools every runner and turn user needs ONCE under `/opt/canopy-shared`, from public sources
 only (release checksums checked), with every package manager and install script run as an unprivileged
 build user (`canopy-shared-build`). Each build is a generation, `gens/<id>/`, made `current` only when whole
 and passing its audit (root-owned, nothing group/other-writable, no setuid, no hard link out of the tree);
 the previous one is kept. Same inputs as `current`: nothing is built. Browsers go in `ms-playwright/` for the
-Playwright versions runners' plugins pin, and root installs the Ubuntu packages they need (`install-deps`'s
+Playwright versions runners' plugins pin and the newest three the checked-out repos pin (`repo_playwright_versions`), and root installs the Ubuntu packages they need (`install-deps`'s
 names, run by root's own apt-get). It rebuilds hourly when a pin moves, and within a minute when a runner's
 canopy plugin is newer than its canopy CLI (`turn_upkeep.keep_canopy_in_step`): canopy refuses to send email
 from an older CLI. A Refresh asked of any runner on the box starts one too: root reads `refresh_requested_at` with
@@ -299,8 +303,7 @@ On unless switched off from canopy-web (below), or with `RUNNER_SHARED_ENV=1` in
 (`cloud_runner.install_shared_env`). Each runner puts the
 generation's `tools/` (all of it but the canopy CLI, which a runner keeps in step with its own plugin) first
 on PATH, `bootstrap_agents.sh` stops updating a Claude Code of its own, and the runner reads root's
-`/opt/canopy-web` instead of keeping and fetching an updater clone of its own. The copies already in runners'
-homes are left where they are: removing them is the step after a box has run on the shared toolchain.
+`/opt/canopy-web` instead of keeping and fetching an updater clone of its own.
 
 ### Switching them off or on from canopy-web (`box_features`)
 
@@ -312,14 +315,16 @@ reads them with the egress answer (`box-egress`'s `features`) every minute (`clo
 and applies them: that runner's env is rewritten and it restarts while it carries no turn, or, busy with
 turns a handoff carries (`runner_hands_off`, the markers the updater reads), its supervisor hands off at once
 and the next daemon starts with the rewritten env file while the turns run on (a lock change still waits for
-idle: its rules could cut a running turn off). A busy fleet member is rarely idle, so waiting for idle alone
-left a switch unapplied for hours. A fleet's owner sets the same for every machine of the fleet at once,
+idle: its rules could cut a running turn off). A fleet's owner sets the same for every machine of the fleet at once,
 the ones that join later included: `PUT /api/harness/runner-fleets/{id}/box-features`
 (`RunnerFleet.box_features`, the fleet's own tree only), and each other tree the fleet serves has the same for its
 runners, `PUT /api/harness/runner-fleets/trees/{id}/box-features` (`RunnerFleetTree.box_features`), set by the tree's
 owner or an admin of its root workspace. A runner's own setting, once made, is what counts for
 that runner, so one member can be ahead of or behind its fleet. The box-wide pieces (the toolchain's timer, the turn broker) are installed when any runner needs
-them. They only switch pieces on (box.env stands).
+them. They only switch pieces on (box.env stands). When canopy-web cannot be read, or its answer leaves a runner out,
+that runner keeps what was last applied (`cloud_runner.feature_env_for`). Where nothing was ever read, turn users are on
+if the runner's agents have users on the box; otherwise the runner works without them and its `turn_users` check is
+amber until root has read its settings.
 
 **A sensitive-data box takes neither from canopy-web, and always has the shared toolchain** (`box_for_runner`): its
 egress lock closes the npm registry, so nothing its runner does can install a newer Claude Code, and root's build is
@@ -330,36 +335,9 @@ The box then checks itself: with turn users on, root runs the self check (`turn_
 `canopy-turn-self-check.service`, started every minute, a no-op unless due) when what it tests changed (the
 broker, `cloud_runner.py`, the shared toolchain, the runner's env), every 6 hours, and every 30 minutes while
 failing. It leaves the result in `/opt/canopy-runner/turn-self-check/<runner>.json`, which the runner reports as
-its `turn_users` check, and the toolchain's last build as `shared_env`.
+its `turn_users` check (amber once the last self check is 12 hours old), and the toolchain's last build as `shared_env`.
 
-### The Claude Code a turn runs on
-
-Every ACP turn runs on the machine's own `claude`, never on the one the ACP adapter bundles (an adapter
-pins an Agent SDK that pins a Claude Code, so its bundled CLI is as old as the adapter pin).
-`canopy_acp.AcpAgent` sets `CLAUDE_CODE_EXECUTABLE` to it when it is at `CLAUDE_MIN_VERSION` or newer
-(`runner/packaging/versions.json` `claude_code.min_version`); below that, the turn falls back to the bundled
-CLI and the runner's `claude_cli` health check fails with the reason. A cloud box keeps its `claude` current on
-every runner start (bootstrap's `ensure_claude_current`, or `shared_env.py` on a shared toolchain), 48 hours
-behind Claude Code's releases and only onto one that passes a start check; a laptop's updates itself. Versions, bumps and rollback: `docs/runbooks/upgrading-the-runner-stack.md`.
-
-### Claude artifacts in every turn
-
-Claude Code leaves its `claude-artifacts` MCP server (Slides, Design System, Docs and the other artifact
-types, made with its create_from_type tool) out of every Agent SDK session. Canopy always turns it on: every
-full turn, on a cloud box or a laptop runner, gets `CLAUDE_CODE_ARTIFACT=1` with `CLAUDE_CODE_EXECUTABLE`
-set to the machine's own `claude` (`canopy_acp.AcpAgent`, and `cloud_runner._artifact_env` for a cloud box),
-when that `claude` meets the minimum. There is no per-agent or per-box switch. In a cloud chat, every
-permission prompt about an artifact is answered yes without asking the person (`blocked-agent-menus.md`).
-
-A confined (caller's) turn gets Claude Code's own off switch, `CLAUDE_CODE_DISABLE_ARTIFACT=1`
-(`cloud_runner.CONFINED_ARTIFACT_ENV`): the artifacts tools act as the claude.ai account behind the runner's
-Claude credential, which every agent on the runner shares, so a caller could list and read that account's
-private artifacts, and whatever their turn made would be private to it, a link they could not open.
-
-The runner's setup-token is enough, but what it makes belongs to the claude.ai account that minted that
-token: private to it. A runner with several tokens in its cascade switches account as it moves down the
-list. To make one in a person's own account, or to see a Design System shared with them, the turn has to
-run on that person's claude.ai login.
+Which Claude Code a turn runs on, and the artifacts tools it gets: [runner-updates.md](runner-updates.md).
 
 ## Opted-in projects (`ProjectOptIn`)
 

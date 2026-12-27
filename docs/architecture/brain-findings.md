@@ -69,8 +69,9 @@ workspace that is still active and `open` or `accepted` is a repeat and folds in
 counts it, the newer words replace the old, and this run's reads join the lineage, so a removal of any session either
 run read still reaches it. A `dismissed` one takes a repeat the same way while it is within its target's cooldown
 (`budget.dismiss_cooldown_days`, from when it was dismissed) and **stays
-dismissed**: a sighting, not news; after the cooldown a repeat is a new output. A `done` one never takes a repeat: the
-repeat is a new output naming it (`BrainOutput.recurs_of`, `findings.came_back_of`; `came_back` on the page), a fix that
+dismissed**: a sighting, not news; after the cooldown a repeat is a new output. A `done` one takes a
+repeat only when every message it quotes was written before it was done (`happened.all_before`): a run read it late, so
+it is a sighting, and the status, words and judgment stay. Any other repeat of it is a new output naming it (`BrainOutput.recurs_of`, `findings.came_back_of`; `came_back` on the page), a fix that
 did not hold. It carries what was tried (`tried`, `opinions.tried`), and an agent asked to fix it is told to find out why
 that failed and make a different fix. A repeat spends no output of the run's budget. Every emit that makes or folds into an output adds a
 sighting (`BrainOutput.sightings`, `findings.sighted`). A finding's reach (`findings.breadth`) is its distinct cited

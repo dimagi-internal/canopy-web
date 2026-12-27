@@ -81,7 +81,7 @@ def test_an_acp_session_gets_the_turns_connection_servers_and_refusals(cloud_run
                 connection_mcp=(_config(tmp_path), ["mcp__google-gmail__send_message"]))
     options = meta["claudeCode"]["options"]
     assert options["mcpServers"] == SERVERS
-    assert options["disallowedTools"] == ["mcp__google-gmail__send_message"]
+    assert options["disallowedTools"] == [*cloud_runner.ONE_SHOT_REFUSED_TOOLS, "mcp__google-gmail__send_message"]
     # Not a lean session: nothing else of the lean set comes with it.
     assert "settingSources" not in options and "strictMcpConfig" not in options
 
@@ -91,16 +91,29 @@ def test_a_lean_session_keeps_canopy_web_beside_the_connection_servers(cloud_run
     options = meta["claudeCode"]["options"]
     assert set(SERVERS) <= set(options["mcpServers"])
     assert options["settingSources"] == ["user"]
-    assert "disallowedTools" not in options
+    assert options["disallowedTools"] == list(cloud_runner.ONE_SHOT_REFUSED_TOOLS)
 
 
 def test_an_unreadable_config_starts_the_turn_without_them(cloud_runner, monkeypatch, tmp_path):
     meta = _run(cloud_runner, monkeypatch, tmp_path, connection_mcp=(str(tmp_path / "gone.json"), []))
-    assert meta is None
+    assert "mcpServers" not in meta["claudeCode"]["options"]
 
 
-def test_no_connection_servers_leaves_the_session_as_it_was(cloud_runner, monkeypatch, tmp_path):
-    assert _run(cloud_runner, monkeypatch, tmp_path, connection_mcp=None) is None
+def test_no_connection_servers_adds_none(cloud_runner, monkeypatch, tmp_path):
+    meta = _run(cloud_runner, monkeypatch, tmp_path, connection_mcp=None)
+    assert "mcpServers" not in meta["claudeCode"]["options"]
+
+
+@pytest.mark.parametrize("lean", [False, True])
+def test_a_one_shot_session_is_not_offered_tools_that_wake_it_later(cloud_runner, monkeypatch, tmp_path, lean):
+    """canopy's guard refuses these on every turn here, so an agent offered one only loses the calls it spent."""
+    options = _run(cloud_runner, monkeypatch, tmp_path, connection_mcp=None, lean=lean)["claudeCode"]["options"]
+    assert {"Monitor", "ScheduleWakeup", "CronCreate"} <= set(options["disallowedTools"])
+
+
+def test_claude_p_is_not_offered_tools_that_wake_it_later(cloud_runner):
+    cmd = cloud_runner._claude_cmd("hi")
+    assert {"Monitor", "ScheduleWakeup", "CronCreate"} <= set(cmd[cmd.index("--disallowedTools") + 1].split(","))
 
 
 @pytest.mark.parametrize("servers", [{}, [], "x"])

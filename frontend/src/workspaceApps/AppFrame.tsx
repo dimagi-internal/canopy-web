@@ -109,7 +109,8 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
       go: onGo,
       setParams: onParams ? (p: Record<string, string>) => paramsTo.current?.(p) : undefined,
       href: pageHref,
-      canopyReads: surface === 'member' && !embed,
+      // A draft may be a version nobody approved yet: it reads made-up records, never canopy as the viewer.
+      canopyReads: surface === 'member' && !embed && !draft,
       canConnect: surface === 'member' && !embed,
       connections: surface === 'member' && !embed ? connections : undefined,
       async load() {
@@ -127,6 +128,8 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
         const data: Record<string, unknown> = Object.fromEntries(entries)
         if (canopy.length && embed) {
           for (const s of canopy) data[s.alias] = { error: 'canopy reads are not available on a page shown inside another site' }
+        } else if (canopy.length && draft) {
+          for (const s of canopy) data[s.alias] = { error: "a draft's test copy reads no live canopy data" }
         } else if (canopy.length && surface === 'member') {
           const guide = await getDynamicViewGuide()
           Object.assign(data, await readSources(guide.catalog, { workspace: workspace.slug, project: null }, canopy))
@@ -160,7 +163,7 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
 
   return (
     <>
-      {error && <div className={`${fill ? 'absolute inset-x-0 top-0 z-10 m-2' : 'mb-3'} rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive`}>{error}</div>}
+      {error && <div data-app-error className={`${fill ? 'absolute inset-x-0 top-0 z-10 m-2' : 'mb-3'} rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive`}>{error}</div>}
       {/* A live member page is the page canopy's panel is on: it may describe itself to the agent bound
           to this app and offer it actions (its `page_*` tools), as a view does on its own page. Never
           with encrypted data: what the page tells the agent would leave this browser unencrypted. */}

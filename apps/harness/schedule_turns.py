@@ -20,6 +20,7 @@ import datetime as dt
 import logging
 import uuid
 
+from canopy_cron import next_slots
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -92,11 +93,30 @@ def fire_after_of(schedule) -> dt.datetime:
     unbounded backward look would fire a slot that predates the schedule. A
     one-off's anchor is pinned a minute before its instant, so the derived
     cron's earlier-year matches can never be due (schedule_services.one_off_cron).
+
+    A slot before `paused_until` is never owed, during the pause or after it; one
+    on that instant is, hence the microsecond.
     """
     after = schedule.last_slot or schedule.created_at
+    if schedule.paused_until:
+        after = max(after, schedule.paused_until - dt.timedelta(microseconds=1))
     if schedule.run_once_at:
         after = max(after, schedule.run_once_at - dt.timedelta(minutes=1))
     return after
+
+
+def paused_until(schedule, *, now: dt.datetime | None = None) -> dt.datetime | None:
+    """When the schedule's pause ends, or None when it is not in one."""
+    until = schedule.paused_until
+    return until if until and until > (now or timezone.now()) else None
+
+
+def next_runs(schedule, *, count: int = 3) -> list[dt.datetime]:
+    """A repeating schedule's next slots, from the end of its pause when it is in one."""
+    now = timezone.now()
+    until = paused_until(schedule, now=now)
+    return next_slots(schedule.cron, schedule.timezone, count=count,
+                      now=until - dt.timedelta(microseconds=1) if until else now)
 
 
 def _refuse_if_stopped(schedule, *, slot: dt.datetime | None = None) -> None:
@@ -172,6 +192,10 @@ class OneOffSlotMismatch(Exception):
     """A runner reported a slot for a one-off schedule other than its one instant."""
 
 
+class SchedulePaused(Exception):
+    """A runner reported a slot from before the schedule's `paused_until`."""
+
+
 def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     """Materialize `slot` as a queued Turn. Supersedes any still-open occurrence
     of the same schedule first — you only ever owe the newest.
@@ -195,6 +219,9 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     """
     from .services import enqueue_turn  # services.py imports this module
 
+    if schedule.paused_until and slot < schedule.paused_until:
+        # The clock never gets here (`fire_after_of`); a runner's copy of the schedule can be old.
+        raise SchedulePaused(f"schedule {schedule.id} is paused until {schedule.paused_until.isoformat()}")
     _refuse_if_stopped(schedule, slot=slot)
     if schedule.run_once_at and slot != schedule.run_once_at:
         raise OneOffSlotMismatch(

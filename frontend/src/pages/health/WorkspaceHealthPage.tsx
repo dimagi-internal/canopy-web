@@ -108,6 +108,22 @@ function Health({ health, failed }: { health: WorkspaceHealthOut; failed: Readon
               onClick={() => document.getElementById('health-runners')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })} />
       </section>
 
+      {health.open_stored_logins.length > 0 && (
+        <section aria-label="Stored logins">
+          <h2 className="mb-1 text-[13px] font-semibold text-foreground">Stored logins that work from any machine</h2>
+          <p className="text-[12px] text-muted-foreground" data-testid="open-stored-logins">
+            These agents' long-lived canopy logins need no machine's signature. Uses in 30 days:{' '}
+            {health.open_stored_logins.map((a, i) => (
+              <Fragment key={a.slug}>
+                {i > 0 && ', '}
+                <Link to={scopedPath(a.workspace, `/agents/${a.slug}/settings#canopy-login`)}
+                      className="text-foreground hover:underline">{a.name}</Link>{' '}{a.uses_30d}
+              </Fragment>
+            ))}.
+          </p>
+        </section>
+      )}
+
       <section aria-label="Workspaces">
         <h2 className="mb-2 text-[13px] font-semibold text-foreground">Workspaces</h2>
         <div className="overflow-x-auto">

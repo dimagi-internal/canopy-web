@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import os
 import pathlib
+import pwd
 import re
 import shutil
 import stat
@@ -14,6 +15,7 @@ import time
 from broker_base import Refused, logger, turn_user
 from turn_farm import is_under
 from turn_names import TURN_ID, runner_root
+from turn_users import close_state
 
 _log = logger("turn-broker")
 
@@ -123,26 +125,74 @@ def open_parent(home: pathlib.Path, parts: list, uid: int, gid: int) -> int:
         raise
 
 
-def close_state(state: pathlib.Path, turn_user_name: str, runner_user: str, run=subprocess.run) -> None:
-    """Only this agent's turn user and its runner may pass into the agent's state folder. The
-    folders adopted into it were private because the runner's home is; many are 0755 themselves,
-    so without this every other agent's turn user could read them here. Set in one step: a chmod
-    first would shut out the turns running in it until the ACL was back."""
-    users = [f"u:{u}:r-x" for u in (turn_user_name, runner_user) if u]
-    spec = ",".join(["u::rwx", "g::---", "o::---", *users, "m::r-x"])
-    res = run(["setfacl", "--set", spec, str(state)], capture_output=True, text=True)
-    if res.returncode != 0:
-        raise Refused(f"Couldn't close the agent's folder to others ({(res.stderr or '').strip()[:200]}).")
+#: How many files one `setfacl` is given, each held open while it runs.
+GRANT_BATCH = 100
 
 
-def grant_both(path: pathlib.Path, turn_user_name: str, runner_user: str, run=subprocess.run) -> None:
+def _shared_entries(top: pathlib.Path, owners: tuple):
+    """(fd, is it a folder) for `top` and everything in it that may be shared: folders and plain
+    files of `owners`. Every step is opened from the folder above it and no link is followed, so an fd
+    is on what is in the tree, whatever a turn does there meanwhile. A file with a second name is
+    passed over unless it is the first owner's (the turn's): the other name may be outside the tree.
+    The caller closes each fd."""
+    def opened(name, dir_fd=None):
+        try:
+            fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=dir_fd)
+        except FileNotFoundError:
+            return None   # a turn is running in it, and removed that
+        st = os.fstat(fd)
+        folder = stat.S_ISDIR(st.st_mode)
+        if st.st_uid in owners and (folder or (stat.S_ISREG(st.st_mode)
+                                               and (st.st_nlink == 1 or st.st_uid == owners[0]))):
+            return fd, folder
+        os.close(fd)
+        return None
+
+    first = opened(top)
+    if first is None:
+        raise Refused("That isn't a folder of the agent's.")
+    yield first
+    for _top, dirs, files, dir_fd in os.fwalk(top):
+        for name in [*dirs, *files]:
+            got = opened(name, dir_fd)
+            if got:
+                yield got
+
+
+def grant_both(path: pathlib.Path, turn_user_name: str, runner_user: str, run=subprocess.run, *,
+               owners: tuple | None = None) -> None:
     """The agent's turn user and its runner both read and write the tree, now and for new files.
-    -P: a symlink inside is never followed."""
-    spec = ",".join([f"u:{turn_user_name}:rwX", f"u:{runner_user}:rwX", "m::rwx",
-                     f"d:u:{turn_user_name}:rwX", f"d:u:{runner_user}:rwX", "d:m::rwx"])
-    res = run(["setfacl", "-R", "-P", "-m", spec, str(path)], capture_output=True, text=True, timeout=900)
-    if res.returncode != 0:
-        raise Refused(f"Couldn't share the agent's folder with its turns ({(res.stderr or '').strip()[:200]}).")
+    `setfacl` is given open files, never a path a turn could change."""
+    if owners is None:
+        owners = tuple(pwd.getpwnam(u).pw_uid for u in (turn_user_name, runner_user))
+    now = ",".join([f"u:{turn_user_name}:rwX", f"u:{runner_user}:rwX", "m::rwx"])
+    new = ",".join([f"d:u:{turn_user_name}:rwX", f"d:u:{runner_user}:rwX", "d:m::rwx"])
+
+    def grant(entries: list) -> None:
+        for spec, fds in ((f"{now},{new}", [fd for fd, folder in entries if folder]),
+                          (now, [fd for fd, folder in entries if not folder])):
+            if not fds:
+                continue
+            res = run(["setfacl", "-m", spec, "--", *(f"/proc/self/fd/{fd}" for fd in fds)], pass_fds=fds,
+                      capture_output=True, text=True, timeout=900)
+            if res.returncode != 0:
+                raise Refused("Couldn't share the agent's folder with its turns "
+                              f"({(res.stderr or '').strip()[:200]}).")
+
+    batch: list = []
+    try:
+        for entry in _shared_entries(path, owners):
+            batch.append(entry)
+            if len(batch) == GRANT_BATCH:
+                grant(batch)
+                while batch:
+                    os.close(batch.pop()[0])
+        grant(batch)
+    except (OSError, RecursionError) as exc:
+        raise Refused(f"Couldn't share the agent's folder with its turns ({type(exc).__name__}).") from None
+    finally:
+        for fd, _folder in batch:
+            os.close(fd)
 
 
 def adopt(root: pathlib.Path, runner: dict, slug: str, kind: str, name: str = "", *,
@@ -396,15 +446,19 @@ def tmp_binds(root: pathlib.Path, runner: dict, slug: str, cwd: str, uid: int, g
 
 
 def _newest_mtime(path: pathlib.Path, enough: float) -> tuple[float, bool]:
-    """(newest mtime under `path`, whether it holds a git repo). Stops at one past `enough`."""
+    """(newest mtime under `path`, whether it holds a git repo). Stops at one past `enough`, which
+    is also the answer for a tree that cannot be walked."""
     newest, repo = os.lstat(path).st_mtime, False
-    for top, dirs, files in os.walk(path, onerror=lambda e: None):
-        if newest >= enough:
-            break
-        repo = repo or ".git" in dirs or ".git" in files
-        for name in dirs + files:
-            with contextlib.suppress(OSError):
-                newest = max(newest, os.lstat(os.path.join(top, name)).st_mtime)
+    try:
+        for _top, dirs, files, dir_fd in os.fwalk(path):
+            if newest >= enough:
+                break
+            repo = repo or ".git" in dirs or ".git" in files
+            for name in dirs + files:
+                with contextlib.suppress(OSError):
+                    newest = max(newest, os.lstat(name, dir_fd=dir_fd).st_mtime)
+    except (OSError, RecursionError):
+        newest = max(newest, enough)
     return newest, repo
 
 

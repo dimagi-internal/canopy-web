@@ -405,7 +405,7 @@ def fire_schedule_route(
     # Release runs on the CLAIM tick instead — see claim_next_turn.
     try:
         turn, _ = schedule_turns.fire_schedule(schedule, payload.slot)
-    except schedule_turns.OneOffSlotMismatch as exc:
+    except (schedule_turns.OneOffSlotMismatch, schedule_turns.SchedulePaused) as exc:
         raise HttpError(409, str(exc)) from None
     except TriggerRefused as exc:
         # Its creator lost the right to it; the slot is consumed and an alert is open.

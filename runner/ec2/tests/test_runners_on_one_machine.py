@@ -218,7 +218,7 @@ def paired_box(cloud_runner, host, monkeypatch):
     monkeypatch.setattr(cloud_runner, "RUNNERS_FILE", host.etc / "runners.json")
     monkeypatch.setattr(cloud_runner, "_aws_instance_credentials", lambda: {"access_key": "A"})
     monkeypatch.setattr(cloud_runner, "aws_proof", lambda url, creds=None: "PROOF")
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     cli: list = []
 
     def run(argv, **kw):
@@ -322,7 +322,7 @@ def test_a_runner_has_no_pat_fallback(load_cloud_runner, monkeypatch, tmp_path):
     cr = load_cloud_runner()
     monkeypatch.setattr(cr, "_RUNNER_ID", "rid")
     monkeypatch.setattr(cr, "_exchange_runner_proof", lambda rid: ("", 0.0))
-    monkeypatch.setattr(cr, "_log", lambda m: None)
+    monkeypatch.setattr(cr, "_log", lambda m, **_k: None)
     assert cr._bearer() == ""                      # never the PAT
     assert cr._aws_proof_headers("https://x/api/agents/eva/credentials/resolve") == {}
 
@@ -354,7 +354,7 @@ def test_a_runner_signs_in_with_its_own_key_through_the_cli(load_cloud_runner, m
     monkeypatch.setattr(cr.subprocess, "run", run)
     monkeypatch.setattr(cr, "_canopy_cli", lambda: "canopy")
     monkeypatch.setattr(cr, "_RUNNER_ID", "rid")
-    monkeypatch.setattr(cr, "_log", lambda m: None)
+    monkeypatch.setattr(cr, "_log", lambda m, **_k: None)
     assert cr._bearer() == "crt_runner"
     assert seen[0][:5] == ["canopy", "vault", "runner-session", "--runner", "rid"]
     assert json.loads((tmp_path / "rt.json").read_text())["access_token"] == "crt_runner"
@@ -377,7 +377,7 @@ def test_a_runner_waits_for_canopy_pair_instead_of_pairing(load_cloud_runner, mo
         state.write_text(json.dumps({"runner_id": "rid-u"}))
 
     monkeypatch.setattr(cr.time, "sleep", sleep)
-    monkeypatch.setattr(cr, "_log", lambda m: None)
+    monkeypatch.setattr(cr, "_log", lambda m, **_k: None)
     monkeypatch.setattr(cr, "pair_by_role", lambda: pytest.fail("a runner on a shared machine must not pair by role"))
     monkeypatch.setattr(cr, "_api", lambda *a, **k: (200, {}))
     assert cr.pair_or_load() == "rid-u" and ticks

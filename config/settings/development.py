@@ -26,3 +26,8 @@ import importlib.util as _importlib_util  # noqa: E402
 
 if _importlib_util.find_spec("django_linear_migrations"):
     INSTALLED_APPS = [*INSTALLED_APPS, "django_linear_migrations"]  # noqa: F405
+
+# A built frontend (`cd frontend && npx vite build`) is served as in production: the sandbox a dynamic view or
+# app page runs in (apps/dynamic_views/frame.py) loads its code from /assets/, and the dev server proxies it here.
+if FRONTEND_DIST_DIR.is_dir():  # noqa: F405 (from base.py *)
+    WHITENOISE_ROOT = FRONTEND_DIST_DIR  # noqa: F405

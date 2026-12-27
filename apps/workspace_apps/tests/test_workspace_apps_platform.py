@@ -215,8 +215,11 @@ def test_a_workspace_cannot_add_then_steps_or_link_actions(world, hiring):
 
 @pytest.mark.parametrize("spec,risk", [
     ({"label": "Add a note", "role": "member", "op": "create", "collection": "note", "input": ["application", "body"]},
+     "lets every member change Note, with “Add a note”"),  # only interviewers and recruiters could
+    ({"label": "Jot", "role": "interviewer", "op": "create", "collection": "note", "input": ["application", "body"]},
      None),
-    ({"label": "Drop a note", "role": "member", "op": "delete", "collection": "note"}, None),
+    ({"label": "Drop a note", "role": "member", "op": "delete", "collection": "note"},
+     "adds “Drop a note”, which lets every member delete Note"),
 ])
 def test_an_added_action_is_stored_and_the_draft_still_reads(world, hiring, spec, risk):
     """An add_action's `action` is its spec (a dict): judging its risk must not use it as a name."""
@@ -242,3 +245,44 @@ def test_files_of_an_anonymized_candidate_are_deleted(world, hiring, settings):
     services.retention_apply(hiring)
     assert not AppFile.objects.filter(pk=f.pk).exists()
     assert "resume" not in AppRecord.objects.get(pk=cand).data
+
+
+# --- a retention rule with more records than one run takes ----------------------------------
+
+_KEPT = {"key": "kept", "name": "Kept", "version": "1",
+         "collections": {"row": {"fields": {"title": {"type": "text"}, "day": {"type": "date"}}}},
+         "pages": [{"slug": "home", "title": "Home", "code": "function View() { return null }"}]}
+
+
+def _kept(world, monkeypatch, **rule):
+    monkeypatch.setattr(services, "RETENTION_BATCH", 2)
+    inst = services.install(workspace_id="dimagi", user=world["admin"], manifest={**_KEPT, "retention": [
+        {"name": "old", "collection": "row", "after_days": 30, **rule}]})
+    return inst, timezone.now()
+
+
+@pytest.mark.parametrize("date_field", ["updated_at", "day"])
+def test_finished_records_never_hold_up_the_rest(world, monkeypatch, date_field):
+    inst, now = _kept(world, monkeypatch, anonymize=["title"], date_field=date_field)
+    ids = []
+    for age in (90, 80, 70, 60, 50, 5):
+        when = now - dt.timedelta(days=age)
+        r = AppRecord.objects.create(installation=inst, space="live", collection="row",
+                                     data={"title": f"t{age}", "day": when.date().isoformat()})
+        AppRecord.objects.filter(pk=r.pk).update(updated_at=when)
+        ids.append(r.pk)
+    AppRecord.objects.create(installation=inst, space="live", collection="row", data={"title": "no day"})
+    assert services.retention_preview(inst, now)[0]["count"] == 5  # all of them, not one run's
+    left = []
+    for _ in range(4):
+        services.retention_apply(inst, now)
+        left.append([t for t in ids if "title" in AppRecord.objects.get(pk=t).data])
+    assert left == [ids[2:], ids[4:], ids[5:], ids[5:]]  # the oldest two each run, then nothing more
+
+
+def test_a_record_another_rule_anonymized_is_still_due(world, monkeypatch):
+    inst, now = _kept(world, monkeypatch, anonymize=["title"])
+    r = AppRecord.objects.create(installation=inst, space="live", collection="row",
+                                 data={"title": "x", "_anonymized": "another"})
+    AppRecord.objects.filter(pk=r.pk).update(updated_at=now - dt.timedelta(days=40))
+    assert services.retention_apply(inst, now) == {"old": 1}

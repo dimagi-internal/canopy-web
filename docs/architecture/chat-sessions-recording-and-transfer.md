@@ -22,6 +22,10 @@ How a session is recorded and kept (including coaching uploads and a person dele
   rows, carrying `turn_index` and `message_id`, which `stream_map` and the consumer use
   in place of the raw `seq`, so a live row and the same row from a reload are one row on
   the client. `seq` alone remains only on events with no row.
+- **A transcript a session comes back to is not stored again.** `RunnerBinding.transcript_epochs`
+  keeps where each file's ordinals are held; a return adds only what the file gained. A session
+  that already holds a file twice keeps its rows, and a learning run skips the second copy
+  (`transcript_read.repeated_rows`).
 - **What a person typed is decided once**, as a row is stored: `Message.typed`
   (`transcript_read.mark_typed`). The tail, a conversation's opening and its autotitle
   read the column. A line canopy sent (`authorship.is_canopys`) has no author and is never
@@ -187,7 +191,8 @@ and ignored files never travel.
   the chat's own folder. canopy-web checks the answer against what was missing, not the report's `ok`
   (`handoff.record_late_clones`), and only then lets the source close. The alert is raised when
   `LATE_CLONE_TRIES` run out, when nobody writes in the chat for `alerts_handoff.LATE_QUIET`, or at once
-  when the source machine is leaving.
+  when the source machine is leaving. A leaving machine does not wait for someone to write: canopy sends the
+  chat one turn per try (`handoff.fetch_late_clones`), and closes again a chat that was closed.
 - **What the person sees.** A move's prompt opens with `handoff.MOVE_MARK` and one plain
   line (`handoff.move_notice`: where to, by fleet and short machine id, and whether the
   work came); the chat draws that line and folds the rest under "What the agent was told"

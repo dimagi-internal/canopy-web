@@ -20,16 +20,16 @@ from django.conf import settings as django_settings
 from django.core import signing
 from django.core.mail import EmailMessage
 from django.db import transaction
-from django.db.models import Q
-from django.db.models.fields.json import KeyTransform
+from django.db.models import Q, TextField
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast
 from django.utils import timezone
 
 from apps.canopy_sessions import attachment_storage
 
-from . import bundles
+from . import bundles, encrypted_records, paging, template_diff
 from . import manifest as mf
 from . import overlay as ov
-from . import encrypted_records, template_diff
 from .models import (
     LIVE,
     AppFile,
@@ -47,6 +47,9 @@ BUNDLED_DIR = Path(__file__).parent / "bundled"
 MAX_QUERY_LIMIT = 2000
 #: The longest an action's email may be held back (two weeks).
 MAX_DELAY_HOURS = 14 * 24
+MAX_NOTE = 300
+#: Files one person (or, on a public page, one address) may upload to an app in an hour.
+UPLOADS_PER_HOUR = 20
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _PLACEHOLDER = re.compile(r"\{\{\s*([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?)\s*\}\}")
@@ -110,8 +113,13 @@ def _version_key(v: str) -> tuple:
     return tuple(int(p) if p.isdecimal() else 0 for p in re.split(r"[.\-]", v or "0"))
 
 
+def released_versions(tmpl: AppTemplate) -> list[AppTemplateVersion]:
+    """Its versions, without one that only an open draft is trying (`pending`)."""
+    return [v for v in tmpl.versions.all() if not v.pending]
+
+
 def latest_version(tmpl: AppTemplate) -> AppTemplateVersion:
-    return max(tmpl.versions.all(), key=lambda v: (_version_key(v.version), v.released_at))
+    return max(released_versions(tmpl), key=lambda v: (_version_key(v.version), v.released_at))
 
 
 def store(workspace_id: str) -> list[dict]:
@@ -161,7 +169,7 @@ def store_detail(workspace_id: str, key: str) -> dict:
                 "restricted": sorted({f["read"] for f in c["fields"].values() if f.get("read")}),
                 "scoped": "scope" in c} for n, c in m["collections"].items()]
     retention = [str(r.get("label") or r.get("collection") or "") for r in m.get("retention") or []]
-    versions = sorted(t.versions.all(), key=lambda x: (_version_key(x.version), x.released_at), reverse=True)
+    versions = sorted(released_versions(t), key=lambda x: (_version_key(x.version), x.released_at), reverse=True)
     return {"key": t.key, "name": t.name, "description": t.description, "version": v.version,
             "publisher": "canopy" if t.owner_id is None else t.owner_id, "listing": listing, "roles": roles,
             "pages": pages, "records": records, "settings": len(m.get("settings") or {}), "retention": retention,
@@ -169,8 +177,25 @@ def store_detail(workspace_id: str, key: str) -> dict:
             "emails": _store_emails(m),
             "versions": [{"version": x.version, "released_at": x.released_at.isoformat(), "changelog": x.changelog}
                          for x in versions[:10]],
-            "installed": AppInstallation.objects.filter(workspace_id=workspace_id, template=t).exists(),
+            "installed": AppInstallation.objects.filter(template=t, workspace_id=workspace_id).exists(),
+            "own": t.owner_id == workspace_id,
             "ai": (m.get("ai") or {}).get("purpose")}
+
+
+@transaction.atomic
+def remove_listing(workspace_id: str, key: str, *, confirm: str) -> None:
+    """Delete one of the workspace's OWN store apps, with every version of it. Only one installed nowhere:
+    removing an installed app (and its records) is `uninstall`, never this. `confirm` repeats its key."""
+    t = _store_template(workspace_id, key, sync=False)
+    if t.owner_id != workspace_id:
+        raise Refused(f"'{key}' is canopy's own app: only an app this workspace made can be removed", status=409)
+    t = AppTemplate.objects.select_for_update().get(pk=t.pk)
+    if AppInstallation.objects.filter(template=t).exists():
+        raise Refused(f"'{t.name}' is installed here. Uninstall it first, which deletes its records; then its "
+                      "store entry can be removed", status=409)
+    if confirm != t.key:
+        raise ValueError(f"confirm: repeat the app's key, '{t.key}'")
+    t.delete()
 
 
 def setup_status(inst: AppInstallation) -> dict:
@@ -242,7 +267,7 @@ def store_screenshot(workspace_id: str, key: str, file: str) -> tuple[bytes, str
 
 @transaction.atomic
 def install(*, workspace_id: str, user, template: str = "", manifest: dict | None = None,
-            files: list | None = None) -> AppInstallation:
+            files: list | None = None, enabled: bool = True) -> AppInstallation:
     """Install a store template, or a manifest the workspace wrote (which becomes
     its own unlisted template, so it has versions and upgrades like any other).
     `files` are its bundle pages' files (`bundles.attach`)."""
@@ -271,7 +296,7 @@ def install(*, workspace_id: str, user, template: str = "", manifest: dict | Non
     if AppInstallation.objects.filter(workspace_id=workspace_id, key=key).exists():
         raise ValueError(f"'{key}' is already installed in this workspace")
     inst = AppInstallation.objects.create(workspace_id=workspace_id, key=key, template=tmpl, name=tv.manifest["name"],
-                                          installed_by=who)
+                                          installed_by=who, enabled=enabled)
     v = AppVersion.objects.create(installation=inst, number=1, template_version=tv, overlay=[],
                                   status=AppVersion.PUBLISHED, origin="install", created_by=who, published_by=who,
                                   published_at=timezone.now(), note="installed")
@@ -320,11 +345,20 @@ def open_draft(inst: AppInstallation) -> AppVersion | None:
     return inst.versions.filter(status=AppVersion.DRAFT).first()
 
 
+def checked_note(note: str) -> str:
+    """A version's or draft's note as given, or Refused."""
+    if len(note or "") > MAX_NOTE:
+        raise Refused(f"the note is {len(note):,} characters; at most {MAX_NOTE}. Say what changed in a line or two; "
+                      "the manifest's `changelog` holds the rest", status=422)
+    return note or ""
+
+
 @transaction.atomic
 def start_draft(inst: AppInstallation, *, user, upgrade: bool = False, note: str = "") -> AppVersion:
     """A new draft from the live version: the same overlay, over the live template
     version — or, for an upgrade, over the newest one. Its test copy is seeded
     with the template's sample records, never with live data."""
+    note = checked_note(note)
     if open_draft(inst) is not None:
         raise Refused("this app already has a draft open — test and publish it, or discard it", status=409)
     live = inst.live
@@ -336,17 +370,60 @@ def start_draft(inst: AppInstallation, *, user, upgrade: bool = False, note: str
     number = (inst.versions.order_by("-number").values_list("number", flat=True).first() or 0) + 1
     v = AppVersion.objects.create(installation=inst, number=number, template_version=tv,
                                   overlay=copy.deepcopy(live.overlay), status=AppVersion.DRAFT,
-                                  origin="upgrade" if upgrade else "edit", note=note[:300],
+                                  origin="upgrade" if upgrade else "edit", note=note,
                                   created_by=user if getattr(user, "is_authenticated", False) else None)
     seed(inst, v.space, effective(v)[0])
     return v
 
 
 @transaction.atomic
+def start_release_draft(inst: AppInstallation, *, manifest: dict, user, note: str = "",
+                        files: list | None = None) -> AppVersion:
+    """A whole new version of the workspace's own template, opened as a draft with its own test copy:
+    what `release` would make live, to look at and test first. Its template version is stored now, marked
+    `pending`, and publishing the draft releases that same row, so what goes live is what was tried.
+
+    Sent again while such a draft is open, it replaces that draft with a NEW one (a new id and test copy).
+    A draft of the workspace's own changes is never replaced. Changes of the workspace that no longer fit
+    are listed in the draft's review, where they can be taken out; its checks run once now."""
+    _require_own_template(inst)
+    AppInstallation.objects.select_for_update().get(pk=inst.pk)
+    old = open_draft(inst)
+    if old is not None:
+        if old.origin != "release":
+            raise Refused("this app has a draft of its own changes open: publish or discard it before trying a "
+                          "new version", status=409)
+        discard_draft(old)
+    m, tmpl = _new_version(inst, manifest, files)
+    composed, _ = ov.compose(m, inst.live.overlay)
+    encrypted_records.refuse_unsealing(inst, composed)
+    tv = AppTemplateVersion.objects.create(template=tmpl, version=m["version"], manifest=m,
+                                           changelog=m["changelog"], pending=True)
+    v = _release_version(inst, tv, user=user, note=note)
+    seed(inst, v.space, composed)
+    run_checks(v)
+    return v
+
+
+@transaction.atomic
 def discard_draft(v: AppVersion) -> None:
     _clear_space(v.installation, v.space)
+    if v.template_version.pending:
+        # Never released: nothing is kept, and its version string is free again.
+        tv = v.template_version
+        v.delete()
+        tv.delete()
+        return
     v.status = AppVersion.DISCARDED
     v.save(update_fields=["status"])
+
+
+def digest(v: AppVersion) -> str:
+    """What this draft would make live, as one hash: its template version's manifest (whose bundle id is
+    itself the hash of the page files) and the workspace's changes. Publishing names it (`publish`), so a
+    draft changed or replaced since someone tried it is not published in their name."""
+    return hashlib.sha256(json.dumps([v.template_version.manifest, v.overlay], sort_keys=True,
+                                     separators=(",", ":")).encode()).hexdigest()
 
 
 def _clear_space(inst: AppInstallation, space: str) -> None:
@@ -394,18 +471,28 @@ def remove_op(v: AppVersion, op_id: str) -> None:
 def review(v: AppVersion) -> dict:
     """Everything a person needs to decide on a version, in plain words: what it
     changes, what needs an admin, what the template changed, what was set aside."""
-    m, quarantine = effective(v)
     live = v.installation.live
     live_ids = {o["id"] for o in (live.overlay if live else [])}
+    widens: dict[str, str] = {}
+
+    def judge(op, before, after):
+        if op["id"] not in live_ids:
+            widens[op["id"]] = "; ".join(template_diff.changes(before, after))
+
+    m, quarantine = ov.compose(v.template_version.manifest, v.overlay, each=judge)
     changes = []
     for op in v.overlay:
         if any(q["op"]["id"] == op["id"] for q in quarantine):
             continue
         changes.append({"id": op["id"], "op": op["op"], "summary": ov.describe(op, m), "intent": op.get("intent", ""),
                         "by": op.get("by", ""), "at": op.get("at", ""), "new": op["id"] not in live_ids,
-                        "risk": ov.is_risky(op, m)})
+                        "risk": ov.is_risky(op, m) or widens.get(op["id"]) or None})
     template_change = None
-    if live and v.template_version_id != live.template_version_id:
+    if live and v.origin == "release":
+        # A whole new version is judged as it would run, against the app as it runs now (as `release` is).
+        template_change = {"from": live.template_version.version, "to": v.template_version.version,
+                           "changelog": v.template_version.changelog, "risks": _reach(v.installation, m)}
+    elif live and v.template_version_id != live.template_version_id:
         template_change = {"from": live.template_version.version, "to": v.template_version.version,
                            "changelog": v.template_version.changelog,
                            # what the update itself changes about access: each one needs an admin
@@ -418,6 +505,7 @@ def review(v: AppVersion) -> dict:
                         "reason": q["reason"]} for q in quarantine],
         "template_change": template_change,
         "forked_pages": forked,
+        "warnings": mf.page_warnings(m),
         "checks": v.checks or {},
     }
 
@@ -456,7 +544,38 @@ def run_checks(v: AppVersion) -> dict:
               "results": results, "quarantined": len(quarantine)}
     v.checks = checks
     v.save(update_fields=["checks"])
+    inst.scenarios_run = results  # `check_version` says why one failed, after the version is gone
     return checks
+
+
+def check_version(*, workspace_id: str, user, manifest: dict, files: list | None = None) -> dict:
+    """What publishing `manifest` here would do, by publishing it and undoing it: the same validator, the same
+    judgement of reach and the same scenarios, so a check can never pass what a release refuses. Nothing is kept."""
+    key = manifest.get("key")
+    inst = AppInstallation.objects.filter(workspace_id=workspace_id, key=key if isinstance(key, str) else "").first()
+    out = {"ok": False, "problem": "", "key": str(key or ""), "installed": inst is not None,
+           "live_version": inst.live.template_version.version if inst else None,
+           "draft_open": bool(inst and open_draft(inst)), "needs_approval": [], "scenarios": [], "ignored": [], "pages": []}
+    try:
+        with transaction.atomic():
+            if inst is None:
+                inst = install(workspace_id=workspace_id, user=user, manifest=manifest, files=files)
+                v = inst.live
+                if not run_checks(v)["ok"]:
+                    raise Refused("checks failed: " + ", ".join(r["name"] for r in v.checks["results"] if not r["ok"]))
+            else:
+                if (opened := open_draft(inst)) is not None:
+                    discard_draft(opened)  # it holds up a release, not a check
+                v = release(inst, manifest=manifest, user=user, may_widen=True, files=files)
+            m = v.template_version.manifest
+            out |= {"ok": True, "needs_approval": v.reach_changes or [], "scenarios": v.checks["results"],
+                    "ignored": mf.ignored(manifest, m),
+                    "pages": [{"slug": p["slug"], "title": p["title"], "audience": p["audience"],
+                               "kind": p.get("kind", "jsx")} for p in m["pages"]]}
+            transaction.set_rollback(True)
+    except (Refused, ValueError) as exc:
+        out |= {"problem": str(exc), "scenarios": getattr(inst, "scenarios_run", [])}
+    return out
 
 
 def _run_scenario(inst, m, space, sc, saved):
@@ -495,25 +614,38 @@ def _run_scenario(inst, m, space, sc, saved):
 # --- publishing ----------------------------------------------------------------------------
 
 
-def publish(v: AppVersion, *, user, may_approve_risk: bool, authority: str = "") -> AppVersion:
+def publish(v: AppVersion, *, user, may_approve_risk: bool, authority: str = "", tried: str = "") -> AppVersion:
     """Make a draft the live version. Refused while anything is quarantined or a
     check fails; a risky change needs someone who may approve it (an admin, or a
     maintainer at the `permissions` level). The checks run (and their result is
     kept) before the publish itself, so a refusal still leaves the person the
-    failures to read."""
+    failures to read. `tried` is the `digest` of the draft the person looked at: a draft that is no longer
+    that one is refused. A whole new version must name it."""
     _require_draft(v)
+    if v.origin == "release" and not tried:
+        raise Refused("say which draft you tried: send its `digest` (it is in the draft)", status=409)
+    _require_tried(v, tried)
     r = review(v)
     if r["quarantine"]:
         raise Refused("some changes no longer fit this template version — fix or remove them first", status=409)
     if r["risks"] and not may_approve_risk:
         raise Refused("this draft " + "; ".join(sorted({x["risk"] for x in r["risks"]})) + " — " + NEEDS_WIDEN)
     if r["template_change"] and r["template_change"]["risks"] and not may_approve_risk:
-        raise Refused("this template update " + "; ".join(r["template_change"]["risks"]) + " — " + NEEDS_WIDEN)
+        raise Refused(("this version " if v.origin == "release" else "this template update ") + "; ".join(r["template_change"]["risks"]) + " — " + NEEDS_WIDEN)
+    # The whole result against the live app, as a release and a rollback are judged: a change taken OUT of
+    # the draft (one that switched a delete off) widens too, and is no op to mark.
+    if not may_approve_risk and (reach := _reach(v.installation, effective(v)[0])):
+        raise Refused("this draft " + "; ".join(reach) + " — " + NEEDS_WIDEN)
     checks = run_checks(v)
     if not checks["ok"]:
         failed = [x["name"] for x in checks["results"] if not x["ok"]]
         raise Refused(f"checks failed: {', '.join(failed)}", status=409)
-    return _publish(v, user=user, authority=authority)
+    return _publish(v, user=user, authority=authority, tried=tried)
+
+
+def _require_tried(v: AppVersion, tried: str) -> None:
+    if tried and tried != digest(v):
+        raise Refused("this draft changed after you opened it: look at it again, then publish", status=409)
 
 
 #: Who may publish a version that changes who can see or do what (`access.may_widen`).
@@ -527,10 +659,15 @@ def _reach(inst: AppInstallation, m: dict) -> list[str]:
 
 
 @transaction.atomic
-def _publish(v: AppVersion, *, user, authority: str = "") -> AppVersion:
+def _publish(v: AppVersion, *, user, authority: str = "", tried: str = "") -> AppVersion:
     inst = AppInstallation.objects.select_for_update().get(pk=v.installation_id)
-    v = AppVersion.objects.select_for_update().get(pk=v.pk)
+    v = AppVersion.objects.select_for_update().filter(pk=v.pk).first()
+    if v is None:
+        raise Refused("that draft is no longer open", status=409)
     _require_draft(v)
+    _require_tried(v, tried)
+    if v.template_version.pending:
+        _release_template(v.template_version)
     space = v.space
     if inst.live_id:
         AppVersion.objects.filter(pk=inst.live_id).update(status=AppVersion.SUPERSEDED)
@@ -541,6 +678,15 @@ def _publish(v: AppVersion, *, user, authority: str = "") -> AppVersion:
     _clear_space(inst, space)
     _make_live(inst, v)
     return v
+
+
+@transaction.atomic
+def uninstall(inst: AppInstallation) -> None:
+    """Remove the app and every record it holds. A new version only its draft was trying goes with it."""
+    v = open_draft(inst)
+    if v is not None:
+        discard_draft(v)
+    inst.delete()
 
 
 @transaction.atomic
@@ -584,12 +730,38 @@ def release(inst: AppInstallation, *, manifest: dict, user, may_widen: bool, aut
     refusal names each one. The app's checks (its scenarios) must pass. Nothing is
     kept when it is refused. `files` are its bundle pages' files (`bundles.attach`); a
     release that sends none keeps the live version's."""
-    if inst.template.owner_id != inst.workspace_id:
-        raise Refused(f"'{inst.key}' runs canopy's own template '{inst.template.key}': its new versions come "
-                      "from canopy, and arrive here as an update", status=409)
+    _require_own_template(inst)
     if open_draft(inst) is not None:
         raise Refused("this app has a draft open — publish or discard it before publishing a new version",
                       status=409)
+    m, tmpl = _new_version(inst, manifest, files)
+    composed, quarantine = ov.compose(m, inst.live.overlay)
+    if quarantine:
+        raise Refused("the workspace's own changes no longer fit this version: "
+                      + "; ".join(f"{ov.describe(q['op'], composed)} ({q['reason']})" for q in quarantine)
+                      + " — remove them from the live app, or keep what they anchor to", status=409)
+    reach = _reach(inst, composed)
+    if reach and not may_widen:
+        raise Refused("this version " + "; ".join(reach) + " — " + NEEDS_WIDEN)
+    tv = AppTemplateVersion.objects.create(template=tmpl, version=m["version"], manifest=m, changelog=m["changelog"])
+    _release_template(tv)
+    v = _release_version(inst, tv, user=user, note=note)
+    checks = run_checks(v)
+    if not checks["ok"]:
+        failed = [x["name"] for x in checks["results"] if not x["ok"]]
+        raise Refused(f"checks failed: {', '.join(failed)}", status=409)
+    return _publish(v, user=v.created_by, authority=authority)
+
+
+def _require_own_template(inst: AppInstallation) -> None:
+    if inst.template.owner_id != inst.workspace_id:
+        raise Refused(f"'{inst.key}' runs canopy's own template '{inst.template.key}': its new versions come "
+                      "from canopy, and arrive here as an update", status=409)
+
+
+def _new_version(inst: AppInstallation, manifest: dict, files: list | None) -> tuple[dict, AppTemplate]:
+    """A whole new version's manifest, validated as an install's is, with a version string nothing uses,
+    and its template, locked."""
     raw = bundles.attach(manifest, files)
     kept = inst.live.template_version.manifest.get("bundle") if inst.live_id else None
     if files is None and kept:
@@ -608,28 +780,25 @@ def release(inst: AppInstallation, *, manifest: dict, user, may_widen: bool, aut
         while str(n) in taken:
             n += 1
         m["version"] = str(n)
-    live = inst.live
-    composed, quarantine = ov.compose(m, live.overlay)
-    if quarantine:
-        raise Refused("the workspace's own changes no longer fit this version: "
-                      + "; ".join(f"{ov.describe(q['op'], composed)} ({q['reason']})" for q in quarantine)
-                      + " — remove them from the live app, or keep what they anchor to", status=409)
-    reach = _reach(inst, composed)
-    if reach and not may_widen:
-        raise Refused("this version " + "; ".join(reach) + " — " + NEEDS_WIDEN)
-    tv = AppTemplateVersion.objects.create(template=tmpl, version=m["version"], manifest=m, changelog=m["changelog"])
-    tmpl.name, tmpl.description = m["name"], m["description"]
-    tmpl.save(update_fields=["name", "description"])
+    return m, tmpl
+
+
+def _release_version(inst: AppInstallation, tv: AppTemplateVersion, *, user, note: str) -> AppVersion:
+    """The draft that runs `tv` under the workspace's own changes."""
     number = (inst.versions.order_by("-number").values_list("number", flat=True).first() or 0) + 1
-    who = user if getattr(user, "is_authenticated", False) else None
-    v = AppVersion.objects.create(installation=inst, number=number, template_version=tv,
-                                  overlay=copy.deepcopy(live.overlay), status=AppVersion.DRAFT, origin="release",
-                                  note=(note or f"version {m['version']}")[:300], created_by=who)
-    checks = run_checks(v)
-    if not checks["ok"]:
-        failed = [x["name"] for x in checks["results"] if not x["ok"]]
-        raise Refused(f"checks failed: {', '.join(failed)}", status=409)
-    return _publish(v, user=who, authority=authority)
+    return AppVersion.objects.create(installation=inst, number=number, template_version=tv,
+                                     overlay=copy.deepcopy(inst.live.overlay), status=AppVersion.DRAFT,
+                                     origin="release", note=(note or f"version {tv.version}")[:300],
+                                     created_by=user if getattr(user, "is_authenticated", False) else None)
+
+
+def _release_template(tv: AppTemplateVersion) -> None:
+    """`tv` is released: the store shows its name, and offers it."""
+    if tv.pending:
+        tv.pending, tv.released_at = False, timezone.now()
+        tv.save(update_fields=["pending", "released_at"])
+    AppTemplate.objects.filter(pk=tv.template_id).update(name=tv.manifest["name"],
+                                                         description=tv.manifest["description"])
 
 
 # --- test copies ---------------------------------------------------------------------------
@@ -749,10 +918,15 @@ def _matches(data: dict, where: dict) -> bool:
     return True
 
 
-def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dict | None = None,
-          order: str = "-created_at", limit: int = 100, public: bool = False, space: str = LIVE,
-          manifest: dict | None = None, user=None) -> list[dict]:
-    """Records of one collection the caller may read. `public=True` is the
+def query(inst: AppInstallation, **kwargs) -> list[dict]:
+    """The rows of `read_page`, for a caller inside canopy that needs no more than them."""
+    return read_page(inst, **kwargs).rows
+
+
+def read_page(inst: AppInstallation, *, roles: set[str], collection: str, where: dict | None = None,
+              order: str = "-created_at", limit: int = 100, public: bool = False, space: str = LIVE,
+              manifest: dict | None = None, user=None, after: str = "", count: bool = False) -> paging.Page:
+    """Records of one collection the caller may read, a page at a time (`paging.py`). `public=True` is the
     anonymous public page: the collection's public projection, its `where` always
     applied on top of the caller's and only its fields returned."""
     m = manifest or manifest_for(inst, space)
@@ -766,15 +940,17 @@ def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dic
             raise Refused(f"'{collection}' is not public", status=404)
         # Both apply: a caller asking for what the projection excludes gets nothing.
         if any(k in where and where[k] != v for k, v in pub["where"].items()):
-            return []
+            return paging.Page(count=0 if count else None)
         where.update(pub["where"])
         projection = pub["fields"]
     elif not may_read(spec, roles):
         raise Refused(f"reading '{collection}' needs the '{spec['read']}' role")
     else:
         projection = readable(spec, roles)
+    limit = max(1, min(int(limit or 100), MAX_QUERY_LIMIT))
     if space == LIVE and spec.get("encrypted"):
-        return encrypted_records.query(inst, collection, where=where, order=order, limit=limit)
+        return encrypted_records.read_page(inst, collection, where=where, order=order, limit=limit, after=after,
+                                           count=count)
     fields = spec["fields"]
     qs = _own(AppRecord.objects.filter(installation=inst, space=space, collection=collection), spec, user)
     qs, key = _data_keys(qs, *(k for k in [*where, order.lstrip("-")] if k in fields))
@@ -786,6 +962,9 @@ def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dic
         if k == "id":
             qs = qs.filter(pk__in=v) if isinstance(v, list) else qs.filter(pk=v)
             continue
+        if k in paging.OWN_TIMES and isinstance(v, dict):
+            qs = qs.filter(paging.in_range(k, "time", k, v))
+            continue
         if k not in fields:
             raise ValueError(f"'{k}' is not a field of '{collection}'")
         if fields[k]["type"] == "json":
@@ -793,22 +972,25 @@ def query(inst: AppInstallation, *, roles: set[str], collection: str, where: dic
         if k not in projection and not (public and k in spec["public"]["where"]):
             raise ValueError(f"'{k}' is not a field you may read on '{collection}'")
         if isinstance(v, list):
-            q = Q()
-            for one in v[:50]:
-                q |= Q(**{key(k): one})
-            qs = qs.filter(q)
+            paging.check_list(k, v)
+            qs = qs.filter(paging.any_of(key(k), v))
+        elif isinstance(v, dict):
+            qs = qs.filter(paging.in_range(k, fields[k]["type"], key(k), v))
         else:
             qs = qs.filter(**{key(k): v})
-    desc = order.startswith("-")
     name = order.lstrip("-")
-    if name in ("created_at", "updated_at"):
-        qs = qs.order_by(order, "-id")
+    if name in paging.OWN_TIMES:
+        column = name
     elif name in fields and name in projection and fields[name]["type"] != "json":
-        qs = qs.order_by((f"-{key(name)}" if desc else key(name)), "-id")
+        column = key(name)
     else:
         raise ValueError(f"cannot order by '{order}'")
-    limit = max(1, min(int(limit or 100), MAX_QUERY_LIMIT))
-    return [_row(r, projection) for r in qs[:limit]]
+    return paging.page(qs, column=column, order=order, limit=limit, after=after, count=count,
+                       row=lambda r: _row(r, projection), value_of=lambda r: _sort_value(r, name))
+
+
+def _sort_value(rec: AppRecord, name: str):
+    return getattr(rec, name).isoformat() if name in paging.OWN_TIMES else rec.data.get(name)
 
 
 def history(inst: AppInstallation, *, roles: set[str], record_id: int, space: str = LIVE, user=None) -> list[dict]:
@@ -1059,7 +1241,7 @@ def _effects(inst: AppInstallation, m: dict, spec: dict, rec: AppRecord, space: 
                              minutes=int(dur) if str(dur).isdecimal() else 45,
                              location=str(rec.data.get(e["ics"].get("location_field") or "") or ""), description=body)
             out["invite"] = True
-        hours = min(float(params.get(e["delay_param"]) or 0), MAX_DELAY_HOURS) if e.get("delay_param") else 0
+        hours = float(params.get(e["delay_param"]) or 0) if e.get("delay_param") else 0
         if space != LIVE:
             out["status"] = "test copy — not sent"
         elif hours > 0:
@@ -1198,6 +1380,10 @@ def act(inst: AppInstallation, *, roles: set[str], action: str, record_id: int |
     missing = [p.get("label", k) for k, p in (spec.get("params") or {}).items() if p["required"] and pvals[k] is None]
     if missing:
         raise ValueError(f"required: {', '.join(missing)}")
+    for k in {e["delay_param"] for e in spec["effects"] if e.get("delay_param")}:
+        if float(pvals.get(k) or 0) > MAX_DELAY_HOURS:
+            raise ValueError(f"{spec['params'][k].get('label', k)}: an email waits at most {MAX_DELAY_HOURS} hours "
+                             f"({MAX_DELAY_HOURS // 24} days). Choose a shorter time")
     # A visitor with no account is labelled by the first address they gave (normalised).
     given = next((v for k, v in values.items() if fields[k]["type"] == "email" and v), "")
     label = (user.email if authed else "") or given or label or (f"link:{link['name']}" if link else "") or "anonymous"
@@ -1316,6 +1502,34 @@ def act_bulk(inst: AppInstallation, *, roles: set[str], action: str, record_ids:
         except (Refused, ValueError) as exc:
             failed.append({"id": rid, "error": str(exc)})
     return {"done": done, "failed": failed}
+
+
+@transaction.atomic
+def create_many(inst: AppInstallation, *, roles: set[str], action: str, inputs: list[dict], params: dict | None,
+                user, space: str = LIVE, manifest: dict | None = None) -> list[dict]:
+    """One create action once per row of `inputs`, all or nothing: each row is its own `act` (same role, checks and
+    history), and one refused undoes them all, naming its row. Not for an action that sends email or asks for a job:
+    one call must not send hundreds of emails; nor for a visitor's or a link's, whose limits count single calls."""
+    m = manifest or manifest_for(inst, space)
+    spec = m["actions"].get(action)
+    if spec is None or not spec.get("enabled", True):
+        raise Refused(f"no action '{action}'", status=404)
+    if spec["op"] != "create" or spec["role"] in ("public", "link"):
+        raise Refused(f"'{action}' cannot make many records in one call", status=409)
+    if spec.get("effects") or spec.get("job"):
+        raise Refused(f"'{action}' sends email or starts a job, so it makes one record at a time", status=409)
+    if not inputs or len(inputs) > MAX_BULK:
+        raise ValueError(f"give 1 to {MAX_BULK} rows")
+    out = []
+    for n, row in enumerate(inputs, 1):
+        try:
+            out.append(act(inst, roles=roles, action=action, record_id=None, input=row, params=params, user=user,
+                           space=space, manifest=m))
+        except Refused as exc:
+            raise Refused(f"row {n}: {exc}. Nothing was saved", status=exc.status) from exc
+        except ValueError as exc:
+            raise ValueError(f"row {n}: {exc}. Nothing was saved") from exc
+    return out
 
 
 # --- private links (one record, one holder) ----------------------------------------------
@@ -1466,7 +1680,18 @@ def feed_xml(inst: AppInstallation, collection: str) -> str:
 ANONYMIZED = "(removed)"
 
 
-def _due(inst: AppInstallation, m: dict, rule: dict, now) -> list[AppRecord]:
+#: Records one rule handles per run: the oldest first, so the next run takes the ones after them.
+RETENTION_BATCH = 5000
+
+
+def _text_of(key: str):
+    """One field of a record as plain text, to compare and order on (a bare key of `data` compares as JSON)."""
+    return Cast(KeyTextTransform(key, "data"), TextField())
+
+
+def _due(inst: AppInstallation, m: dict, rule: dict, now):
+    """The records a rule is due on, oldest first (a queryset, whole: the caller takes its batch). Every
+    condition is the database's, so a record the rule already finished never takes a place in the batch."""
     days = rule.get("after_days")
     if rule.get("after_setting"):
         try:
@@ -1474,7 +1699,7 @@ def _due(inst: AppInstallation, m: dict, rule: dict, now) -> list[AppRecord]:
         except (TypeError, ValueError):
             days = 0
     if not days or days < 1:
-        return []  # a rule switched off (0 days) keeps everything
+        return AppRecord.objects.none()  # a rule switched off (0 days) keeps everything
     cutoff = now - timedelta(days=days)
     qs, key = _data_keys(AppRecord.objects.filter(installation=inst, space=LIVE, collection=rule["collection"]),
                          *rule["where"], *([rule["hold_field"]] if rule.get("hold_field") else []))
@@ -1488,29 +1713,29 @@ def _due(inst: AppInstallation, m: dict, rule: dict, now) -> list[AppRecord]:
             qs = qs.filter(**{key(k): v})
     if rule.get("hold_field"):
         qs = qs.exclude(**{key(rule["hold_field"]): True})
+    if rule.get("anonymize"):
+        qs = qs.alias(_done_by=_text_of("_anonymized")).filter(
+            Q(_done_by__isnull=True) | ~Q(_done_by=rule["name"]))
     df = rule["date_field"]
     if df in ("created_at", "updated_at"):
-        qs = qs.filter(**{f"{df}__lt": cutoff})
-        recs = list(qs[:5000])
-    else:
-        recs = [r for r in qs[:5000] if r.data.get(df) and str(r.data[df]) < cutoff.date().isoformat()]
-    if rule.get("anonymize"):
-        recs = [r for r in recs if r.data.get("_anonymized") != rule["name"]]
-    return recs
+        return qs.filter(**{f"{df}__lt": cutoff}).order_by(df, "id")
+    # A date is stored as YYYY-MM-DD text, which sorts as the days do.
+    return qs.alias(_day=_text_of(df)).filter(
+        _day__gt="", _day__lt=cutoff.date().isoformat()).order_by("_day", "id")
 
 
 def retention_preview(inst: AppInstallation, now=None) -> list[dict]:
-    """Per rule: how many records would be anonymized or deleted now, and a few
-    of them by title — what an admin looks at before the clock acts."""
+    """Per rule: how many records are due to be anonymized or deleted (all of them, however many runs that
+    takes), and a few of them by title — what an admin looks at before the clock acts."""
     now = now or timezone.now()
     m = manifest_for(inst, LIVE)
     out = []
     for rule in m.get("retention") or []:
-        recs = _due(inst, m, rule, now)
+        due = _due(inst, m, rule, now)
         title = m["collections"][rule["collection"]]["title_field"]
         out.append({"name": rule["name"], "label": rule["label"], "collection": rule["collection"],
-                    "does": "delete" if rule.get("delete") else "anonymize", "count": len(recs),
-                    "examples": [{"id": r.pk, "title": r.data.get(title)} for r in recs[:10]]})
+                    "does": "delete" if rule.get("delete") else "anonymize", "count": due.count(),
+                    "examples": [{"id": r.pk, "title": r.data.get(title)} for r in due[:10]]})
     return out
 
 
@@ -1524,7 +1749,7 @@ def retention_apply(inst: AppInstallation, now=None) -> dict:
     for rule in m.get("retention") or []:
         fields = m["collections"][rule["collection"]]["fields"]
         n = 0
-        for rec in _due(inst, m, rule, now):
+        for rec in list(_due(inst, m, rule, now)[:RETENTION_BATCH]):
             for c in rule.get("cascade") or []:
                 cc, _, cf = c.partition(".")
                 kids, key = _data_keys(AppRecord.objects.filter(installation=inst, space=LIVE, collection=cc), cf)
@@ -1653,6 +1878,8 @@ def subject_export(inst: AppInstallation, *, email: str) -> dict:
 
 def upload(inst: AppInstallation, *, space: str, name: str, content_type: str, body: bytes, label: str,
            client_ip: str | None, accept: list[str], max_mb: float) -> AppFile:
+    """`label`: the member uploading, whose own files count toward `UPLOADS_PER_HOUR` (an office shares one
+    address); empty for a visitor, counted by address."""
     name = attachment_storage.safe_filename(name or "file")
     ext = Path(name).suffix.lower()
     if ext not in accept:
@@ -1661,7 +1888,8 @@ def upload(inst: AppInstallation, *, space: str, name: str, content_type: str, b
         raise ValueError(f"the file is larger than {max_mb} MB")
     if space == LIVE and client_ip:
         since = timezone.now() - timedelta(hours=1)
-        if AppFile.objects.filter(installation=inst, client_ip=client_ip, created_at__gte=since).count() >= 20:
+        theirs = {"uploaded_by_label": label[:254]} if label else {"uploaded_by_label": "", "client_ip": client_ip}
+        if AppFile.objects.filter(installation=inst, created_at__gte=since, **theirs).count() >= UPLOADS_PER_HOUR:
             raise TooManyRequests()
     f = AppFile(installation=inst, space=space, name=name, content_type=content_type or "application/octet-stream",
                 size=len(body), sha256=hashlib.sha256(body).hexdigest(), uploaded_by_label=label[:254],

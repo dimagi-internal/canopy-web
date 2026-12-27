@@ -334,7 +334,9 @@ def _log(msg: str, *, level: str = "", said: str = "") -> None:
 
 
 _TO_JOURNAL = bool(os.environ.get("JOURNAL_STREAM"))
-_WENT_WRONG = re.compile(r"^(warn|FATAL|GAVE UP)\b|\b(failed|FAILED|could not|cannot|REFUSED|refused|not delivered)\b")
+_WENT_WRONG = re.compile(
+    r"^(warn|FATAL|GAVE UP)\b|\b(failed|FAILED|could not|cannot|REFUSED|refused|not delivered)\b"
+    r"|\b(WARNING|REFUSING|COULD NOT|NOT run)\b")     # a fault said softer than any of these passes level="warning"
 
 # The journal dies with the box, and boxes are replaced daily, so a warning is also sent to canopy-web with the
 # minute's machine sample, which writes it to its log (`canopy.runner`, docs/architecture/logging.md). What an error
@@ -615,14 +617,22 @@ def _drop_runner_token() -> bool:
     return had
 
 
+#: The calls that only add to a turn. They name it as their parent, so what canopy-web logs about one says which
+#: turn it was for. No other call does: canopy-web records the parent of any turn or session a request creates as
+#: the one that ASKED for it, and a finish, a claim or a session report can create one.
+_TURN_ROW_PATH = re.compile(r"/turns/([\w-]+)/(?:start|events|transcript|live-text)")
+
+
 def _api(method: str, path: str, body: dict | None = None, *,
          prefix: str = "/api/harness",
-         headers: dict | None = None, quiet: bool = False,
+         headers: dict | None = None, quiet: bool = False, errors: bool = False,
          _retried: bool = False) -> tuple[int, dict | None]:
     """Call canopy-web. `prefix` defaults to the harness router this runner lives
     on; pass another (e.g. `/api/events`) for the few cross-router calls. `quiet`
     leaves the failure lines (an HTTP error, an unreachable canopy-web) to a
-    caller that logs its own, once; a refused token is still announced."""
+    caller that logs its own, once; a refused token is still announced. `errors`
+    returns what an HTTP error said (its JSON object), for a caller that acts on the
+    reason; every other caller gets None there and may take a body as success."""
     url = f"{BASE_URL}{prefix}{path}"
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method)
@@ -637,6 +647,8 @@ def _api(method: str, path: str, body: dict | None = None, *,
     # as the program behind anything this request creates.
     req.add_header("X-Canopy-Client", "canopy-cloud-runner")
     req.add_header("User-Agent", f"canopy-cloud-runner host={socket.gethostname()}")
+    if (turn := _TURN_ROW_PATH.fullmatch(path)) and prefix == "/api/harness":
+        req.add_header("X-Canopy-Parent-Turn", turn[1])
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             raw = resp.read()
@@ -650,9 +662,14 @@ def _api(method: str, path: str, body: dict | None = None, *,
             if bearer.startswith("crt_") and not _retried and _drop_runner_token():
                 # A runner token can die mid-hour (its device key revoked): get
                 # a fresh one — or fall back — and try this call once more.
-                return _api(method, path, body, prefix=prefix, headers=headers, quiet=quiet, _retried=True)
+                return _api(method, path, body, prefix=prefix, headers=headers, quiet=quiet, errors=errors,
+                            _retried=True)
             _note_token_refused()
-        return exc.code, None
+        said = None
+        if errors:
+            with contextlib.suppress(ValueError):
+                said = json.loads(raw)
+        return exc.code, said if isinstance(said, dict) else None
     except urllib.error.URLError as exc:
         if not quiet:
             _log(f"{method} {path} -> URLError {exc.reason}")
@@ -742,12 +759,22 @@ def _pending_finish_ids() -> list[str]:
         return list(_read_pending_finishes())
 
 
+def _holds_claim(turn: dict) -> None:
+    """This thread answers for `turn` as claimed: what it finishes is that claim."""
+    _TURN_ENV.claim = (str(turn.get("id") or ""), turn.get("claimed_at"))
+
+
 def _post_finish(turn_id: str, body: dict) -> tuple[int, dict | None]:
     """POST a turn's finish; keep it for `_retry_pending_finishes` when canopy-web
     did not take it for a reason that can pass. Returns the first attempt's answer.
-    Every way a turn ends comes through here, so its memory use goes with it here."""
+    Every way a turn ends comes through here, so its memory use goes with it here, and
+    the claim it ends (`_holds_claim`): the same turn may be claimed again before a kept
+    finish lands, and canopy-web then answers 409 and leaves the later run alone."""
     if memory := _turn_memory_take(turn_id):
         body = {**body, "memory_use": memory}
+    claimed_turn, claimed_at = getattr(_TURN_ENV, "claim", None) or ("", None)
+    if claimed_turn == turn_id and claimed_at:
+        body = {**body, "claimed_at": claimed_at}
     status, data = _api("POST", f"/turns/{turn_id}/finish", body)
     if _finish_retryable(status):
         now = time.time()
@@ -778,7 +805,7 @@ def _retry_pending_finishes(*, now: float | None = None) -> None:
             outcome[turn_id] = None
         elif not _finish_retryable(status):
             _log(f"finish of turn {turn_id[:8]}: canopy-web said {status} on attempt "
-                 f"{attempts} — not retrying")
+                 f"{attempts} — not retrying", level="warning")
             outcome[turn_id] = None
         elif now - float(rec.get("first_at") or now) >= FINISH_GIVE_UP_SECONDS:
             _log(f"GAVE UP on the finish of turn {turn_id[:8]} after {attempts} attempts "
@@ -790,8 +817,8 @@ def _retry_pending_finishes(*, now: float | None = None) -> None:
     with _PENDING_FINISH_LOCK:
         pending = _read_pending_finishes()
         for turn_id, rec in outcome.items():
-            if turn_id not in pending:
-                continue
+            if pending.get(turn_id) != due[turn_id]:
+                continue     # gone, or a later claim's finish was kept meanwhile
             if rec is None:
                 pending.pop(turn_id)
             else:
@@ -2432,6 +2459,9 @@ TURN_SELF_CHECK_DIR = pathlib.Path(os.environ.get("CANOPY_TURN_SELF_CHECK_DIR", 
 #: Root's build looks for new versions every hour (`shared_env.TIMER`); this long without a look
 #: means it has stopped, and what it holds is no longer current.
 SHARED_ENV_OVERDUE_SECONDS = 6 * 3600
+#: The box checks its turn users every 6 hours (`turn_self_check.SELF_CHECK_EVERY`): past two of those,
+#: what the last check found says nothing about now.
+TURN_CHECK_OVERDUE_SECONDS = 12 * 3600
 
 
 def _box_feature_checks() -> None:
@@ -2459,15 +2489,20 @@ def _box_feature_checks() -> None:
             _set_check("turn_users", "warn", "no self check of turn users on this box yet")
         else:
             failed = rep.get("failed") or []
+            age = time.time() - float(rep.get("at") or 0)
+            overdue = age > TURN_CHECK_OVERDUE_SECONDS
             detail = (f"{rep.get('passed', 0)} passed, {len(failed)} failed"
                       + (": " + "; ".join(str(f) for f in failed)[:600] if failed else "")
-                      + f" (checked {_ago(time.time() - float(rep.get('at') or 0))} ago)")
+                      + f" (checked {_ago(age)} ago{', and it does so every 6 hours' if overdue else ''})")
             tally = TURN_USER_RECORD.tally()
             detail += f". Turns {tally}" if tally else ""
             detail += _home_sweeps_note()
             failures = TURN_USER_RECORD.failure_note()
-            _set_check("turn_users", "fail" if not rep.get("ok") else "warn" if failures else "ok",
+            _set_check("turn_users", "fail" if not rep.get("ok") else "warn" if failures or overdue else "ok",
                        detail + (f". {failures}" if failures else ""))
+    elif os.environ.get(SETTINGS_UNREAD_FLAG, "").strip():
+        _set_check("turn_users", "warn", "off only because this box has not read its settings from canopy-web yet: "
+                                         "agents' turns run as the runner until it has")
 
 
 def _slow_checks() -> None:
@@ -2776,12 +2811,13 @@ def _claude_cmd(prompt: str, resume_session_id: str | None = None) -> list[str]:
     if settings:
         cmd += ["--settings", str(settings)]
     connection_mcp = getattr(_TURN_ENV, "connection_mcp", None)
+    refused = list(ONE_SHOT_REFUSED_TOOLS)
     if connection_mcp and not SENSITIVE_DATA_MODE:
         # The provider MCP servers this turn's agent is given with its connections
         # (`_connection_mcp`), beside the plugins' own; their refused tools by name.
         cmd += ["--mcp-config", connection_mcp[0]]
-        if connection_mcp[1]:
-            cmd += ["--disallowedTools", ",".join(connection_mcp[1])]
+        refused += connection_mcp[1]
+    cmd += ["--disallowedTools", ",".join(refused)]
     if SENSITIVE_DATA_MODE:
         # canopy-web's MCP and nothing else (`_sensitive_data_mcp_config`): no
         # plugin's, project's or user's server is loaded. With no config written,
@@ -4001,7 +4037,7 @@ def enroll_aws_device_key(runner_id: str) -> dict:
         return {"error": str(exc)}
     if status not in (200, 201) or not isinstance(body, dict):
         _log(f"device key: canopy-web did not register the aws-iam key (HTTP {status}) — "
-             "an older canopy-web, or the role is not this runner's")
+             "an older canopy-web, or the role is not this runner's", level="warning")
         return {"error": f"HTTP {status}"}
     st = {"id": body.get("id"), "jkt": str(body.get("jkt") or ""),
           "status": str(body.get("status") or "pending"),
@@ -4202,6 +4238,8 @@ def runner_env(runner: dict, runners: list[dict], box: dict, *, uid: int, locked
     env["CANOPY_EGRESS_PORT"] = str(egress_port(uid))
     if str(box.get("RUNNER_TURN_USERS") or "").strip():   # turn_broker.py
         env["RUNNER_TURN_USERS"] = str(box["RUNNER_TURN_USERS"]).strip()
+    if box.get(SETTINGS_UNREAD_FLAG):
+        env[SETTINGS_UNREAD_FLAG] = "1"
     if shared_env_on(box):
         # The box's root-owned toolchain (`shared_env.py`) goes before ~/.local/bin, for
         # what it holds (`tools/`: Claude Code, the ACP adapter, tsx, uv, gog), so this
@@ -4392,7 +4430,8 @@ def egress_rules(runners: list[dict], *, locked: bool | set = False, run=subproc
     """ROOT: rebuild CANOPY-EGRESS. Each locked runner (`locked`: True for all, or a
     set of runner ids) may send only on loopback — not to port 53 there, nor to another
     runner's proxy port; everything else it sends is rejected. Nothing locked: the chain
-    is emptied, which lets everything through. Returns the tools it wrote. Raises if
+    is emptied, which lets everything through. One load replaces the whole chain, so a
+    locked runner is never without its rules. Returns the tools it wrote. Raises if
     iptables refuses a locked runner's rules: a runner asked to be locked does not come
     up open."""
     lock_ids = {u["id"] for u in runners} if locked is True else set(locked or ())
@@ -4407,14 +4446,7 @@ def egress_rules(runners: list[dict], *, locked: bool | set = False, run=subproc
             return run([_tool, *args], capture_output=True)
 
         try:
-            ipt("-N", EGRESS_CHAIN)          # exists already: harmless
-            res = ipt("-F", EGRESS_CHAIN)
-            if res.returncode != 0:
-                raise RuntimeError(f"{tool} -F {EGRESS_CHAIN}: {res.stderr!r}")
-            if ipt("-C", "OUTPUT", "-j", EGRESS_CHAIN).returncode != 0:
-                res = ipt("-I", "OUTPUT", "1", "-j", EGRESS_CHAIN)
-                if res.returncode != 0:
-                    raise RuntimeError(f"{tool} could not jump OUTPUT to {EGRESS_CHAIN}: {res.stderr!r}")
+            lines = []
             for runner in runners:
                 if runner["id"] not in lock_ids:
                     continue
@@ -4424,10 +4456,17 @@ def egress_rules(runners: list[dict], *, locked: bool | set = False, run=subproc
                 rules += [[*own, "-o", "lo", "-p", "tcp", "--dport", str(port), "-j", "REJECT"]
                           for uid_, port in sorted(ports.items()) if uid_ != runner["id"]]
                 rules += [[*own, "-o", "lo", "-j", "RETURN"], [*own, "-j", "REJECT"]]
-                for rule in rules:
-                    res = ipt("-A", EGRESS_CHAIN, *rule)
-                    if res.returncode != 0:
-                        raise RuntimeError(f"{tool} refused an egress rule: {res.stderr!r}")
+                lines += [" ".join(["-A", EGRESS_CHAIN, *rule]) for rule in rules]
+            # Naming the chain empties it (or makes it) in the same step as the new rules go in; a
+            # refusal leaves the rules there were.
+            load = "\n".join(["*filter", f":{EGRESS_CHAIN} - [0:0]", *lines, "COMMIT", ""])
+            res = run([f"{tool}-restore", "-w", "5", "--noflush"], input=load.encode(), capture_output=True)
+            if res.returncode != 0:
+                raise RuntimeError(f"{tool}-restore refused the egress rules: {res.stderr!r}")
+            if ipt("-C", "OUTPUT", "-j", EGRESS_CHAIN).returncode != 0:
+                res = ipt("-I", "OUTPUT", "1", "-j", EGRESS_CHAIN)
+                if res.returncode != 0:
+                    raise RuntimeError(f"{tool} could not jump OUTPUT to {EGRESS_CHAIN}: {res.stderr!r}")
         except (OSError, RuntimeError) as exc:
             if tool == "iptables" or any_locked:
                 raise RuntimeError(f"cannot install the egress rules: {exc}") from exc
@@ -4436,7 +4475,68 @@ def egress_rules(runners: list[dict], *, locked: bool | set = False, run=subproc
     return done
 
 
-def fetch_box_egress(base_url: str, *, post=None, proof=None) -> dict | None:
+#: Root's daemons, and how each starts a record of what it did (`broker_base.record`).
+BROKER_UNITS = {f"canopy-{name}-broker.service": re.compile(starts + r" record (\{.*)")
+                for name, starts in (("kms", r"\S+ canopy-kms-broker:"), ("aws", r"\[aws-broker\]"),
+                                     ("turn", r"\[turn-broker\]"), ("job", r"\[job-broker\]"))}
+BROKER_RECORDS_FILE = "broker-records.json"      # in RUNNER_ETC: how far the journal was sent
+#: Different records in one send. More are counted by daemon, caller and outcome alone.
+BROKER_RECORDS_MAX = 200
+#: How far back to read when the last send is unknown or older.
+BROKER_RECORDS_SECONDS = 6 * 3600
+
+
+def _fixed_part(said) -> str:
+    """The words of a daemon's sentence before the first place it quotes a value: what the caller sent, and what
+    a tool or AWS said, stay on the box."""
+    return re.split(r"(?:^|\s)['\"]|[:(\[{]", str(said or ""), maxsplit=1)[0].strip()[:200]
+
+
+def broker_records(runners: list[dict], *, etc: pathlib.Path | None = None, now: float | None = None,
+                   popen=subprocess.Popen) -> tuple[list[dict], dict]:
+    """ROOT: (what this box's daemons recorded since the last send, the same things counted; the state to keep
+    once canopy-web has them). Read from the journal, which says itself which unit wrote a line."""
+    now = time.time() if now is None else now
+    state = _read_json((etc or RUNNER_ETC) / BROKER_RECORDS_FILE)
+    fresh = bool(state.get("cursor")) and now - float(state.get("at") or 0) < BROKER_RECORDS_SECONDS
+    where = f"--after-cursor={state['cursor']}" if fresh else f"--since=@{int(now - BROKER_RECORDS_SECONDS)}"
+    names = {r["uid"]: r["name"] for r in runners}
+    counted: dict[str, dict] = {}
+    argv = ["journalctl", "--quiet", "--no-pager", "--output=json", where, *(f"--unit={u}" for u in BROKER_UNITS)]
+    with popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
+        for raw in proc.stdout:
+            try:
+                line = json.loads(raw)
+                state = {"cursor": line["__CURSOR"], "at": now}
+                unit = line.get("_SYSTEMD_UNIT")
+                found = BROKER_UNITS[unit].fullmatch(line["MESSAGE"]) if unit in BROKER_UNITS else None
+                if not found:
+                    continue
+                doc, at = json.loads(found.group(1)), int(line["__REALTIME_TIMESTAMP"]) // 1_000_000
+                uid = int(doc["uid"])
+            except (ValueError, KeyError, TypeError):
+                continue
+            who = {"broker": unit.split("-")[1], "caller": names.get(uid) or _user_name(uid),
+                   "outcome": str(doc.get("outcome") or "")}
+            what = {**who, **{k: str(doc.get(k) or "") for k in ("op", "agent", "turn", "role")},
+                    "claimed": [str(k) for k in doc.get("claimed") or []], "why": _fixed_part(doc.get("said"))}
+            key = json.dumps(what, sort_keys=True)
+            if key not in counted and len(counted) >= BROKER_RECORDS_MAX:
+                what = {**who, "why": "more kinds of record than are sent"}
+                key = json.dumps(what, sort_keys=True)
+            row = counted.setdefault(key, {**what, "count": 0, "first_at": at})
+            row["count"], row["last_at"] = row["count"] + 1, at
+    return list(counted.values()), state
+
+
+def _user_name(uid: int) -> str:
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except (KeyError, OverflowError):
+        return f"uid {uid}"
+
+
+def fetch_box_egress(base_url: str, *, post=None, proof=None, records: list | tuple = ()) -> dict | None:
     """ROOT: canopy-web's egress settings for this box's runners, by name — read by
     the box's instance role (its runners cannot make that proof). None when it cannot be
     read (no role, unreachable, refused): the caller keeps what it had."""
@@ -4444,12 +4544,13 @@ def fetch_box_egress(base_url: str, *, post=None, proof=None) -> dict | None:
     signed = (proof or aws_proof)(url)
     if not signed:
         return None
-    status, body = (post or _post_unauthenticated)(url, {"proof": signed})
+    status, body = (post or _post_unauthenticated)(
+        url, {"proof": signed, **({"broker_records": list(records)} if records else {})})
     if status != 200 or not isinstance(body, dict):
         _log(f"egress-sync: canopy-web answered {status}; keeping the last settings")
         return None
     return {r["name"]: {"locked": bool(r.get("locked")), "allow": list(r.get("allow") or []),
-                        "features": r.get("features") if isinstance(r.get("features"), dict) else {},
+                        "features": r.get("features") if isinstance(r.get("features"), dict) else None,
                         "refresh": str(r.get("refresh_requested_at") or "")}
             for r in body.get("runners") or [] if r.get("name")}
 
@@ -4553,13 +4654,13 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
     applied = dict(state.get("applied") or {})
     # What canopy-web switched on for each runner (`box_for_runner`), as applied: a change is
     # applied like a lock change, only while the runner carries no turn.
-    boxes = {r["id"]: box_for_runner(box, server.get(r["name"])) for r in runners}
     features = dict(state.get("features") or {})
+    wanted = {r["id"]: feature_env_for(box, r, server.get(r["name"]), features.get(r["id"])) for r in runners}
     restart = []
     handoffs: list[tuple[dict, int]] = []
     for runner in runners:
         want = plan[runner["id"]]["locked"]
-        feat = runner_feature_env(boxes[runner["id"]])
+        feat = wanted[runner["id"]]
         if boot or runner["id"] not in applied:
             applied[runner["id"]] = want
             features[runner["id"]] = feat
@@ -4663,6 +4764,25 @@ def apply_egress(box: dict, runners: list[dict], *, boot: bool, run=subprocess.r
     return applied
 
 
+def _fetch_and_report(box: dict, runners: list[dict]) -> dict | None:
+    """The egress settings, and in the same call what root's daemons did (`broker_records`): the runners those
+    daemons answer have no part in it. A box for sensitive data sends none. A record never costs the settings."""
+    records, state = [], {}
+    if not str(box.get("RUNNER_DATA_MODE", "")).strip():
+        try:
+            records, state = broker_records(runners)
+        except Exception as exc:  # noqa: BLE001
+            _log(f"warn: could not read the brokers' records ({exc})")
+    said = fetch_box_egress(box.get("CANOPY_BASE_URL", ""), records=records)
+    if state and (said is not None or not records):
+        try:
+            _write_owned(RUNNER_ETC / BROKER_RECORDS_FILE, json.dumps(state).encode(), uid=0, gid=0, mode=0o600,
+                         chown=os.chown)
+        except OSError as exc:
+            _log(f"warn: could not keep how far the brokers' records were sent ({exc})")
+    return said
+
+
 def egress_sync_main() -> int:
     """`cloud_runner.py --egress-sync` (root, canopy-egress-sync.timer, every minute)."""
     box = read_env_file(BOX_ENV_FILE)
@@ -4670,7 +4790,7 @@ def egress_sync_main() -> int:
     if not runners:
         return 0
     try:
-        apply_egress(box, runners, boot=False)
+        apply_egress(box, runners, boot=False, fetch=lambda: _fetch_and_report(box, runners))
     finally:
         heal_box()
     return 0
@@ -4785,6 +4905,7 @@ def setup_runners(box: dict, *, run=subprocess.run, chown=os.chown, uid_of=None,
     runners = parse_runners(box.get("RUNNERS", ""), workspace=box.get("RUNNER_WORKSPACE", ""),
                             box=box.get("RUNNER_NAME", ""))
     _mkdir_owned(etc, uid=0, gid=0, mode=0o755, chown=chown)
+    applied = _read_json(etc / EGRESS_STATE_FILE.name).get("features") or {}
     for runner in runners:
         if run(["id", "-u", runner["user"]], capture_output=True).returncode != 0:
             res = run(["useradd", "--create-home", "--home-dir", runner["home"], "--shell", "/bin/bash",
@@ -4799,7 +4920,9 @@ def setup_runners(box: dict, *, run=subprocess.run, chown=os.chown, uid_of=None,
         _mkdir_owned(home, uid=uid, gid=gid, mode=0o700, chown=chown)
         for sub in ("work", "agents", ".canopy-runner"):
             _mkdir_owned(home / sub, uid=uid, gid=gid, mode=0o700, chown=chown)
-        env = runner_env(runner, runners, box, uid=uid)
+        # As last applied: `apply_egress` asks canopy-web next, and a runner may start meanwhile.
+        mine = {**box, **feature_env_for(box, runner, None, applied.get(runner["id"]))}
+        env = runner_env(runner, runners, mine, uid=uid)
         _write_owned(etc / f"{runner['id']}.env", _env_text(env).encode(), uid=uid, gid=gid, mode=0o600,
                      chown=chown)
         secret = etc / f"{runner['id']}.gog-secret"
@@ -5406,7 +5529,7 @@ def heal_box(*, run=subprocess.run, now: float | None = None, boot_age: float | 
     except OSError as exc:
         _log(f"warn: could not write {BOX_HEAL_FILE}: {exc}")
     for line in problems:
-        _log(f"box: {line}")
+        _log(f"box: {line}", level="warning")
     for line in fixed:
         _log(f"box: {line}")
     return report
@@ -5561,6 +5684,32 @@ def runner_feature_env(box: dict) -> dict:
     """The part of a runner's box that the features decide: what a change restarts it for."""
     return {flag: str(box.get(flag) or "") for flag in BOX_FEATURE_FLAGS.values()}
 
+
+#: In a runner's env while canopy-web's settings for it have never been read: a feature that is off
+#: then is unknown, not switched off.
+SETTINGS_UNREAD_FLAG = "RUNNER_SETTINGS_UNREAD"
+
+
+def _had_turn_users(runner: dict) -> bool:
+    """Has an agent of this runner a user of its own on this box (`turn_names.turn_home`)?"""
+    try:
+        return any(p.is_dir() for p in (pathlib.Path(TURN_USERS_ROOT) / runner["id"] / "home").iterdir())
+    except OSError:
+        return False
+
+
+def feature_env_for(box: dict, runner: dict, said: dict | None, saved: dict | None) -> dict:
+    """`runner_feature_env` of one runner: what canopy-web says; when it says nothing of this runner
+    (unreachable, or an answer without it), what was last applied; when nothing ever was, box.env, and
+    turn users on where the runner's agents have users of their own."""
+    if _box_data_mode(box) or isinstance((said or {}).get("features"), dict):
+        return runner_feature_env(box_for_runner(box, said))
+    feat = runner_feature_env(box)
+    if saved and not saved.get(SETTINGS_UNREAD_FLAG):
+        return {flag: str(saved.get(flag) or "") or on for flag, on in feat.items()}
+    if not feat["RUNNER_TURN_USERS"] and _had_turn_users(runner):
+        feat["RUNNER_TURN_USERS"] = "1"
+    return {**feat, SETTINGS_UNREAD_FLAG: "1"}
 
 
 def _shared_env_files(run, box: dict | None = None) -> dict[str, str] | None:
@@ -6437,12 +6586,12 @@ def _probe_agent_vault(slug: str) -> None:
         return
     try:
         status, payload = _api("GET", f"/{slug}/credentials/resolve", prefix="/api/agents",
-                               headers={"X-Canopy-Turn-Id": turn_id, **proof})
+                               headers={"X-Canopy-Turn-Id": turn_id, **proof}, quiet=True, errors=True)
         if status == 409 and isinstance(payload, dict) and payload.get("error") == "zk_wrap_missing":
             # A zero-knowledge agent whose vault key was never wrapped to
             # this box's ECDH key: nothing here can read its values until an admin grants it.
             _log(f"{slug}: zero-knowledge vault — this box has no wrap of its key; ask an "
-                 f"admin to grant this runner's device ('Grant pending' on {slug}'s page)")
+                 f"admin to grant this runner's device ('Grant pending' on {slug}'s page)", level="warning")
             _set_check(f"zk.{slug}", "fail", "zero-knowledge vault: this device is not "
                        "granted (zk_wrap_missing) — an admin must grant it")
         elif status == 200 and isinstance(payload, dict) and payload.get("zk"):
@@ -6451,6 +6600,11 @@ def _probe_agent_vault(slug: str) -> None:
             # box's ECDH key and writes the env, exactly as for a custodial agent.
             _set_check(f"zk.{slug}", "ok", "zero-knowledge vault: values are opened "
                        "by the canopy CLI on this box")
+        elif status == 200:
+            with _HEALTH_LOCK:
+                _HEALTH.pop(f"zk.{slug}", None)     # no longer that kind of vault
+        else:
+            _log(f"{slug}: vault probe: canopy-web said {status}")
     except Exception as exc:  # noqa: BLE001
         _log(f"warn: could not probe {slug}'s vault ({exc})")
 
@@ -6754,7 +6908,7 @@ class AcpExecutor(TurnExecutor):
 
     def interrupt(self, turn_id, handle, *, escalate, waited):
         if escalate:
-            _log(f"turn {turn_id[:8]} ignored its stop for {waited:.0f}s; closing it")
+            _log(f"turn {turn_id[:8]} ignored its stop for {waited:.0f}s; closing it", level="warning")
             _close_acp_later(turn_id, handle)
             return True
         return stop_turn(turn_id)
@@ -8172,7 +8326,7 @@ def run_acp(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
     """
     core = _acp_core()
     if core is None:
-        _log(f"turn {turn_id[:8]}: ACP requested but unavailable — using claude -p")
+        _log(f"turn {turn_id[:8]}: ACP requested but unavailable — using claude -p", level="warning")
         return run_claude(prompt, turn_id, emit, cwd=cwd, agent_slug=agent_slug,
                           resume_session_id=resume_session_id)
     from canopy_acp.turn import TurnError, drive_turn  # noqa: PLC0415 — lazy, like _acp_core
@@ -8238,6 +8392,8 @@ def run_acp(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
             meta = _with_connection_mcp(extra.get("session_meta"), connection_mcp)
             if meta is not None:
                 extra["session_meta"] = meta
+        if takes_meta:
+            extra["session_meta"] = _without_one_shot_tools(extra.get("session_meta"))
         live = getattr(_TURN_ENV, "live_text", None)
         live_kw = {"on_text": live} if live is not None and _takes_kwarg(drive_turn, "on_text") else {}
         def make_agent(**kwargs):
@@ -9268,7 +9424,7 @@ def run_claude(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
     workdir.mkdir(parents=True, exist_ok=True)
     if resume_session_id and not _resume_target_exists(workdir, resume_session_id):
         _log(f"resume target {resume_session_id!r} not found under {workdir} "
-             f"(turn {turn_id[:8]}); treating as a fresh spawn")
+             f"(turn {turn_id[:8]}); treating as a fresh spawn", level="warning")
         resume_session_id = None
         _starting_fresh()
     cmd = _claude_cmd(prompt, resume_session_id)
@@ -9302,7 +9458,7 @@ def run_claude(prompt: str, turn_id: str, emit, cwd: pathlib.Path | None = None,
         # happened is a genuine task failure and must not retry (that would
         # silently duplicate work/tokens).
         _log(f"resume of session {resume_session_id!r} yielded nothing "
-             f"(turn {turn_id[:8]}); falling back to a fresh spawn")
+             f"(turn {turn_id[:8]}); falling back to a fresh spawn", level="warning")
         _starting_fresh()
         return run_claude(prompt, turn_id, emit, cwd=cwd, agent_slug=agent_slug,
                            resume_session_id=None, _resume_retried=True)
@@ -9509,14 +9665,14 @@ def _agent_token_env(runner_id: str, turn: dict) -> dict:
         return {LOGIN_FALLBACK_ENV: "opted-out"}
     if not _bearer().startswith("crt_"):
         _log(f"turn {turn_id[:8]}: no runner token, so no turn-scoped login — {slug} "
-             f"acts with its stored canopy-pat")
+             f"acts with its stored canopy-pat", level="warning")
         return {LOGIN_FALLBACK_ENV: "no-runner-token"}
     status, body = _api("POST", f"/runners/{runner_id}/turns/{turn_id}/agent-token")
     body = body if isinstance(body, dict) else {}
     token = str(body.get("token") or "") if status == 200 else ""
     if not token or body.get("agent_slug") != slug:
         _log(f"turn {turn_id[:8]}: no turn-scoped login (HTTP {status}) — {slug} acts "
-             f"with its stored canopy-pat")
+             f"with its stored canopy-pat", level="warning")
         return {LOGIN_FALLBACK_ENV: _login_fallback_reason(status)}
     d = AGENT_TOKEN_ROOT / "turn"
     try:
@@ -10731,7 +10887,7 @@ def _job_drop_capability(why: str) -> None:
     the process has gone; then that tick reports jobs again."""
     if RUNNER_CAPS.get("jobs") is False:
         return
-    _log(f"jobs: this box stops reporting them: {why}")
+    _log(f"jobs: this box stops reporting them: {why}", level="warning")
     _set_job_cap(False)
     if _RUNNER_ID:
         with contextlib.suppress(Exception):
@@ -12401,6 +12557,7 @@ def deliver_rider(turn: dict) -> bool:
     Never raises. A rider not delivered is finished `failed` with nothing reported
     as typed, which canopy-web reads as "run it when the turn ends"."""
     turn_id = str(turn["id"])
+    _holds_claim(turn)
     host = str(turn.get("rides_turn_id") or "")
     agent = _acp_agent_for(host)
     reason = _rider_refusal(turn, agent)
@@ -12737,14 +12894,14 @@ def _await_signed_in(why: str, *, max_wait: float | None = None,
     if _signed_in():
         return True
     _log(f"canopy-web refuses this box's token — waiting up to {int(max_wait // 60)} min "
-         f"for it {why} (a device key waiting on approval, or a deploy in progress)")
+         f"for it {why} (a device key waiting on approval, or a deploy in progress)", level="warning")
     deadline = time.monotonic() + max_wait
     while not _stop and time.monotonic() < deadline:
         time.sleep(poll)
         if _signed_in():
             _log(f"canopy-web accepts this box's token — going on {why}")
             return True
-    _log(f"canopy-web still refuses this box's token — going on {why} anyway")
+    _log(f"canopy-web still refuses this box's token — going on {why} anyway", level="warning")
     return False
 
 
@@ -13156,7 +13313,7 @@ def _run_bootstrap() -> None:
     try:
         rc, tail = _run_teed(cmd, env=env, timeout=BOOTSTRAP_TIMEOUT_SECONDS,
                              on_start=lambda proc: _BOOTSTRAP_PROC.update(proc=proc))
-        _log(f"bootstrap_agents.sh exited {rc}")
+        _log(f"bootstrap_agents.sh exited {rc}", level="warning" if rc else "info")
         # The last lines carry the reason. "exited 1" alone sends someone
         # to journald (e.g. `line 1024: ace: unbound variable`), which
         # is the trip this check exists to save.
@@ -13420,14 +13577,15 @@ def _seal_minted(runner_id: str, mint: dict, token: str, mint_id: str) -> None:
     stops that reports a failed sign-in with why, so nobody is told a token works when
     it was never kept."""
     if not _VAULT_STATE["open"]:
-        _log(f"mint {mint_id[:8]}: the runner has no vault this box can seal into — not kept")
+        _log(f"mint {mint_id[:8]}: the runner has no vault this box can seal into — not kept", level="warning")
         _api("POST", f"/runners/{runner_id}/mint/result", {"detail": NO_VAULT_COPY})
         return
     key = str(mint.get("login_key") or "") or secrets.token_hex(4)
-    status, body = _api("POST", f"/runners/{runner_id}/mint/entry", {"vault_key": key})
+    status, body = _api("POST", f"/runners/{runner_id}/mint/entry", {"vault_key": key},
+                        errors=True)
     if status != 200:
         why = (body or {}).get("detail") if isinstance(body, dict) else ""
-        _log(f"mint {mint_id[:8]}: canopy-web did not take the entry ({status}) — not kept")
+        _log(f"mint {mint_id[:8]}: canopy-web did not take the entry ({status}) — not kept", level="warning")
         _api("POST", f"/runners/{runner_id}/mint/result",
              {"detail": f"canopy-web would not name an entry for the token ({why or status})"[:900]})
         return
@@ -13922,7 +14080,10 @@ def _probe_entry(entry: tuple[str, str, str]) -> dict:
     try:
         with tempfile.TemporaryDirectory(prefix="claude-probe-") as scratch:
             proc = subprocess.run(
-                [CLAUDE_BIN, "-p", PROBE_PROMPT, "--output-format", "json", "--max-turns", "1"],
+                # No MCP servers and no user plugins: Claude Code remembers a server that
+                # fails to start, and the next turn on this box would skip it.
+                [CLAUDE_BIN, "-p", PROBE_PROMPT, "--output-format", "json", "--max-turns", "1",
+                 "--strict-mcp-config", "--setting-sources", "project"],
                 cwd=scratch, env=_env_for_credential(entry), stdin=subprocess.DEVNULL,
                 capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
@@ -17659,6 +17820,19 @@ def profiles_supported(plugin_root: pathlib.Path | None = None) -> int:
 ONE_SHOT_TURN_ENV = {"CANOPY_ONE_SHOT_TURN": "1", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
                      "BASH_DEFAULT_TIMEOUT_MS": "270000"}
 
+#: Built-in tools that only work by waking the session later. one_shot_turn_guard refuses each of them on every
+#: turn here, so the turn is started without them: an agent offered one loads it, writes a script for it, is
+#: refused and starts over. The guard stays as the backstop.
+ONE_SHOT_REFUSED_TOOLS = ("CronCreate", "Monitor", "ScheduleWakeup")
+
+
+def _without_one_shot_tools(meta: dict | None) -> dict:
+    """`meta` (a session's `_meta`, or None) with `ONE_SHOT_REFUSED_TOOLS` beside any tools it already refuses."""
+    out = copy.deepcopy(meta) if meta else {}
+    options = out.setdefault("claudeCode", {}).setdefault("options", {})
+    options["disallowedTools"] = sorted({*(options.get("disallowedTools") or ()), *ONE_SHOT_REFUSED_TOOLS})
+    return out
+
 #: A turn canopy-web marks `isolated` (a learning run's: it read other people's sessions through `brain_read`)
 #: keeps nothing on this box for the agent's later turns: Claude Code's auto memory is off for it, so what it read
 #: is never written to the memory the agent's other sessions load, and once it ends (its rows shipped) its Claude
@@ -18768,10 +18942,15 @@ def _require_worktree_of(path: pathlib.Path, clone: pathlib.Path) -> None:
         raise OSError(f"{path} is a worktree of another repo than {clone.name}'s")
 
 
+#: What `TurnUserRecord` counts a turn with no agent under (work in a repo): a turn user is an agent's.
+NO_AGENT = "(no agent)"
+
+
 class TurnUserRecord:
     """Whose user this runner's turns ran as, for its `turn_users` check: `ran` as their agent's
-    own (when, agent), `by_design` as the runner (`_runs_as_own_user`; without them "none failed"
-    also reads as "no turns"), and the `failures` that could not run, so did not (when, turn, why).
+    own (when, agent), `by_design` as the runner (when, agent or NO_AGENT: `_runs_as_own_user`;
+    without them "none failed" also reads as "no turns"), and the `failures` that could not run,
+    so did not (when, turn, why).
     On disk too: a daemon is replaced at every release, several times a day."""
     WINDOW = 24 * 3600
     SIZES = {"failures": 3, "ran": 2, "by_design": 2}
@@ -19125,25 +19304,33 @@ def open_to_runner(tree: pathlib.Path, deadline: float | None = None) -> int:
     nor clean the folder up. Links are not followed. -> how many it changed."""
     uid, changed = os.getuid(), 0
 
-    def fix(path: str) -> None:
+    def fix(name: str, dir_fd: int | None = None) -> None:
         nonlocal changed
         try:
-            st = os.lstat(path)
+            # Opened, then changed through what was opened: the other user may put a link in its place.
+            fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+        except OSError:
+            return
+        try:
+            st = os.fstat(fd)
             want = 0o070 if stat.S_ISDIR(st.st_mode) else 0o060 if stat.S_ISREG(st.st_mode) else 0
             if want and st.st_mode & 0o200 == 0:
                 want &= ~0o020   # read-only for its owner (a git object): so for the runner
             if st.st_uid == uid and want & ~st.st_mode:
-                os.chmod(path, stat.S_IMODE(st.st_mode) | want)
+                os.chmod(f"/proc/self/fd/{fd}", stat.S_IMODE(st.st_mode) | want)
                 changed += 1
         except OSError:
             pass
+        finally:
+            os.close(fd)
 
     fix(str(tree))
-    for top, dirs, files in os.walk(tree, onerror=lambda e: None):
-        if deadline is not None and time.monotonic() > deadline:
-            break
-        for name in dirs + files:
-            fix(os.path.join(top, name))
+    with contextlib.suppress(OSError, RecursionError):   # its top is gone or a link, or it is too deep to walk
+        for _top, dirs, files, dir_fd in os.fwalk(tree):
+            if deadline is not None and time.monotonic() > deadline:
+                break
+            for name in dirs + files:
+                fix(name, dir_fd)
     return changed
 
 
@@ -19535,6 +19722,7 @@ def _adopt_one(runner_id: str, d: pathlib.Path, summary: dict) -> None:
         summary["swept"].append(f"{turn_id[:8]} (no usable state)")
         return
     turn["_resume_id"] = turn.get("_resume_id") or ""
+    _holds_claim(turn)
     if state.get("reported"):
         # Its finish was posted; only the cleanup was cut short.
         _adopted_cleanup(turn_id, state)
@@ -19690,6 +19878,7 @@ def _adopt_turn(runner_id: str, turn_id: str, state: dict) -> None:
     """Finish a turn a previous daemon started: renew its lease, read its CLI's
     output from where that daemon was, and report it exactly as `_run_turn` would."""
     turn = state.get("turn") or {}
+    _holds_claim(turn)
     cwd = pathlib.Path(state["cwd"]) if state.get("cwd") else None
     slug = state.get("slug") or ""
     attempt = _state_attempt(TURN_STATE_ROOT / turn_id, state)
@@ -19942,6 +20131,7 @@ def _refuse_turn_user(turn_id: str, exc: TurnUserError) -> None:
 def _run_turn(runner_id: str, turn: dict) -> None:
     """Execute one claimed turn to completion. Runs on its own thread."""
     turn_id = turn["id"]
+    _holds_claim(turn)
     # What a sensitive-data turn's cleanup needs, filled in as the turn gets that
     # far; the cleanup itself runs in the `finally` below, however the turn ends.
     forget = {"cwd": None, "confined": False, "cli_session_id": "", "resumed": "", "keep": "",
@@ -19955,8 +20145,8 @@ def _run_turn(runner_id: str, turn: dict) -> None:
     _TURN_ENV.relay_turn = turn_id if adoptable_turn(turn) else ""
     _TURN_ENV.relay_slug = str(turn.get("agent_slug") or "")
     _TURN_ENV.own_user = _runs_as_own_user(turn)
-    if not _TURN_ENV.own_user and not turn.get("job") and TURN_USERS and _TURN_ENV.relay_slug:
-        TURN_USER_RECORD.note("by_design", turn_id, _TURN_ENV.relay_slug)
+    if not _TURN_ENV.own_user and not turn.get("job") and TURN_USERS:
+        TURN_USER_RECORD.note("by_design", turn_id, _TURN_ENV.relay_slug or NO_AGENT)
     # A lean page turn (`_lean_page`): never a confined one, which has its own profile.
     _TURN_ENV.lean = False
     _TURN_ENV.live_text = None
@@ -20980,7 +21170,7 @@ def run_over_ws(runner_id: str) -> bool:
     try:
         import websocket
     except ImportError:
-        _log("websocket-client not installed; using REST")
+        _log("websocket-client not installed; using REST", level="warning")
         return False
     url = _ws_url(runner_id)
     connected_ever = False

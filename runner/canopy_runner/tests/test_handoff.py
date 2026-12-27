@@ -207,6 +207,22 @@ def test_clean_tree_restores_just_the_branch(origin, tmp_path):
     assert any("checked out elsewhere" in n for n in report["notes"])
 
 
+def test_restore_never_moves_a_branch_another_checkout_is_using(origin, tmp_path):
+    """git 2.43 lets `checkout -B` take a branch checked out in another worktree and move it,
+    which leaves that checkout's files looking like someone's uncommitted work."""
+    src = clone(origin, tmp_path / "source")
+    archive, m = handoff.capture(src)
+    wt = target_worktree(origin, tmp_path)
+    other = tmp_path / "target-clone"
+    (other / "app.py").write_text("print('v2')\n")
+    git(other, "commit", "-q", "-am", "newer")
+    newer = git(other, "rev-parse", "main")
+    report = handoff.restore(wt, archive)
+    assert report["ok"] and report["head"] == m["head"] and report["branch"] == ""
+    assert git(other, "rev-parse", "main") == newer
+    assert git(other, "status", "--porcelain") == ""
+
+
 def test_restore_refuses_a_target_with_tracked_changes(origin, dirty_source, tmp_path):
     archive, _ = handoff.capture(dirty_source)
     wt = target_worktree(origin, tmp_path)

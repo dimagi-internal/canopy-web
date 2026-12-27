@@ -3,8 +3,15 @@
 Served by `GET /api/workspace-apps/{ws}/{key}/guide` (`get_workspace_app_guide`)
 with the app's current composed manifest. Keep it in step with `overlay.py`:
 every op named here is one `_apply` handles, with the same rules.
+
+Whole, it is the contract plus every page's code: 380,000 characters for the bundled Hiring app. `brief`
+is what an agent starts from: the rules every change needs, the names of the other topics, and the
+manifest without code. One page's code and one topic are then asked for by name. A new part of `CONTRACT`
+needs nothing here: a paragraph that opens with a heading in capitals is a topic (`topics`).
 """
 from __future__ import annotations
+
+import re
 
 CONTRACT = """\
 You are changing an installed canopy app for a person who is not a developer. You never edit the
@@ -55,15 +62,25 @@ pages x-…, so a template update can never collide with them)
 
 CODE (fill_slot, add_page, fork_page) runs in canopy's sandbox: the dynamic-view kit (Card, Table,
 Stat, Badge, Form, Input, TextArea, Select, Button, FieldInputs, FieldValues, Slot …), props
-{data, app, scope}; app.query(collection, {where, order, limit}) (a where value may be a list: any
-of), app.act(action, {record, input, params}), app.bulk(action, {records, input, params}) for an
-action the template marks bulk, app.link(link, record) → {url} for a record's private link,
+{data, app, scope}; app.query(collection, {where, order, limit, after, count}) → the records (see ROWS), app.act(action, {record, input, params}), app.bulk(action, {records, input, params}) for an
+action the template marks bulk, app.createMany(action, [input, …], params) → the new records (1 to 200
+in one call, all saved or none; the error names the row; not for an action that emails or starts a job), app.link(link, record) → {url} for a record's private link,
 app.go(page, params). When the manifest declares `tasks`: app.tasks.query({status, category,
-due_after, due_before, template, recurring, q, limit}) reads the ONE bound project's tasks (each row:
+due_after, due_before, template, recurring, q, limit}) (rows.more says it was cut: ask for less, by status or due) reads the ONE bound project's tasks (each row:
 key, title, notes, status, category, due, priority, labels, assignee, recurrence, template, last_done,
 done_by {name, at} or null, comments [{body, by, at}] the last 3 oldest first, url), and
 app.tasks.act(name, {key, input}) runs a declared task action as the viewer (app.tasks.declared lists
 them); never in a draft's test copy (tasks are live work). A slot fill is `function Fill({ record, app, ...slotProps })`. Never <form>.
+
+ROWS: a read gives at most `limit` records (100 unless you say, 2,000 at most) and says when it was cut:
+rows.more is true and rows.next is where the next page starts. Never show a cut list as if it were all of
+it: page on with app.query(c, {...same, after: rows.next}) until rows.more is false, or say there is more.
+{count: true} puts how many match on rows.count. A source's rows (data.<alias>) carry more and next too.
+Copying the array (map, filter, spread) loses them, so read them first. where matches a value, a list of
+up to 200 values (any of; more is refused), or a range on a number, a date, created_at or updated_at:
+{size: {gte: 10, lt: 20}}. Order by created_at to see each record once while people add and edit.
+In an ENCRYPTED collection the server sees only ids and times, so pages by created_at or updated_at are quick;
+a match, a count with a match, or an order on a field makes the page read and open everything, up to 20,000 records.
 
 SALESFORCE: when the manifest declares `connections`, a page calls
 canopy.connection.request({provider: "salesforce", method, path, query?, body?}) ->
@@ -80,9 +97,10 @@ first write, call canopy.connection.begin() first thing in the onClick: it opens
 a full minute rejects with a sentence. Not connected, the message says where and the rejection has
 e.connect_url: a button that calls canopy.navigate(e.connect_url) asks the viewer and opens it in a new
 tab. Only on a member's page, never a public one and never a draft's test copy.
+
 GOOGLE DRIVE: the same calls with provider "google" reach the VIEWER's own Drive (as "viewer" only),
 relative to https://www.googleapis.com/drive/v3/: reads GET files, GET files/<id>, GET
-files/<id>/listLabels, and GET files/<id>/content, a file's bytes: body {base64, size}, at most 5 MB (a
+files/<id>/listLabels, and GET files/<id>/content, a file's bytes: body {base64, size}, at most 10 MB (a
 native Google Doc or Sheet has none: use docs/ or sheets/); write POST files/<id>/modifyLabels (a click, as any write). Declare paths
 with * for the id (files/*/modifyLabels). Query names are limited to Drive's listing ones (q,
 pageSize, pageToken, fields, orderBy, spaces, corpora, driveId, supportsAllDrives,
@@ -136,7 +154,7 @@ BUNDLE PAGES: a page with "kind": "bundle" is the template's own static files (a
 its "entry" HTML plus JS, CSS, images, fonts, uploaded as `files` with the version, never as a
 change). You cannot fork it, fill it or add one; you can retitle it or take it off the menu
 (set_page). Its code uses the same calls through window.canopy, which canopy injects ahead of the
-page's own scripts: await canopy.ready (-> {app, scope, browser}), then canopy.app.query / act / bulk /
+page's own scripts: await canopy.ready (-> {app, scope, browser}), then canopy.app.query / act / bulk / createMany /
 link / history / upload / tasks, canopy.connection.request, canopy.browser, canopy.mode, canopy.google, canopy.page, and
 canopy.open(page, params, {newTab}) to open another page of the app by slug or by its entry path
 ("kanban/kanban.html?id=5"). It has no storage, no network but its own files, no eval, no
@@ -148,12 +166,12 @@ the reason): canopy.open("https://…") opens an https address in a new tab, fro
 the app in a tab, from a click; canopy.page.setParams({board: "7"}) rewrites this page's URL
 parameters in canopy's address bar with no reload (app.params follows; "draft" is canopy's own);
 canopy.clipboard.write(text) copies, from a click; canopy.download(name, mime, data) saves a file
-(text, ArrayBuffer, Uint8Array or Blob, up to 25 MB), from a click. On a JSX page
+(text, ArrayBuffer, Uint8Array or Blob, up to 25 MB), from a click.
 canopy.pdf.text(data, {password?}) reads a PDF (ArrayBuffer or Uint8Array, 10 MB, 300 pages) inside the
 page, sent nowhere -> {scanned, pages: [{number, width, height, lines: [{y, text, cells: [{x, right,
 text}]}]}]}: points from the top left, a cell being text with no wide gap in it, so a column's value;
 `scanned` means pictures only, no text. Rejects with e.code needs_password, wrong_password, too_large,
-too_many_pages or unreadable. A member page may declare
+too_many_pages or unreadable (a bundle page also: unavailable). A member page may declare
 "layout": "full" to be drawn at the whole viewport with no canopy header, its frame scrolling itself,
 or "chrome": "collapsible" to keep canopy's header but let it fold away as the person scrolls down
 (back on scroll up, or from the header's toggle, remembered per app). An app with many pages may
@@ -176,6 +194,12 @@ rejects with a sentence to show. On canopy itself canopy.host.available is false
 fallback. An event carries no authority; the host checks everything again. A workspace change cannot
 add one, and a template update that adds one needs a workspace admin.
 
+A PAGE'S CODE is at most 500,000 bytes (a slot fill 200,000). Past 250,000 bytes, and when code looks
+shortened, the answer to a publish, a draft's review and an install carry `warnings`: read them. Publish
+code as it was written, never minified to fit: people review it, and changes are made to the published
+copy. Split a page that grows, or make it a bundle page. To read an app without every page's code, ask
+get_workspace_app with code=<page slug>.
+
 WHAT THE TEMPLATE DECLARES (read it in the manifest; a workspace change cannot add these):
   an action's `when` (it applies only to a record in that state — offer the button only then),
   `actor_field` (only the person the record names may run it: an approver approves), `params` (values
@@ -188,16 +212,95 @@ WHAT THE TEMPLATE DECLARES (read it in the manifest; a workspace change cannot a
   whose team they are on, so a query can return fewer rows than exist — say "none you can see",
   never "none". An effect's `delay_param` holds its email back that many hours.
 
+LIMITS: canopy refuses what is over one and says so; it never shortens it. Up to 24 collections, 60 fields in
+one, 150 actions, 30 pages. A label or title 120 characters, a help text 300, the app's description 2,000, a
+version's `note` 300, a change's `intent` 1,000. A delayed email waits at most 336 hours (14 days): offer no
+longer choice. One person may upload 20 files an hour to an app. One request carries at most 2.5 MB, so a
+bundle's files go in batches (…/bundle-blobs) and one file is at most about 1.9 MB.
+
 A WHOLE NEW VERSION: changes never reach an app's `connections`, `browser` or `host_events`. For an app the
 workspace installed from its own manifest, a maintainer (a person or an agent an admin named on
 …/maintainers) publishes the whole manifest, pages included, as a new version: POST
 /api/workspace-apps/{workspace}/{key}/versions (tool `publish_workspace_app_version`) with
-{manifest, note}. It is validated like an install, must pass its scenarios, and goes live at once
+{manifest, note}. The manifest's `changelog` says what THIS version changes (at most 5,000 characters;
+longer is refused). It is validated like an install, must pass its scenarios, and goes live at once
 (any earlier version can be restored). A maintainer at the `content` level gets a 403 naming each
-change to who can see or do what; that needs the `permissions` level or an admin.
+change to who can see or do what; that needs the `permissions` level or an admin. A NEW thing counts
+too, in a version or a draft: an action that deletes, emails people or writes records after itself
+(`then`), a role's first write to a collection, a collection every member reads.
+
+TRY IT FIRST: that is the normal way to release a whole version.
+  1. start_workspace_app_draft with {manifest, note, files?} opens it as a draft, on a test copy of its
+     `fixtures`, with its scenarios already run. Nothing live changes, and the test copy reaches no
+     Salesforce, Google, AI model, tasks or email. Sent again, it replaces that draft with a new one.
+  2. Read the answer: `review.checks` (every scenario), `review.template_change.risks` (what the version
+     changes about what the app reaches and who can see or do what; tell the person each one) and
+     `review.quarantine` (the workspace's own changes that no longer fit). Open the pages with
+     ?draft=<id> and use them.
+  3. publish_workspace_app_draft with {digest}, the `digest` of the draft you tried. It publishes exactly
+     that: a draft changed since is a 409. discard_workspace_app_draft leaves nothing behind.
+publish_workspace_app_version goes straight to live: use it for a build that has already been tried.
 
 ALWAYS: one change per request item; tell the person in plain words what you changed and that they
 should open the draft's test copy and try it before publishing. Never claim it is live. If you were
 asked onto the draft by a maintainer (an agent helping), you may read, change, test and check this
 draft only; publishing is theirs, and a 403 on publish is that rule, not a fault.
 """
+
+_HEADING = re.compile(r"\n\n(?=([A-Z][A-Z'-]*(?: [A-Z][A-Z'-]*)*)(?=[ :(]))")
+
+#: The parts every change needs, in `CONTRACT`'s order. Any other is a topic, listed and asked for by name.
+CORE = ("FIRST", "OPERATIONS", "CODE", "WHAT THE TEMPLATE DECLARES", "LIMITS", "ALWAYS")
+
+
+def topics() -> dict[str, str]:
+    """`CONTRACT` in its named parts, in order. The opening has no heading: "START"."""
+    parts = _HEADING.split(CONTRACT)
+    return {"START": parts[0], **{parts[i]: parts[i + 1].strip() for i in range(1, len(parts), 2)}}
+
+
+def brief_contract() -> str:
+    parts = topics()
+    more = [name for name in parts if name not in ("START", *CORE)]
+    return "\n\n".join([parts["START"], *(parts[name] for name in CORE if name in parts),
+                        "MORE TOPICS, each asked for with topic=<name> when the work touches it: " + "; ".join(more) + "."])
+
+
+def _plain(value):
+    """Without what is empty or off, and without `origin` where it is the template's."""
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()
+                if v not in (None, "", [], {}) and v is not False and not (k == "origin" and v == "template")}
+    return [_plain(v) for v in value] if isinstance(value, list) else value
+
+
+def _page(p: dict) -> dict:
+    fills = {slot: [{"key": f.get("key"), "code_bytes": len((f.get("code") or "").encode())} for f in fl]
+             for slot, fl in (p.get("fills") or {}).items() if fl}
+    return {**_plain({k: v for k, v in p.items() if k not in ("code", "fills")}),
+            **({"code_bytes": len(p["code"].encode())} if p.get("code") else {}), **({"fills": fills} if fills else {})}
+
+
+def summary(m: dict) -> dict:
+    """The manifest to work from: every collection, field, action, setting and page, and no code, sample
+    records, check steps, store listing or release notes."""
+    left_out = ("pages", "fixtures", "scenarios", "listing", "changelog", "bundle", "shared", "samples")
+    fixtures = {c: {"count": len(rows), "as": [r["_as"] for r in rows if isinstance(r, dict) and r.get("_as")]}
+                for c, rows in (m.get("fixtures") or {}).items()}
+    return {**_plain({k: v for k, v in m.items() if k not in left_out}),
+            "pages": [_page(p) for p in m.get("pages") or []], "fixtures": fixtures,
+            "scenarios": [s.get("name") for s in m.get("scenarios") or []],
+            **({"shared_bytes": len(m["shared"].encode())} if m.get("shared") else {}),
+            **({"samples": sorted(m["samples"])} if m.get("samples") else {})}
+
+
+def one_page(m: dict, slug: str) -> tuple[dict | None, dict]:
+    """The page called `slug`, whole, and the manifest beside it: only the code every page shares, which its
+    own code may call."""
+    page = next((p for p in m["pages"] if p["slug"] == slug), None)
+    return page, {"shared": m["shared"]} if page and m.get("shared") else {}
+
+
+LEFT_OUT = ("This is the brief guide. A page's `code_bytes` stands for its code: ask with page=<slug> (it brings the app's `shared` code too). Sample records are "
+            "counted, with the aliases a check may name; checks are named; what is empty or off is not listed. "
+            "Without `brief` you get the whole manifest.")

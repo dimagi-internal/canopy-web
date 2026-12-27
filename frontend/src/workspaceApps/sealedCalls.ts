@@ -6,7 +6,7 @@
  * (match, order, defaults, required fields, limits) is done here, since it cannot read a field.
  * Design: docs/architecture/app-encryption.md.
  */
-import type { AppOp } from '@/dynamicViews/protocol'
+import { asRows, type AppOp, type Rows } from '@/dynamicViews/protocol'
 import { b64u, decryptValue, encryptValue, randomBytes } from '@/vault/zk'
 
 /** The app's opened key, held in this page's memory only. */
@@ -29,6 +29,10 @@ interface Action { op: 'create' | 'update' | 'delete'; collection: string; input
 
 /** The most records one read returns (`services.MAX_QUERY_LIMIT`). */
 export const MAX_ROWS = 2000
+/** The most records a match or an order on a field looks through: each is fetched and opened in this browser. */
+export const MAX_SEARCH = 20_000
+/** The most values one filter list names (`paging.MAX_LIST`). */
+export const MAX_LIST = 200
 const OWN_TIMES = ['created_at', 'updated_at']
 
 export const LOCKED = 'This app’s data is encrypted. Open the app on canopy and unlock it there.'
@@ -128,14 +132,48 @@ export function applyInput(coll: Collection, action: string, spec: Action, input
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== null && v !== undefined))
 }
 
+const RANGE: Record<string, (order: number) => boolean> = { gt: (o) => o > 0, gte: (o) => o >= 0, lt: (o) => o < 0, lte: (o) => o <= 0 }
+const isRange = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** What the server refuses of a clear collection's filter (`paging.py`), refused here in the same words. */
+function checkFilter(name: string, f: Field, v: unknown): void {
+  if (Array.isArray(v) && v.length > MAX_LIST) {
+    throw new Error(`'${name}' lists ${v.length} values and a filter takes at most ${MAX_LIST}: split the read, or match on something else`)
+  }
+  if (!isRange(v)) return
+  if (f.type !== 'number' && f.type !== 'date') throw new Error(`'${name}' is not a number or a date: it can't be matched on a range`)
+  const ops = Object.keys(v)
+  if (!ops.length || ops.some((op) => !(op in RANGE))) throw new Error(`a range on '${name}' takes ${Object.keys(RANGE).join(', ')}`)
+  for (const op of ops) {
+    if (f.type === 'number' ? typeof v[op] !== 'number' : typeof v[op] !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v[op])) {
+      throw new Error(`${name}.${op} must be a ${f.type === 'number' ? 'number' : 'date (YYYY-MM-DD)'}`)
+    }
+  }
+}
+
 function matches(row: Row, where: Row): boolean {
-  return Object.entries(where).every(([k, v]) => (Array.isArray(v) ? v.includes(row[k]) : row[k] === v))
+  return Object.entries(where).every(([k, v]) => {
+    if (Array.isArray(v)) return v.includes(row[k])
+    if (isRange(v)) return !isEmpty(row[k]) && Object.entries(v).every(([op, bound]) => RANGE[op](compare(row[k], bound)))
+    return row[k] === v
+  })
 }
 
 function compare(a: unknown, b: unknown): number {
   if (isEmpty(a) || isEmpty(b)) return isEmpty(a) && isEmpty(b) ? 0 : isEmpty(a) ? 1 : -1  // empty last, ascending
   if (typeof a === 'number' && typeof b === 'number') return a - b
   return String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0
+}
+
+/** The place a page ended, for `after`. It holds a field's value, so it stays here: never sent to the server. */
+const packPlace = (order: string, value: unknown, id: unknown) => JSON.stringify([order, value ?? null, id])
+
+function unpackPlace(after: string, order: string): { value: unknown; id: unknown } {
+  let place: unknown
+  try { place = JSON.parse(after) } catch { place = null }
+  if (!Array.isArray(place) || place.length !== 3) throw new Error('after must be the `next` of the page before, unchanged')
+  if (place[0] !== order) throw new Error(`after is from a read ordered by '${place[0]}': keep the same order, or start again without it`)
+  return { value: place[1], id: place[2] }
 }
 
 type Call = (op: AppOp) => Promise<unknown>
@@ -157,29 +195,55 @@ export function sealedCalls(raw: Call, dataModel: Record<string, unknown>, key: 
     return k
   }
 
-  async function query(op: Extract<AppOp, { op: 'query' }>, coll: Collection): Promise<Row[]> {
+  /** Every row of a collection the server's own filters leave, opened: what a match on a field looks through. */
+  async function readAll(k: AppKey, collection: string, where: Row, order: string): Promise<Row[]> {
+    const out: Row[] = []
+    let after: string | undefined
+    do {
+      const rows = await raw({ op: 'query', collection, where, order, limit: MAX_ROWS, ...(after ? { after } : {}) }) as Rows
+      out.push(...await Promise.all(rows.map((r) => openRow(k, collection, r))))
+      after = rows.more ? rows.next ?? undefined : undefined
+      if (after && out.length >= MAX_SEARCH) {
+        throw new Error(`'${collection}' holds more than ${MAX_SEARCH} records, too many to search in the browser. `
+          + 'Match on created_at first, read it page by page, or keep fewer, larger records.')
+      }
+    } while (after)
+    return out
+  }
+
+  async function query(op: Extract<AppOp, { op: 'query' }>, coll: Collection): Promise<Rows> {
     const k = open()
-    const { id, ...where } = op.where ?? {}
+    const theirs: Row = {}  // what the server can match: the id and its own times
+    const where: Row = {}
+    for (const [f, v] of Object.entries(op.where ?? {})) (f === 'id' || OWN_TIMES.includes(f) ? theirs : where)[f] = v
     const order = op.order ?? '-created_at'
     const by = order.replace(/^-/, '')
     for (const f of [...Object.keys(where), ...(OWN_TIMES.includes(by) ? [] : [by])]) {
       if (!coll.fields[f]) throw new Error(`'${f}' is not a field of '${op.collection}'`)
       if (coll.fields[f].type === 'json') throw new Error(`'${f}' is a json field: it can't be matched or ordered on`)
     }
+    for (const [f, v] of Object.entries(where)) checkFilter(f, coll.fields[f], v)
     const limit = Math.max(1, Math.min(Number(op.limit ?? 100) || 100, MAX_ROWS))
-    const here = Object.keys(where).length > 0 || !OWN_TIMES.includes(by)  // decided on what only this page can read
-    const rows = await raw({ op: 'query', collection: op.collection, ...(id === undefined ? {} : { where: { id } }),
-                             order: OWN_TIMES.includes(by) ? order : '-created_at', limit: here ? MAX_ROWS : limit }) as Row[]
-    if (here && rows.length === MAX_ROWS) {
-      throw new Error(`'${op.collection}' holds more than ${MAX_ROWS} records, too many to search in the browser. `
-        + 'Read them by created_at, or keep fewer, larger records.')
+    if (!Object.keys(where).length && OWN_TIMES.includes(by)) {
+      const rows = await raw({ op: 'query', collection: op.collection, ...(Object.keys(theirs).length ? { where: theirs } : {}), order, limit,
+                               ...(op.after ? { after: op.after } : {}), ...(op.count ? { count: true } : {}) }) as Rows
+      return asRows(await Promise.all(rows.map((r) => openRow(k, op.collection, r))),
+                    { more: !!rows.more, next: rows.next, count: rows.count })
     }
-    const opened = (await Promise.all(rows.map((r) => openRow(k, op.collection, r)))).filter((r) => matches(r, where))
-    if (!OWN_TIMES.includes(by)) {
-      const sign = order.startsWith('-') ? -1 : 1
-      opened.sort((a, b) => sign * compare(a[by], b[by]))
+    // Decided on what only this page can read: open them all, then match, order and cut here.
+    const sign = order.startsWith('-') ? -1 : 1
+    const place = (a: Row, b: Row) => sign * compare(a[by], b[by]) || Number(b.id) - Number(a.id)
+    let found = (await readAll(k, op.collection, theirs, OWN_TIMES.includes(by) ? order : '-created_at'))
+      .filter((r) => matches(r, where)).sort(place)
+    const count = found.length
+    if (op.after) {
+      const last = unpackPlace(op.after, order)
+      found = found.filter((r) => place(r, { [by]: last.value, id: last.id }) > 0)
     }
-    return opened.slice(0, limit)
+    const rows = found.slice(0, limit)
+    const more = found.length > limit
+    const end = rows[rows.length - 1]
+    return asRows(rows, { more, next: more ? packPlace(order, end[by], end.id) : null, count: op.count ? count : undefined })
   }
 
   async function act(op: Extract<AppOp, { op: 'act' }>, spec: Action, coll: Collection): Promise<unknown> {
@@ -202,16 +266,32 @@ export function sealedCalls(raw: Call, dataModel: Record<string, unknown>, key: 
     return { ...data, id: saved.id, created_at: saved.created_at, updated_at: saved.updated_at, _effects: [] }
   }
 
+  async function createMany(op: Extract<AppOp, { op: 'create_many' }>, spec: Action, coll: Collection): Promise<Row[]> {
+    if (spec.op !== 'create') return raw(op) as Promise<Row[]>  // refused there, in its own words
+    const k = open()
+    const rows = op.inputs.map((input, i) => {
+      try {
+        return applyInput(coll, op.action, spec, input ?? {}, null)
+      } catch (e) {
+        throw new Error(`row ${i + 1}: ${e instanceof Error ? e.message : String(e)}. Nothing was saved`)
+      }
+    })
+    const inputs = await Promise.all(rows.map((data) => sealRecord(k, spec.collection, data))) as unknown as Row[]
+    const saved = await raw({ ...op, inputs }) as Row[]
+    return saved.map((r, i) => ({ ...rows[i], id: r.id, created_at: r.created_at, updated_at: r.updated_at, _effects: [] }))
+  }
+
   return async (op) => {
     if (op.op === 'query') {
       const coll = encrypted(op.collection)
       return coll ? query(op, coll) : raw(op)
     }
-    if (op.op !== 'act' && op.op !== 'bulk') return raw(op)
+    if (op.op !== 'act' && op.op !== 'bulk' && op.op !== 'create_many') return raw(op)
     const spec = Object.prototype.hasOwnProperty.call(actions, op.action) ? actions[op.action] : undefined
     const coll = encrypted(spec?.collection)
     if (!spec || !coll) return raw(op)
     if (op.op === 'act') return act(op, spec, coll)
+    if (op.op === 'create_many') return createMany(op, spec, coll)
     if (spec.op === 'delete') return raw(op)
     // Each record is its own sealed write, one at a time; one refused does not undo the others.
     const done: number[] = []

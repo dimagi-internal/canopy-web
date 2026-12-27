@@ -166,6 +166,8 @@ def _apply_timing(fields: dict, *, current: AgentSchedule | None = None) -> dict
         # Mail fires it, not a clock: no cron, no instant.
         if cron or once:
             raise InvalidSchedule("an inbound_mail trigger has no cron or run_once_at")
+        if fields.get("paused_until"):
+            raise InvalidSchedule("only a repeating schedule can be paused until a date")
         return _apply_mail(fields, current=current)
     if cron and once:
         raise InvalidSchedule("give either cron (recurring) or run_once_at (one-off), not both")
@@ -193,6 +195,27 @@ def _apply_timing(fields: dict, *, current: AgentSchedule | None = None) -> dict
     elif current is not None and current.run_once_at and "timezone" in fields:
         # Same instant, re-expressed in the new zone.
         fields["cron"] = one_off_cron(current.run_once_at, tz_name)
+    return _apply_pause(fields, tz_name, current=current)
+
+
+def _apply_pause(fields: dict, tz_name: str, *, current: AgentSchedule | None) -> dict:
+    """`paused_until`: a future instant, read in the schedule's timezone when it has no
+    offset (a bare date is that day's midnight), or None to end the pause. A one-off has
+    its own instant instead, so becoming one ends a pause nobody mentioned."""
+    once = fields["run_once_at"] if "run_once_at" in fields else (current.run_once_at if current else None)
+    until = fields.get("paused_until")
+    if until is None:
+        if once and current is not None and current.paused_until:
+            fields["paused_until"] = None
+        return fields
+    if once:
+        raise InvalidSchedule("only a repeating schedule can be paused until a date; "
+                              "change when this one runs instead")
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=ZoneInfo(tz_name))
+    if until <= timezone.now():
+        raise InvalidSchedule("a pause must end in the future; clear paused_until to end it now")
+    fields["paused_until"] = until
     return fields
 
 
@@ -373,7 +396,7 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
         pending = schedule.enabled and schedule.run_once_at > now
         next_runs = [schedule.run_once_at] if pending else []
     else:
-        next_runs = next_slots(schedule.cron, schedule.timezone, now=now, count=3)
+        next_runs = schedule_turns.next_runs(schedule)
     return {
         "id": schedule.id,
         "agent_slug": schedule.agent_slug,
@@ -385,6 +408,7 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
         "run_once_at": schedule.run_once_at,
         "timezone": schedule.timezone,
         "enabled": schedule.enabled,
+        "paused_until": schedule_turns.paused_until(schedule, now=now),
         "routing": schedule.routing,
         "grace_minutes": schedule.grace_minutes,
         "always_run": schedule.always_run,
@@ -498,12 +522,17 @@ def update_schedule(
     _check_cli(schedule.agent, fields)
     new_times = any(key in fields and fields[key] != getattr(schedule, key) for key in ("cron", "timezone"))
     switched_on = bool(fields.get("enabled")) and not schedule.enabled
+    was_paused_until = schedule.paused_until
     for key, value in fields.items():
         setattr(schedule, key, value)
     if schedule.kind == AgentSchedule.CRON and not schedule.run_once_at and (new_times or switched_on):
         # The new times count from now. A slot of theirs from earlier today was never owed, and firing it as a late one
         # stops the turn the schedule still has running (`supersede_open_turns`).
         schedule.last_slot = max(filter(None, (schedule.last_slot, timezone.now())))
+    elif was_paused_until and not schedule.paused_until and not schedule.run_once_at:
+        # The pause ended here takes with it what kept its slots from being owed (`fire_after_of`).
+        schedule.last_slot = max(filter(None, (
+            schedule.last_slot, min(was_paused_until - dt.timedelta(microseconds=1), timezone.now()))))
     if fields:
         schedule.updated_by = user if getattr(user, "is_authenticated", False) else None
         try:
@@ -595,12 +624,13 @@ def week_schedules(workspace_ids: set, start: dt.datetime, *, created_by=None) -
         schedules = schedules.filter(created_by=created_by)
     rows = []
     for s in schedules:
+        since = max(start, s.paused_until) if s.paused_until else start
         rows.append({
             "schedule": serialize_schedule(s),
             "workspace_slug": s.agent.workspace_id,
             "fires": (
                 [s.run_once_at] if start <= s.run_once_at < end else []
-            ) if s.run_once_at else slots_between(s.cron, s.timezone, start=start, end=end),
+            ) if s.run_once_at else slots_between(s.cron, s.timezone, start=since, end=end),
         })
     return rows
 

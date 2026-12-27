@@ -25,7 +25,7 @@ def sesv2(monkeypatch):
     client = boto3.client("sesv2", region_name="us-east-1",
                           aws_access_key_id="x", aws_secret_access_key="x")
     monkeypatch.setattr(ses, "_sesv2", lambda: client)
-    monkeypatch.setattr(ses, "_sesv2_send", lambda: client)
+    monkeypatch.setattr(ses, "_sesv2_send", lambda **kw: client)
     with Stubber(client) as stub:
         yield stub
 

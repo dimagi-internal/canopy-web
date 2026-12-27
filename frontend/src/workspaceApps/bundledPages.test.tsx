@@ -38,7 +38,7 @@ function stubApi(app: string, page: string): AppApi {
     key: app, name: app, page, params: {}, roles: ['member', 'recruiter', 'interviewer', 'compliance'], public: false,
     draft: false, dataModel: m.collections, fills: {}, tasks: { declared: null, query: nothing, act: nothing },
     settings: Object.fromEntries(Object.entries(m.settings).map(([k, s]) => [k, s.default])),
-    query: nothing, act: async () => ({}), bulk: async () => ({ done: [], failed: [] }),
+    query: nothing, act: async () => ({}), createMany: async () => [], bulk: async () => ({ done: [], failed: [] }),
     link: async () => ({ url: 'https://example.org/l/x', days: 30 }), history: nothing,
     upload: async () => ({ id: 1, name: 'x' }), openFile: () => {}, go: () => {}, refresh: () => {},
     field: (c, n) => ((m.collections[c] as { fields?: Record<string, unknown> } | undefined)?.fields?.[n] as never),

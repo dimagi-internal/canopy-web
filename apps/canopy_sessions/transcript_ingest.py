@@ -101,10 +101,60 @@ def _open_epoch(binding, session) -> None:
     rather than a bare ceiling leaves one clear stride of gap between the epochs —
     without it an offset landing exactly on the mark lets the new transcript's
     record 0 sit in the same stride as the old tail. A session with no rows keeps
-    its offset. Caller holds the binding lock and saves the binding."""
+    its offset. The transcript being left is remembered first
+    (`_leave_transcript`). Caller holds the binding lock and saves the binding."""
+    _leave_transcript(binding, session)
     high = Message.objects.filter(session=session).aggregate(m=Max("turn_index"))["m"]
     if high is not None:
         binding.index_offset = ((int(high) // BLOCK_STRIDE) + 2) * BLOCK_STRIDE
+
+
+def _leave_transcript(binding, session) -> None:
+    """Remember where the rows of the transcript `binding` is about to leave are held
+    (`RunnerBinding.transcript_epochs`), so a return to it adds only what is new.
+
+    A segment nothing landed in is dropped, so a binding that alternates between two
+    quiet transcripts does not grow the record."""
+    current = binding.transcript_id
+    if not current:
+        return
+    epochs = dict(binding.transcript_epochs or {})
+    held = epochs.pop(current, None) or {"segments": [[0, binding.index_offset]], "next": 0}
+    segments = [list(s) for s in held["segments"]]
+    # A record that does not end where the binding writes is not this transcript's
+    # present: forgotten, and a return stores the transcript afresh.
+    if segments[-1][1] == binding.index_offset:
+        high = Message.objects.filter(
+            session=session, turn_index__gte=binding.index_offset).aggregate(m=Max("turn_index"))["m"]
+        if high is None:
+            segments.pop()
+            following = held["next"]
+        else:
+            following = max(int(high) - binding.index_offset + 1, held["next"])
+        if segments:
+            epochs[current] = {"segments": segments, "next": following}
+    binding.transcript_epochs = epochs
+
+
+def _return_to(binding, transcript_id: str) -> None:
+    """Continue a transcript the session already holds rows of: only the ordinals past
+    those go to the epoch just opened. No-op for one it never held."""
+    held = (binding.transcript_epochs or {}).get(transcript_id)
+    if held is None:
+        return
+    binding.transcript_epochs = {**binding.transcript_epochs, transcript_id: {
+        **held, "segments": [*held["segments"], [held["next"], binding.index_offset]]}}
+    logger.info("session %s came back to transcript %s: its first %s ordinals are already held",
+                binding.session_id, transcript_id, held["next"])
+
+
+def _segments(binding) -> list:
+    """`[[first ordinal, offset], ...]` of the transcript `binding` is on, in order: one
+    segment, the binding's own offset, unless the session came back to it."""
+    if binding is None:
+        return [[0, 0]]
+    held = (binding.transcript_epochs or {}).get(binding.transcript_id) if binding.transcript_id else None
+    return held["segments"] if held else [[0, int(binding.index_offset or 0)]]
 
 
 def ensure_transcript_identity(session, transcript_id: str) -> int:
@@ -126,6 +176,11 @@ def ensure_transcript_identity(session, transcript_id: str) -> int:
     session, leaving nothing to re-derive the earlier rows from). A changed id inside one
     session is the same conversation continuing in a new file (a failover,
     `/clear`, a box that could not resume), and its history is the session's.
+
+    A session can also come BACK to a transcript it left (two conversations under one
+    task, the runner naming now one, now the other). The runner then ships that whole
+    file again, and the rows already held keep their place: only the new ones go to the
+    new epoch (`RunnerBinding.transcript_epochs`).
 
     A reused emdash task NAME pointing this binding at a genuinely different
     conversation does not reach here: the forks catch it first and move the binding to a new Session, leaving the old
@@ -168,7 +223,8 @@ def _adopt_transcript(binding, session, transcript_id: str) -> int:
         # so they read empty and the runner ships the new file from its start.
         _open_epoch(binding, session)
         binding.transcript_id = transcript_id
-        binding.save(update_fields=["transcript_id", "index_offset", "updated_at"])
+        _return_to(binding, transcript_id)
+        binding.save(update_fields=["transcript_id", "index_offset", "transcript_epochs", "updated_at"])
         return 0
     # First sighting (blank) still drops: a session that predates this field
     # is exactly the state of rows of unknown provenance,
@@ -178,7 +234,8 @@ def _adopt_transcript(binding, session, transcript_id: str) -> int:
         session=session, turn_index__gte=binding.index_offset
     ).delete()
     binding.transcript_id = transcript_id
-    binding.save(update_fields=["transcript_id", "updated_at"])
+    _return_to(binding, transcript_id)
+    binding.save(update_fields=["transcript_id", "transcript_epochs", "updated_at"])
     # Recount activity from what survived (inherited history below the
     # offset), so the re-shipped rows are not counted twice. Session after
     # binding, the lock order every writer here uses.
@@ -279,6 +336,7 @@ def _move_binding_to_successor(old, binding, *, transcript_id: str = "", success
     binding.session = successor
     binding.transcript_id = transcript_id
     binding.index_offset = 0
+    binding.transcript_epochs = {}
     binding.transferred_at = binding.transferred_from = None
     binding.pending_question = None
     binding.pending_answer = None
@@ -466,7 +524,8 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
     in, so a transferred session's new box writes ABOVE the history it inherited
     instead of colliding with it. THE single place for that shift, read under the
     binding lock: live stream, backfill, reset and a confined turn's rows all come
-    through here, and no caller shifts an ordinal itself. A given (transcript
+    through here, and no caller shifts an ordinal itself. A transcript the session
+    came back to has one offset per stretch of it (`_segments`). A given (transcript
     ordinal, epoch) maps to exactly one `turn_index`, so re-ships stay no-ops.
 
     **Server-side attribution, the primary path (canopy does not mark a chat
@@ -528,8 +587,15 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
         locked = Session.objects.select_for_update().get(pk=session.pk)
         if epoch is not None:
             offset = int(epoch)
+            segments = [[0, offset]]
         else:
             offset = int(binding.index_offset or 0) if binding is not None else 0
+            segments = _segments(binding)
+
+        def placed(ordinal: int) -> int:
+            """Where a shipped ordinal is kept: in the last segment that starts at or before it."""
+            return ordinal + next(off for first, off in reversed(segments) if first <= ordinal)
+
         shipped: dict[int, int] = {}   # stored turn_index -> shipped ordinal
         # `is not None`, never a truthiness test: index 0 is a real ordinal (the
         # transcript's first record) and `x or -1` would read it as "no ordinal".
@@ -539,7 +605,7 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
             Message.objects.filter(
                 session=locked,
                 turn_index__in=[
-                    int(r["index"]) + offset for r in rows
+                    placed(int(r["index"])) for r in rows
                     if r.get("index") is not None and int(r["index"]) >= 0
                 ],
             ).values_list("turn_index", flat=True)
@@ -584,8 +650,8 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
                 # Only ordinal-keyed rows shift. The `index < 0` leg above already
                 # assigns an ABSOLUTE index off the session's own high-water mark,
                 # so offsetting it too would double-count.
-                shipped[index + offset] = index
-                index += offset
+                shipped[placed(index)] = index
+                index = placed(index)
                 if index > contract.ORDINAL_MAX:
                     # In range as shipped, past the column once shifted: one such
                     # row would fail the whole insert, so it alone is dropped.

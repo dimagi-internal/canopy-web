@@ -66,12 +66,35 @@ export interface AppContext {
   draft: boolean
 }
 
+/**
+ * What a read of records or tasks answers: the rows, and on the array itself whether more match (`more`), where
+ * the next page starts (`next`, for `after`) and, when asked for, how many match (`count`).
+ */
+export type Rows = Record<string, unknown>[] & { more?: boolean; next?: string | null; count?: number }
+
+export function asRows(rows: Record<string, unknown>[], page: { more: boolean; next?: string | null; count?: number }): Rows {
+  return Object.assign(rows, { more: page.more, next: page.next ?? null, ...(page.count === undefined ? {} : { count: page.count }) })
+}
+
+/** In the frame: the page's facts stay readable and stop being listed, so code that walks an array's keys sees rows
+ *  only. (They must be listed to cross from the canopy page: a structured clone copies nothing else.) */
+export function quietRows<T>(data: T): T {
+  if (Array.isArray(data) && Object.prototype.hasOwnProperty.call(data, 'more')) {
+    for (const k of ['more', 'next', 'count']) {
+      if (Object.prototype.hasOwnProperty.call(data, k)) Object.defineProperty(data, k, { enumerable: false })
+    }
+  }
+  return data
+}
+
 /** An app page's call out of the frame, answered by `read-result`. */
 export type AppOp =
-  | { op: 'query'; collection: string; where?: Record<string, unknown>; order?: string; limit?: number }
+  | { op: 'query'; collection: string; where?: Record<string, unknown>; order?: string; limit?: number; after?: string; count?: boolean }
   | { op: 'act'; action: string; record?: number | null; input?: Record<string, unknown>; params?: Record<string, unknown> }
   /** One bulk action over many records; each runs alone ({done, failed}). */
   | { op: 'bulk'; action: string; records: number[]; input?: Record<string, unknown>; params?: Record<string, unknown> }
+  /** One create action once per input, all or none: the new records, in order. */
+  | { op: 'create_many'; action: string; inputs: Record<string, unknown>[]; params?: Record<string, unknown> }
   /** A record's private link (to copy to a candidate): {url, days}. */
   | { op: 'link'; link: string; record: number }
   | { op: 'history'; record: number }

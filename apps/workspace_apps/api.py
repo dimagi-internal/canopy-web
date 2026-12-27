@@ -48,19 +48,23 @@ from apps.workspaces import services as wsvc
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace
 
-from . import access, bundles, encrypted_records, guide, services
+from . import access, bundles, encrypted_records, guide, paging, services
 from . import ai as app_ai
+from . import manifest as mf
 from . import tasks as app_tasks
 from .models import LIVE, AppInstallation, AppRoleGrant, AppVersion
 from .schemas import (
     ActionIn,
     AiCompleteIn,
     AppAgentOut,
+    AppCheckIn,
+    AppCheckOut,
     AppResealIn,
     AppResealOut,
     AppToResealOut,
     AppVaultOut,
     BulkActionIn,
+    CreateManyIn,
     BundleBlobOut,
     BundleBlobsIn,
     DraftIn,
@@ -72,10 +76,10 @@ from .schemas import (
     GuideOut,
     HelperIn,
     HelperOut,
-    InstallIn,
     InstallationOut,
     InstallationPatch,
     InstallationSummaryOut,
+    InstallIn,
     LinkOut,
     LinkPageOut,
     MaintainerIn,
@@ -247,6 +251,19 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
                                                            for c in encrypted_records.collections(m)))
 
 
+def _with_one_pages_code(app: InstallationOut, slug: str) -> InstallationOut:
+    """`app` with the code of the page its address opens at `slug` alone, and no manifest. That page is the one
+    named, else the first in the menu, else the first; public pages are among them only in a test copy, as
+    `WorkspaceAppPage` draws them. A bundle page has no code here to leave out."""
+    tabs = [p for p in app.pages if p.audience == "member"] + [p for p in app.pages if app.draft and p.audience == "public"]
+    opened = next((p for p in tabs if p.slug == slug), None) or next((p for p in tabs if p.nav), None) or next(iter(tabs), None)
+    for p in app.pages:
+        if p is not opened and p.kind != "bundle":
+            p.code, p.fills, p.code_left_out = "", {}, True
+    app.manifest = None
+    return app
+
+
 def _offered_agents(inst: AppInstallation, maintain: bool) -> list[AppAgentOut]:
     """The agents of the app's workspace with an entry bound to this app, and the app roles their own
     `app_role` lines offer that entry to. The access list decides who reaches them; this only shows it."""
@@ -289,6 +306,9 @@ def _email(u) -> str | None:
 # --- the store and installing -------------------------------------------------------------
 
 
+TOO_MANY_UPLOADS = f"At most {services.UPLOADS_PER_HOUR} uploads an hour. Try again later."
+
+
 @router.get("/workspace-app-store/{workspace}/", response=list[StoreAppOut],
             summary="The app store: apps this workspace can install")
 @gate("member")
@@ -308,6 +328,25 @@ def get_app_store_detail(request: HttpRequest, workspace: str, template: str) ->
         return StoreAppDetailOut(**services.store_detail(workspace, template))
     except LookupError as exc:
         raise HttpError(404, str(exc)) from exc
+
+
+@router.delete("/workspace-app-store/{workspace}/detail", response={204: None},
+               summary="Remove one of the workspace's own apps from its store: only one installed nowhere")
+@gate("integrations", setting=True)
+def remove_app_store_entry(request: HttpRequest, workspace: str, template: str, confirm: str = ""):
+    """For a trial app nobody needs: deletes `template` (`<workspace>/<key>`) and every version of it, for good.
+    409 while it is installed (uninstall it first) and for canopy's own apps. `confirm` repeats the key."""
+    _member_or_404(request, workspace)
+    _require_manage(request, workspace)
+    try:
+        services.remove_listing(workspace, template, confirm=confirm)
+    except LookupError as exc:
+        raise HttpError(404, str(exc)) from exc
+    except services.Refused as exc:
+        raise _refusal(exc) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
+    return Status(204, None)
 
 
 @router.get("/workspace-app-store/{workspace}/screenshot", response={200: None},
@@ -342,7 +381,7 @@ def list_workspace_apps(request: HttpRequest, workspace: str) -> list[Installati
 @gate("integrations", setting=True)
 def install_workspace_app(request: HttpRequest, workspace: str, payload: InstallIn) -> Status:
     """`template` installs one from the store (`list_app_store`); `manifest`
-    installs one you wrote. Either way it starts enabled and NOT public.
+    installs one you wrote. Either way it starts NOT public, and enabled unless `enabled` is false.
 
     `files` carries a manifest's bundle pages (`"kind": "bundle"`, `"entry": "<file>.html"`): a list
     of `{path, content_base64 | text | sha256}`, at most 10 MB in all. Files over one request's size
@@ -352,12 +391,14 @@ def install_workspace_app(request: HttpRequest, workspace: str, payload: Install
     files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files else None
     try:
         inst = services.install(workspace_id=workspace, user=request.user, template=payload.template,
-                                manifest=payload.manifest, files=files)
+                                manifest=payload.manifest, files=files, enabled=payload.enabled)
     except LookupError as exc:
         raise HttpError(404, str(exc)) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
-    return Status(201, _out(request, inst))
+    out = _out(request, inst)
+    out.warnings = mf.page_warnings(inst.manifest) if payload.manifest else []
+    return Status(201, out)
 
 
 @router.post("/workspace-app-bundles/{workspace}/blobs", response={201: list[BundleBlobOut]},
@@ -379,14 +420,37 @@ def upload_workspace_app_bundle_blobs(request: HttpRequest, workspace: str, payl
     return Status(201, [BundleBlobOut(**b) for b in out])
 
 
+@router.post("/workspace-app-checks/{workspace}", response=AppCheckOut,
+             summary="Check an app's manifest as publishing it would, keeping nothing")
+@gate("member", kind="request", viewer_write="an app's maintainer may be a viewer granted the role by name")
+def check_workspace_app_version(request: HttpRequest, workspace: str, payload: AppCheckIn) -> AppCheckOut:
+    """Runs the whole release of `manifest` (validation, what it changes about who sees and does what, its
+    scenarios) and undoes it. `ok: false` carries the refusal in `problem`. For whoever could publish it: the
+    app's maintainers, and for an app not installed yet, those who manage the workspace's apps."""
+    _member_or_404(request, workspace)
+    key = payload.manifest.get("key")
+    inst = AppInstallation.objects.filter(workspace_id=workspace, key=key if isinstance(key, str) else "").first()
+    if inst is not None:
+        _require_maintain(request, inst)
+    else:
+        _require_manage(request, workspace)
+    files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files is not None else None
+    return AppCheckOut(**services.check_version(workspace_id=workspace, user=request.user,
+                                                manifest=payload.manifest, files=files))
+
+
 @router.get("/workspace-apps/{workspace}/{key}", response=InstallationOut,
             summary="One installed app: its pages for you, your roles, its fields and settings")
 @gate("member", "app-guest")
-def get_workspace_app(request: HttpRequest, workspace: str, key: str, draft: int | None = None) -> InstallationOut:
-    """`draft=<id>` describes that draft's test copy instead (maintainers)."""
+def get_workspace_app(request: HttpRequest, workspace: str, key: str, draft: int | None = None,
+                      code: str | None = None) -> InstallationOut:
+    """`draft=<id>` describes that draft's test copy instead (maintainers). `code=<page slug>` sends
+    only that page's code (the app's first page's, when it names none of yours) and leaves the
+    manifest out: every other page is listed with `code_left_out`. Without it, everything is sent."""
     inst = _installation(request, workspace, key, guest_ok=True)
     try:
-        return _out(request, inst, _space(request, inst, draft))
+        app = _out(request, inst, _space(request, inst, draft))
+        return app if code is None else _with_one_pages_code(app, code)
     except services.Refused as exc:
         raise _refusal(exc) from exc
 
@@ -414,7 +478,7 @@ def uninstall_workspace_app(request: HttpRequest, workspace: str, key: str):
     # Its app members and outstanding app-member invites lose it first: a later app under the same
     # key must not open to anyone who was in this one.
     wsvc.forget_app(workspace=inst.workspace, app_key=inst.key, by=request.user)
-    inst.delete()
+    services.uninstall(inst)
     return Status(204, None)
 
 
@@ -424,7 +488,7 @@ def uninstall_workspace_app(request: HttpRequest, workspace: str, key: str):
 def _draft_out(v: AppVersion) -> DraftOut:
     return DraftOut(id=v.pk, number=v.number, origin=v.origin, template_version=v.template_version.version,
                     note=v.note, space=v.space, created_by=_email(v.created_by), created_at=v.created_at,
-                    review=services.review(v))
+                    review=services.review(v), digest=services.digest(v))
 
 
 def _open_draft(request: HttpRequest, workspace: str, key: str, *,
@@ -444,15 +508,31 @@ def _open_draft(request: HttpRequest, workspace: str, key: str, *,
 @router.get("/workspace-apps/{workspace}/{key}/guide", response=GuideOut,
             summary="How to change this app for a person: the operations, and the app as it is now")
 @gate("member")
-def get_workspace_app_guide(request: HttpRequest, workspace: str, key: str) -> GuideOut:
-    """Read this before adding changes. `manifest` is the open draft's composed
-    manifest if there is one, else the live one."""
+def get_workspace_app_guide(request: HttpRequest, workspace: str, key: str, brief: bool = False,
+                            page: str = "", topic: str = "") -> GuideOut:
+    """Read this before adding changes. Start with `brief=true`: the rules every change needs and the
+    app without its pages' code. Then `page=<slug>` for the one page you will change, and
+    `topic=<name>` for a part `topics` lists. With none of them you get every rule and every page's
+    code, up to 400,000 characters. `manifest` is the open draft's composed manifest if there is one,
+    else the live one."""
     inst = _installation(request, workspace, key, enabled=False)
     v = services.open_draft(inst)
     if not (v is not None and access.is_helper(request.user, v)):
         _require_maintain(request, inst)
     m = services.effective(v)[0] if v else inst.manifest
-    return GuideOut(contract=guide.CONTRACT, manifest=m, draft=v.pk if v else None)
+    draft, parts = v.pk if v else None, guide.topics()
+    if page or topic:
+        one, beside = guide.one_page(m, page)
+        if page and one is None:
+            raise HttpError(404, f"no page '{page}'; this app has: {', '.join(p['slug'] for p in m['pages'])}")
+        if topic and topic.upper() not in parts:
+            raise HttpError(404, f"no topic '{topic}'; there are: {', '.join(parts)}")
+        return GuideOut(contract=parts[topic.upper()] if topic else "", manifest=guide.summary(m) if brief else beside,
+                        draft=draft, left_out="Only what you named. " + guide.LEFT_OUT, topics=list(parts), page=one)
+    if brief:
+        return GuideOut(contract=guide.brief_contract(), manifest=guide.summary(m), draft=draft,
+                        left_out=guide.LEFT_OUT, topics=list(parts))
+    return GuideOut(contract=guide.CONTRACT, manifest=m, draft=draft, topics=list(parts))
 
 
 @router.get("/workspace-apps/{workspace}/{key}/versions", response=list[VersionOut],
@@ -479,18 +559,35 @@ def get_workspace_app_draft(request: HttpRequest, workspace: str, key: str) -> D
 
 
 @router.post("/workspace-apps/{workspace}/{key}/draft", response={201: DraftOut},
-             summary="Start a draft (a change, or the template's update) with its own test copy")
+             summary="Start a draft (a change, the template's update, or a whole new version) with its own test copy")
 @gate("member", kind="content", viewer_write="an app's maintainer may be a viewer granted the role by name")
 def start_workspace_app_draft(request: HttpRequest, workspace: str, key: str, payload: DraftIn) -> Status:
     """The draft starts as the live app. Its test copy holds the template's sample
     records — never live data — and sends nothing. `upgrade=true` puts the same
-    changes over the newest template version."""
+    changes over the newest template version.
+
+    `manifest` (with `files` for its bundle pages) opens a whole new version of your workspace's own
+    app, in the shape installing takes: try it on its test copy, then publish it exactly as tried
+    (`publish_workspace_app_draft` with the draft's `digest`). Sent again, it replaces that draft with a
+    new one. 409 while a draft of the app's own changes is open or the version string is taken; 422 for a
+    manifest that does not validate."""
     inst = _installation(request, workspace, key, enabled=False)
     _require_maintain(request, inst)
+    if payload.manifest is not None and payload.upgrade:
+        raise HttpError(422, "send `upgrade` or `manifest`, not both")
+    if payload.files is not None and payload.manifest is None:
+        raise HttpError(422, "`files` come with a `manifest`")
     try:
-        v = services.start_draft(inst, user=request.user, upgrade=payload.upgrade, note=payload.note)
+        if payload.manifest is not None:
+            files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files is not None else None
+            v = services.start_release_draft(inst, manifest=payload.manifest, user=request.user, note=payload.note,
+                                             files=files)
+        else:
+            v = services.start_draft(inst, user=request.user, upgrade=payload.upgrade, note=payload.note)
     except services.Refused as exc:
         raise _refusal(exc) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
     return Status(201, _draft_out(v))
 
 
@@ -614,14 +711,16 @@ def add_workspace_app_helper(request: HttpRequest, workspace: str, key: str, pay
 @router.post("/workspace-apps/{workspace}/{key}/draft/publish", response=InstallationOut,
              summary="Publish the draft: it becomes the live app")
 @gate("member", kind="content", viewer_write="an app's maintainer may be a viewer granted the role by name")
-def publish_workspace_app_draft(request: HttpRequest, workspace: str, key: str) -> InstallationOut:
+def publish_workspace_app_draft(request: HttpRequest, workspace: str, key: str,
+                                digest: str = "") -> InstallationOut:
     """Refused while a change is set aside or a check fails. A change to what the
     public sees or who can do what needs a workspace admin, or a maintainer an admin
-    allowed to change this app's permissions."""
+    allowed to change this app's permissions. `digest` (from the draft) says which draft you
+    tried: 409 if it was changed or replaced since. Required for a whole new version."""
     inst, v = _open_draft(request, workspace, key)
     try:
         services.publish(v, user=request.user, may_approve_risk=access.may_widen(request.user, inst),
-                         authority=access.authority(request.user, inst))
+                         authority=access.authority(request.user, inst), tried=digest)
     except services.Refused as exc:
         raise _refusal(exc) from exc
     inst.refresh_from_db()
@@ -657,19 +756,23 @@ def publish_workspace_app_version(request: HttpRequest, workspace: str, key: str
     maintainers and admins. A version that changes who can see or do what (403 names
     each change) needs a workspace admin, or a maintainer at the `permissions` level;
     409 while a draft is open, a check fails or the version string is taken; 422 for
-    a manifest that does not validate."""
+    a manifest that does not validate. It goes live at once: to look at it first, send the
+    same manifest to `start_workspace_app_draft`."""
     inst = _installation(request, workspace, key, enabled=False)
     _require_maintain(request, inst)
     try:
         files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files is not None else None
-        v = services.release(inst, manifest=payload.manifest, user=request.user, note=payload.note, files=files,
+        v = services.release(inst, manifest=payload.manifest, user=request.user,
+                             note=services.checked_note(payload.note), files=files,
                              may_widen=access.may_widen(request.user, inst),
                              authority=access.authority(request.user, inst))
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
-    return Status(201, _version_out(v))
+    out = _version_out(v)
+    out.warnings = mf.page_warnings(v.template_version.manifest)
+    return Status(201, out)
 
 
 # --- maintainers: who may publish new versions of one app --------------------------------------
@@ -749,23 +852,31 @@ def remove_workspace_app_maintainer(request: HttpRequest, workspace: str, key: s
 @router.get("/workspace-apps/{workspace}/{key}/query", response=list[dict],
             summary="Read records of one of an app's collections")
 @gate("member", "app-guest")
-def query_workspace_app(request: HttpRequest, workspace: str, key: str, collection: str, where: str = "",
-                        order: str = "-created_at", limit: int = 100, draft: int | None = None,
-                        as_public: bool = False) -> list[dict]:
-    """`where` is a JSON object of field equalities (plus `id`). Needs the
+def query_workspace_app(request: HttpRequest, response: HttpResponse, workspace: str, key: str, collection: str,
+                        where: str = "", order: str = "-created_at", limit: int = 100, draft: int | None = None,
+                        as_public: bool = False, after: str = "", count: bool = False) -> list[dict]:
+    """At most `limit` records (2,000 at most), saying beside them whether more match: `more`, and
+    `next`, which as `after` (same `where` and `order`) reads the next page. `count=true` adds the total as
+    `count`. (Over REST: the headers `X-Canopy-More`, `X-Canopy-Next`, `X-Canopy-Count`.)
+
+    `where` is a JSON object: a field or `id` to a value, a list (any of; at most 200 values for a field), or a
+    range on a number, a date, `created_at` or `updated_at`: `{"due": {"gte": "2026-01-01", "lt": "2026-02-01"}}`.
+    An encrypted collection matches only on `id` and its own times. Needs the
     collection's `read` role. `as_public` reads as a visitor would (a maintainer
     previewing a public page in a draft)."""
     inst = _installation(request, workspace, key, guest_ok=True)
     try:
         space = _space(request, inst, draft)
         m = services.manifest_for(inst, space)
-        return services.query(inst, roles=_roles(request, inst, space, m), collection=collection,
-                              where=_where(where), order=order, limit=limit, space=space, manifest=m,
-                              public=as_public, user=request.user)
+        page = services.read_page(inst, roles=_roles(request, inst, space, m), collection=collection,
+                                  where=_where(where), order=order, limit=limit, space=space, manifest=m,
+                                  public=as_public, user=request.user, after=after, count=count)
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
+    paging.answer_headers(response, page)
+    return page.rows
 
 
 @router.post("/workspace-apps/{workspace}/{key}/actions/{action}", response=dict,
@@ -798,22 +909,26 @@ def _live_only(draft: int | None) -> None:
 @router.get("/workspace-apps/{workspace}/{key}/tasks", response=list[dict],
             summary="Read the tasks of the one project an app declares")
 @gate("member", "app-guest")
-def query_workspace_app_tasks(request: HttpRequest, workspace: str, key: str, status: str = "",
-                              category: str = "", due_after: dt.date | None = None,
+def query_workspace_app_tasks(request: HttpRequest, response: HttpResponse, workspace: str, key: str,
+                              status: str = "", category: str = "", due_after: dt.date | None = None,
                               due_before: dt.date | None = None, template: str = "",
                               recurring: Literal["", "true", "false"] = "", q: str = "", limit: int = 100,
                               draft: int | None = None) -> list[dict]:
     """The tasks of the project the app is bound to, that you may read, for a holder of the
     app's task `read` role. `status`, `category`: comma lists. `recurring=true` keeps the
-    recurring templates; `template` (a key) keeps one template's instances. 404 when the app
+    recurring templates; `template` (a key) keeps one template's instances. At most `limit` tasks (200 at
+    most), saying beside them whether `more` match (over REST, the header `X-Canopy-More`): then narrow the
+    read, by status or due dates. 404 when the app
     declares no tasks or its project is not there; 409 in a draft."""
     inst = _installation(request, workspace, key, guest_ok=True)
     _live_only(draft)
     try:
-        return app_tasks.query(inst, request.user, status=status, category=category, due_after=due_after,
+        page = app_tasks.query(inst, request.user, status=status, category=category, due_after=due_after,
                                due_before=due_before, template=template, recurring=recurring, q=q, limit=limit)
     except services.Refused as exc:
         raise _refusal(exc) from exc
+    paging.answer_headers(response, page)
+    return page.rows
 
 
 @router.post("/workspace-apps/{workspace}/{key}/tasks/actions/{name}", response={200: dict, 201: dict},
@@ -851,6 +966,8 @@ def ai_complete_workspace_app(request: HttpRequest, workspace: str, key: str, pa
     try:
         space = _space(request, inst, draft)
         m = services.manifest_for(inst, space)
+        if space != LIVE and m.get("ai"):
+            raise app_ai.Refused(409, "a draft's test copy never asks the AI model: this works once it is published")
         return app_ai.complete(inst, request.user, payload.model_dump(by_alias=True), space=space, manifest=m)
     except app_ai.Refused as exc:
         raise HttpError(exc.status, str(exc)) from exc
@@ -899,7 +1016,7 @@ def upload_workspace_app_file(request: HttpRequest, workspace: str, key: str, co
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except services.TooManyRequests as exc:
-        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT, detail="Too many uploads.") from exc
+        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT, detail=TOO_MANY_UPLOADS) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
     return Status(201, FileOut(id=f.pk, name=f.name, size=f.size, content_type=f.content_type))
@@ -1124,6 +1241,27 @@ def bulk_act_workspace_app(request: HttpRequest, workspace: str, key: str, actio
         raise HttpError(422, str(exc)) from exc
 
 
+@router.post("/workspace-apps/{workspace}/{key}/actions/{action}/create-many", response=list[dict],
+             summary="Create up to 200 records with one of an app's create actions, all or none")
+@gate("member", "app-guest", kind="content",
+      viewer_write="an app action declares its own role; services.act refuses a caller without it")
+def create_many_workspace_app(request: HttpRequest, workspace: str, key: str, action: str, payload: CreateManyIn,
+                              draft: int | None = None) -> list[dict]:
+    """`inputs` holds one action input per record (1 to 200). Each is checked and recorded in the history as if created
+    alone; if one is refused none is saved, and the error names its row, counted from 1. An action that sends email or
+    starts a job is refused: call it once per record. Answers the new records in the order given."""
+    inst = _installation(request, workspace, key, guest_ok=True)
+    try:
+        space = _space(request, inst, draft)
+        m = services.manifest_for(inst, space)
+        return services.create_many(inst, roles=_roles(request, inst, space, m), action=action, inputs=payload.inputs,
+                                    params=payload.params, user=request.user, space=space, manifest=m)
+    except services.Refused as exc:
+        raise _refusal(exc) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
+
+
 @router.post("/workspace-apps/{workspace}/{key}/links/{link}/{record_id}", response=LinkOut,
              summary="Make a record's private link (to send a candidate by hand)")
 @gate("member", kind="content", viewer_write="needs the app role that reads the link's collection",
@@ -1223,16 +1361,20 @@ def get_public_app(request: HttpRequest, workspace: str, key: str) -> PublicAppO
 @public_router.get("/public-apps/{workspace}/{key}/query", response=list[dict], auth=None,
                    summary="Read an app collection's public projection (anonymous)")
 @gate("anonymous")
-def query_public_app(request: HttpRequest, workspace: str, key: str, collection: str, where: str = "",
-                     order: str = "-created_at", limit: int = 100) -> list[dict]:
+def query_public_app(request: HttpRequest, response: HttpResponse, workspace: str, key: str, collection: str,
+                     where: str = "", order: str = "-created_at", limit: int = 100, after: str = "",
+                     count: bool = False) -> list[dict]:
+    """Paged and matched as `query_workspace_app` is, within the public projection."""
     inst = _public(workspace, key)
     try:
-        return services.query(inst, roles={"public"}, collection=collection, where=_where(where), order=order,
-                              limit=limit, public=True)
+        page = services.read_page(inst, roles={"public"}, collection=collection, where=_where(where), order=order,
+                                  limit=limit, public=True, after=after, count=count)
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
+    paging.answer_headers(response, page)
+    return page.rows
 
 
 @public_router.post("/public-apps/{workspace}/{key}/actions/{action}", response=dict, auth=None,
@@ -1265,7 +1407,7 @@ def upload_public_app_file(request: HttpRequest, workspace: str, key: str, colle
         f = services.upload(inst, space=LIVE, name=file.name, content_type=file.content_type, body=file.read(),
                             label="", client_ip=client_ip(request), accept=spec["accept"], max_mb=spec["max_mb"])
     except services.TooManyRequests as exc:
-        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT, detail="Too many uploads.") from exc
+        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT, detail=TOO_MANY_UPLOADS) from exc
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:

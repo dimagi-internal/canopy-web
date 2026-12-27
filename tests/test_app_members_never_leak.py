@@ -351,12 +351,53 @@ def test_an_app_member_is_put_in_another_app_or_given_another_app_role_one_app_a
     assert r.json()["scope"] == {"apps": {"household": "assistant", "secretapp": "keeper"}}
     assert r.json()["label"] == "App member: Household (assistant), Secret (keeper)"
     # The new app opens at once: read live from the scope.
-    assert app_access.guest_role_for(world["guest"], world["secretapp"]) == "keeper"
+    assert app_access.guest_roles_for(world["guest"], world["secretapp"]) == {"keeper"}
     # A role the app does not declare, or one nobody is given by name, is refused; nothing changes.
     for bad in ("assistant", "maintainer", "member", "public"):
         assert owner.put(_apps_url(world, "secretapp"), {"app_role": bad}, content_type=J).status_code == 422
     assert owner.put(_apps_url(world, "nope"), {"app_role": "keeper"}, content_type=J).status_code == 422
     assert _scope(world) == {"apps": {"household": "assistant", "secretapp": "keeper"}}
+
+
+def test_an_app_member_holds_several_roles_in_one_app_each_given_as_one_is_and_gone_at_once(world):
+    owner, guest, inst = _client(world["owner"]), _client(world["guest"]), world["household"]
+    act = lambda name: guest.post(f"/api/workspace-apps/guardws/household/actions/{name}",  # noqa: E731
+                                  {"input": {"title": "x"}}, content_type=J).status_code
+    assert (act("add"), act("plan")) == (200, 403)
+    r = owner.put(_apps_url(world), {"app_roles": ["parent", "assistant"]}, content_type=J)
+    assert r.status_code == 200 and r.json()["scope"] == {"apps": {"household": ["assistant", "parent"]}}, r.content
+    assert r.json()["label"] == "App member: Household (assistant, parent)"
+    assert app_access.roles_for(world["guest"], inst) == {"public", "assistant", "parent"}
+    assert (act("add"), act("plan")) == (200, 200)
+    # Still outside the workspace, and still nothing in the other app.
+    assert not wsvc.is_member(world["guest"], "guardws") and guest.get("/api/workspace-apps/guardws/secretapp").status_code == 404
+
+    # Every role is asked of the same rule: one refused refuses the lot, and an editor may give neither.
+    for bad in (["assistant", "maintainer"], ["parent", "keeper"], ["assistant", "public"], ["member"], [], ["assistant", ""]):
+        assert owner.put(_apps_url(world), {"app_roles": bad}, content_type=J).status_code == 422, bad
+    assert owner.put(_apps_url(world), {"app_roles": ["parent"], "app_role": "assistant"}, content_type=J).status_code == 422
+    assert _client(world["editor"]).put(_apps_url(world), {"app_roles": ["assistant", "parent"]}, content_type=J).status_code == 403
+    assert _scope(world) == {"apps": {"household": ["assistant", "parent"]}}
+
+    # A role the app stops declaring opens nothing; the other goes on.
+    only_parent = {**inst.manifest, "roles": {"parent": inst.manifest["roles"]["parent"]}}
+    assert app_access.guest_roles_for(world["guest"], inst, only_parent) == {"parent"}
+
+    # One taken away is gone at the next request; one role is stored as it always was.
+    assert owner.put(_apps_url(world), {"app_roles": ["parent"]}, content_type=J).json()["scope"] == {"apps": {"household": "parent"}}
+    assert (act("add"), act("plan")) == (403, 200)
+
+
+def test_an_invite_may_name_several_roles_and_sets_exactly_those(world):
+    owner = _client(world["owner"])
+    invite = lambda roles: owner.post("/api/workspaces/guardws/invites/", {  # noqa: E731
+        "email": "addy@jacksonhome.org", "role": "app_member", "scope": {"apps": {"household": roles}}}, content_type=J)
+    assert invite(["assistant", "maintainer"]).status_code == 422
+    r = invite(["parent", "assistant"])
+    assert r.status_code == 201 and r.json()["scope"] == {"apps": {"household": ["assistant", "parent"]}}, r.content
+    token = WorkspaceInvite.objects.get(email="addy@jacksonhome.org", accepted_at__isnull=True).token
+    assert _client(world["guest"]).post(f"/api/workspaces/invites/{token}/accept").status_code == 200
+    assert _scope(world) == {"apps": {"household": ["assistant", "parent"]}}
 
 
 def test_putting_an_app_member_in_an_app_needs_the_right_to_run_it_and_never_touches_a_full_member(world):

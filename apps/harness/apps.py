@@ -47,6 +47,10 @@ class HarnessConfig(AppConfig):
         from . import act_as  # noqa: PLC0415 — AppConfig.ready() wiring, after the app registry is loaded
 
         ticks.register("harness.act_as_expire", act_as.expire_due, 60)
+        # A machine's agent login ends once its key or its runner stops standing for the agent.
+        from . import machine_logins  # noqa: PLC0415 — AppConfig.ready() wiring, after the app registry is loaded
+
+        ticks.register("harness.machine_logins", machine_logins.revoke_stale, 60)
 
 
 def _turn_origin_ref(turn_id, user):

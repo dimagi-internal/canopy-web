@@ -305,6 +305,30 @@ def test_a_send_with_nothing_attached_adds_no_key():
     assert "attachments" not in turn.origin_ref
 
 
+def _note_of_a_send(client, session, text):
+    r = client.post(f"/api/canopy-sessions/{session.pk}/send", {"text": text}, content_type="application/json")
+    assert r.status_code == 200, r.content
+    return r.json()["note"]
+
+
+def test_a_send_that_names_an_image_it_does_not_carry_tells_the_sender():
+    user, _ws, session, c = _ctx()
+    note = _note_of_a_send(c, session, "it looks like this: [Image #1]")
+    assert "[Image #1]" in note and "no file came with this message" in note
+
+    _pending(session, user)
+    note = _note_of_a_send(c, session, "here [Image #1], then [File #2] and [File #2] again")
+    assert note.count("[File #2]") == 1 and "[Image #1]" not in note
+
+
+@pytest.mark.parametrize("text", ["it looks like this: [Image #1]", "it looks like this", "see issue [#2]"])
+def test_a_send_with_every_file_it_names_says_nothing_of_them(text):
+    user, _ws, session, c = _ctx()
+    if "[Image" in text:
+        _pending(session, user)
+    assert _note_of_a_send(c, session, text) == ""
+
+
 def test_sending_binds_the_attachment_to_the_message_on_a_web_session():
     from apps.canopy_sessions import send
 

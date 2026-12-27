@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-import re
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 
@@ -15,12 +14,14 @@ from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session
-from apps.harness import invocations, session_sync
+from apps.common import request_context
+from apps.harness import invocations, session_sync, turn_asker
 from apps.harness import services as harness
 from apps.harness.channels import email as email_channel
 from apps.harness.models import Turn
 
-from . import domains, ses, storage, threads
+from . import domains, product_mail, ses, storage, threads
+from .addresses import header_line, is_address
 from .models import MailAttachment, MailDomain, MailMessage, MailRoute, MailThread
 
 logger = logging.getLogger(__name__)
@@ -130,8 +131,9 @@ def _store(route, parsed, raw_key: str, *, verdicts, raw_size: int, quiet: str |
     ws = route.workspace
     keep = ([False] * len(parsed.attachments) if spam
             else storage.kept_attachments([len(a.data) for a in parsed.attachments]))
-    # The raw MIME holds every attachment, so a message that dropped one keeps no raw copy.
-    whole = all(keep) and not spam
+    # The raw MIME holds every attachment, so a message that dropped one keeps no raw copy; nor does one
+    # whose stored words are not all it said (`inbound.deliver`, mail to a product's address: no key).
+    whole = all(keep) and not spam and bool(raw_key)
     try:
         with transaction.atomic():
             thread = (threads.start(route, parsed, spam=True) if spam else threads.place(route, parsed))
@@ -227,13 +229,6 @@ class SendRefused(Exception):
 
 
 MAX_RECIPIENTS = 50
-_ADDR_RE = re.compile(r"^[^\s@<>,;\"()\[\]\\]+@[^\s@<>,;\"()\[\]\\]+\.[^\s@<>,;\"()\[\]\\]+$")
-_LINE_BREAKS = re.compile(r"[\r\n\u2028\u2029\x0b\x0c\x85]+")
-
-
-def _line(value: str) -> str:
-    """A header value is one line: any line break becomes a space."""
-    return _LINE_BREAKS.sub(" ", value or "").strip()
 
 
 def _addresses(values, what: str) -> list[str]:
@@ -242,21 +237,23 @@ def _addresses(values, what: str) -> list[str]:
         a = (raw or "").strip().lower()
         if not a:
             continue
-        if len(a) > 320 or not a.isascii() or not _ADDR_RE.match(a):
-            raise SendRefused(422, f"{what} {_line(raw)[:80]!r} is not an email address")
+        if not is_address(a):
+            raise SendRefused(422, f"{what} {header_line(raw)[:80]!r} is not an email address")
         out.append(a)
     return out
 
 
-def _sent_today(domain, workspace_id=None) -> int:
-    """Recipients mailed from this domain in the last 24h (to + cc of each outbound message),
-    by every workspace using it, or by one when `workspace_id` is given."""
+def sent_today(domain, workspace_id=None) -> int:
+    """Recipients mailed from this domain in the last 24h (to + cc of each outbound message, and
+    its products' own mail), by every workspace using it, or by one when `workspace_id` is given."""
     since = timezone.now() - dt.timedelta(days=1)
     rows = MailMessage.objects.filter(direction=MailMessage.OUT, mailbox__endswith="@" + domain.name,
                                       created_at__gte=since)
     if workspace_id is not None:
         rows = rows.filter(workspace=workspace_id)
-    return sum(len(t or []) + len(c or []) + len(b or []) for t, c, b in rows.values_list("to", "cc", "bcc"))
+    people = sum(len(t or []) + len(c or []) + len(b or []) for t, c, b in rows.values_list("to", "cc", "bcc"))
+    # A product belongs to the domain's own workspace.
+    return people + (product_mail.sent_today(domain) if workspace_id in (None, domain.workspace_id) else 0)
 
 
 def send(route, *, to, cc=(), bcc=(), subject="", text="", html="", thread=None, attachments=(),
@@ -265,6 +262,9 @@ def send(route, *, to, cc=(), bcc=(), subject="", text="", html="", thread=None,
     from a catch-all, the `from_address` the mail was sent to (the caller proves it resolves
     to this route). `sender_name` is the display name of a person sending; `owner` makes a
     thread this starts private to that person."""
+    # Which turn and request sent it, worked out before anything is sent or locked.
+    origin = {"turn_id": turn_asker.turn_id_of(request_context.current().get("credential")),
+              "request_id": request_context.request_id()}
     # The domain row is locked (select_for_update) across the cap check, the SES call and
     # the insert, so concurrent sends from one domain are serialised and cannot overshoot
     # the daily cap. The lock is held during the SES call — acceptable at this volume.
@@ -274,7 +274,7 @@ def send(route, *, to, cc=(), bcc=(), subject="", text="", html="", thread=None,
             pk=route.domain_id)
         out = _send_locked(route, domain, to=to, cc=cc, bcc=bcc, subject=subject, text=text, html=html,
                            thread=thread, attachments=attachments, sender_name=sender_name,
-                           from_address=from_address, owner=owner)
+                           from_address=from_address, owner=owner, origin=origin)
     _enforce_cap(out)  # outside the domain lock: eviction is the mailbox's own business
     _admit_recipients(route, out)
     return out
@@ -313,7 +313,7 @@ def _admit_recipients(route, out) -> None:
 
 
 def _send_locked(route, domain, *, to, cc, bcc, subject, text, html, thread, attachments,
-                 sender_name="", from_address="", owner=None) -> MailMessage:
+                 sender_name="", from_address="", owner=None, origin) -> MailMessage:
     if domain.status == MailDomain.SUSPENDED:
         raise SendRefused(409, f"sending from {domain.name} is suspended: {domain.suspended_reason}")
     if domain.status != MailDomain.VERIFIED:
@@ -332,13 +332,13 @@ def _send_locked(route, domain, *, to, cc, bcc, subject, text, html, thread, att
         share = domains.share_for(domain, route.workspace)
         if share is None:
             raise SendRefused(409, f"{domain.name} is no longer shared with this workspace")
-    if _sent_today(domain) + everyone > domain.daily_send_cap:
+    if sent_today(domain) + everyone > domain.daily_send_cap:
         raise SendRefused(429, f"{domain.name} reached its daily send cap ({domain.daily_send_cap})")
-    if share is not None and _sent_today(domain, route.workspace_id) + everyone > share.daily_send_cap:
+    if share is not None and sent_today(domain, route.workspace_id) + everyone > share.daily_send_cap:
         raise SendRefused(429, f"this workspace reached its daily send cap on {domain.name} ({share.daily_send_cap})")
-    subject = _line(subject)
+    subject = header_line(subject)
     msg = EmailMessage()
-    msg["From"] = formataddr((_line(sender_name) or (_line(route.agent.name) if route.agent_id else ""),
+    msg["From"] = formataddr((header_line(sender_name) or (header_line(route.agent.name) if route.agent_id else ""),
                               from_address or route.address))
     msg["To"] = ", ".join(to)
     if cc:
@@ -352,9 +352,9 @@ def _send_locked(route, domain, *, to, cc, bcc, subject, text, html, thread, att
                  for mid, sid, d in thread.messages.order_by("created_at", "pk")
                  .values_list("message_id", "ses_message_id", "direction")]
         if prior:
-            msg["In-Reply-To"] = _line(prior[-1])
-            msg["References"] = " ".join(_line(p) for p in prior[-20:])
-        base = _line(thread.subject)
+            msg["In-Reply-To"] = header_line(prior[-1])
+            msg["References"] = " ".join(header_line(p) for p in prior[-20:])
+        base = header_line(thread.subject)
         subject = subject or (base if base.lower().startswith("re:") else f"Re: {base}")
     msg["Subject"] = subject
     msg.set_content(text or "")
@@ -363,7 +363,7 @@ def _send_locked(route, domain, *, to, cc, bcc, subject, text, html, thread, att
     for att in attachments:
         main, _, sub = (att.content_type or "application/octet-stream").partition("/")
         msg.add_attachment(att.data, maintype=main, subtype=sub or "octet-stream",
-                           filename=_line(att.filename))
+                           filename=header_line(att.filename))
     try:
         ses_id = ses.send_raw(from_addr=from_address or route.address, to=to + cc + bcc, raw=msg.as_bytes())
     except ses.MailOff:
@@ -383,7 +383,7 @@ def _send_locked(route, domain, *, to, cc, bcc, subject, text, html, thread, att
         subject=subject[:998], text=text, html=html, ses_message_id=ses_id,
         delivery_status=MailMessage.SENT,
         # The text and html; `attach_uploads` adds the attachments the caller holds in S3.
-        size_bytes=storage.message_size(text=text, html=html))
+        size_bytes=storage.message_size(text=text, html=html), **origin)
     MailThread.objects.filter(pk=thread.pk).update(
         message_count=F("message_count") + 1, last_message_at=timezone.now(), unread=False)
     return out

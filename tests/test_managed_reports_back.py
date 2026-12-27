@@ -152,3 +152,25 @@ def test_blocked_with_nobody_behind_the_dispatch_says_where_to_ask(w):
     assert r.status_code == 409 and "create_agent_task" in r.json()["detail"]
     child.refresh_from_db()
     assert child.reported_back_at is None
+
+
+def test_a_managed_child_s_first_turn_is_told_to_report_back_before_its_session_exists(w):
+    """A runner is handed the envelope with the claim, before it makes the turn's session."""
+    turn = _dispatched_turn(None, w, parent_turn=w["turn"], parent_session=w["parent"], enqueued_by=w["ada_login"])
+    block = caller_context.build(turn)["managed_child"]
+    assert block["session_id"] is None and block["parent_session_id"] == str(w["parent"].pk)
+    assert block["owner_agent"] == "ada" and block["reported_back"] is False
+    assert "report_back_to_parent" in block["report_back"]
+
+
+@pytest.mark.parametrize("mode", ["", "own", "handoff"])
+def test_only_a_managed_dispatch_is_told_to_report_back(w, mode):
+    turn = _dispatched_turn(None, w, parent_turn=w["turn"], parent_session=w["parent"], ownership=mode)
+    assert caller_context.build(turn)["managed_child"] is None
+
+
+def test_a_session_s_own_mode_wins_over_the_turn_that_made_it(w):
+    child = _managed_child(w)
+    Session.objects.filter(pk=child.pk).update(ownership="handoff", handoff_to=w["jj"], handoff_reason="jj's")
+    child.refresh_from_db()
+    assert caller_context.build(_dispatched_turn(child, w))["managed_child"] is None

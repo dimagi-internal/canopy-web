@@ -130,7 +130,7 @@ def test_the_egress_answer_carries_the_features(cloud_runner):
     body = {"runners": [{"name": "fleet-1-a", "locked": False, "allow": [], "features": ON},
                         {"name": "fleet-1-a-marshellis", "locked": False, "allow": [], "features": "junk"}]}
     got = cloud_runner.fetch_box_egress("https://x", post=lambda url, data: (200, body), proof=lambda u: "p")
-    assert got["fleet-1-a"]["features"] == ON and got["fleet-1-a-marshellis"]["features"] == {}
+    assert got["fleet-1-a"]["features"] == ON and got["fleet-1-a-marshellis"]["features"] is None
     assert got["fleet-1-a"]["refresh"] == ""
     body["runners"][0]["refresh_requested_at"] = "2026-12-26T10:00:00Z"
     got = cloud_runner.fetch_box_egress("https://x", post=lambda url, data: (200, body), proof=lambda u: "p")
@@ -230,8 +230,9 @@ def test_the_box_wide_pieces_are_installed_when_a_feature_needs_them(cloud_runne
     _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}}, shared_stale=True)
     assert seen == [("se", "1")]                                              # and so does the toolchain
     seen.clear()
-    _apply(cloud_runner, tmp_path, {}, stale=True)                           # no turn users: left alone
-    _apply(cloud_runner, tmp_path, {}, stale=True)
+    off = {"fleet-1-a": {"features": {}}}
+    _apply(cloud_runner, tmp_path, off, stale=True)                          # no turn users: left alone
+    _apply(cloud_runner, tmp_path, off, stale=True)
     assert ("tb", "1") not in seen
 
 
@@ -305,6 +306,42 @@ def test_switched_off_the_runner_goes_back(cloud_runner, monkeypatch, tmp_path):
     assert ["systemctl", "restart", "--no-block", "canopy-runner@dimagi.service"] in run.calls
 
 
+@pytest.mark.parametrize("said", [None, {}, {"fleet-1-a": {"locked": False, "allow": [], "features": None}}],
+                         ids=["unreachable", "without-this-runner", "without-features"])
+@pytest.mark.parametrize("boot", [True, False])
+def test_with_nothing_said_a_runner_keeps_what_it_had(cloud_runner, monkeypatch, tmp_path, said, boot):
+    monkeypatch.setattr(cloud_runner.shutil, "which", lambda t: None)
+    _apply(cloud_runner, tmp_path, {"fleet-1-a": {"features": ON}}, boot=True)
+    run = _apply(cloud_runner, tmp_path, said, boot=boot)
+    env = _env(tmp_path, "dimagi")
+    assert env["RUNNER_TURN_USERS"] == "1" and cloud_runner.SETTINGS_UNREAD_FLAG not in env
+    assert not any("canopy-runner@dimagi" in " ".join(c) for c in run.calls)
+
+
+def test_never_read_is_not_switched_off(cloud_runner, monkeypatch, tmp_path):
+    """Turn users stay on where this runner's agents have users; a box that never had them runs, and says so."""
+    monkeypatch.setattr(cloud_runner.shutil, "which", lambda t: None)
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(tmp_path / "turns"))
+    (tmp_path / "turns" / "dimagi" / "home" / "ada").mkdir(parents=True)
+    unread = cloud_runner.SETTINGS_UNREAD_FLAG
+    for boot in (True, False):
+        _apply(cloud_runner, tmp_path, None, boot=boot)
+        assert _env(tmp_path, "dimagi")["RUNNER_TURN_USERS"] == "1" and _env(tmp_path, "dimagi")[unread] == "1"
+        assert "RUNNER_TURN_USERS" not in _env(tmp_path, "marshellis") and _env(tmp_path, "marshellis")[unread] == "1"
+    _apply(cloud_runner, tmp_path, {r["name"]: {"features": {}} for r in RUNNERS})      # read: off means off
+    for rid in ("dimagi", "marshellis"):
+        assert not {"RUNNER_TURN_USERS", unread} & set(_env(tmp_path, rid))
+
+
+def test_the_boxs_own_word_and_sensitive_data_stand_when_nothing_was_read(cloud_runner, monkeypatch):
+    monkeypatch.setattr(cloud_runner, "_had_turn_users", lambda r: True)
+    assert cloud_runner.feature_env_for({**BOX, "RUNNER_TURN_USERS": "0"}, RUNNERS[0], None, None)[
+        "RUNNER_TURN_USERS"] == "0"
+    sensitive = {**BOX, "RUNNER_DATA_MODE": "sensitive_data"}
+    assert cloud_runner.feature_env_for(sensitive, RUNNERS[0], None, {"RUNNER_TURN_USERS": "1"}) == {
+        "RUNNER_SHARED_ENV": "1", "RUNNER_TURN_USERS": ""}
+
+
 # ── what the runner reports ───────────────────────────────────────────────────
 
 def test_the_runner_reports_the_boxs_self_check(cloud_runner, monkeypatch, tmp_path):
@@ -328,6 +365,28 @@ def test_the_runner_reports_the_boxs_self_check(cloud_runner, monkeypatch, tmp_p
     cloud_runner._box_feature_checks()
     assert checks["turn_users"][0] == "fail" and "14 passed, 1 failed" in checks["turn_users"][1]
     assert checks["shared_env"] == ("ok", "current g1; browsers 1.59.1")
+
+
+def test_an_old_self_check_and_unread_settings_are_warnings(cloud_runner, monkeypatch, tmp_path):
+    checks = {}
+    monkeypatch.setattr(cloud_runner, "_set_check", lambda n, s, d="": checks.__setitem__(n, (s, d)))
+    monkeypatch.setattr(cloud_runner, "TURN_USERS", True)
+    monkeypatch.setattr(cloud_runner, "RUNNER_INSTANCE", "dimagi")
+    monkeypatch.setattr(cloud_runner, "TURN_SELF_CHECK_DIR", tmp_path)
+    monkeypatch.setattr(cloud_runner, "TURN_USER_RECORD", cloud_runner.TurnUserRecord(tmp_path / "record.json"))
+    overdue = cloud_runner.TURN_CHECK_OVERDUE_SECONDS
+    assert overdue > turn_self_check.SELF_CHECK_EVERY
+    for age, ok, state in ((60, True, "ok"), (overdue + 60, True, "warn"), (overdue + 60, False, "fail")):
+        (tmp_path / "dimagi.json").write_text(json.dumps({"at": time.time() - age, "ok": ok, "passed": 14}))
+        cloud_runner._box_feature_checks()
+        assert checks["turn_users"][0] == state, checks
+    checks.clear()
+    monkeypatch.setattr(cloud_runner, "TURN_USERS", False)
+    cloud_runner._box_feature_checks()
+    assert "turn_users" not in checks                                # switched off: nothing to say
+    monkeypatch.setenv(cloud_runner.SETTINGS_UNREAD_FLAG, "1")
+    cloud_runner._box_feature_checks()
+    assert checks["turn_users"][0] == "warn"
 
 
 def test_a_runner_on_the_shared_toolchain_reports_it_from_the_env_it_is_given(cloud_runner, monkeypatch, tmp_path):

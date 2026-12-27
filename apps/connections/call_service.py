@@ -79,6 +79,11 @@ TOTAL_SECONDS = 35
 MAX_IN_FLIGHT_PER_PERSON, MAX_IN_FLIGHT = 10, 50
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
+#: A file's own bytes (`calls.is_content`) may be this large, as an upload and a PDF may; no other answer.
+#: Past `MAX_RESPONSE_BYTES` one holds a place among `MAX_LARGE_FILES`: it is in memory several times over
+#: (raw, base64, JSON), so a page reading a folder at once can't fill the process.
+MAX_CONTENT_BYTES = 10 * 1024 * 1024
+MAX_LARGE_FILES = 4
 MAX_TEXT_CHARS = 1000
 #: A lease slides: it ends this long after its last write (or its opening, before any)...
 OPERATION_SECONDS = 120
@@ -101,6 +106,7 @@ _monotonic = time.monotonic
 
 _flying_lock = threading.Lock()
 _flying: Counter = Counter()
+_large_files = threading.BoundedSemaphore(MAX_LARGE_FILES)
 
 
 _title = access_sources.title
@@ -156,6 +162,8 @@ class _Sent:
     retry_after: int | None = None
     #: The answer's JSON, for a composite call's per-part audit.
     answer: object = None
+    #: Holds a place among `_large_files`, given back when the call ends (`send`).
+    large: bool = False
 
 
 @dataclass(frozen=True)
@@ -376,6 +384,8 @@ def send(source: access_sources.AccessSource, user, surface, plan: _Planned, *, 
                 raise source.ended_error()
             return _answer(status, raw, provider, plan.matched, sent)
         finally:
+            if sent.large:
+                _large_files.release()
             if sent.sent:
                 source.used()
                 _audit_plan(source.subject, provider, user, surface, plan, operation_id, as_, sent, via=source.via)
@@ -671,7 +681,7 @@ def _ask(provider: str, matched: calls.Match, query: dict, body, got: server_tok
         try:
             status = sent.status = resp.status_code
             _note_headers(provider, resp, sent)
-            raw, too_large, no_answer = _read(resp, deadline)
+            raw, too_large, no_answer = _read(resp, deadline, sent if calls.is_content(matched) else None)
         finally:
             resp.close()
     except (requests.RequestException, urllib3.exceptions.HTTPError, OSError):
@@ -699,10 +709,11 @@ def _note_headers(provider: str, resp, sent: _Sent) -> None:
                         if isinstance(wait, str) and wait.isascii() and wait.isdecimal() else None)
 
 
-def _read(resp, deadline: float) -> tuple[bytes, bool, bool]:
+def _read(resp, deadline: float, file: _Sent | None = None) -> tuple[bytes, bool, bool]:
     """`(what came, too large, ran out of time)`. `read1` returns after one socket read, where
     `iter_content` waits to fill its chunk, so a drip can't keep it from the deadline; and no wait
-    for bytes outlasts the time left, so a stall can't either."""
+    for bytes outlasts the time left, so a stall can't either. `file` is the call when it reads a file's
+    own bytes: past `MAX_RESPONSE_BYTES` it waits for a place among the large ones, up to `MAX_CONTENT_BYTES`."""
     body = resp.raw
     raw = bytearray()
     while True:
@@ -714,8 +725,12 @@ def _read(resp, deadline: float) -> tuple[bytes, bool, bool]:
         if not chunk:
             return bytes(raw), False, False
         raw += chunk
-        if len(raw) > MAX_RESPONSE_BYTES:
+        if len(raw) > (MAX_CONTENT_BYTES if file else MAX_RESPONSE_BYTES):
             return b"", True, False
+        if file and len(raw) > MAX_RESPONSE_BYTES and not file.large:
+            file.large = _large_files.acquire(timeout=max(0, deadline - _monotonic()))
+            if not file.large:
+                return b"", False, True
 
 
 def _limit_wait(body, seconds: float) -> None:
@@ -731,6 +746,10 @@ def _too_large(provider: str, matched: calls.Match) -> services.ConnectionError:
     if matched.rule.kind == "write":  # it landed or may have, so this must not invite a repeat
         return services.ConnectionError("response_too_large", "The change may have gone through, but the answer was "
                                                               "too large to read.")
+    if calls.is_content(matched):
+        return services.ConnectionError("response_too_large", "That file is over "
+                                                              f"{MAX_CONTENT_BYTES // (1024 * 1024)} MB, the most a "
+                                                              "screen can read.")
     return services.ConnectionError("response_too_large", f"{_title(provider)}'s answer is too large; "
                                                           "ask for less of it.")
 

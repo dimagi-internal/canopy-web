@@ -104,6 +104,8 @@ CLONES_DIR = ".canopy-clones"
 #: `handoff.CAPTURE_WAIT` for the whole snapshot. Past either, the rest are named as left.
 MAX_CLONES = 30
 CLONES_SECONDS = 60.0
+#: How much longer the clones past those limits are only LOOKED at, to name just those that hold work.
+CLEAN_SECONDS = 20.0
 
 #: Where a move puts the loose files of the session's scratch folder (`clones.scratchpads`), by the
 #: Claude session they are of; hidden and found again as CLONES_DIR is.
@@ -143,6 +145,14 @@ def _git(cwd: Path, *args: str, env: dict | None = None, timeout: float = 120,
         err = proc.stderr if text else proc.stderr.decode("utf-8", "replace")
         raise SnapshotError(f"git {args[0]} failed: {redact(' '.join(str(err).split()))[:300]}")
     return proc
+
+
+def _in_use_elsewhere(worktree: Path, branch: str) -> bool:
+    """Is `branch` checked out in another worktree of this clone? git 2.43 does not ask (newer refuses):
+    `checkout -B` moves the branch under that checkout, whose files then look changed."""
+    held = _git(worktree, "for-each-ref", "--format=%(worktreepath)", f"refs/heads/{branch}",
+                check=False).stdout.strip()
+    return bool(held) and os.path.isdir(held) and not os.path.samefile(held, worktree)
 
 
 def _out(cwd: Path, *args: str, **kw) -> str:
@@ -406,6 +416,10 @@ def _capture_clones(found: list[Path], max_bytes: int, scratch=()
     for n, path in enumerate(found):
         row = {"path": str(path), "repo": ""}
         if n >= MAX_CLONES or time.monotonic() > until:
+            # Not packed, but one that was only read has nothing to lose: look, for a little longer.
+            if time.monotonic() < until + CLEAN_SECONDS and _nothing_of_its_own(path):
+                clean.append({**row, "branch": "", "skipped": []})
+                continue
             left.append({**row, "why": "there were too many clones to pack in the time a move has"})
             continue
         try:
@@ -431,6 +445,17 @@ def _capture_clones(found: list[Path], max_bytes: int, scratch=()
         elif not stashes:
             clean.append({k: row[k] for k in ("path", "repo", "branch", "skipped")})
     return carried, left, clean
+
+
+def _nothing_of_its_own(clone: Path) -> bool:
+    """Whether a clone plainly holds nothing that is not on its remote: every commit pushed, no change,
+    no untracked file, no stash. Cheap; anything it cannot tell is False."""
+    try:
+        return not (_out(clone, "status", "--porcelain", timeout=5)
+                    or int(_out(clone, "rev-list", "--count", "HEAD", "--branches", "--not", "--remotes", timeout=5))
+                    or _out(clone, "stash", "list", timeout=5))
+    except (SnapshotError, OSError, ValueError, subprocess.SubprocessError):
+        return False
 
 
 def _with_clones(archive: bytes, carried, left, clean, max_bytes: int) -> tuple[bytes, dict]:
@@ -1143,7 +1168,8 @@ def _restore(worktree: Path, manifest: dict, members: dict, report: dict, env) -
         raise SnapshotError(f"commit {head[:12]} is neither on origin nor in the snapshot")
 
     if branch:
-        if _git(worktree, "checkout", "-q", "-B", branch, head, check=False).returncode != 0:
+        if _in_use_elsewhere(worktree, branch) or \
+                _git(worktree, "checkout", "-q", "-B", branch, head, check=False).returncode != 0:
             _git(worktree, "checkout", "-q", "--detach", head)
             report["notes"].append(f"branch {branch} is checked out elsewhere on this box; "
                                    f"restored detached at {head[:12]}")

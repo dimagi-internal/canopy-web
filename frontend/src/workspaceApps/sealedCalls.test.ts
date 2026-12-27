@@ -1,8 +1,8 @@
 // An encrypted collection's calls, with the real crypto and a stand-in for canopy-web that keeps what it is sent.
 import { describe, expect, it } from 'vitest'
-import type { AppOp } from '@/dynamicViews/protocol'
+import { asRows, quietRows, type AppOp, type Rows } from '@/dynamicViews/protocol'
 import { randomBytes } from '@/vault/zk'
-import { LOCKED, applyInput, openRecord, sealRecord, sealedCalls, type AppKey, type SealedRecord } from './sealedCalls'
+import { LOCKED, MAX_ROWS, applyInput, openRecord, sealRecord, sealedCalls, type AppKey, type SealedRecord } from './sealedCalls'
 
 const MODEL = {
   entry: { encrypted: true, fields: {
@@ -42,6 +42,11 @@ function server() {
       rows.push(row)
       return row
     }
+    if (op.op === 'create_many') {
+      const made = op.inputs.map((data, i) => ({ id: rows.length + i + 1, created_at: 't', updated_at: 't', ...data }))
+      rows.push(...made)
+      return made
+    }
     return { done: [], failed: [] }
   }
   return { rows, sent, raw }
@@ -55,7 +60,7 @@ describe('an app’s calls on an encrypted collection', () => {
     const saved = await call({ op: 'act', action: 'add', input: { title: ' Rent ', amount: '12', rows: [{ secret: 'MARK' }] } }) as Row
     expect(saved).toMatchObject({ id: 1, title: 'Rent', amount: 12, kind: 'a', rows: [{ secret: 'MARK' }] })
     expect(JSON.stringify([s.sent, s.rows])).not.toMatch(/Rent|MARK|title/)
-    expect(await call({ op: 'query', collection: 'entry' })).toEqual([expect.objectContaining({ id: 1, title: 'Rent', amount: 12 })])
+    expect([...await call({ op: 'query', collection: 'entry' }) as Rows]).toEqual([expect.objectContaining({ id: 1, title: 'Rent', amount: 12 })])
 
     const edited = await call({ op: 'act', action: 'edit', record: 1, input: { amount: 13 } }) as Row
     expect(edited).toMatchObject({ title: 'Rent', amount: 13 })
@@ -109,9 +114,21 @@ describe('an app’s calls on an encrypted collection', () => {
     s.rows.push({ id: 1, created_at: 't0', updated_at: 't0', title: 'old' })
     const k = key()
     const call = sealedCalls(s.raw, MODEL, () => k)
-    expect(await call({ op: 'query', collection: 'entry' })).toMatchObject([{ title: 'old' }])
+    expect([...await call({ op: 'query', collection: 'entry' }) as Rows]).toMatchObject([{ title: 'old' }])
     await call({ op: 'act', action: 'edit', record: 1, input: { amount: 1 } })
     expect(await openRecord(k, 'entry', s.rows[0] as unknown as SealedRecord)).toEqual({ title: 'old', amount: 1 })
+  })
+
+  it('creates many in one call, each sealed on its own, and sends nothing when a row is wrong', async () => {
+    const s = server()
+    const k = key()
+    const call = sealedCalls(s.raw, MODEL, () => k)
+    const saved = await call({ op: 'create_many', action: 'add', inputs: [{ title: 'MARK', amount: 1 }, { title: 'two' }] }) as Row[]
+    expect(saved).toMatchObject([{ id: 1, title: 'MARK', amount: 1 }, { id: 2, title: 'two', kind: 'a' }])
+    expect(s.sent).toHaveLength(1)
+    expect(JSON.stringify([s.sent, s.rows])).not.toMatch(/MARK|title/)
+    await expect(call({ op: 'create_many', action: 'add', inputs: [{ title: 'x' }, { nope: 1 }] })).rejects.toThrow(/^row 2: .*Nothing was saved$/)
+    expect(s.sent).toHaveLength(1)
   })
 
   it('runs a bulk edit one record at a time and says which failed', async () => {
@@ -121,6 +138,76 @@ describe('an app’s calls on an encrypted collection', () => {
     await call({ op: 'act', action: 'add', input: { title: 'x' } })
     expect(await call({ op: 'bulk', action: 'edit', records: [1, 9], input: { amount: 5 } }))
       .toEqual({ done: [1], failed: [{ id: 9, error: 'no entry 9' }] })
+  })
+})
+
+/** A stand-in that pages as canopy-web does: by its own time, `limit` at a time, saying where it stopped. */
+function pagedServer(k: AppKey) {
+  const rows: Row[] = []
+  const sent: Extract<AppOp, { op: 'query' }>[] = []
+  const add = async (n: number, data: (i: number) => Row) => {
+    for (let i = 0; i < n; i++) {
+      const at = new Date(Date.UTC(2026, 0, 1) + rows.length * 1000).toISOString()
+      rows.push({ id: rows.length + 1, created_at: at, updated_at: at, ...await sealRecord(k, 'entry', data(i)) })
+    }
+  }
+  const raw = async (op: AppOp): Promise<unknown> => {
+    if (op.op !== 'query') throw new Error('reads only')
+    sent.push(op)
+    const sorted = op.order === 'created_at' ? rows : [...rows].reverse()
+    const from = op.after ? sorted.findIndex((r) => String(r.id) === op.after) + 1 : 0
+    const out = sorted.slice(from, from + op.limit!)
+    const more = from + op.limit! < sorted.length
+    return asRows(out, { more, next: more ? String(out[out.length - 1].id) : null, count: op.count ? rows.length : undefined })
+  }
+  return { rows, sent, add, raw }
+}
+
+describe('reading more than one page of an encrypted collection', () => {
+  const walk = async (call: (op: AppOp) => Promise<unknown>, op: Partial<AppOp>) => {
+    const seen: unknown[] = []
+    let after: string | undefined
+    do {
+      const rows = await call({ op: 'query', collection: 'entry', ...op, ...(after ? { after } : {}) } as AppOp) as Rows
+      seen.push(...rows.map((r) => r.title))
+      after = rows.next ?? undefined
+      expect(rows.more).toBe(!!after)
+    } while (after)
+    return seen
+  }
+
+  it('by its own times, page by page from the server', async () => {
+    const k = key()
+    const s = pagedServer(k)
+    await s.add(5, (i) => ({ title: `t${i}` }))
+    const call = sealedCalls(s.raw, MODEL, () => k)
+    expect(await walk(call, { limit: 2 })).toEqual(['t4', 't3', 't2', 't1', 't0'])
+    expect(s.sent.map((o) => o.limit)).toEqual([2, 2, 2])
+    expect((await call({ op: 'query', collection: 'entry', limit: 1, count: true }) as Rows).count).toBe(5)
+  })
+
+  it('by a field, here, sending the server neither the field nor the place', async () => {
+    const k = key()
+    const s = pagedServer(k)
+    await s.add(6, (i) => ({ title: `t${i}`, ...(i < 5 ? { amount: i % 2, on: `2026-01-0${i + 1}` } : {}) }))
+    const call = sealedCalls(s.raw, MODEL, () => k)
+    expect(await walk(call, { order: 'amount', limit: 2 })).toEqual(['t4', 't2', 't0', 't3', 't1', 't5'])
+    expect(await walk(call, { order: '-amount', limit: 4 })).toEqual(['t5', 't3', 't1', 't4', 't2', 't0'])
+    expect(await walk(call, { where: { on: { gte: '2026-01-02', lt: '2026-01-04' } }, limit: 1 })).toEqual(['t2', 't1'])
+    expect((await call({ op: 'query', collection: 'entry', where: { amount: 0 }, limit: 1, count: true }) as Rows).count).toBe(3)
+    expect(JSON.stringify(s.sent)).not.toMatch(/amount|2026-01-0|title/)
+  })
+
+  it('looks through every page for a match, and refuses what it would have to cut', async () => {
+    const k = key()
+    const s = pagedServer(k)
+    await s.add(1, () => ({ title: 'needle' }))
+    await s.add(MAX_ROWS + 5, () => ({ title: 'hay' }))
+    const call = sealedCalls(s.raw, MODEL, () => k)
+    expect(await walk(call, { where: { title: 'needle' } })).toEqual(['needle'])
+    expect(s.sent).toHaveLength(2)
+    await expect(walk(call, { where: { title: Array(201).fill('x') } })).rejects.toThrow('at most 200')
+    await expect(walk(call, { where: { title: { gt: 'a' } } })).rejects.toThrow('range')
   })
 })
 
@@ -137,4 +224,9 @@ describe('what the server would have checked', () => {
     const edit = { op: 'update' as const, collection: 'entry', input: ['title', 'amount'] }
     expect(applyInput(coll, 'edit', edit, { amount: null }, { title: 'x', amount: 1, on: '2026-01-01' })).toEqual({ title: 'x', on: '2026-01-01' })
   })
+})
+
+it('a read’s rows reach the page saying whether there are more, and list nothing but rows', () => {
+  const got = quietRows(structuredClone(asRows([{ id: 1 }], { more: true, next: 'x', count: 3 })))
+  expect([got.more, got.next, got.count, Object.keys(got), got.length]).toEqual([true, 'x', 3, ['0'], 1])
 })

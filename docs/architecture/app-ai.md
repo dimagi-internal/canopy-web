@@ -28,8 +28,8 @@ frame side in `frontend/src/dynamicViews/protocol.ts` (`AiRequest`, an `app` op 
   ADDS it is a reach change an admin publishes (`template_diff.changes`); dropping it widens nothing.
   Template-only: no overlay op reaches it.
 - **Member pages only, as the viewer.** `frontend/src/api/workspaceApps.ts::callApp` refuses it on a public
-  or link page; the route is a member's (`_installation` without `guest_ok`). A draft's test copy may call it
-  (a maintainer trying the page); the log records the space.
+  or link page; the route is a member's (`_installation` without `guest_ok`). A draft's test copy never
+  calls it (409): its pages may be a version nobody approved.
 - **Aliases, in one place.** `APP_AI_MODELS` (`config/settings/base.py`, env `APP_AI_FAST_MODEL` /
   `APP_AI_SMART_MODEL`) maps `fast` and `smart` to a model; a page never names one. `vertex/<gemini>` is Gemini
   on Vertex (`generateContent`); `vertex/anthropic/<claude>` is Claude on Vertex (`rawPredict`). Switching

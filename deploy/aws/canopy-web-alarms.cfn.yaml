@@ -1,0 +1,174 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+# canopy-web's CloudWatch alarms: too many 5xx answers, too many ERROR log lines, no healthy
+# task behind the load balancer, and credential requests being refused.
+#
+# A stack of its own, deployed by hand with an admin login: canopy-web's deploy role
+# (deploy_roles.py) may write only its autoscaling alarms. How to apply it and pick the limits:
+# docs/architecture/deploy.md § Alarms.
+#
+# Without AlarmTopicArn there are no alarms, only the two log counts, which show what an
+# ordinary day looks like.
+
+Description: >-
+  canopy-web's CloudWatch alarms (5xx rate, ERROR log lines, no healthy targets,
+  refused credential requests), sent to one SNS topic.
+
+Parameters:
+  AlarmTopicArn:
+    Type: String
+    Default: ''
+    Description: The SNS topic the alarms and their recoveries go to. Empty means no alarms.
+  TargetGroupFullName:
+    Type: String
+    AllowedPattern: 'targetgroup/.+/.+'
+    Description: The end of canopy-web's target group ARN, from "targetgroup/" on.
+  LoadBalancerFullName:
+    Type: String
+    Default: app/labs-jj-alb/ffecbe258260c7ee
+    Description: The end of the shared ALB's ARN, after "loadbalancer/".
+  LogGroupName:
+    Type: String
+    Default: /ecs/labs-jj-canopy-web
+  ServerErrorPercent:
+    Type: Number
+    Default: 5
+    Description: Alarm when at least this share of requests is answered 5xx for 10 minutes.
+  ErrorLinesPer5Minutes:
+    Type: Number
+    Default: 25
+    Description: Alarm when at least this many ERROR lines are written in each of two 5-minute periods.
+  RefusedCredentialsPer15Minutes:
+    Type: Number
+    Default: 50
+    Description: Alarm when at least this many credential requests are refused in 15 minutes.
+
+Conditions:
+  HasTopic: !Not [!Equals [!Ref AlarmTopicArn, '']]
+
+Resources:
+  # --- Counted from the log lines (apps/common/log_format.py writes the fields) ---
+  ErrorLines:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroupName
+      FilterPattern: '{ $.severity = "ERROR" || $.severity = "CRITICAL" }'
+      MetricTransformations:
+        - { MetricNamespace: canopy-web, MetricName: ErrorLines, MetricValue: '1', DefaultValue: 0 }
+
+  # A machine or a login refused an agent's secrets, AWS keys or machine login.
+  RefusedCredentialRequests:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroupName
+      FilterPattern: >-
+        { ($.status_code = 401 || $.status_code = 403) && ($.request = "*/credentials/resolve" ||
+        $.request = "*/aws-credentials" || $.request = "*/machine-login") }
+      MetricTransformations:
+        - { MetricNamespace: canopy-web, MetricName: RefusedCredentials, MetricValue: '1', DefaultValue: 0 }
+
+  # An agent's stored login used without a machine's signature (apps/tokens/stored_login.py).
+  RefusedStoredLogins:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroupName
+      FilterPattern: '{ $.message = "stored-login refused*" }'
+      MetricTransformations:
+        - { MetricNamespace: canopy-web, MetricName: RefusedCredentials, MetricValue: '1', DefaultValue: 0 }
+
+  # --- The alarms ---
+  ServerErrorRate:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasTopic
+    Properties:
+      AlarmName: canopy-web-5xx-rate
+      AlarmDescription: canopy-web answers too many requests with a 5xx. Start with scripts/logs.py errors.
+      Metrics:
+        - Id: rate
+          # Under 50 requests, one failure is a large share of nothing.
+          Expression: IF(requests >= 50, 100 * FILL(errors, 0) / requests, 0)
+          Label: 5xx, % of requests
+        - Id: errors
+          ReturnData: false
+          MetricStat:
+            Stat: Sum
+            Period: 300
+            Metric:
+              Namespace: AWS/ApplicationELB
+              MetricName: HTTPCode_Target_5XX_Count
+              Dimensions:
+                - { Name: TargetGroup, Value: !Ref TargetGroupFullName }
+                - { Name: LoadBalancer, Value: !Ref LoadBalancerFullName }
+        - Id: requests
+          ReturnData: false
+          MetricStat:
+            Stat: Sum
+            Period: 300
+            Metric:
+              Namespace: AWS/ApplicationELB
+              MetricName: RequestCount
+              Dimensions:
+                - { Name: TargetGroup, Value: !Ref TargetGroupFullName }
+                - { Name: LoadBalancer, Value: !Ref LoadBalancerFullName }
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: !Ref ServerErrorPercent
+      EvaluationPeriods: 2
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopicArn]
+      OKActions: [!Ref AlarmTopicArn]
+
+  NoHealthyTargets:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasTopic
+    Properties:
+      AlarmName: canopy-web-no-healthy-targets
+      AlarmDescription: No canopy-web task passes the load balancer's health check, so canopy is down.
+      Namespace: AWS/ApplicationELB
+      MetricName: HealthyHostCount
+      Dimensions:
+        - { Name: TargetGroup, Value: !Ref TargetGroupFullName }
+        - { Name: LoadBalancer, Value: !Ref LoadBalancerFullName }
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 2
+      ComparisonOperator: LessThanThreshold
+      Threshold: 1
+      # With no target registered at all, the metric stops.
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopicArn]
+      OKActions: [!Ref AlarmTopicArn]
+
+  ErrorLinesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasTopic
+    Properties:
+      AlarmName: canopy-web-error-lines
+      AlarmDescription: canopy-web logs many ERROR lines. Read them with scripts/logs.py errors.
+      Namespace: canopy-web
+      MetricName: ErrorLines
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: !Ref ErrorLinesPer5Minutes
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopicArn]
+      OKActions: [!Ref AlarmTopicArn]
+
+  RefusedCredentialsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasTopic
+    Properties:
+      AlarmName: canopy-web-refused-credentials
+      AlarmDescription: >-
+        Many requests for an agent's credentials are refused. See who with scripts/logs.py refused.
+      Namespace: canopy-web
+      MetricName: RefusedCredentials
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: !Ref RefusedCredentialsPer15Minutes
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopicArn]
+      OKActions: [!Ref AlarmTopicArn]

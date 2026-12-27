@@ -15,7 +15,8 @@ JSX file, so an existing web UI runs in canopy almost unchanged (docs/architectu
 * **Served like the dynamic-view frame** (`apps/dynamic_views/frame.py`): `BundleMiddleware`
   answers `/app-bundles/…` before sessions and auth, so no cookie is set or read; every response
   carries `csp` with `sandbox allow-scripts allow-forms`, so a file is opaque-origin even opened
-  top-level. Scripts only from this bundle's own path and canopy's bundle client, no `eval`;
+  top-level. Scripts only from this bundle's own path, canopy's bundle client and, file by file, the PDF
+  reader behind `canopy.pdf` (`PDF_ENTRY`), no `eval`;
   `connect-src` only this bundle's own files (a page may fetch its JSON or templates, never data);
   everything else goes through the `canopy.*` bridge to the page that framed it. `allow-forms` (with
   `form-action 'none'`) only so a `<form>`'s submit EVENT fires, which existing UIs rely on; nothing
@@ -43,7 +44,7 @@ from django.urls import get_script_prefix
 from django.utils import timezone
 
 from apps.embedding.extension import extension_origins
-from apps.embedding.views_embed import embed_ancestors
+from apps.embedding.views_embed import embed_ancestors, entry_scripts
 from apps.mcp_apps_host.views_mcp_apps import host_origins
 
 from .models import AppBundle, AppBundleBlob
@@ -51,8 +52,12 @@ from .models import AppBundle, AppBundleBlob
 PREFIX = "/app-bundles/"
 CLIENT_PATH = "/app-bundles/client.js"
 CLIENT_FILE = Path(__file__).with_name("bundle_client.js")
+#: canopy's PDF reader for `canopy.pdf.text`, the one a JSX page uses. The client imports it on the first call.
+PDF_ENTRY = "src/dynamicViews/frame/bundlePdf.ts"
 
 MAX_BUNDLE_BYTES = 10 * 1024 * 1024
+#: A file arrives as base64 inside one request (`DATA_UPLOAD_MAX_MEMORY_SIZE`), so about 1.9 MB is the most one
+#: can be sent as: what the guide and the refusal (`apps/api/api.py`) say. This is the bound on one already stored.
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_FILES = 1000
 MAX_PATH = 200
@@ -238,10 +243,12 @@ def csp(request: HttpRequest, bundle_id: str, nonce: str | None = None) -> str:
     client = " ".join(f"{o}{prefix}{CLIENT_PATH}" for o in origins)
     framers = " ".join(dict.fromkeys([*origins, *extension_origins(), *embed_ancestors(request)]))
     inline = f"'nonce-{nonce}' " if nonce else ""
+    # Only a document runs scripts, and of canopy's build it may run only the PDF reader's own files.
+    reader = "".join(f" {o}{prefix}/{f}" for o in origins for f in entry_scripts(PDF_ENTRY)[1]) if nonce else ""
     return "; ".join([
         "sandbox allow-scripts allow-forms",
         "default-src 'none'",
-        f"script-src {inline}{client} {own}",
+        f"script-src {inline}{client} {own}{reader}",
         f"style-src {own} 'unsafe-inline'",
         f"font-src {own} data:",
         f"img-src {own} data: blob:",
@@ -258,8 +265,10 @@ def csp(request: HttpRequest, bundle_id: str, nonce: str | None = None) -> str:
 
 def _inject(html: bytes, nonce: str, origins: list[str], client_src: str) -> bytes:
     """canopy's client, first thing in the document, so it runs before the page's own scripts."""
-    config = json.dumps(origins).replace("<", "\\u003c")
-    tag = (f'<script nonce="{nonce}">window.CANOPY_DV = {{ origins: {config} }};</script>'
+    pdf = entry_scripts(PDF_ENTRY)[0]
+    config = json.dumps({"origins": origins, "pdf": f"{get_script_prefix().rstrip('/')}/{pdf}" if pdf else None}
+                        ).replace("<", "\\u003c")
+    tag = (f'<script nonce="{nonce}">window.CANOPY_DV = {config};</script>'
            f'<script nonce="{nonce}" src="{client_src}"></script>').encode()
     for pattern in (_HEAD, _HTML_TAG, _DOCTYPE):
         m = pattern.search(html)

@@ -24,6 +24,8 @@ from .models import BRAIN_RUN_KEY, BrainRun
 from .schemas import (
     BrainEmitIn,
     BrainEmitOut,
+    BrainLinkIn,
+    BrainLinkOut,
     BrainMarkIn,
     BrainMarkOut,
     BrainReadOut,
@@ -123,7 +125,9 @@ def brain_emit(request: HttpRequest, payload: BrainEmitIn) -> dict:
     message this run read, or the whole output is refused (422) naming the piece and why: fix it and emit again. The
     words are scrubbed. The same output twice is one, and one whose `key` matches an open finding of this learner and
     subject (or one dismissed lately, which stays dismissed), or that names one by `same_as`, folds into it
-    (`folded`). Past the run's budget of outputs a new one is refused (422). A `finding` needs its `judgment` (422)."""
+    (`folded`). A repeat of a finding already `done` is a new one that came back, unless all it quotes was written before
+    it was done: then it folds into the done one, which stays done. Past the run's budget of outputs a new one is
+    refused (422). A `finding` needs its `judgment` (422)."""
     run, turn = _run_of(request)
     if payload.kind == findings.FINDING and payload.judgment is None:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=(
@@ -138,6 +142,23 @@ def brain_emit(request: HttpRequest, payload: BrainEmitIn) -> dict:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return {"id": out.pk, "state": getattr(out, "state", "linked"), "folded": bool(getattr(out, "folded", False)),
             "status": getattr(out, "status", ""), "recurs_of": getattr(out, "recurs_of_id", None)}
+
+
+@router.post("/brain/run/link", response={200: BrainLinkOut, **refusals(403, 404, 422)},
+             summary="Link a finding of this run to the work on it")
+@gate("caller-token", kind="action")  # the caller token of a turn in a brain run only, a finding that run itself saw last
+def brain_link_fix(request: HttpRequest, payload: BrainLinkIn) -> dict:
+    """For a turn in a learning run: put the pull request or task you made for a finding on it, by its id alone. Only a
+    finding this run emitted, or folded a repeat into, that no other run has seen since, also when it was
+    marked done meanwhile. Its words, sources and judgment stay as they are and no sighting is counted. The ids are in this run's `open_findings`
+    (`who_is_asking`) if you no longer have them."""
+    run, _turn = _run_of(request)
+    out = findings.add_link(run, payload.output, payload.link)
+    if out is None:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=(
+            f"output {payload.output} is not a finding this run was the last to see, or it was dismissed or withdrawn: "
+            "nothing was written"))
+    return {"id": out.pk, "link": out.judgment["link"]}
 
 
 @router.post("/brain/run/prediction", response={200: BrainMarkOut, **refusals(403, 404, 422)},

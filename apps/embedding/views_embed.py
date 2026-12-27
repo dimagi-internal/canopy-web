@@ -102,6 +102,26 @@ def entry_assets(entry_key: str) -> tuple[str | None, list[str]]:
     # stylesheet, and emitting it twice is a wasted request.
     return entry["file"], list(dict.fromkeys(css))
 
+
+def entry_scripts(entry_key: str) -> tuple[str | None, list[str]]:
+    """`(entry js, every js file it can load)`, static and dynamic imports alike, from the build manifest:
+    what a policy must name for a document to run that entry and nothing else of the build."""
+    manifest = _manifest()
+    if entry_key not in manifest:
+        return None, []
+    files: list[str] = []
+    todo, seen = [entry_key], set()
+    while todo:
+        key = todo.pop(0)
+        chunk = manifest.get(key)
+        if key in seen or not chunk:
+            continue
+        seen.add(key)
+        files.append(chunk["file"])
+        todo += [*chunk.get("imports", []), *chunk.get("dynamicImports", [])]
+    return manifest[entry_key]["file"], files
+
+
 #: The shell is a LOADER, not the app: it carries the server-known facts the
 #: frame cannot safely learn any other way (which app, and which origins may
 #: talk to it) and then hands over to the bundle. The `ready` handshake lives

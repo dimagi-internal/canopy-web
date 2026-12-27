@@ -51,6 +51,7 @@ GITHUB = "github."
 WORDS = {
     "disk": "disk space", "claude.version": "Claude Code updates", "claude_cli": "Claude Code",
     "claude": "Claude", "shared_env": "tool updates", "update": "Canopy updates",
+    "acp_adapter": "agent adapter updates",
     "updater_clone": "Canopy updates", "code_clone": "Canopy updates", "plugins": "agent plugins",
     "clones": "agents' code", "clone": "an agent's code", "prepare": "an agent's setup", "env": "an agent's settings",
     "zk": "an agent's locked settings", "secrets": "agents' secrets", "bootstrap": "machine setup",

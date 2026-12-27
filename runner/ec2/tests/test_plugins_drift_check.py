@@ -247,7 +247,7 @@ def updater(cloud_runner, monkeypatch, tmp_path):
     script.write_text("def refresh_plugin(): ...\n")
     monkeypatch.setattr(cloud_runner, "_canopy_fleet_updater", lambda: script)
     calls, logs = [], []
-    monkeypatch.setattr(cloud_runner, "_log", logs.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logs.append(m))
 
     def answer(rc, out):
         def run(argv, **kw):

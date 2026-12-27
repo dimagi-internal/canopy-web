@@ -168,7 +168,7 @@ def test_no_file_in_the_clone_or_the_session_worktree_holds_the_token(box):
 def test_a_failing_fetch_that_echoes_the_token_is_redacted_in_the_log_the_record_and_the_health(box, monkeypatch):
     mod, _, clone, tmp, log, confined_env = box
     logs: list[str] = []
-    monkeypatch.setattr(mod, "_log", logs.append)
+    monkeypatch.setattr(mod, "_log", lambda m, **_k: logs.append(m))
     (tmp / "shim" / "fail").write_text("")
 
     mod._turn_cwd(CHAT, "t1", env=confined_env)

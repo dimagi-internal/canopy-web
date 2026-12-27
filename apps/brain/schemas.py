@@ -443,6 +443,19 @@ class BrainMarkIn(StrictModel):
     why: str = Field(min_length=5, max_length=600, description="What showed it, in a sentence.")
 
 
+class BrainLinkIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    output: int = Field(description="The finding, by the id `brain_emit` answered (also in `open_findings`).")
+    link: str = Field(max_length=500, pattern=r"^https://\S+$", description="The PR or task on it: its full https:// "
+                      "address.")
+
+
+class BrainLinkOut(StrictModel):
+    id: int
+    link: str
+
+
 class BrainMarkOut(StrictModel):
     id: int
     held: bool
@@ -507,7 +520,7 @@ class BrainEmitOut(StrictModel):
     folded: bool = Field(False, description="It was a repeat, folded into an existing output (`id`).")
     status: str = Field("", description="Where the output stands: `dismissed` when this repeat folded into a finding "
                         "the people dismissed lately (it stays dismissed: do not raise it again unless something "
-                        "changed).")
+                        "changed), `done` when it folded into a finished one because all it quotes is from before that.")
     recurs_of: int | None = Field(None, description="A new output that repeats a finding already `done`: that one's "
                                   "id (it came back after it was acted on).")
 

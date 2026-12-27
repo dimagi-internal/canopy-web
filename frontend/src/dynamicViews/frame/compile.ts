@@ -23,12 +23,16 @@ const HOOKS = {
   Fragment: React.Fragment,
 }
 
+/** Sucrase replaces `<div` where it stands, so a tag written right after a keyword (`return<div>`, as a
+ *  minifier leaves it) joins it: `returnReact.createElement(`, a name nobody defined. Part them again. */
+const JOINED = /(?<![\w$.])(return|yield|case|typeof|void|delete|default|else|await|throw|in|of|new|instanceof|do|extends)(?=React\.(?:createElement\(|Fragment\b))/g
+
 export function transpile(code: string): string {
   return transform(code, {
     transforms: ['jsx', 'typescript'],
     jsxRuntime: 'classic',
     production: true,
-  }).code
+  }).code.replace(JOINED, '$1 ')
 }
 
 export function compile(code: string, name: 'View' | 'Fill' = 'View'): ViewComponent {

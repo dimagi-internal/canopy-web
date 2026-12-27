@@ -92,7 +92,7 @@ def test_the_refresh_borrows_nothing_when_the_turn_has_its_own_or_the_box_is_sen
 def test_a_fetch_that_fails_is_logged_and_turns_the_clones_check_amber(box, monkeypatch):
     mod, origin, clone, tmp = box
     logs: list[str] = []
-    monkeypatch.setattr(mod, "_log", logs.append)
+    monkeypatch.setattr(mod, "_log", lambda m, **_k: logs.append(m))
     _git("remote", "set-url", "origin", str(tmp / "gone"), cwd=clone)   # a repo it cannot reach
     assert mod._fetch_clone(clone, dict(CONFINED_ENV)) is False
     assert any("could not update" in line and "trellis" in line for line in logs)
