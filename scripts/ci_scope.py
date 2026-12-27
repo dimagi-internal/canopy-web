@@ -5,6 +5,7 @@
                                          # a PR's: which tests read the docs it changed (`doc_readers`),
                                          # and which tests on a real machine it waits for (`REAL_MACHINES`)
     python3 scripts/ci_scope.py --doc-checks    # the docs' own checks, as arguments for pytest
+    python3 scripts/ci_scope.py --frontend-reads    # what the frontend's code reads outside frontend/
 
 Every suite runs unless EVERY changed file is somewhere listed below as unable to affect it, so a
 new directory, a dependency or a workflow change runs everything. So does any doubt: GitHub not
@@ -31,6 +32,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+#: What the frontend's code reads outside frontend/ (tests/test_ci_scope.py): a change to one runs its tests, on
+#: the PR and in the queue.
+FRONTEND_READS = ("apps/workspace_apps/bundled/", "apps/workspace_apps/bundle_client.js",
+                  "apps/workspaces/permissions.py", "docs/vault/")
 #: suite -> (where a change cannot affect it, the exceptions inside those places). A path ending
 #: in "/" is a directory, any other a file.
 CANNOT_AFFECT: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -40,10 +45,9 @@ CANNOT_AFFECT: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("apps/", "config/", "templates/", "tests/", "frontend/", "site/", "docs/"),
         ("docs/vault/", "docs/architecture/deploy.md", "docs/architecture/runner-jobs.md"),
     ),
-    # The exceptions are what its tests import from outside frontend/ (tests/test_ci_scope.py).
     "frontend": (
         ("apps/", "config/", "templates/", "tests/", "runner/", "docs/"),
-        ("apps/workspace_apps/", "apps/workspaces/permissions.py", "docs/vault/"),
+        FRONTEND_READS,
     ),
     # Its fake runner is built on the real runner's client, and its seed on the test fixtures.
     "browser": (("tests/", "runner/", "docs/"), ("tests/fixtures/", "runner/canopy_runner/canopy_runner/")),
@@ -212,5 +216,8 @@ def main() -> int:
 if __name__ == "__main__":
     if sys.argv[1:] == ["--doc-checks"]:
         print(*DOC_CHECKS)
+        sys.exit()
+    if sys.argv[1:] == ["--frontend-reads"]:
+        print(*FRONTEND_READS)
         sys.exit()
     sys.exit(pr_main(sys.stdin.read().split()) if sys.argv[1:] == ["--pr"] else main())

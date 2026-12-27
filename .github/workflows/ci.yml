@@ -689,11 +689,14 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           ALL=$(git diff --name-only --diff-filter=d "$BASE_SHA"...HEAD -- frontend/)
+          # A bundled app's pages, the vault's vectors: `related` cannot follow a file read as text.
+          OUTSIDE=$(git diff --name-only "$BASE_SHA"...HEAD -- $(python3 scripts/ci_scope.py --frontend-reads))
+          if [ -n "$OUTSIDE" ]; then echo "outside=true" >> "$GITHUB_OUTPUT"; fi
           SRC=$(echo "$ALL" | grep -E '^frontend/.*\.(ts|tsx|js|jsx|mts|css)$' \
             | grep -vE '^frontend/(vite|vitest)[^/]*\.config\.' | sed 's#^frontend/##' | tr '\n' ' ' || true)
           if echo "$ALL" | grep -qE '^frontend/(package(-lock)?\.json|tsconfig[^/]*\.json|vite[^/]*\.config\.[a-z]+)$'; then
             echo "mode=all" >> "$GITHUB_OUTPUT"
-          elif [ -n "$ALL" ]; then
+          elif [ -n "$ALL$OUTSIDE" ]; then
             echo "mode=related" >> "$GITHUB_OUTPUT"
           else
             echo "mode=none" >> "$GITHUB_OUTPUT"
@@ -730,11 +733,14 @@ jobs:
       # A convention test reads the whole source tree, not an import, so `related` never
       # picks it, and a break showed up first in the merge queue. Every test file that
       # walks the source runs here (about 25s), found by what it calls: a new one needs no edit.
-      - name: Vitest (every test that walks the source)
+      # So does every one that reads a file outside frontend/, when the PR changes such a file (10s).
+      - name: Vitest (every test that walks the source, or reads what changed outside it)
         if: steps.changed.outputs.mode == 'related'
         working-directory: frontend
+        env:
+          OUTSIDE: ${{ steps.changed.outputs.outside }}
         run: |
-          WALKERS=$(grep -rlE 'readdirSync|globSync|import\.meta\.glob' src --include='*.test.ts' --include='*.test.tsx' | grep -v '\.advisory\.')
+          WALKERS=$(grep -rlE "readdirSync|globSync|import\.meta\.glob${OUTSIDE:+|\.\./(apps|docs)/}" src --include='*.test.ts' --include='*.test.tsx' | grep -v '\.advisory\.')
           npx vitest run $WALKERS
 
       # The slow-runner model (docs/architecture/testing.md § Frontend tests) on the test

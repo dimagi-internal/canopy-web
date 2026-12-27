@@ -31,6 +31,8 @@ EVERYTHING = set(ci_scope.CANNOT_AFFECT)
     (["tests/test_agents.py"], {"backend"}),
     (["docs/architecture/testing.md"], set()),
     (["docs/vault/zk-v3/zk_v3_vectors.json"], {"packages", "frontend"}),
+    (["apps/workspace_apps/bundled/hiring/pages/today.jsx"], {"backend", "frontend", "browser"}),
+    (["apps/workspace_apps/services.py"], {"backend", "browser"}),
     # One file is enough to need a suite, whatever the others are.
     (["docs/a.md", "frontend/src/App.tsx", "apps/agents/models.py"], {"backend", "frontend", "browser"}),
 ])
