@@ -363,4 +363,5 @@ def test_the_reason_a_person_gives_reaches_the_learners_next_run(w):
         context.document(run)))
     assert put(status="open")["status_why"] == ""                             # undone: the reason goes with it
     long = put(status="dismissed", why="x" * 900)["status_why"]
-    assert len(long) == 900 and "cut; `get_output`" in context._dismissed_lines(context.document(run))[1]
+    assert len(long) == 900 and "cut; whole in `brain_run`" in context._dismissed_lines(context.document(run))[1]
+    assert context.document(run)["dismissed_findings"][0]["why"] == long       # and it is: a run cannot open `get_output`

@@ -291,17 +291,23 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
     return sorted(rows, key=lambda o: o["faded"])                   # stable: newest first within fresh and faded
 
 
-@router.get("/brain/outputs/{output_id}", response={200: BrainOutputOut, **refusals(404)},
+@router.get("/brain/outputs/{output_id}", response={200: BrainOutputOut, **refusals(403, 404)},
             summary="One thing learning produced, whole")
 @gate("authenticated")  # visible_to: its class's audience, never wider
 def get_output(request: HttpRequest, output_id: int) -> dict:
-    """One learning output you may read, evidence included, by the rule of the list (`list_outputs`)."""
+    """One learning output you may read, evidence included, by the rule of the list (`list_outputs`). Not for a
+    learning run's own turn, which works from what its context gives of each finding (403)."""
     as_person = manager_leg_open(request)
-    acting = None if as_person else actor_mod.resolve(request)[0]
+    acting, why = (None, "") if as_person else actor_mod.resolve(request)
     acting = acting if acting is not None and acting.is_agent else None
     out = (outputs.visible_to(request.user, as_person=as_person, acting=acting)
            .select_related("capability", "status_by", "run__session__agent")
            .filter(workspace_id__in=scope.of_request(request), pk=output_id).first())
+    if out is None and why == "brain_run":     # said whether or not there is such an output, so it tells nothing of one
+        raise ProblemError(403, "A learning run does not read findings whole", type_=TYPE_FORBIDDEN,
+                           detail="a run learns from the sessions it is given, never from what other runs concluded: "
+                                  "use the id, key, title and `why` of its `open_findings` (who_is_asking, "
+                                  "`brain_run`), and fold a repeat with that key or `same_as`")
     if out is None:
         raise ProblemError(404, "No such output", type_=TYPE_NOT_FOUND)
     return outputs_out(request.user, [out], as_person=as_person, acting=acting)[0]

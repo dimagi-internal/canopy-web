@@ -234,6 +234,15 @@ def test_a_learning_runs_own_turn_may_manage_nothing(w, name):
     assert "learning run" in r.json()["title"]
 
 
+def test_a_learning_run_is_told_why_it_may_not_open_a_finding(w):
+    """The same words for a finding there is and one there is not; the agent's ordinary turn opens it."""
+    url, token = "/api/w/connect/brain/outputs/{}", _run_login(w)
+    there, missing = (Client().get(url.format(pk), **bearer_headers(token)) for pk in (w["finding"].pk, 987654))
+    assert there.status_code == missing.status_code == 403, (there.content[:300], missing.content[:300])
+    assert there.json()["detail"] == missing.json()["detail"] and "open_findings" in there.json()["detail"]
+    assert Client().get(url.format(w["finding"].pk), **bearer_headers(_login(w))).status_code == 200
+
+
 @pytest.mark.parametrize("name", ROUTE_NAMES)
 def test_an_agents_stored_token_is_refused(w, name):
     r = _call(w, name, pat_token(w["cee"].user))
