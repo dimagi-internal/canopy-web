@@ -39,3 +39,4 @@ class UsageReportIn(Schema):
 class UsageReportOut(Schema):
     stored: int
     matched: int
+    unknown: list[str] = Field(default_factory=list, description="The sessions canopy has no record of, not kept.")

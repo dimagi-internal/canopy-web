@@ -1206,6 +1206,13 @@ LOGGING = {
             "level": "INFO",
             "propagate": False,
         },
+        # Token reports at INFO: one line per report, with the ids of the sessions
+        # canopy did not know. The only trace of tokens that were not kept.
+        "apps.harness.usage": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
         # Memory search at INFO: one "hcp search:" line per search (how many
         # entries were scored, how many returned, the closest meaning, the
         # embedding call's time). Says nothing of what the entries say.

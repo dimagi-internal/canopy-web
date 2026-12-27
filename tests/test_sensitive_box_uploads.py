@@ -55,7 +55,7 @@ def _bound_session(owner, runner):
 
 def test_an_unknown_session_on_a_sensitive_box_is_never_kept(owner):
     box = _box(owner, sensitive=True)
-    assert usage.record(box, [_report("leftover")]) == {"stored": 0, "matched": 0}
+    assert usage.record(box, [_report("leftover")]) == {"stored": 0, "matched": 0, "unknown": ["leftover"]}
     assert not SessionUsage.objects.exists()
 
 
