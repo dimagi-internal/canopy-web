@@ -519,9 +519,22 @@ def test_a_reply_that_waits_on_a_person_asks_something(reply):
     "Turn complete.\n\nWaiting on you: nothing.\nDecisions: none",
     "✅ Session complete — safe to close. Nothing needs you.",
     "Posted the digest to #ds. No approvals pending.",
+    "It was already done, so nothing is left to do here and nothing needs your decision.",
+    "The change is merged. Nothing here needs you.\n\n- **Standing approval:** Otto wrote the setting down as "
+    "approval for this one action.\n- **Not tested yet:** the next update is the first real test.",
 ])
 def test_a_finished_report_asks_nothing(reply):
     assert not judging.asks_something(reply), reply
+
+
+@pytest.mark.parametrize("reply", [
+    "Nothing here needs you.\n\nShall I send it?",
+    "Nothing needs you today.\n\n- Fizzy needs your yes to push the fix.",
+    "Nothing needs you except this:\n- Approve the four CI nudges.",
+    "Nothing else needs you.\n- Approve the four CI nudges.",
+])
+def test_a_reply_that_says_nothing_needs_you_and_still_asks_is_an_ask(reply):
+    assert judging.asks_something(reply), reply
 
 
 def test_the_waiting_line_is_the_handoff_reason():

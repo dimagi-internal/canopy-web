@@ -36,8 +36,15 @@ _ASK_PHRASES = re.compile(
 )
 #: …unless the line says there is nothing: "Waiting on you: nothing", "Decisions: none".
 _NOTHING = re.compile(r"[:—-]\s*(?:nothing|none|n/?a|no(?:thing)? (?:pending|needed|open))\b|"
-                      r"\bnothing (?:needs|is waiting on) you\b|\bno (?:decisions?|approvals?) (?:needed|pending)\b",
+                      r"\bnothing (?:needs|is waiting on) you\b|\bno (?:decisions?|approvals?) (?:needed|pending)\b|"
+                      r"\bnothing (?:here )?needs your (?:decision|approval|input|ok|review)\b"
+                      r"(?! (?:except|but|until|unless)\b)",
                       re.IGNORECASE)
+#: The whole reply saying so ("Nothing here needs you."): then a line that only MENTIONS an approval or a
+#: decision ("Otto wrote it down as standing approval") reports one. A question, or a line that names
+#: what it wants of you (`_DIRECT`), still asks.
+_ALL_CLEAR = re.compile(r"\bnothing (?:here )?(?:needs|is waiting on) you\b(?!\W+(?:except|but|until|unless)\b)",
+                        re.IGNORECASE)
 
 
 def _asking_lines(text: str) -> list[str]:
@@ -54,6 +61,8 @@ def _asking_lines(text: str) -> list[str]:
             continue
         if "?" in ln or _ASK_PHRASES.search(ln):
             out.append(ln)
+    if _ALL_CLEAR.search(whole):
+        out = [ln for ln in out if "?" in ln or _STATUS_LINE.search(ln) or _DIRECT.search(ln)]
     return out
 
 
