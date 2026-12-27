@@ -32,11 +32,24 @@ def test_every_file_its_suites_can_fail_on_makes_a_pr_wait():
     assert [p for p in paths if not any(fnmatch(f, p) for f in ci_scope._tracked())] == []
 
 
-@pytest.mark.parametrize(("path", "waits"), [
-    ("runner/canopy_runner/canopy_runner/main.py", "true"), ("runner/canopy_acp/tests/test_client.py", "true"),
-    ("runner/canopy_runner/README.md", "false"), ("runner/ec2/cloud_runner.py", "false"), ("apps/agents/models.py", "false"),
+@pytest.mark.parametrize(("path", "suites", "installer"), [
+    ("runner/canopy_runner/canopy_runner/main.py", "true", "false"),
+    ("runner/canopy_acp/tests/test_client.py", "true", "false"),
+    ("runner/canopy_runner/canopy_runner/self_update.py", "true", "true"),
+    ("runner/packaging/windows/canopy-runner.iss", "true", "true"),
+    ("runner/canopy_runner/README.md", "false", "false"), ("runner/ec2/cloud_runner.py", "false", "false"),
+    ("apps/agents/models.py", "false", "false"),
 ])
-def test_only_the_runners_code_makes_a_pr_wait(path, waits, capsys, monkeypatch):
+def test_only_the_runners_code_makes_a_pr_wait_and_only_the_installers_for_long(path, suites, installer, capsys, monkeypatch):
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     ci_scope.pr_main([path])
-    assert f"windows={waits}" in capsys.readouterr().out.splitlines()
+    assert {f"windows={suites}", f"windows_installer={installer}"} <= set(capsys.readouterr().out.splitlines())
+
+
+def test_the_slow_installer_test_runs_nightly_and_for_a_pr_that_changes_it():
+    jobs = yaml.safe_load((ROOT / WORKFLOW).read_text())["jobs"]
+    assert "if" not in jobs["unit"]
+    assert jobs["lifecycle"]["if"] == "github.event_name != 'pull_request' || inputs.installer"
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    # Not "false" is yes: a list that could not be made runs everything.
+    assert ci["pr-windows"]["with"] == {"installer": "${{ needs.pr-fast-checks.outputs.windows_installer != 'false' }}"}

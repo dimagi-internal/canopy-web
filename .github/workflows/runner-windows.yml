@@ -5,9 +5,10 @@ name: Runner on Windows
 # runner check runs on Linux, where `platform_jobs.is_windows()` is False and none of
 # the Windows code paths execute.
 #
-# WHEN IT RUNS: on a pull request that changes the runner's code (scripts/ci_scope.py
-# `REAL_MACHINES`), where ci.yml's required check waits for it, and nightly. Not in the merge
-# queue, and no second time on main.
+# WHEN IT RUNS: on a pull request, where ci.yml's required check waits for it, and nightly. A
+# change to the runner's code runs the unit suites (about 4 minutes); only a change to the
+# installer runs the installer's life too (about 12). scripts/ci_scope.py `REAL_MACHINES` names
+# the files. Not in the merge queue, and no second time on main.
 
 on:
   schedule:
@@ -17,6 +18,11 @@ on:
   workflow_dispatch:
   # From ci.yml's required check. Its own `pull_request` or `push` would be a second run nobody waits for.
   workflow_call:
+    inputs:
+      installer:
+        description: Run the installer's life too, not only the unit suites.
+        type: boolean
+        required: true
 
 permissions:
   contents: read
@@ -63,6 +69,8 @@ jobs:
 
   lifecycle:
     name: Installer lifecycle (Windows)
+    # `inputs` is empty on the nightly run and a manual one, which run everything.
+    if: github.event_name != 'pull_request' || inputs.installer
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:

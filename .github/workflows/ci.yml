@@ -457,6 +457,7 @@ jobs:
       turn_broker: ${{ steps.changes.outputs.turn_broker }}
       job_broker: ${{ steps.changes.outputs.job_broker }}
       windows: ${{ steps.changes.outputs.windows }}
+      windows_installer: ${{ steps.changes.outputs.windows_installer }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -802,13 +803,15 @@ jobs:
     if: github.event_name == 'pull_request' && needs.pr-fast-checks.outputs.job_broker != 'false'
     uses: ./.github/workflows/job-broker-systemd.yml
 
-  # The runner's own suites and its installer on real Windows, the same way: about 12 minutes, on two machines.
-  # On the PR and not in the queue, where that would hold up every entry behind it.
+  # The runner's own suites on real Windows, the same way: about 4 minutes. Its installer too, about 12, only when
+  # the PR changes that. On the PR and not in the queue, where it would hold up every entry behind it.
   pr-windows:
     name: Runner on Windows
     needs: pr-fast-checks
     if: github.event_name == 'pull_request' && needs.pr-fast-checks.outputs.windows != 'false'
     uses: ./.github/workflows/runner-windows.yml
+    with:
+      installer: ${{ needs.pr-fast-checks.outputs.windows_installer != 'false' }}
 
   test-backend-gate:
     name: Backend tests

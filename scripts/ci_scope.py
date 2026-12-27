@@ -62,13 +62,21 @@ BROKERS = {
     "job_broker": (*_EVERY_BROKER, ".github/workflows/job-broker-systemd.yml", "runner/ec2/job_broker.py",
                    "runner/ec2/tests/job_broker_on_systemd.py"),
 }
-#: Every run on a real machine a PR waits for when it changes one of these files, its docs aside. The Windows one runs
-#: all of the runner's own suites, so it has all of their code: a file left out could break it for the next PR.
+#: What the Windows installer's test runs: the installer, and the runner's own code that sets it up and updates it.
+_WINDOWS_INSTALLER = (
+    ".github/workflows/runner-windows.yml", "runner/packaging/windows/*", "runner/packaging/smoke/*windows*",
+    "runner/packaging/build_payload.py", "runner/packaging/manifest.py", "runner/packaging/versions.json",
+    "runner/canopy_runner/scripts/*.ps1",
+    *(f"runner/canopy_runner/canopy_runner/{name}.py"
+      for name in ("bundle", "platform_jobs", "self_update", "setup_cmd", "update")),
+)
+#: Every run on a real machine a PR waits for when it changes one of these files, its docs aside. `windows` runs all of
+#: the runner's own suites, so it has all of their code: a file left out could break it for the next PR.
+#: `windows_installer` adds the slow test of the installer to that run.
 REAL_MACHINES = {
     **BROKERS,
-    "windows": (".github/workflows/runner-windows.yml", "runner/canopy_runner/*", "runner/canopy_acp/*",
-                "runner/packaging/windows/*", "runner/packaging/smoke/*windows*", "runner/packaging/build_payload.py",
-                "runner/packaging/manifest.py", "runner/packaging/versions.json"),
+    "windows": (*_WINDOWS_INSTALLER, "runner/canopy_runner/*", "runner/canopy_acp/*"),
+    "windows_installer": _WINDOWS_INSTALLER,
 }
 #: GitHub lists at most this many files in a comparison.
 MOST_FILES = 300

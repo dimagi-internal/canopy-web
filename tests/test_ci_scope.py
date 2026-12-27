@@ -108,7 +108,8 @@ def test_a_prs_changes_answer_with_their_readers_and_brokers(monkeypatch, tmp_pa
     said = _answers(monkeypatch, tmp_path, "docs/architecture/runner-jobs.md")
     assert said["others"] == "runner/ec2 tests/test_plain_jobs.py"
     assert _answers(monkeypatch, tmp_path, "apps/agents/models.py") == {
-        "turn_broker": "false", "job_broker": "false", "windows": "false", "backend": "", "others": ""}
+        "turn_broker": "false", "job_broker": "false", "windows": "false", "windows_installer": "false",
+        "backend": "", "others": ""}
     said = _answers(monkeypatch, tmp_path, "docs/a.md", "runner/ec2/turn_self_check.py")
     assert (said["turn_broker"], said["job_broker"], said["windows"]) == ("true", "false", "false")
 
