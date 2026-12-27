@@ -366,6 +366,20 @@ def _on_done(turn_id) -> None:
         tell_idle(child, turn)
 
 
+def _relay_its_closeout(turn_id) -> None:
+    from .lineage_api import relay_closeout  # noqa: PLC0415 — lineage_api is a router: loaded with the API
+
+    turn = Turn.objects.select_related("chat_session", "canopy_session").filter(pk=turn_id).first()
+    if turn is not None and turn.reported_at is not None:
+        relay_closeout(turn)
+
+
+@receiver(turn_closed, dispatch_uid="managed_child_closeout_reaches_its_parent")
+def _on_closed_out_turn_ended(sender, turn, **kwargs):
+    """Connected before the idle check below, which a relayed close-out answers."""
+    transaction.on_commit(lambda: _safely("close-out", _relay_its_closeout, turn.pk))
+
+
 @receiver(turn_closed, dispatch_uid="managed_child_parent_hears_it_went_idle")
 def _on_turn_closed(sender, turn, **kwargs):
     if turn.status == Turn.DONE:
