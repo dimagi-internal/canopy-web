@@ -49,7 +49,7 @@ uv run --extra dev python scripts/ci_local.py           # before the first push:
 uv run --extra dev python scripts/guards.py             # the structural guards, once before a PR (busy machine: --part 1/4 … 4/4, in turn)
 uv run --extra dev pytest --migrations -m needs_migrations <file>  # only a test that walks the migrations
 cd frontend && npm run build                     # frontend type check + build
-uv run python scripts/gen_api_types.py           # regenerate TS types, no server needed
+uv run --extra dev python scripts/gen_api_types.py   # regenerate TS types, no server needed
 ```
 
 - **`--nomigrations` is the default** (addopts); a `needs_migrations` test is skipped without `--migrations`. Leave the whole suite to CI, which splits it across machines.

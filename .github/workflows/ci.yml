@@ -271,7 +271,7 @@ jobs:
 
       - name: Check generated frontend types are in sync
         if: github.event_name != 'push'
-        run: uv run python scripts/gen_api_types.py --check
+        run: uv run --extra dev python scripts/gen_api_types.py --check
 
       # A pure function of the migrations, the settings and the pinned dependencies, so it is
       # built once per distinct set of them, on the push to main; a merge_group ref reads main's
@@ -568,7 +568,7 @@ jobs:
           node-version: "24"
 
       - name: Check generated frontend types are in sync
-        run: uv run python scripts/gen_api_types.py --check
+        run: uv run --extra dev python scripts/gen_api_types.py --check
 
       # A test may read a doc: a PR that changes one runs the tests whose code names it, the
       # runner's included.
