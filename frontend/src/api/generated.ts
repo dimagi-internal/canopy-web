@@ -24777,7 +24777,8 @@ export interface paths {
          *     words are scrubbed. The same output twice is one, and one whose `key` matches an open finding of this learner and
          *     subject (or one dismissed lately, which stays dismissed), or that names one by `same_as`, folds into it
          *     (`folded`). A repeat of a finding already `done` is a new one that came back, unless all it quotes was written before
-         *     it was done: then it folds into the done one, which stays done. Past the run's budget of outputs a new one is refused (422). A `finding` needs its `judgment` (422).
+         *     it was done: then it folds into the done one, which stays done. Past the run's budget of outputs a new one is
+         *     refused (422). A `finding` needs its `judgment` (422).
          */
         readonly post: operations["brain_emit"];
         readonly delete?: never;
@@ -24798,8 +24799,8 @@ export interface paths {
         /**
          * Link a finding of this run to the work on it
          * @description For a turn in a learning run: put the pull request or task you made for a finding on it, by its id alone. Only a
-         *     finding this run emitted, or folded a repeat into, that no other run has seen since, also when it was marked done meanwhile. Its words, sources and
-         *     judgment stay as they are and no sighting is counted. The ids are in this run's `open_findings`
+         *     finding this run emitted, or folded a repeat into, that no other run has seen since, also when it was
+         *     marked done meanwhile. Its words, sources and judgment stay as they are and no sighting is counted. The ids are in this run's `open_findings`
          *     (`who_is_asking`) if you no longer have them.
          */
         readonly post: operations["brain_link_fix"];
