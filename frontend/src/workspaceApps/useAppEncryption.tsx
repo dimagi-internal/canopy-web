@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Button, Loading } from 'canopy-ui/ui'
 import { Link } from 'react-router-dom'
-import { getAppVault, type AppVault, type InstalledApp } from '@/api/workspaceApps'
+import type { AppVault, InstalledApp } from '@/api/workspaceApps'
 import { useAuth } from '@/auth/AuthProvider'
 import {
-  approveVersion, changeAppKey, holdsKey, letIn, openAppVault, resealAll, setUpAppVault, waitingFor,
+  approveVersion, changeAppKey, holdsKey, letIn, liveServer, openAppVault, resealAll, setUpAppVault, waitingFor,
   type OpenApp, type Waiting,
 } from '@/vault/appVault'
 import type { Unlocked } from '@/vault/operations'
 import { usePersonTrust } from '@/vault/PersonTrustPrompt'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
+import type { PageVault } from './pageVault'
 import { IDLE_LOCK_MS, useIdleLock } from './useIdleLock'
 
 /**
@@ -20,32 +21,40 @@ import { IDLE_LOCK_MS, useIdleLock } from './useIdleLock'
  *
  * `gate` stands in for the page until the key is open and the live version is one a holder approved; `bar`
  * sits above the page after that. Both null for an app that needs no key.
+ *
+ * `page` is a test copy's own vault (`pageVault.ts`): the same screens over made-up records and test keys, all in
+ * this page, with no passkey asked.
  */
-export function useAppEncryption(workspace: string, app: InstalledApp | null, active: boolean, onStaleApp: () => void):
+export function useAppEncryption(workspace: string, app: InstalledApp | null, active: boolean, onStaleApp: () => void, page?: PageVault | null):
     { appKey: OpenApp | null; gate: ReactNode; bar: ReactNode } {
-  const on = active && !!app?.needs_key
+  const on = active && (!!page || !!app?.needs_key)
   const appKeyName = app?.key ?? ''
   const { user } = useAuth()
-  const me = String(user?.user_id ?? '')
+  const me = page ? page.me.userId : String(user?.user_id ?? '')
   const [state, setState] = useState<AppVault | null>(null)
   const [open, setOpen] = useState<OpenApp | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [left, setLeft] = useState(0)
   const [idled, setIdled] = useState(false)
-  const { unlock, element: unlockPrompt } = useVaultUnlock()
+  const { unlock: unlockMine, element: unlockPrompt } = useVaultUnlock()
+  const unlock = page ? async () => page.me : unlockMine
   const { confirm, element: trustPrompt } = usePersonTrust()
 
   useIdleLock(!!open && !busy, () => { setOpen(null); setIdled(true) })
 
+  const server = useMemo(() => page ?? liveServer(workspace, appKeyName), [page, workspace, appKeyName])
+
   const load = useCallback(async () => {
     setError('')
     try {
-      setState(await getAppVault(workspace, appKeyName))
+      const s = await server.load()
+      if (page?.opensItself) setOpen(await openAppVault(s, page.me))
+      setState(s)
     } catch (e) {
       setError(message(e))
     }
-  }, [workspace, appKeyName])
+  }, [server, page])
 
   useEffect(() => {
     setState(null)
@@ -57,7 +66,6 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
 
   if (!on || !app) return { appKey: null, gate: null, bar: null }
 
-  const ref = { workspace, key: app.key }
   const run = async (what: string, fn: () => Promise<void>) => {
     setBusy(what)
     setError('')
@@ -74,7 +82,7 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
     const todo = s.clear + s.stale
     setLeft(todo)
     if (todo) {
-      resealAll(ref, key, setLeft).then((still) => {
+      resealAll(server, key, setLeft).then((still) => {
         setLeft(0)
         if (still) setError(`${still} older record${still === 1 ? ' is' : 's are'} not encrypted with the current key yet, because `
           + `${still === 1 ? 'it does' : 'they do'} not open or ${still === 1 ? 'is' : 'are'} too large. The rest are done.`)
@@ -90,26 +98,26 @@ export function useAppEncryption(workspace: string, app: InstalledApp | null, ac
   }
   const setUp = () => run('setup', async () => {
     const who = await unlock()
-    await enter(await setUpAppVault(ref, state!, who), who)
+    await enter(await setUpAppVault(server, state!, who), who)
   })
   const unlockIt = () => run('unlock', async () => {
     const who = await unlock()
-    await enter(await getAppVault(workspace, app.key), who)
+    await enter(await server.load(), who)
   })
   const approve = () => run('approve', async () => {
     await unlock()
-    const s = await approveVersion(ref, state!, open!, app.live_version)
+    const s = await approveVersion(server, state!, open!, app.live_version)
     setState(s)
     setOpen({ ...open!, approvedVersion: app.live_version })
   })
   const admit = (w: Waiting) => run(`let-${w.target}`, async () => {
     const who = await unlock()
-    const s = await letIn(ref, await getAppVault(workspace, app.key), w, who, confirm)
+    const s = await letIn(server, await server.load(), w, who, confirm)
     if (s) setState(s)
   })
   const change = () => run('change', async () => {
     const who = await unlock()
-    const s = await changeAppKey(ref, await getAppVault(workspace, app.key), who, confirm)
+    const s = await changeAppKey(server, await server.load(), who, confirm)
     if (s) await enter(s, who)
   })
 

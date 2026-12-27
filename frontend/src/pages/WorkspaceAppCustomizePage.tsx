@@ -127,7 +127,7 @@ export default function WorkspaceAppCustomizePage() {
     setApp(a)
     const d = a.may_maintain ? await getDraft(workspace, appKey) : null
     setDraft(d)
-    setDraftApp(d ? await getInstalledApp(workspace, appKey, d.id) : null)
+    setDraftApp(d ? await getInstalledApp(workspace, appKey, { draft: d.id }) : null)
     if (a.may_maintain) setVersions(await listVersions(workspace, appKey))
     if (a.upgrade_available) {
       const store = await listAppStore(workspace)
@@ -204,7 +204,7 @@ export default function WorkspaceAppCustomizePage() {
           onPoll={async () => {
             const d = await getDraft(workspace, app.key)
             setDraft(d)
-            if (d) setDraftApp(await getInstalledApp(workspace, app.key, d.id))
+            if (d) setDraftApp(await getInstalledApp(workspace, app.key, { draft: d.id }))
           }} />
       )}
 

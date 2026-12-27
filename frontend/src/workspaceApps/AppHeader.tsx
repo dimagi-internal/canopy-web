@@ -47,6 +47,8 @@ interface Props {
   /** The app's public pages, opened in a new tab. */
   publicPages?: { href: string; live: boolean } | null
   customize?: { href: string; label: string } | null
+  /** Practice mode: open this app on made-up data of the viewer's own. */
+  practice?: { onStart: () => void; busy?: boolean } | null
   connections?: readonly DeclaredConnection[]
   /** Set on a page whose chrome may collapse: the toggle's state and its action. */
   collapse?: { folded: boolean; onToggle: () => void } | null
@@ -190,7 +192,7 @@ export function PageMenu({ menu, active, hrefFor, className }: {
 }
 
 export function AppHeader({
-  appName, appsHref, pages, menu: decl, active, hrefFor, publicPages, customize, connections, collapse, pin, style, className,
+  appName, appsHref, pages, menu: decl, active, hrefFor, publicPages, customize, practice, connections, collapse, pin, style, className,
 }: Props) {
   const menu = useMemo(() => buildMenu(pages, decl), [pages, decl])
   const many = pages.length > 1
@@ -223,12 +225,18 @@ export function AppHeader({
               {publicLabel} ↗
             </a>
           )}
+          {practice && (
+            <Button size="sm" variant="ghost" className="hidden text-muted-foreground sm:inline-flex" onClick={practice.onStart}
+                    disabled={practice.busy} title="Try this app on made-up data: nothing you do reaches the real one" data-testid="app-practice">
+              Practice
+            </Button>
+          )}
           {customize && (
             <Link to={customize.href} className={buttonVariants({ variant: 'outline' })}>
               {customize.label}
             </Link>
           )}
-          {(publicPages || customize) && (
+          {(publicPages || customize || practice) && (
             <DropdownMenu>
               <DropdownMenuTrigger aria-label="More for this app" className={clsx(ICON, 'sm:hidden')} data-testid="app-actions">
                 <Ellipsis className="h-4 w-4" aria-hidden="true" />
@@ -236,6 +244,9 @@ export function AppHeader({
               <DropdownMenuContent align="end" className="min-w-44">
                 {customize && (
                   <DropdownMenuItem className="cursor-pointer" render={<Link to={customize.href} />}>{customize.label}</DropdownMenuItem>
+                )}
+                {practice && (
+                  <DropdownMenuItem className="cursor-pointer" onClick={practice.onStart} disabled={practice.busy}>Practice on made-up data</DropdownMenuItem>
                 )}
                 {publicPages && (
                   <DropdownMenuItem className="cursor-pointer" render={<a href={publicPages.href} target="_blank" rel="noreferrer" />}>

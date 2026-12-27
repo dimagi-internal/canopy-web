@@ -154,6 +154,18 @@ class DraftInfoOut(Schema):
     space: str
 
 
+class PracticeIn(Schema):
+    #: Start with no made-up records, to try the app with files of your own.
+    empty: bool = False
+
+
+class PracticeOut(Schema):
+    id: int
+    empty: bool
+    #: When it ends by itself, and everything in it is deleted.
+    ends_at: datetime
+
+
 class AppAgentOut(Schema):
     """An agent this app offers: an agent of the app's workspace with an entry bound to it."""
     slug: str
@@ -191,6 +203,16 @@ class InstallationOut(InstallationSummaryOut):
     agents: list[AppAgentOut] = []
     #: What a member page may send to a site that frames it (`canopy.host.emit`), as the manifest declares.
     host_events: list[dict[str, Any]] = []
+    #: On a test copy only: the made-up answers its pages get where the live app asks Salesforce, Google or the
+    #: project's tasks (the manifest's `samples`). None on the live app.
+    samples: dict[str, Any] | None = None
+    #: Set when this response describes the caller's own practice (`?practice=`).
+    practice: PracticeOut | None = None
+    #: Whether the page offers practice mode: the app has made-up data, or the caller maintains it.
+    may_practice: bool = False
+    #: On a test copy or in practice: the made-up records of each encrypted collection the caller's roles read, for the page
+    #: to keep in its own memory. None on the live app.
+    page_records: dict[str, list[dict[str, Any]]] | None = None
     #: The app roles an app member may be invited to or given here (`access.app_member_roles`), for
     #: someone who maintains the app; empty otherwise.
     app_member_roles: list[str] = []
