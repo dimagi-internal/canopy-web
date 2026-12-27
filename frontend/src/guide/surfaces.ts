@@ -587,6 +587,12 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you want to change an installed app without a developer.',
   },
   {
+    path: '/w/:workspace/apps/:appKey/customize/email',
+    home: '/w/:workspace/apps',
+    title: "An app's email",
+    use: 'When an app writes to people: read and allow each message, release what is held, or stop it.',
+  },
+  {
     path: '/w/:workspace/app/:appKey/:page?',
     home: '/w/:workspace/apps',
     title: 'Public app page',

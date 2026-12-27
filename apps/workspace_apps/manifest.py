@@ -42,7 +42,7 @@ candidate's voluntary demographic answers, an offer's salary.
 Also declared here: ``bulk`` (one non-create action over up to ``MAX_BULK`` records
 in `services.py`, each handled alone), collection ``read_also`` (more roles that may
 read it whole), collection ``scope`` (record-level access, `scope.py`), effect
-``delay_param`` (hold an email back N hours; `AppScheduledEmail`, sent by a tick),
+``delay_param`` (hold an email back N hours),
 ``then`` ``link_back``, ``public.feed`` (JobPosting JSON-LD and an XML feed from
 public fields only) and ``setup`` (a maintainer's first-run checklist, at most 12
 steps). A workspace's own actions (overlay ``add_action``) may not declare ``then``
@@ -106,6 +106,7 @@ from apps.dynamic_views import services as dv_services
 from apps.workspaces import permissions as perms
 
 from . import browser, bundles, scope
+from .app_email.checks import SHORTENERS
 
 IDENT = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SLUG = re.compile(r"^[a-z][a-z0-9-]{0,38}[a-z0-9]$|^[a-z]$")
@@ -411,7 +412,8 @@ def _validate_collections(raw, roles: set[str]) -> dict:
     return out
 
 
-def _validate_effect(where: str, raw, fields: dict, settings: dict, params: dict, links: dict) -> dict:
+def _validate_effect(where: str, raw, fields: dict, settings: dict, params: dict, links: dict,
+                     collections: dict) -> dict:
     """An email the platform sends after the action: to an address ON the record
     (or one hop through a ref, or a param), worded by settings or by params the
     person wrote for this one send, optionally carrying a calendar invite and a
@@ -449,7 +451,7 @@ def _validate_effect(where: str, raw, fields: dict, settings: dict, params: dict
         out["enabled_setting"] = gate
     when = raw.get("when")
     if when is not None:
-        out["when"] = _validate_where(f"{where}.when", when, fields)
+        out["when"] = _validate_email_when(f"{where}.when", when, fields, collections)
     ics = raw.get("ics")
     if ics is not None:
         if not isinstance(ics, dict):
@@ -461,8 +463,14 @@ def _validate_effect(where: str, raw, fields: dict, settings: dict, params: dict
             _fail(f"{where}.ics.date_field", "must be a date field")
         if ics.get("duration_field") is not None and ics["duration_field"] not in fields:
             _fail(f"{where}.ics.duration_field", "must name a field of the collection")
-        out["ics"] = {k: ics[k] for k in ("date_field", "time_field", "duration_field", "location_field")
-                      if ics.get(k)}
+        if ics.get("location_field") is not None and ics["location_field"] not in fields:
+            _fail(f"{where}.ics.location_field", "must name a field of the collection")
+        if ics.get("timezone_field") is not None and fields.get(ics["timezone_field"], {}).get("type") not in ("text", "enum"):
+            _fail(f"{where}.ics.timezone_field", "must name a text field holding a zone name (Europe/London)")
+        out["ics"] = {k: ics[k] for k in ("date_field", "time_field", "duration_field", "location_field",
+                                          "timezone_field") if ics.get(k)}
+        if ics.get("cancel"):  # takes the event off the calendar it was put on
+            out["ics"]["cancel"] = True
     if raw.get("link") is not None:
         if raw["link"] not in links:
             _fail(f"{where}.link", "must name a link of this app")
@@ -479,7 +487,48 @@ def _validate_effect(where: str, raw, fields: dict, settings: dict, params: dict
             if not isinstance(raw[k], str) or not raw[k].strip() or len(raw[k]) > 80:
                 _fail(f"{where}.{k}", "must be a short text (at most 80 characters)")
             out[k] = raw[k].strip()
+    if raw.get("why") is not None:
+        if not isinstance(raw["why"], str) or not raw["why"].strip() or len(raw["why"]) > 200:
+            _fail(f"{where}.why", "must say why the person gets it, in at most 200 characters (“you applied for a job”)")
+        out["why"] = raw["why"].strip()
+    if raw.get("reminder"):  # the same words may go to the same person again, once it is not a double click
+        out["reminder"] = True
     return out
+
+
+def _validate_email_when(where: str, raw, fields: dict, collections: dict) -> dict:
+    """A `when` whose keys may also be one ref away: `{"application.do_not_email": false}`."""
+    if not isinstance(raw, dict):
+        return _validate_where(where, raw, fields)
+    near = {k: v for k, v in raw.items() if "." not in str(k)}
+    out = _validate_where(where, near, fields) if near or not raw else {}
+    for k, v in raw.items():
+        head, dot, tail = str(k).partition(".")
+        if not dot:
+            continue
+        if fields.get(head, {}).get("type") != "ref":
+            _fail(f"{where}.{k}", "'ref.field' must start with a ref field of the collection")
+        other = collections[fields[head]["collection"]]["fields"]
+        out[k] = _validate_where(f"{where}.{head}", {tail: v}, other)[tail]
+    return out
+
+
+_HOST = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+def _validate_email(raw) -> dict | None:
+    """`email: {hosts: [...]}`: the sites this app's emails may link to besides canopy's own private links."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) - {"hosts"}:
+        _fail("email", "must be {hosts: [...]}")
+    hosts = raw.get("hosts") or []
+    if not isinstance(hosts, list) or len(hosts) > 20:
+        _fail("email.hosts", "must be a list of at most 20 host names")
+    for h in hosts:
+        if not isinstance(h, str) or not _HOST.match(h) or h in SHORTENERS:
+            _fail("email.hosts", f"'{h}' is not a host name an email may link to (example.org; no link shorteners)")
+    return {"hosts": sorted(set(hosts))}
 
 
 def _validate_params(where: str, raw) -> dict:
@@ -656,7 +705,7 @@ def _validate_actions(raw, roles: set[str], collections: dict, settings: dict, l
         effects_raw = spec.get("effects") or []
         if not isinstance(effects_raw, list) or len(effects_raw) > 5:
             _fail(f"{where}.effects", "must be a list of at most 5")
-        effects = [_validate_effect(f"{where}.effects[{i}]", e, fields, settings, params, links)
+        effects = [_validate_effect(f"{where}.effects[{i}]", e, fields, settings, params, links, collections)
                    for i, e in enumerate(effects_raw)]
         if role in ("public", "link") and any("enabled_setting" not in e for e in effects):
             _fail(f"{where}.effects", "a public or link action's email must be switchable by a bool setting "
@@ -1585,6 +1634,9 @@ def validate(raw) -> dict:
     ai = _validate_ai(raw.get("ai"))
     if ai is not None:  # likewise
         out["ai"] = ai
+    email = _validate_email(raw.get("email"))
+    if email is not None:  # likewise
+        out["email"] = email
     menu = _validate_menu(raw.get("menu"), pages)
     if menu is not None:  # likewise
         out["menu"] = menu

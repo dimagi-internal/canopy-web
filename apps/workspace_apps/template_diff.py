@@ -92,7 +92,7 @@ def _looser_where(a: dict | None, b: dict | None) -> bool:
 
 
 #: What an email effect says that does not decide who gets it or how often: its words, its invite, its name.
-_EMAIL_WORDS = {"type", "subject_setting", "subject_param", "body_setting", "body_param", "ics", "name", "audience"}
+_EMAIL_WORDS = {"type", "subject_setting", "subject_param", "body_setting", "body_param", "ics", "name", "audience", "why"}
 _EMAIL_TO = {"to_field", "to_param"}  # `_recipients`
 
 

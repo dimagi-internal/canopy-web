@@ -425,9 +425,9 @@ A template update is taken as a draft (`upgrade=true`), and so is a whole new ve
   limit (`services._rate_limit`). Files use the chat-attachment bucket.
 - **Agents**: changes go through canopy's own chat and MCP tools; canopy-web holds no
   model key.
-- **Email**: sent only when `WORKSPACE_APPS_SEND_EMAIL` is on (off by default); scheduled
-  and retention ticks are registered in `apps.py`. A retention run takes each rule's
-  `services.RETENTION_BATCH` oldest due records; the preview counts all of them.
+- **Email**: an action writes stored rows and one sender sends them later, once. Off for every app until a
+  workspace admin reads its messages and turns it on. [`app-email.md`](app-email.md).
+- **Retention**: a run takes each rule's `services.RETENTION_BATCH` oldest due records; the preview counts all of them.
 
 ## Security, said plainly
 

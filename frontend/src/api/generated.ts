@@ -5190,6 +5190,183 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspace-apps/{workspace}/{key}/email": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Every email an app can send, whether it may, and what is waiting
+         * @description For the app's maintainers and admins. Each message is shown as it reads on the app's sample records.
+         */
+        readonly get: operations["get_workspace_app_email"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Turn an app's email on or off, approve its messages, set who reads replies
+         * @description On and approving are for a workspace admin who is a person; a maintainer may turn it off. Turning it off
+         *     cancels everything waiting, and nothing written while it was off is ever sent. Turning it on needs a
+         *     `reply_to` a person reads and also ends a pause. 409 when a message changed since it was read.
+         */
+        readonly patch: operations["update_workspace_app_email"];
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-apps/{workspace}/{key}/email/messages/{action}/{effect}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Approve one of an app's emails, or switch it off
+         * @description `stopped: true` (a maintainer may) cancels what of it is waiting; `stopped: false` with the `digest` that
+         *     was read approves it (an admin who is a person). 409 when it changed since.
+         */
+        readonly patch: operations["update_workspace_app_message"];
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-apps/{workspace}/{key}/email/outbox": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * An app's emails: held, scheduled, sent, refused
+         * @description For the app's maintainers and admins. `state`: a comma list (held, queued, sent, refused, …).
+         */
+        readonly get: operations["list_workspace_app_emails"];
+        readonly put?: never;
+        /**
+         * Release or discard an app's waiting emails, one or many
+         * @description `release` sends a held message past reasons a person may judge (never a cap, a suppressed address or a missing
+         *     approval) and records who did it; an agent's own login cannot. `discard` stops one that is held or has not gone yet: the undo. Maintainers act on
+         *     any; anyone else only on messages they set off.
+         */
+        readonly post: operations["act_on_workspace_app_emails"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-apps/{workspace}/{key}/email/test": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Send yourself one of an app's emails, as it reads on made-up data
+         * @description Only ever to the caller's own address. Works before the app's email is on, but not while the server's or the
+         *     workspace's is off.
+         */
+        readonly post: operations["test_workspace_app_email"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-app-email/{workspace}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Stop or allow email from every app of a workspace
+         * @description Stopping cancels everything waiting. Allowing it again starts nothing by itself: each app keeps its own switch.
+         */
+        readonly patch: operations["update_workspace_apps_email"];
+        readonly trace?: never;
+    };
+    readonly "/api/app-email-server": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** App email on this whole server */
+        readonly get: operations["get_app_email_server"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        /** Stop all app email, or change a daily limit */
+        readonly patch: operations["update_app_email_server"];
+        readonly trace?: never;
+    };
+    readonly "/api/app-email-server/probe": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Check that a bounced app email is reported back (the mail provider's own test address)
+         * @description App email stays off on a server until this bounce has come back once.
+         */
+        readonly post: operations["probe_app_email_server"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/public-apps/-/email-stop/{token}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The page an app email's stop link opens
+         * @description Changes nothing: a mail scanner opens every link.
+         */
+        readonly get: operations["show_app_email_stop"];
+        readonly put?: never;
+        /**
+         * Stop app email to one address, or take that back
+         * @description `do`: all (also a mail app's one-click unsubscribe), app or undo. Undo takes back only the
+         *     person's own stop, never a bounce or a complaint.
+         */
+        readonly post: operations["act_app_email_stop"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/public-apps/{workspace}/{key}": {
         readonly parameters: {
             readonly query?: never;
@@ -35627,6 +35804,11 @@ export interface components {
             readonly settings: {
                 readonly [key: string]: unknown;
             };
+            /**
+             * Email On
+             * @default false
+             */
+            readonly email_on: boolean;
             readonly draft?: components["schemas"]["DraftInfoOut"] | null;
             /**
              * Connections
@@ -36122,6 +36304,11 @@ export interface components {
             readonly params: {
                 readonly [key: string]: unknown;
             };
+            /**
+             * Confirm Email
+             * @default
+             */
+            readonly confirm_email: string;
         };
         /** TaskActionIn */
         readonly TaskActionIn: {
@@ -36699,6 +36886,11 @@ export interface components {
             readonly params: {
                 readonly [key: string]: unknown;
             };
+            /**
+             * Confirm Email
+             * @default
+             */
+            readonly confirm_email: string;
         };
         /** CreateManyIn */
         readonly CreateManyIn: {
@@ -36722,6 +36914,282 @@ export interface components {
             readonly token: string;
             /** Days */
             readonly days: number;
+        };
+        /** AppEmailScreenOut */
+        readonly AppEmailScreenOut: {
+            /** Server Off */
+            readonly server_off: string;
+            /** Workspace On */
+            readonly workspace_on: boolean;
+            /** On */
+            readonly on: boolean;
+            /** Paused Reason */
+            readonly paused_reason: string;
+            /** Reply To */
+            readonly reply_to: string;
+            /** Changed By */
+            readonly changed_by: string;
+            /** Changed At */
+            readonly changed_at?: string | null;
+            /** May Turn On */
+            readonly may_turn_on: boolean;
+            /** May Stop Workspace */
+            readonly may_stop_workspace: boolean;
+            /** Sender */
+            readonly sender: string;
+            /** Messages */
+            readonly messages: readonly components["schemas"]["AppMessageOut"][];
+            /** Counts */
+            readonly counts: {
+                readonly [key: string]: number;
+            };
+            /** Sent Today */
+            readonly sent_today: number;
+            /** Limits */
+            readonly limits: {
+                readonly [key: string]: number;
+            };
+        };
+        /**
+         * AppMessageOut
+         * @description One email the app can send.
+         */
+        readonly AppMessageOut: {
+            /** Action */
+            readonly action: string;
+            /** Effect */
+            readonly effect: number;
+            /** Name */
+            readonly name: string;
+            /** Action Label */
+            readonly action_label: string;
+            /** To */
+            readonly to: string;
+            /** Set Off By */
+            readonly set_off_by: string;
+            /** Outside */
+            readonly outside: boolean;
+            /** Own Words */
+            readonly own_words: boolean;
+            /** Bulk */
+            readonly bulk: boolean;
+            /** Delayable */
+            readonly delayable: boolean;
+            /** Why */
+            readonly why: string;
+            /** Setting */
+            readonly setting: string;
+            /** Setting On */
+            readonly setting_on: boolean;
+            /** Subject */
+            readonly subject: string;
+            /** Body */
+            readonly body: string;
+            readonly sample?: components["schemas"]["EmailSampleOut"] | null;
+            /** Digest */
+            readonly digest: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "new" | "changed" | "approved" | "stopped" | "paused";
+            /**
+             * Paused Reason
+             * @default
+             */
+            readonly paused_reason: string;
+            /**
+             * Approved By
+             * @default
+             */
+            readonly approved_by: string;
+            /** Approved At */
+            readonly approved_at?: string | null;
+        };
+        /** EmailReasonOut */
+        readonly EmailReasonOut: {
+            /** Code */
+            readonly code: string;
+            /** Text */
+            readonly text: string;
+            /**
+             * Hard
+             * @default false
+             */
+            readonly hard: boolean;
+        };
+        /** EmailSampleOut */
+        readonly EmailSampleOut: {
+            /** To */
+            readonly to: string;
+            /** Subject */
+            readonly subject: string;
+            /** Body */
+            readonly body: string;
+            /**
+             * Invite
+             * @default false
+             */
+            readonly invite: boolean;
+            /**
+             * Problems
+             * @default []
+             */
+            readonly problems: readonly components["schemas"]["EmailReasonOut"][];
+        };
+        /** AppEmailPatch */
+        readonly AppEmailPatch: {
+            /** On */
+            readonly on?: boolean | null;
+            /** Reply To */
+            readonly reply_to?: string | null;
+            /**
+             * Approve
+             * @default []
+             */
+            readonly approve: readonly components["schemas"]["ApprovedIn"][];
+        };
+        /** ApprovedIn */
+        readonly ApprovedIn: {
+            /** Action */
+            readonly action: string;
+            /** Effect */
+            readonly effect: number;
+            /** Digest */
+            readonly digest: string;
+        };
+        /** AppMessagePatch */
+        readonly AppMessagePatch: {
+            /** Stopped */
+            readonly stopped: boolean;
+            /**
+             * Digest
+             * @default
+             */
+            readonly digest: string;
+        };
+        /** AppEmailOut */
+        readonly AppEmailOut: {
+            /** Id */
+            readonly id: number;
+            /** State */
+            readonly state: string;
+            /** Status */
+            readonly status: string;
+            /** Name */
+            readonly name: string;
+            /** Kind */
+            readonly kind: string;
+            /** Action */
+            readonly action: string;
+            /** Record */
+            readonly record?: number | null;
+            /** Collection */
+            readonly collection: string;
+            /** To */
+            readonly to: string;
+            /** Subject */
+            readonly subject: string;
+            /** Body */
+            readonly body: string;
+            /** Hidden */
+            readonly hidden: boolean;
+            /** Erased */
+            readonly erased: boolean;
+            /** Invite */
+            readonly invite: boolean;
+            /** Reasons */
+            readonly reasons: readonly components["schemas"]["EmailReasonOut"][];
+            /** Releasable */
+            readonly releasable: boolean;
+            /**
+             * Send At
+             * Format: date-time
+             */
+            readonly send_at: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Ended At */
+            readonly ended_at?: string | null;
+            /** By */
+            readonly by: string;
+            /** Released By */
+            readonly released_by: string;
+        };
+        /** EmailActResult */
+        readonly EmailActResult: {
+            /** Id */
+            readonly id: number;
+            /** Ok */
+            readonly ok: boolean;
+            /** Status */
+            readonly status: string;
+        };
+        /** EmailActIn */
+        readonly EmailActIn: {
+            /** Ids */
+            readonly ids: readonly number[];
+            /**
+             * Do
+             * @enum {string}
+             */
+            readonly do: "release" | "discard";
+        };
+        /** MessageRef */
+        readonly MessageRef: {
+            /** Action */
+            readonly action: string;
+            /**
+             * Effect
+             * @default 0
+             */
+            readonly effect: number;
+        };
+        /** SwitchIn */
+        readonly SwitchIn: {
+            /** On */
+            readonly on: boolean;
+        };
+        /** ServerEmailOut */
+        readonly ServerEmailOut: {
+            /** On */
+            readonly on: boolean;
+            /** Off Reason */
+            readonly off_reason: string;
+            /** Paused Reason */
+            readonly paused_reason: string;
+            /** Events Heard At */
+            readonly events_heard_at?: string | null;
+            /** Limits */
+            readonly limits: {
+                readonly [key: string]: number;
+            };
+            /** Counts */
+            readonly counts: {
+                readonly [key: string]: number;
+            };
+        };
+        /** ServerEmailPatch */
+        readonly ServerEmailPatch: {
+            /** On */
+            readonly on?: boolean | null;
+            /** Limits */
+            readonly limits?: {
+                readonly [key: string]: number;
+            } | null;
+            /**
+             * Workspace
+             * @default
+             */
+            readonly workspace: string;
+            /**
+             * Key
+             * @default
+             */
+            readonly key: string;
         };
         /** PublicAppOut */
         readonly PublicAppOut: {
@@ -82051,6 +82519,296 @@ export interface operations {
                         readonly [key: string]: unknown;
                     };
                 };
+            };
+        };
+    };
+    readonly get_workspace_app_email: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppEmailScreenOut"];
+                };
+            };
+        };
+    };
+    readonly update_workspace_app_email: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AppEmailPatch"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppEmailScreenOut"];
+                };
+            };
+        };
+    };
+    readonly update_workspace_app_message: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+                readonly action: string;
+                readonly effect: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AppMessagePatch"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AppEmailScreenOut"];
+                };
+            };
+        };
+    };
+    readonly list_workspace_app_emails: {
+        readonly parameters: {
+            readonly query?: {
+                readonly state?: string;
+                readonly limit?: number;
+                readonly before?: number | null;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["AppEmailOut"][];
+                };
+            };
+        };
+    };
+    readonly act_on_workspace_app_emails: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["EmailActIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["EmailActResult"][];
+                };
+            };
+        };
+    };
+    readonly test_workspace_app_email: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["MessageRef"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["EmailActResult"];
+                };
+            };
+        };
+    };
+    readonly update_workspace_apps_email: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SwitchIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SwitchIn"];
+                };
+            };
+        };
+    };
+    readonly get_app_email_server: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ServerEmailOut"];
+                };
+            };
+        };
+    };
+    readonly update_app_email_server: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ServerEmailPatch"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ServerEmailOut"];
+                };
+            };
+        };
+    };
+    readonly probe_app_email_server: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["EmailActResult"];
+                };
+            };
+        };
+    };
+    readonly show_app_email_stop: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly token: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    readonly act_app_email_stop: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly token: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -177,6 +177,9 @@ class InstallationOut(InstallationSummaryOut):
     #: what a page needs to draw fields it did not know about (an added question).
     data_model: dict[str, Any]
     settings: dict[str, Any]
+    #: Whether what this app writes to people would go out now: every switch above it is on (its own included).
+    #: A page that promises an email reads this (`canopy.app.email_on`).
+    email_on: bool = False
     #: Set when this response describes a draft's test copy (`?draft=`).
     draft: DraftInfoOut | None = None
     #: The Salesforce calls the app's pages declare (`connections`), so the page can tell a read from a
@@ -292,6 +295,8 @@ class ActionIn(Schema):
     input: dict[str, Any] = {}
     #: Values the action uses but never stores (the wording of one email).
     params: dict[str, Any] = {}
+    #: From a 409 `confirm-email`: the person saw what this sends and said yes. Good once.
+    confirm_email: str = ""
 
 
 class TaskActionIn(Schema):
@@ -310,6 +315,7 @@ class BulkActionIn(Schema):
     records: list[int]
     input: dict[str, Any] = {}
     params: dict[str, Any] = {}
+    confirm_email: str = ""
 
 
 class LinkOut(Schema):
