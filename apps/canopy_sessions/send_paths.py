@@ -57,6 +57,8 @@ SEND_PATHS = {
     "contact": SendPath(http=True, inline=True),
     "contact_app_view": SendPath(http=True, inline=True),
     "slack": SendPath(http=False, inline=False),
+    # A person's own question, sent again as they approve it (`host_grants.kept_questions`).
+    "approved": SendPath(http=False, inline=True, own_chat=True),
     "canopy": SendPath(http=False, inline=False),   # canopy's own message (`child_failed`)
 }
 

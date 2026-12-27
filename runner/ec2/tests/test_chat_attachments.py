@@ -95,6 +95,15 @@ def test_a_turn_with_no_attachments_is_untouched(cr, net):  # noqa: F811
     assert calls["exec"]["prompt"] == "/ace:turn --thread 18c9"
 
 
+def test_a_named_file_that_never_came_is_told_to_the_agent(cloud_runner):
+    """With its message, whether that starts a turn or is delivered into a running one."""
+    told = "[canopy] No file came with this message for [Image #1]."
+    assert told in cloud_runner._with_attachments("[Image #1] see?", [], [])
+    assert told in cloud_runner._rider_prompt({"prompt": "[Image #1] see?"})
+    assert cloud_runner._with_attachments("see?", [], []) == "see?"
+    assert "No file came" not in cloud_runner._with_attachments("[Image #1]", [], [], ["a.png"])
+
+
 def test_a_confined_session_is_told_of_files_it_is_not_given(cr, net):  # noqa: F811
     mod, calls = cr
     t = _turn(prompt="what is on this slide?",

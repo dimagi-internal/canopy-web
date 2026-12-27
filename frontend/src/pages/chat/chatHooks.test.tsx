@@ -105,6 +105,24 @@ describe('useAttachments', () => {
     expect(chat.deleteAttachment).not.toHaveBeenCalled()
   })
 
+  it('keeps the files, and an upload on its way, when the chat is left and opened again', async () => {
+    let done: (a: unknown) => void = () => undefined
+    chat.uploadAttachment.mockReturnValueOnce(new Promise((r) => { done = r }) as never)
+    const first = renderHook(() => useAttachments('left'))
+    act(() => first.result.current.attach([new File(['x'], 'x.png')]))
+    first.unmount()
+
+    // Still on its way: the composer goes on holding the message for it.
+    const { result } = renderHook(() => useAttachments('left'))
+    expect(result.current.attachments[0]).toMatchObject({ filename: 'x.png', uploading: true })
+    await act(async () => { done({ id: 'a1', filename: 'x.png' }) })
+    await waitFor(() => expect(result.current.attachments).toEqual([{ id: 'a1', filename: 'x.png' }]))
+    // Another chat holds its own.
+    expect(renderHook(() => useAttachments('other')).result.current.attachments).toEqual([])
+    act(() => result.current.clear())
+    expect(renderHook(() => useAttachments('left')).result.current.attachments).toEqual([])
+  })
+
   it('removing a saved attachment deletes it server-side', () => {
     chat.deleteAttachment.mockResolvedValue(undefined)
     const { result } = renderHook(() => useAttachments('s1'))

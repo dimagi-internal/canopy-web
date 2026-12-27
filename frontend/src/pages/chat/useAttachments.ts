@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import type { PendingAttachment } from 'canopy-ui/chat'
 
 import { deleteAttachment, uploadAttachment, uploadSealedCopy, type Attachment } from '@/api/chat'
@@ -40,6 +40,20 @@ export async function storeSealedCopy(saved: Attachment, file: File, privateFile
   await api.uploadSealed(String(saved.id), sealedName, blob)
 }
 
+const NONE: PendingAttachment[] = []
+/** What each chat's composer holds, for as long as the page is open: outside the component,
+ *  so leaving a chat and coming back keeps its files, and a send still waits for an upload
+ *  on its way (one that landed later would go with the NEXT message). */
+const staged = new Map<string, PendingAttachment[]>()
+/** Each chat's uploads go one at a time: the server hands files to the runner in upload
+ *  order, and the composer's "[Image #N]" means the Nth file staged. */
+const uploads = new Map<string, Promise<unknown>>()
+const listeners = new Set<() => void>()
+function subscribe(heard: () => void): () => void {
+  listeners.add(heard)
+  return () => listeners.delete(heard)
+}
+
 /** A chat's staged attachments. Uploaded eagerly on pick/paste/drop so the file
  *  is on the server before you press send — sending then sweeps up whatever the
  *  session is holding, which is why no ids need to cross the WebSocket.
@@ -51,11 +65,14 @@ export async function storeSealedCopy(saved: Attachment, file: File, privateFile
  *  with why, and sends nothing. */
 export function useAttachments(sessionId: string, refuse?: string, privateFiles?: PrivateFiles | null,
                                api: AttachmentApi = pageAttachmentApi) {
-  const [attachments, setAttachments] = useState<PendingAttachment[]>([])
+  const attachments = useSyncExternalStore(subscribe, () => staged.get(sessionId) ?? NONE)
+  const setAttachments = useCallback((change: (prev: PendingAttachment[]) => PendingAttachment[]) => {
+    const next = change(staged.get(sessionId) ?? NONE)
+    if (next.length) staged.set(sessionId, next)
+    else staged.delete(sessionId)
+    for (const heard of listeners) heard()
+  }, [sessionId])
 
-  // Uploads go one at a time: the server hands files to the runner in upload
-  // order, and the composer's "[Image #N]" means the Nth file staged.
-  const uploads = useRef<Promise<unknown>>(Promise.resolve())
   const attach = useCallback(
     (files: File[]) => {
       for (const file of files) {
@@ -67,7 +84,7 @@ export function useAttachments(sessionId: string, refuse?: string, privateFiles?
           continue
         }
         setAttachments((prev) => [...prev, { id: tempId, filename: file.name, uploading: true }])
-        uploads.current = uploads.current.then(async () => {
+        uploads.set(sessionId, (uploads.get(sessionId) ?? Promise.resolve()).then(async () => {
           let saved: Attachment | null = null
           try {
             saved = await api.upload(sessionId, file)
@@ -89,10 +106,10 @@ export function useAttachments(sessionId: string, refuse?: string, privateFiles?
               ),
             )
           }
-        })
+        }))
       }
     },
-    [sessionId, refuse, privateFiles, api],
+    [sessionId, refuse, privateFiles, api, setAttachments],
   )
 
   const remove = useCallback((attachmentId: string) => {
@@ -104,11 +121,11 @@ export function useAttachments(sessionId: string, refuse?: string, privateFiles?
         /* the chip is already gone from the UI; a stray row is swept server-side */
       })
     }
-  }, [api])
+  }, [api, setAttachments])
 
   // The server consumes whatever the session is holding, so the chips are spent
   // the moment we send — leaving them would imply they ride along again.
-  const clear = useCallback(() => setAttachments([]), [])
+  const clear = useCallback(() => setAttachments(() => NONE), [setAttachments])
 
   return { attachments, attach, remove, clear }
 }

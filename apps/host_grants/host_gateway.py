@@ -424,9 +424,16 @@ WAIT_NOTE_MESSAGE = 9_999
 WAIT_NOTE = "Waiting for your approval… confirm with your passkey in the panel."
 WAIT_NOTE_CONFIRMED = "Approved — working on it…"
 WAIT_NOTE_NOT_GIVEN = "Approval wasn't given."
+WAIT_NOTE_KEPT = "Approval wasn't given. Approve in the panel and your question runs by itself."
 
 
-def page_grant_not_given() -> str:
+def page_grant_not_given(*, kept: bool = False) -> str:
+    """`kept`: their question is asked again when they approve (`kept_questions`)."""
+    if kept:
+        return ("The person did not confirm with their passkey in time, so their approval "
+                "was not given and I cannot act as them on this page. Their question is kept: "
+                "tell them so plainly, and that it runs by itself, as a new message here, once "
+                "they approve in the panel. They need not ask again.")
     return ("The person did not confirm with their passkey in time, so their approval "
             "was not given and I cannot act as them on this page. Tell them so plainly, "
             "and ask them to approve in the panel and then ask again.")
@@ -465,8 +472,11 @@ def say_wait(turn_id: str, text: str) -> None:
 
 def waited_out(turn_id: str) -> GatewayRefusal:
     """The refusal once the turn's wait is over, the note in the panel saying so."""
-    say_wait(turn_id, WAIT_NOTE_NOT_GIVEN)
-    return GatewayRefusal("unconfirmed", page_grant_not_given())
+    from . import kept_questions  # noqa: PLC0415 — as this module's other model reads: loads with a call
+
+    kept = kept_questions.keep(turn_id)
+    say_wait(turn_id, WAIT_NOTE_KEPT if kept else WAIT_NOTE_NOT_GIVEN)
+    return GatewayRefusal("unconfirmed", page_grant_not_given(kept=kept))
 
 
 async def resolve_waiting(turn_id: str, *, reason: str = "", sleep=None,

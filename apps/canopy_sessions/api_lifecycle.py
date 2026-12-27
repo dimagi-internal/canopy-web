@@ -470,8 +470,9 @@ def _waits_behind(turn) -> tuple[dict | None, str]:
     mins = max(0, int((timezone.now() - since).total_seconds() // 60))
     return ({"turn_id": held.pk, "since": since},
             f"Queued: a turn has been running in that session for {mins} min and the agent reads this "
-            "message only when it ends. If it must see it now, stop that turn (stop_session_turn, which "
-            "drops this queued message too) and send it again.")
+            f"message only when it ends. Not delivered yet: turn_id {turn.pk} is `queued` until it is "
+            "(get_turn), and cancel_turn takes the message back while it is. If the agent must see it now, "
+            "stop the running turn (stop_session_turn, which drops this queued message too) and send it again.")
 
 
 @router.post(

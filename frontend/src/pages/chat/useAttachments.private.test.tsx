@@ -56,7 +56,7 @@ describe('useAttachments in a private conversation', () => {
     uploadAttachment.mockResolvedValue({ id: 'a-2', filename: 'x.png', content_type: 'image/*', size_bytes: 1 })
     uploadSealedCopy.mockRejectedValue(new Error('sealing failed (422)'))
     const privateFiles = { target: { conversation: 'conv-1', public_jwk: key.publicJwk }, userId: 7 }
-    const { result } = renderHook(() => useAttachments('s1', undefined, privateFiles))
+    const { result } = renderHook(() => useAttachments('s2', undefined, privateFiles))
     act(() => result.current.attach([new File(['x'], 'x.png', { type: 'image/png' })]))
     await waitFor(() => expect(result.current.attachments[0]).toEqual(
       expect.objectContaining({ uploading: false, error: 'sealing failed (422)' })))
@@ -64,7 +64,7 @@ describe('useAttachments in a private conversation', () => {
   })
 
   it('refuses the file in the chip and uploads nothing when there is no key to seal to', () => {
-    const { result } = renderHook(() => useAttachments('s1', PRIVATE_NO_KEY))
+    const { result } = renderHook(() => useAttachments('s3', PRIVATE_NO_KEY))
     act(() => result.current.attach([new File(['x'], 'amina.png', { type: 'image/png' })]))
     expect(result.current.attachments).toEqual([
       expect.objectContaining({ filename: 'amina.png', uploading: false, error: PRIVATE_NO_KEY })])

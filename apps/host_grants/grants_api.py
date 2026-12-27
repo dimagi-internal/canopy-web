@@ -294,6 +294,10 @@ def _mark_confirmed(grant, window_seconds: int | None, *, summary: str) -> None:
     from apps.mcp_apps_host import mcp_apps_views  # noqa: PLC0415 — as contact_api's: loads at the confirm only
 
     mcp_apps_views.refresh_index_soon(grant.app, grant)
+    # The questions that waited too long for this very approval.
+    from . import kept_questions  # noqa: PLC0415 — as above
+
+    kept_questions.ask_again_soon(grant)
 
 
 # --- in the person's browser ------------------------------------------------------------

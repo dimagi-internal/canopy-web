@@ -537,6 +537,40 @@ describe("SendBox — attaching files", () => {
     expect(onSend).toHaveBeenCalled();
   });
 
+  it("holds a message that names a file whose upload failed, and says what to do", () => {
+    const onSend = vi.fn();
+    render(
+      <SendBox
+        {...attachProps}
+        onSend={onSend}
+        onAttach={vi.fn()}
+        onRemoveAttachment={vi.fn()}
+        attachments={[{ id: "pending:1", filename: "shot.png", error: "network" }]}
+      />,
+    );
+    const textarea = screen.getByRole("textbox");
+    fireEvent.change(textarea, { target: { value: "[Image #1] what is wrong here?" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toContain("did not upload");
+
+    // Removing the chip takes its place in the text with it, and the rest goes.
+    fireEvent.click(screen.getByRole("button", { name: /remove shot.png/i }));
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("what is wrong here?");
+  });
+
+  it("says when the message names a file that is not attached, before it is sent", () => {
+    // The text outlives a reload or a killed tab; a file still uploading then does not.
+    render(<SendBox {...attachProps} onAttach={vi.fn()} attachments={[{ id: "a1", filename: "one.png" }]} />);
+    const textarea = screen.getByRole("textbox");
+    fireEvent.change(textarea, { target: { value: "[Image #1] and [Image #2]" } });
+    expect(screen.getByRole("status").textContent).toContain("[Image #2]");
+    expect(screen.getByRole("status").textContent).not.toContain("[Image #1]");
+    fireEvent.change(textarea, { target: { value: "[Image #1] alone" } });
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("a failed upload does not block sending the rest of the message", () => {
     // Unlike `uploading`, `error` means the upload is DONE (unsuccessfully) —
     // nothing is pending, so there is nothing a send would race against.

@@ -39,6 +39,18 @@ def without_attachment_note(text: str) -> str:
     return _ATTACHMENT_NOTE.sub("", text or "")
 
 
+#: What a runner adds, last, when the message names a file that never came with it
+#: (`cloud_runner._files_not_sent`, `canopy_runner.execute.files_not_sent`).
+_NO_FILE_NOTE = re.compile(
+    r"\s*\[canopy\] No file came with this message for \[(?:Image|File) #\d+\][^\n]*"
+    r"rather than answering as if you had seen it\.\s*\Z")
+
+
+def without_no_file_note(text: str) -> str:
+    """`text` without the runner's line about files that did not come."""
+    return _NO_FILE_NOTE.sub("", text or "")
+
+
 #: What the cloud runner adds under a message when code from before the chat's move arrives with
 #: it (`cloud_runner._restore_late_clones`). Last, but for the attachment note.
 _LATE_CLONES_OPENS = "[canopy] Code from before this chat moved computers has arrived: "
@@ -75,13 +87,14 @@ def without_rider_note(text: str) -> str:
 def as_shown(text: str) -> str:
     """A person's line as the chat shows it: without what the runner told the agent around it.
     The attachment note stays, for the chat to draw the files from."""
-    return without_late_clones_note(without_rider_note(text))
+    return without_late_clones_note(without_no_file_note(without_rider_note(text)))
 
 
 def as_sent(text: str) -> str:
     """A transcript's user line as the person sent it: without what a runner put
-    around it (`without_rider_note`, `without_attachment_note`, `without_late_clones_note`)."""
-    return without_late_clones_note(without_attachment_note(without_rider_note(text)))
+    around it (`without_rider_note`, `without_attachment_note`, `without_no_file_note`,
+    `without_late_clones_note`)."""
+    return without_late_clones_note(without_attachment_note(without_no_file_note(without_rider_note(text))))
 
 
 def _unescape(name: str) -> str:
