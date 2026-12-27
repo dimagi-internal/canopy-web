@@ -658,7 +658,7 @@ def _principal() -> dict:
 
 
 #: Tools whose writes are a machine run's own, budgeted per run turn rather than against the person it answers to.
-BRAIN_RUN_TOOLS = frozenset({"brain_emit", "brain_mark_prediction", "brain_report"})
+BRAIN_RUN_TOOLS = frozenset({"brain_emit", "brain_link_fix", "brain_mark_prediction", "brain_report"})
 
 
 def _write_bucket(tool: str, principal: dict) -> str:

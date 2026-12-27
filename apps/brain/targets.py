@@ -313,12 +313,14 @@ def carry_on(run: BrainRun) -> BrainRun | None:
     """`run` ended cleanly: when sessions are still due, start its target's next run now instead of at its next time. One
     conversation holds about thirty pages, ten or so long sessions, so a run ends itself with the rest still due however large
     its budget; waiting for the clock between two such runs is what let hundreds go unread. Only after a run that got
-    something read (one that could not would only fail again), and only while the target's schedule is on and its day's
-    budget lasts (`why_not`)."""
+    something read (one that could not would only fail again), and only while the target's schedule is on (and not
+    paused until a date) and its day's budget lasts (`why_not`)."""
     target = (BrainTarget.objects.select_related("capability", "project", "group", "person", "agent", "workspace",
                                                  "schedule__agent", "schedule__created_by")
               .filter(pk=run.target_id, schedule__enabled=True).first())
-    if target is None or not BrainRunRead.objects.filter(run=run, received=True).exists():
+    if target is None or schedule_turns.paused_until(target.schedule):
+        return None
+    if not BrainRunRead.objects.filter(run=run, received=True).exists():
         return None
     due = reading.candidates(_probe(target))[:CARRY_ON_LEAST].count()
     if due < CARRY_ON_LEAST:

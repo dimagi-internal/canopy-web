@@ -656,6 +656,31 @@ def installed_version(prefix: pathlib.Path) -> str | None:
     return None
 
 
+def adapter_status(argv: list[str] | None = None, *, wanted: str = "") -> dict:
+    """The adapter a turn would start here against the one it should: {"status": "ok" |
+    "mismatch" | "missing" | "unknown", "version", "wanted", "detail"}.
+
+    `argv` is what starts it (`find_adapter`'s answer by default). `wanted` is the pin of
+    the code on disk, for a caller whose imported ADAPTER_VERSION may be older than it.
+    Cheap enough for every heartbeat: it reads the package's own package.json and starts
+    nothing."""
+    argv = argv or find_adapter(os.environ.get("ACP_ADAPTER_PATH"))
+    out = {"status": "missing", "version": "", "wanted": wanted or ADAPTER_VERSION,
+           "detail": f"no ACP adapter installed; this code runs {wanted or ADAPTER_VERSION}"}
+    if not argv:
+        return out
+    # <package>/dist/index.js, through whatever links lead to it.
+    entry = pathlib.Path(os.path.realpath(argv[-1]))
+    try:
+        out["version"] = str(json.loads((entry.parent.parent / "package.json").read_text())["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return {**out, "status": "unknown", "detail": f"ACP adapter at {argv[-1]} does not say its version"}
+    if out["version"] == out["wanted"]:
+        return {**out, "status": "ok", "detail": f"ACP adapter {out['version']}"}
+    return {**out, "status": "mismatch",
+            "detail": f"runs ACP adapter {out['version']} ({argv[-1]}); its code should run {out['wanted']}"}
+
+
 def install_adapter(prefix: pathlib.Path) -> str:
     """Put ADAPTER_VERSION under `prefix`. `npm install -g --prefix`: a bare `-g` is
     EACCES for a service user.

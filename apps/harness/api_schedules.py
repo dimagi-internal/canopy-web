@@ -91,6 +91,15 @@ def _duplicate_name(name: str) -> ProblemError:
     )
 
 
+def _changes(payload: SchedulePatch) -> dict:
+    """The fields a PATCH changes. A null is dropped: the validators let one past, and only
+    `paused_until`, where it ends the pause, is a nullable column a PATCH may clear."""
+    fields = payload.dict(exclude_unset=True, exclude_none=True)
+    if "paused_until" in payload.model_fields_set:
+        fields["paused_until"] = payload.paused_until
+    return fields
+
+
 def _visible_workspace_ids(request: HttpRequest) -> set[str]:
     """The workspaces whose agents this caller may see — pinned to one (tenant
     URL) or spanning every membership (flat/personal) — the same set
@@ -187,13 +196,9 @@ def preview_cron(
 def update_schedule(
     request: HttpRequest, slug: str, schedule_id: int, payload: SchedulePatch
 ) -> ScheduleOut:
-    """The create's rules apply to the fields sent (422)."""
-    # exclude_none as well as exclude_unset: SchedulePatch's validators are
-    # `validate_cron(v) if v is not None else v`, so an explicit {"cron": null}
-    # slips past validation AND counts as "set" — setattr'ing None onto a
-    # non-nullable column would 500 where a 422 belongs. No AgentSchedule field
-    # is nullable via PATCH, so dropping None is always the right reading.
-    fields = payload.dict(exclude_unset=True, exclude_none=True)
+    """The create's rules apply to the fields sent (422). `paused_until` pauses a
+    repeating schedule until a date, when it resumes by itself; null ends the pause."""
+    fields = _changes(payload)
     try:
         schedule = ss.update_schedule(request.user, slug, schedule_id, fields, workspace_slug=_pin(request))
     except ss.ScheduleNotFound as exc:
@@ -298,8 +303,9 @@ def update_trigger(request: HttpRequest, slug: str, trigger_id: int,
                    payload: TriggerPatch) -> TriggerOut:
     """Its kind and its creator are fixed; the rest may change, by anyone who may
     set up the trigger both as it is and as it will be. The create's shape rules
-    apply to what changes (422)."""
-    fields = payload.dict(exclude_unset=True, exclude_none=True)
+    apply to what changes (422). `paused_until` pauses a repeating schedule until a
+    date, when it resumes by itself; null ends the pause."""
+    fields = _changes(payload)
     try:
         trigger = ss.update_schedule(request.user, slug, trigger_id, fields,
                                      workspace_slug=_pin(request), kind=None)

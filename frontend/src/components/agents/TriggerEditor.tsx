@@ -73,6 +73,9 @@ export function TriggerEditor({
   const [runOnceAt, setRunOnceAt] = useState(
     schedule?.run_once_at ? wallClock(schedule.run_once_at, schedule.timezone) : tomorrowNineAm(),
   )
+  // The day a repeating schedule starts again. Sent only when changed: the pause may end at a time of day.
+  const wasPausedUntil = schedule?.paused_until ? wallClock(schedule.paused_until, schedule.timezone).slice(0, 10) : ''
+  const [pausedUntil, setPausedUntil] = useState(wasPausedUntil)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [preview, setPreview] = useState<string[]>([])
@@ -112,7 +115,11 @@ export function TriggerEditor({
     // cron; the server derives the cron and disables it after it fires.
     const fields = mail
       ? { sender_address: sender.trim(), subject_pattern: subjectPattern }
-      : { ...(once ? { run_once_at: runOnceAt } : { cron }), timezone: tz }
+      : {
+          ...(once ? { run_once_at: runOnceAt } : { cron }),
+          ...(!once && pausedUntil !== wasPausedUntil ? { paused_until: pausedUntil || null } : {}),
+          timezone: tz,
+        }
     const onCli = cliChoices.length > 0 ? { cli } : {}
     // A job sends its name and repo and no prompt; turning a job back into an ordinary
     // schedule clears them. An ordinary schedule sends neither.
@@ -278,8 +285,8 @@ export function TriggerEditor({
                       setSubjectPattern={setSubjectPattern} />
         ) : (
           <ScheduleFields once={once} setOnce={setOnce} cron={cron} setCron={setCron} tz={tz} setTz={setTz}
-                          runOnceAt={runOnceAt} setRunOnceAt={setRunOnceAt} preview={preview}
-                          previewError={previewError} />
+                          runOnceAt={runOnceAt} setRunOnceAt={setRunOnceAt} pausedUntil={pausedUntil}
+                          setPausedUntil={setPausedUntil} preview={preview} previewError={previewError} />
         )}
 
         <label className="mb-1 block text-[11px] text-muted-foreground">Turn mode</label>
