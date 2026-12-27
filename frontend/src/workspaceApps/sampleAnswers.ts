@@ -56,6 +56,16 @@ export function sampleConnections(samples: AppSamples | null | undefined): Conne
 type TaskOp = Extract<AppOp, { op: 'tasks_query' | 'tasks_act' }>
 interface TaskActions { read?: string; actions?: Record<string, { role: string; do: string; fields: string[] }> }
 
+/** What a live task's category is, by its status (`AgentTask.CATEGORY`): never set, always worked out. */
+const CATEGORY: Record<string, string> = {
+  suggested: 'triage', backlog: 'backlog', todo: 'unstarted', in_progress: 'started', done: 'completed', declined: 'canceled',
+}
+
+function categorised(t: SampleTask): SampleTask {
+  t.category = CATEGORY[t.status] ?? t.category
+  return t
+}
+
 /** One test copy's made-up tasks, in this tab's memory: a page's actions change these and nothing else. */
 export class SampleTasks {
   private rows: SampleTask[]
@@ -63,7 +73,7 @@ export class SampleTasks {
 
   constructor(rows: readonly SampleTask[]) {
     const at = new Date().toISOString()
-    this.rows = structuredClone([...rows]).map((t) => ({
+    this.rows = structuredClone([...rows]).map((t) => categorised({
       notes: '', category: '', due: null, priority: 0, labels: [], assignee: null, recurrence: null, template: null,
       last_done: null, done_by: null, comments: [], url: '', created_at: at, updated_at: at, ...t,
     }))
@@ -88,13 +98,16 @@ export class SampleTasks {
     if (spec.do === 'create') return structuredClone(this.add(input, now))
     const t = this.rows.find((r) => r.key.toLowerCase() === String(op.key ?? '').trim().toLowerCase())
     if (!t) throw new Error(`no task ${op.key || '(none named)'} in this app`)
-    if (spec.do === 'spawn') return structuredClone(this.add({ title: t.title, due: input.due }, now, t.key))
+    if (spec.do === 'spawn') {
+      const { title, notes, priority, labels, assignee } = t
+      return structuredClone(Object.assign(this.add({ title, notes, priority, labels, due: input.due }, now, t.key), { assignee }))
+    }
     if (spec.do === 'done') Object.assign(t, { status: 'done', done_by: { name: me, at: now }, last_done: now })
     else if (spec.do === 'reopen') Object.assign(t, { status: 'todo', done_by: null })
     else if (spec.do === 'comment') t.comments = [...(t.comments as unknown[]), { body: String(input.body ?? ''), by: me, at: now }].slice(-3)
     else this.set(t, input)
     t.updated_at = now
-    return structuredClone(t)
+    return structuredClone(categorised(t))
   }
 
   private set(t: SampleTask, input: Record<string, unknown>) {

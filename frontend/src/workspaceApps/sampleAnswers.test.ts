@@ -52,6 +52,7 @@ describe("a test copy's tasks", () => {
   const declared = { read: 'member', actions: {
     add: { role: 'member', do: 'create', fields: ['title', 'due'] }, finish: { role: 'member', do: 'done', fields: [] },
     say: { role: 'member', do: 'comment', fields: [] }, edit: { role: 'admin', do: 'patch', fields: ['due'] },
+    again: { role: 'member', do: 'reopen', fields: [] }, week: { role: 'member', do: 'spawn', fields: [] },
   } }
   const open = () => new SampleTasks([{ key: 'S-1', title: 'Late', status: 'todo', due: '2026-02-01' }, { key: 'S-2', title: 'Soon', status: 'done', due: '2026-01-01' }])
   const keys = (rows: unknown) => (rows as { key: string }[]).map((r) => r.key)
@@ -70,5 +71,25 @@ describe("a test copy's tasks", () => {
     await expect(run({ op: 'tasks_act', name: 'edit', key: 'S-1', input: {} })).rejects.toThrow("needs the 'admin' role")
     await expect(run({ op: 'tasks_act', name: 'finish', key: 'S-9' })).rejects.toThrow('no task S-9')
     await expect(t.run({ op: 'tasks_query' }, null, ['member'], 'Me')).rejects.toThrow('acts on no tasks')
+  })
+
+  it('have the category their status gives them, new and changed ones too', async () => {
+    const t = open()
+    const act = (name: string, key?: string, input = {}) => t.run({ op: 'tasks_act', name, key, input }, declared, ['member'], 'Me')
+    const of = async (category: string) => keys(await t.run({ op: 'tasks_query', filters: { category } }, declared, ['member'], 'Me'))
+    expect(await act('add', undefined, { title: 'New' })).toMatchObject({ category: 'unstarted' })
+    expect([await of('unstarted'), await of('completed')]).toEqual([['S-1', 'SAMPLE-NEW-1'], ['S-2']])
+    await act('finish', 'S-1')
+    expect([await of('unstarted'), await of('completed,canceled')]).toEqual([['SAMPLE-NEW-1'], ['S-2', 'S-1']])
+    await act('again', 'S-2')
+    expect(await of('unstarted')).toEqual(['S-2', 'SAMPLE-NEW-1'])
+  })
+
+  it('copy what a live one copies when made from a recurring task', async () => {
+    const t = new SampleTasks([{ key: 'R', title: 'Bins', status: 'todo', notes: 'Both', priority: 2, labels: ['home'], assignee: 'a@example.org', recurrence: { every: 'week' } }])
+    expect(await t.run({ op: 'tasks_act', name: 'week', key: 'R', input: { due: '2026-03-02' } }, declared, ['member'], 'Me')).toMatchObject({
+      title: 'Bins', notes: 'Both', priority: 2, labels: ['home'], assignee: 'a@example.org', due: '2026-03-02', template: 'R',
+      status: 'todo', category: 'unstarted', recurrence: null,
+    })
   })
 })
