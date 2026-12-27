@@ -788,7 +788,7 @@ def _release_version(inst: AppInstallation, tv: AppTemplateVersion, *, user, not
     number = (inst.versions.order_by("-number").values_list("number", flat=True).first() or 0) + 1
     return AppVersion.objects.create(installation=inst, number=number, template_version=tv,
                                      overlay=copy.deepcopy(inst.live.overlay), status=AppVersion.DRAFT,
-                                     origin="release", note=(note or f"version {tv.version}")[:300],
+                                     origin="release", note=checked_note(note) or f"version {tv.version}",
                                      created_by=user if getattr(user, "is_authenticated", False) else None)
 
 
