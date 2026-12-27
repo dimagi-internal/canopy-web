@@ -24,6 +24,7 @@ from apps.canopy_sessions.models import Session
 from apps.harness import initiator as who
 
 from . import cards, kinds
+from .kinds.agent_work_request import IN_CONVERSATION_VIA
 from .models import ApprovalRequest
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,8 @@ def tell(request_id: int):
     req = ApprovalRequest.objects.select_related("session", "decided_by").filter(pk=request_id).first()
     if req is None or req.is_pending or req.session is None or req.session.status == Session.ARCHIVED:
         return None
+    if req.via == IN_CONVERSATION_VIA:
+        return None  # that conversation was told as it started (`tell_started`)
     if req.status == ApprovalRequest.CANCELLED and not (req.result or {}).get("superseded"):
         return None
     try:
@@ -70,6 +73,29 @@ def tell_new_keys_safely(request_id: int, expires_at: dt.datetime) -> None:
                 "still is."))
     except Exception:  # noqa: BLE001 — telling the asker is never worth failing the renewal
         logger.exception("approvals: could not tell the asking conversation about new keys for %s", request_id)
+
+
+def tell_started(req: ApprovalRequest, agent) -> bool:
+    """Show the person, in the conversation, what their agent just handed on and where to stop it. canopy writes
+    it, not the agent. False when it could not be posted: the work must not start then (`live_yes.start`)."""
+    p = req.params
+    return _say(req, f"work_started-{req.pk}", (
+        f"Automatic message from canopy: {req.requested_by_agent.display_name} sent this work to {agent.display_name} "
+        f"({agent.workspace.display_name}) from this conversation, and it has started without a passkey.\n"
+        f"Work: {p['title']}\nIt covers: {p['covers']}\n"
+        f"Read all of it, or stop it: {cards.page_url(req)}")) is not None
+
+
+def tell_stopped_safely(req: ApprovalRequest) -> None:
+    """The person stopped the work: the agent that asked for it hears so. Never raises: it is stopped."""
+    try:
+        with transaction.atomic():
+            if req.session is not None and req.session.status != Session.ARCHIVED:
+                _say(req, f"work_stopped-{req.pk}", (
+                    f"Automatic message from canopy: {cards.who(req.for_user)} stopped the work “{req.title}” "
+                    f"({cards.page_url(req)}). Do not send it again unless they ask."))
+    except Exception:  # noqa: BLE001 — telling the asker is never worth a failed stop
+        logger.exception("approvals: could not tell the asking conversation that request %s was stopped", req.pk)
 
 
 def _say(req: ApprovalRequest, client_id: str, text: str):

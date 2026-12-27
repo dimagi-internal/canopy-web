@@ -105,7 +105,10 @@ def _after_create(pk: int) -> None:
 
 
 def decide(request_id: int, user, decision: str, *, comment: str = "", via: str = "web",
-           stepped_up: bool = False, choice: str = "", attachment: dict | None = None) -> ApprovalRequest:
+           stepped_up: bool = False, choice: str = "", attachment: dict | None = None,
+           in_conversation: bool = False) -> ApprovalRequest:
+    """`stepped_up`: the caller verified the passkey touch. `in_conversation`: `live_yes.start` alone passes
+    it, having checked that this person's live words may stand in for that touch."""
     if decision not in ("approve", "decline"):
         raise ApprovalError("decision must be approve or decline", 422)
     if not getattr(user, "is_authenticated", False):
@@ -127,7 +130,7 @@ def decide(request_id: int, user, decision: str, *, comment: str = "", via: str 
             raise ApprovalError(f"This request is no longer valid: {exc}", 409) from exc
         if not k.may_approve(user, p, described):
             raise ApprovalError(f"You can't approve this: {k.label.lower()} needs {k.needs}.", 403)
-        if decision == "approve" and k.step_up and not stepped_up:
+        if decision == "approve" and k.step_up and not (stepped_up or in_conversation):
             raise ApprovalError(f"{k.label} needs your passkey: approve it on its page in canopy, "
                                 f"{cards.page_url(req)}", 403)
         extras = _extras(k, p, decision, choice=choice, attachment=attachment)
@@ -135,7 +138,8 @@ def decide(request_id: int, user, decision: str, *, comment: str = "", via: str 
         if decision == "decline":
             _close(req, ApprovalRequest.DECLINED, user, via=via, comment=comment, event=ApprovalEvent.DECLINED)
         else:
-            _event(req, ApprovalEvent.APPROVED, user, via=via)
+            _event(req, ApprovalEvent.STARTED if in_conversation else ApprovalEvent.APPROVED, user, via=via)
+            req.via = via
             try:
                 with transaction.atomic():
                     result = k.execute(user, p, req, **extras)

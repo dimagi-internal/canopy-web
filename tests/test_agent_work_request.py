@@ -11,66 +11,29 @@ from __future__ import annotations
 import json
 
 import pytest
-from django.contrib.auth.models import User
 from django.test import Client
-from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.approvals import authority, cards
 from apps.approvals.models import ApprovalRequest
-from apps.canopy_sessions.models import Session, SessionParticipant
+from apps.canopy_sessions.models import SessionParticipant
 from apps.harness import caller_context, turn_mode
 from apps.harness.dispatch_marker import NOT_APPROVAL_SENTENCE
-from apps.harness.models import Runner, RunnerAssignment, Turn
+from apps.harness.models import Turn
 from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership as M
-from apps.workspaces.testing import a_workspace
 from tests.access_helpers import editors_run
 from tests.fixtures.accounts import logged_in
 from tests.fixtures.built_once import built_once
 from tests.fixtures.passkey_confirm import approve_approval
-from tests.fixtures.turns import asked_turn, box_login
+from tests.fixtures.work_requests import ASK, URL, ask_for_work as _ask, bailey_login as _login, work_world
 from tests.token_helpers import bearer_headers
 
 pytestmark = pytest.mark.django_db
-URL = "/api/me/work-requests/"
-ASK = {"agent": "ada", "title": "Let a product send its own mail", "covers": "build, merge and deploy product mail",
-       "brief": "Build one call that sends one message.\n\nDone when it is live and reported back."}
-
-
-def _agent(slug, ws, owner):
-    login = User.objects.create_user(f"{slug}-agent", f"{slug}@agents.example", "pw")
-    wsvc.ensure_member(ws, login, M.EDITOR)
-    return Agent.objects.create(slug=slug, name=slug.title(), workspace=ws, owner=owner, user=login)
-
-
 @built_once
 def w():
-    jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    kid = User.objects.create_user("kid", "kid@home.example", "pw")
-    colleague = User.objects.create_user("col", "col@dimagi.com", "pw")
-    home, work = a_workspace("home"), a_workspace("work")
-    for ws, user, role in ((home, jj, M.OWNER), (home, kid, M.EDITOR), (work, jj, M.OWNER), (work, colleague, M.EDITOR)):
-        wsvc.ensure_member(ws, user, role)
-    bailey, ada = _agent("bailey", home, jj), _agent("ada", work, jj)
-    box = Runner.objects.create(name="home-box", kind=Runner.CLOUD, owner=jj, workspace=home,
-                                last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
-    RunnerAssignment.objects.create(agent=bailey, runner=box, rank=0)
-    chat = Session.objects.create(workspace=home, agent=bailey, status=Session.ACTIVE)
-    SessionParticipant.objects.create(session=chat, user=jj, role=SessionParticipant.OWNER)
-    return {"jj": jj, "kid": kid, "colleague": colleague, "home": home, "work": work, "bailey": bailey, "ada": ada,
-            "box": box, "chat": chat}
-
-
-def _login(w, by="jj", **fields):
-    turn = asked_turn(w[by], chat_session=w["chat"], status=Turn.RUNNING, claimed_by=w["box"], prompt="ask ada",
-                      **fields)
-    return box_login(w, turn), turn
-
-
-def _ask(bearer, **over):
-    return Client().post(URL, json.dumps({**ASK, **over}), content_type="application/json", **bearer_headers(bearer))
+    return work_world()
 
 
 def _asked(w, **over):

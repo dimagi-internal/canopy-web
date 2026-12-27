@@ -17,6 +17,7 @@ import { AppsOnThisComputerPanel } from '@/components/settings/AppsOnThisCompute
 import { GitHubPanel } from '@/components/settings/GitHubPanel'
 import { AuthorizedAppsPanel } from '@/components/settings/AuthorizedAppsPanel'
 import { ActAsYouPanel } from '@/components/settings/ActAsYouPanel'
+import { StartAtOncePanel } from '@/components/settings/StartAtOncePanel'
 import { DelegatedCredentialsPanel } from '@/components/settings/DelegatedCredentialsPanel'
 import { SessionWorkspacePanel } from '@/components/settings/SessionWorkspacePanel'
 import { CanopyProjectsPanel } from '@/components/settings/CanopyProjectsPanel'
@@ -113,6 +114,7 @@ export function SettingsPage() {
           <>
             <DelegatedCredentialsPanel />
             <ActAsYouPanel />
+            <StartAtOncePanel />
           </>
         )}
         {current === 'runners' && (

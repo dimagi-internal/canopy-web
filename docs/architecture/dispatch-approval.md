@@ -62,6 +62,38 @@ file one, since the brief is stored with the request. At most five wait on one p
 
 Pinned in `tests/test_agent_work_request.py`.
 
+### Without the passkey, from a live conversation
+
+A person can let one pair of their agents skip the passkey while they are talking to the first
+(`apps/approvals/live_yes.py`, `StartAtOnce`). It is off by default. They turn it on under Settings > Agents, in a
+browser, with their passkey (`POST /api/me/start-at-once/`), so no token or agent can. The same call then starts the
+work and answers `done` with a `turn_id`, when ALL of these hold (`live_yes.why_not`):
+
+- the person turned on this pair, runs the asking agent (`Agent.is_admin`), and their yes counts for the receiving one;
+- the turn that asks is running, and answers a message they typed themselves in canopy's own chat, signed in
+  (`via` chat, assurance `session`). Email, Slack, a schedule, a token, an act-as login, a contact, another agent's
+  message and a report posted in their name all wait for the passkey, or have nobody to ask;
+- they wrote there within the hour, and nobody else has written in that conversation;
+- the title and `covers` mention nothing about deleting, secrets, access or money (`live_yes.RISKY`, a word list that
+  errs towards asking).
+
+Otherwise nothing starts, the request waits for the passkey as above, and `waits_because` says which part failed.
+
+canopy, not the agent, posts what was sent into the conversation in the same transaction that starts it: if the
+notice cannot be posted, nothing starts. It links to the request's page, which has the whole brief and **Stop this
+work** (`POST /api/me/work-requests/{id}/stop`, the person only): that stops the turn and takes back its yes.
+
+The receiving turn's record says `given: in_conversation`, and its footer and envelope say that such a yes never
+covers deleting data, secrets, access or spending. It also goes no further: that turn cannot carry it into another
+dispatch (`dispatch_approval.check`).
+
+What this does not prove is that the brief matches what the person said, since the asking agent writes it. That is
+why it is the person's choice per pair, why they are shown it, and why the passkey stays for the riskiest things.
+The word list reads what the person is told, not the whole brief. The steps in canopy that need a passkey of their own
+(secrets, vaults, acting as someone) still need it.
+
+Pinned in `tests/test_start_at_once.py`, with a refused case for each limit.
+
 ## Why an agent cannot escalate with it
 
 - **The approver is canopy-web's fact.** Who is behind the dispatch is worked out from the per-turn login and the parent

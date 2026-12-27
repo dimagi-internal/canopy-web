@@ -40,6 +40,12 @@ from .models import Turn
 
 #: `Turn.origin_ref` key holding the carried approval. Written by the server alone.
 KEY = "dispatch_approval"
+#: How a work request's yes was given (the record's `given`): with their passkey, after reading the brief, or
+#: by their words in a live conversation with the asking agent (`apps/approvals/live_yes.py`).
+PASSKEY, IN_CONVERSATION = "passkey", "in_conversation"
+#: What a yes given only in conversation never covers, however its scope reads.
+NEVER_IN_CONVERSATION = ("deleting data, using or changing secrets, changing who has access to something, or "
+                         "spending money")
 SCOPE_MAX = 300
 
 
@@ -75,6 +81,10 @@ def check(request, payload, agent) -> dict | None:
             "finished or confined turn, or a turn nobody asked for. Dispatch without it, or ask "
             "the person to approve the outbound action (an `agent.outbound` approval)"))
     parent = ob.turn
+    if given_in_conversation(of_turn(parent)):
+        raise HttpError(403, (
+            f"approved is refused: {ob.user.email} gave the yes this turn carries in a conversation with another "
+            "agent, so it covers this turn's own work and goes no further. Dispatch without it, or ask them"))
     if (parent.initiator_kind != who.USER or parent.initiator_user_id != ob.user.pk
             or not is_verified(parent)):
         raise HttpError(403, (
@@ -91,12 +101,13 @@ def check(request, payload, agent) -> dict | None:
     return record(ob.user, parent_turn=parent.pk, dispatched_by=ob.agent.slug, scope=scope, auto=may_auto)
 
 
-def record(person, *, parent_turn, dispatched_by: str, scope: str, auto: bool) -> dict:
+def record(person, *, parent_turn, dispatched_by: str, scope: str, auto: bool, given: str = "") -> dict:
     """The record a child turn stores of `person`'s yes. Its callers have checked the yes: `check`
-    (given in the running turn) and the `agent.work_request` approval (given with their passkey)."""
+    (given in the running turn) and the `agent.work_request` approval (given with their passkey, or in a live
+    conversation: `given`)."""
     return {"user_id": person.pk, "email": person.email, "parent_turn": str(parent_turn),
             "dispatched_by": dispatched_by, "scope": scope, "at": timezone.now().isoformat(),
-            "auto": auto}
+            "auto": auto, **({"given": given} if given else {})}
 
 
 def standing(agent, person) -> tuple[bool, bool]:
@@ -115,13 +126,27 @@ def of_turn(turn) -> dict | None:
     """The approval `turn` carries (`check`'s record), or None."""
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     rec = ref.get(KEY)
-    if not isinstance(rec, dict) or not rec.get("user_id") or not rec.get("scope"):
+    if not isinstance(rec, dict) or not rec.get("user_id") or not rec.get("scope") or rec.get("stopped_at"):
         return None
     return rec
 
 
+def given_in_conversation(rec: dict | None) -> bool:
+    return bool(rec) and rec.get("given") == IN_CONVERSATION
+
+
+def withdraw(turn) -> None:
+    """The person stopped this work: the yes `turn` carries no longer counts (`of_turn`). The record stays."""
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    if isinstance(ref.get(KEY), dict):
+        turn.origin_ref = {**ref, KEY: {**ref[KEY], "stopped_at": timezone.now().isoformat()}}
+        turn.save(update_fields=["origin_ref"])
+
+
 def statement(rec: dict) -> str:
-    return f"approved by {rec.get('email', '')} in turn {rec.get('parent_turn', '')} for: {rec.get('scope', '')}"
+    how = " (in conversation, without a passkey)" if given_in_conversation(rec) else ""
+    return (f"approved by {rec.get('email', '')} in turn {rec.get('parent_turn', '')}{how} "
+            f"for: {rec.get('scope', '')}")
 
 
 def carry_into(prompt: str, rec: dict | None) -> str:
@@ -131,6 +156,9 @@ def carry_into(prompt: str, rec: dict | None) -> str:
     if not rec or not (prompt or "").strip():
         return prompt
     said = APPROVED_SENTENCE.format(email=rec["email"], turn=rec["parent_turn"], scope=rec["scope"])
+    if given_in_conversation(rec):
+        said += (" They gave it in a live conversation with the agent that sent this, without a passkey, so it never "
+                 f"covers {NEVER_IN_CONVERSATION}: ask them for those.")
     if NOT_APPROVAL_SENTENCE in prompt:
         return prompt.replace(NOT_APPROVAL_SENTENCE, said)
     if DISPATCH_MARKER in prompt:
@@ -146,9 +174,11 @@ def envelope(turn) -> dict | None:
         return None
     return {"approved_by": rec.get("email", ""), "parent_turn": rec.get("parent_turn", ""),
             "dispatched_by": rec.get("dispatched_by", ""), "scope": rec["scope"], "at": rec.get("at", ""),
-            "statement": statement(rec),
+            "statement": statement(rec), "given": rec.get("given", ""),
             "covers": ("outbound actions within `scope` only, as that person's own yes; anything "
-                       "outside it still needs a person's sign-off")}
+                       "outside it still needs a person's sign-off"
+                       + (f". It was given in conversation, without a passkey, so it never covers {NEVER_IN_CONVERSATION}"
+                          if given_in_conversation(rec) else ""))}
 
 
 def carried_from(session, limit: int = 50) -> list[dict]:
