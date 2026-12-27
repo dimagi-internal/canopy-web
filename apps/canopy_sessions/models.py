@@ -815,6 +815,13 @@ class RunnerBinding(models.Model):
     # (record, block) after subtracting the offset. 0 = never transferred, which
     # is every session that predates this and the overwhelming majority after.
     index_offset = models.PositiveIntegerField(default=0)
+    # Where each transcript this binding has shipped is held, so one the session
+    # comes BACK to is recognised instead of stored again:
+    # `{transcript id: {"segments": [[first ordinal, offset], ...], "next": ordinal}}`.
+    # A segment holds the ordinals from its first one up to the next segment's;
+    # `next` is the first ordinal not held when the binding last left it. Written
+    # only by `transcript_ingest` (`_leave_transcript`, `_adopt_transcript`).
+    transcript_epochs = models.JSONField(default=dict, blank=True, db_default={})
     # Transfer provenance — WHICH box this conversation came from and when. Kept
     # because after a transfer the binding's `runner` is the new box and nothing
     # else records that the session ran somewhere else first; a reader trying to

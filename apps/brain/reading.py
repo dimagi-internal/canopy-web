@@ -292,7 +292,7 @@ def _brief(run: BrainRun, session, room: int):
     chars = sum(map(sent_size, messages))
     if not messages or chars > room:
         return None
-    return transcript_read.ReadResult(transcript_read.OPENING, messages, False, chars, None)
+    return transcript_read.ReadResult(transcript_read.OPENING, messages, False, chars, None, messages[-1]["index"])
 
 
 def _directives(source: BrainSource, cls: str) -> list[str]:
@@ -500,14 +500,14 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
             start = index if index is not None else resume_after(source)
             room = MAX_CHARS - used
             got = transcript_read.read(source.session, view=view, scrub=True, after=start, max_chars=room,
-                                       shape=digest, measure=sent_size)
+                                       shape=digest, measure=sent_size, skip_repeats=True)
             if not got.messages and start is None and view == transcript_read.OPENING:
                 got = _brief(run, source.session, room) or got
             if served and (got.truncated or got.chars > room):
                 page = page[:i]                         # the call is full: this one and the rest come next call
                 break
             used += got.chars
-            through = got.next_after if got.truncated else (got.messages[-1]["index"] if got.messages
+            through = got.next_after if got.truncated else (got.through if got.through is not None
                                                                     else start if start is not None else -1)
             verdict = getattr(source, "_triage", None)
             row, _ = BrainRunRead.objects.get_or_create(
