@@ -154,6 +154,14 @@ before you offer it). Each mode still needs its own declaration: the adapter cap
 `browser` for local, the Google calls in `connections` for server (gmail.draft on the server:
 GET gmail/threads/* and POST gmail/drafts).
 
+SHARED CODE: a manifest's "shared" is one string of JSX/JavaScript (at most 200 kB) whose top-level functions and
+constants every JSX page and slot fill of the app uses by name: put a helper or component there instead of copying it
+into each page. It gets React, its hooks and the kit as a page does; no import or export, and no View or Fill of its
+own. A page's own declaration of the same name wins, for that page. Its public and link pages get it too, so nothing
+private belongs in it. The template's: a workspace change uses it but cannot change it.
+The kit has a dialog, exact money (`money`, <Money>, <MoneyInput>), calendar days (`dates`) and a connect prompt
+(<ConnectPrompt error={e}/>): the view guide (GET /api/dynamic-views/guide) lists each call.
+
 BUNDLE PAGES: a page with "kind": "bundle" is the template's own static files (an existing web UI:
 its "entry" HTML plus JS, CSS, images, fonts, uploaded as `files` with the version, never as a
 change). You cannot fork it, fill it or add one; you can retitle it or take it off the menu
@@ -163,6 +171,11 @@ link / history / upload / tasks, canopy.connection.request, canopy.browser, cano
 canopy.open(page, params, {newTab}) to open another page of the app by slug or by its entry path
 ("kanban/kanban.html?id=5"). It has no storage, no network but its own files, no eval, no
 alert/confirm/prompt and no popups (docs/architecture/workspace-apps.md § Bundle pages).
+Write <html data-canopy-theme> to get canopy's look: its colours as CSS variables in both themes (--background,
+--foreground, --card, --muted-foreground, --primary, --border, --destructive, --radius, …; canopy sets `.dark` on
+<html>), its font and its form controls. The page's own CSS wins. Copy none of it into the bundle.
+canopy.connection.prompt(error, into, {title?}) draws canopy's "connect your account" box into an element (or a
+selector) for the error a call to a connected account rejected with; prompt(null, into) clears it.
 
 OUTSIDE THE FRAME (JSX and bundle pages alike; each checked by canopy, each a Promise that rejects with
 the reason): canopy.open("https://…") opens an https address in a new tab, from a click (an https

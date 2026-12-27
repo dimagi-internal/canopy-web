@@ -124,6 +124,23 @@ click; `canopy.host.available` is false on canopy itself. Adding one is an admin
 Do not let a workspace declare what acts beyond the caller: overlay `add_action` refuses
 `then` and link actions (`overlay.py`, `add_action` branch); only a template declares them.
 
+## Shared code (the manifest's `shared`)
+
+What an app's JSX pages have in common (helpers, components) is one string in its manifest, `shared`, at most the size
+of a page. It is part of the template version, so it is released, rolled back and reviewed with the pages that use it;
+a workspace's changes and forks use it and cannot change it.
+
+- **By name, by scope.** `frame/compile.ts` evaluates the page in a function inside the shared code's, inside the
+  kit's: a page sees every name of both, and its own declaration of a name wins without touching the others' use of
+  it. So a name added to the kit or to `shared` cannot break a page that already declares it.
+- **Delivered once** with the app (`InstallationOut.shared`, `PublicAppOut`, `LinkPageOut`), not per page. Public and
+  link pages get it, so it holds nothing private, and a template update that changes it is a reach change when the app
+  has such pages (`template_diff.changes`), as a change to the page itself is.
+- **Refused** (`manifest.check_shared_code`): a `View` or `Fill` of its own, `import`/`export`, and what the sandbox
+  ignores (`<form>`, `confirm()`).
+- Each page load and each slot fill evaluates its own copy: state kept in it is not shared between them.
+- A bundled app keeps it in `shared.jsx` beside `manifest.json`. A bundle page has its own files instead.
+
 ## Bundle pages (`apps/workspace_apps/bundles.py`)
 
 A member page may be an existing web UI instead of JSX: `{"slug": "kanban", "kind": "bundle",
@@ -162,6 +179,11 @@ uploaded with the version. The module docstring holds the rules; the ones to kee
 - **`canopy.pdf.text` runs in the bundle's sandbox**, the reader a JSX page has. The client imports it from
   canopy's build on the first call (`bundles.PDF_ENTRY`), and the document's `script-src` names that entry's
   files one by one, never `/assets/` whole.
+- **canopy's look is one attribute.** A document whose `<html>` says `data-canopy-theme` is served with a link to
+  canopy's stylesheet (`bundles.THEME_ENTRY`, built from the same tokens, font and control rules the app uses) ahead
+  of its own, and its `style-src` and `font-src` name those files alone. Everything in it that styles an element is in
+  a cascade layer, so the page's CSS wins. It follows canopy's releases, which is the point: a bundle never carries a
+  copy of the palette. `canopy.connection.prompt(error, into)` is the matching connect-your-account box.
 - **Moving between pages** is `canopy.open(page, params, {newTab})`, by slug or by a bundle path
   (`"kanban/kanban.html?id=5"` opens the page whose `entry` that is, with `id` as a param); a click on a
   link to another file of the bundle does the same, any other link leaves through `canopy.navigate`.

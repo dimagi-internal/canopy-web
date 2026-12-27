@@ -19,6 +19,21 @@ describe('compile', () => {
     expect(screen.getByText('ok')).toBeTruthy()
   })
 
+  it("gives a page the app's shared code by name, and the page's own names win over it and the kit", () => {
+    const shared = `const LABEL = 'shared'; function Tag({ children }) { return <Badge>{children}</Badge> }
+      function twice(n) { return n * 2 } function viaTwice(n) { return twice(n) }`
+    const View = compile(`const LABEL = 'page'; const Dialog = 'mine'; const money = 5
+      function twice() { return 0 }
+      function View() { return <Tag>{LABEL + ' ' + Dialog + ' ' + money + ' ' + viaTwice(4)}</Tag> }`, 'View', shared)
+    render(<View />)
+    expect(screen.getByText('page mine 5 8')).toBeTruthy()
+  })
+
+  it('says when it is the shared code that does not compile, and never takes a View from it', () => {
+    expect(() => compile('function View() { return null }', 'View', 'function x( {')).toThrow(/shared code/)
+    expect(() => compile('function View() { return twice(1) }', 'View', 'function twice(n) { return n }')).not.toThrow()
+  })
+
   it('accepts TypeScript annotations and `const View =`', () => {
     const View = compile(`const View = ({ scope }: { scope: { workspace: { name: string } } }) => <p>{scope.workspace.name}</p>;`)
     render(<View scope={{ workspace: { name: 'Dimagi' } }} />)

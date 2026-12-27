@@ -35902,6 +35902,11 @@ export interface components {
             readonly may_manage: boolean;
             /** Pages */
             readonly pages: readonly components["schemas"]["PageOut"][];
+            /**
+             * Shared
+             * @default
+             */
+            readonly shared: string;
             readonly menu?: components["schemas"]["MenuOut"] | null;
             /** Data Model */
             readonly data_model: {
@@ -37416,6 +37421,11 @@ export interface components {
             readonly workspace_name: string;
             /** Pages */
             readonly pages: readonly components["schemas"]["PageOut"][];
+            /**
+             * Shared
+             * @default
+             */
+            readonly shared: string;
             /** Data Model */
             readonly data_model: {
                 readonly [key: string]: unknown;
@@ -37444,6 +37454,11 @@ export interface components {
                 readonly [key: string]: unknown;
             };
             readonly page: components["schemas"]["PageOut"];
+            /**
+             * Shared
+             * @default
+             */
+            readonly shared: string;
             /** Actions */
             readonly actions: {
                 readonly [key: string]: unknown;

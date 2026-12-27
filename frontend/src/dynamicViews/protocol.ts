@@ -212,7 +212,7 @@ export const NO_HOST = 'This page is not shown inside another site, so there is 
 
 /** Page → frame. */
 export type HostMessage =
-  | { channel: typeof CHANNEL; type: 'render'; code: string; data: Record<string, unknown>; scope: ViewScope; theme: 'light' | 'dark'; app?: AppContext; browser?: BrowserInfo; bundle?: BundleInfo; mode?: ModeInfo; google?: GoogleCatalogue; host?: HostInfo }
+  | { channel: typeof CHANNEL; type: 'render'; code: string; shared?: string; data: Record<string, unknown>; scope: ViewScope; theme: 'light' | 'dark'; app?: AppContext; browser?: BrowserInfo; bundle?: BundleInfo; mode?: ModeInfo; google?: GoogleCatalogue; host?: HostInfo }
   // A declared adapter event on the tab in front of the person, or `context` when that tab changed.
   | { channel: typeof CHANNEL; type: 'browser-event'; event: string; data: unknown }
   // The person switched the page's mode (the panel's switch, or `canopy.mode.set`).

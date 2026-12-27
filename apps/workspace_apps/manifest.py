@@ -21,6 +21,8 @@ An app declares what it is, and can do nothing it did not declare:
   A member page may say ``"layout": "full"``: drawn at the whole viewport with no canopy header
   (the frame scrolls itself, so its ``position: fixed`` is the viewport's), or ``"chrome": "collapsible"``:
   canopy's top bar and the app's header fold away as the person scrolls down (`_chrome`).
+* ``shared`` — code every JSX page and slot fill of the app may use by name (helpers, components):
+  one string, declared once, versioned and reviewed with the app. Its public pages get it too.
 * ``settings`` — the knobs a workspace sets without code (careers intro, email
   wording). ``fixtures`` seed a draft's test copy, and ``samples`` are the made-up answers it gives
   where the live app asks Salesforce, Google, the AI model or the project's tasks (`samples.py`); ``scenarios`` are the
@@ -116,6 +118,8 @@ _RAW_FORM = re.compile(r"<form[\s>]")
 _MODAL = re.compile(r"\b(?:window\.)?(?:confirm|alert|prompt)\s*\(\s*[`'\"]")
 #: canopy's own page of every app (`/w/<ws>/apps/<key>/customize`).
 RESERVED_SLUGS = ("customize",)
+_DEFINES_PAGE = re.compile(r"^(?:async\s+)?function\s+(?:View|Fill)\s*\(|^(?:const|let|var)\s+(?:View|Fill)\s*=", re.M)
+_MODULE = re.compile(r"^\s*(?:import\s*[\w{*'\"]|export\s)", re.M)
 _DEFINES_FILL = re.compile(r"\bfunction\s+Fill\s*\(|\b(?:const|let|var)\s+Fill\s*=")
 
 BUILTIN_ROLES = ("member", "public", "link")
@@ -166,6 +170,31 @@ def _words(where: str, value, most: int) -> str:
     return text
 
 
+def check_shared_code(code) -> str:
+    """The app's shared code: what its JSX pages may use by name. The sandbox rules of a page."""
+    if not isinstance(code, str):
+        _fail("shared", "must be the code itself, a string")
+    if len(code.encode()) > dv_services.MAX_CODE_BYTES:
+        _fail("shared", f"is larger than {dv_services.MAX_CODE_BYTES // 1000} kB")
+    if _DEFINES_PAGE.search(code):
+        _fail("shared", "is not a page: it may not define `View` or `Fill`")
+    if _MODULE.search(code):
+        _fail("shared", "is not a module: declare functions and constants, with no `import` or `export`")
+    _check_sandbox("shared", code)
+    return code
+
+
+def _check_sandbox(where: str, code: str) -> None:
+    """Calls the sandbox silently ignores, refused before a person clicks one."""
+    if _MODAL.search(code):
+        _fail(where, "use the kit's <Button confirm=\"…\"> (or show the message on the page), not "
+                     "confirm()/alert()/prompt(): the sandbox has no allow-modals, so confirm() returns false "
+                     "without asking and the button never acts")
+    if _RAW_FORM.search(code):
+        _fail(where, "use the kit's <Form onSubmit>, not <form>: the sandbox has no allow-forms, "
+                     "so a <form> never submits — its button would silently do nothing")
+
+
 def check_page_code(where: str, code: str, *, fill: bool = False) -> str:
     """Page (`function View`) or slot-fill (`function Fill`) code: the sandbox's rules."""
     if fill:
@@ -181,13 +210,7 @@ def check_page_code(where: str, code: str, *, fill: bool = False) -> str:
                 "Split it into pages, or make it a bundle page (\"kind\": \"bundle\"); don't shorten the code to fit"))
         except ValueError as exc:
             _fail(where, str(exc))
-    if _MODAL.search(code):
-        _fail(where, "use the kit's <Button confirm=\"…\"> (or show the message on the page), not "
-                     "confirm()/alert()/prompt(): the sandbox has no allow-modals, so confirm() returns false "
-                     "without asking and the button never acts")
-    if _RAW_FORM.search(code):
-        _fail(where, "use the kit's <Form onSubmit>, not <form>: the sandbox has no allow-forms, "
-                     "so a <form> never submits — its button would silently do nothing")
+    _check_sandbox(where, code)
     return code
 
 
@@ -1628,7 +1651,9 @@ def validate(raw) -> dict:
         "fixtures": _validate_fixtures(raw.get("fixtures"), collections),
         "scenarios": _validate_scenarios(raw.get("scenarios"), names, actions, collections),
     }
-    if tasks is not None:  # only when declared, so an app without it keeps its exact shape
+    if raw.get("shared"):  # only when declared, so an app without it keeps its exact shape
+        out["shared"] = check_shared_code(raw["shared"])
+    if tasks is not None:  # likewise
         out["tasks"] = tasks
     if bundle is not None:  # likewise
         out["bundle"] = bundle

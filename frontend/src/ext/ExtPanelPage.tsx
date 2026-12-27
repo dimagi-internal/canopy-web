@@ -433,6 +433,7 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me, on
         app={{ key: app.key, name: app.name, email_on: app.email_on }}
         version={app.live_version}
         page={page}
+        shared={app.shared}
         roles={[...app.my_roles]}
         params={params}
         surface="member"

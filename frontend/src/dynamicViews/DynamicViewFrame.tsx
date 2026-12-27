@@ -52,6 +52,8 @@ import { leavePage } from '@/lib/leavePage'
 
 export interface FrameView {
   code: string
+  /** The app's shared code (its manifest's `shared`), whose names `code` may use. */
+  shared?: string
   sources: DynamicViewSource[]
   /** The agent tasks the code may start (the view's `agent_tasks`); none when absent. */
   agent_tasks?: readonly DeclaredTask[]
@@ -303,11 +305,11 @@ export function DynamicViewFrame({ view, scope, onError, onFault, app, pagePanel
   const draw = useCallback(async () => {
     const data = await load()
     const bundle = view.bundle ? { pages: view.bundle.pages } : undefined
-    post({ channel: CHANNEL, type: 'render', code: view.code, data, scope, theme: theme(), app: app?.context, browser: browser?.info, bundle,
+    post({ channel: CHANNEL, type: 'render', code: view.code, ...(view.shared ? { shared: view.shared } : {}), data, scope, theme: theme(), app: app?.context, browser: browser?.info, bundle,
       mode: modeInfo(browser), google: opsCatalogue(), ...(host ? { host: { events: [...host.events] } } : {}) })
     painted({ sent: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [post, load, view.code, view.bundle, ctxKey, scope.view.version, app?.context, browser, host])
+  }, [post, load, view.code, view.shared, view.bundle, ctxKey, scope.view.version, app?.context, browser, host])
 
   // The tab's declared events (and changes of tab) reach the frame while it is drawn.
   useEffect(() => {
@@ -667,7 +669,7 @@ export function DynamicViewFrame({ view, scope, onError, onFault, app, pagePanel
   useEffect(() => {
     if (loads.current > 0 && !gone) draw().catch((e) => onError?.(e instanceof Error ? e.message : String(e)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view.code, view.sources, app?.context])
+  }, [view.code, view.shared, view.sources, app?.context])
 
   if (gone) {
     return (

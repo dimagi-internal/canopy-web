@@ -24,6 +24,18 @@ describe('a page’s own error', () => {
     expect(isPages(caught)).toBe(true)
   })
 
+  it('is counted at the page’s line that called the app’s shared code', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const shared = '\n\nconst nameOf = (row) => row.none.name\nfunction Row() {\n  return <p>{nameOf({})}</p>\n}'
+    const Calls = compile('function View() {\n  return <p>{nameOf({})}</p>\n}', 'View', shared)
+    render(<Catch><Calls /></Catch>)
+    expect(faultOf(caught)).toEqual({ error: 'TypeError', line: 2 })
+    const Draws = compile('function View() {\n  return <Row />\n}', 'View', shared)
+    render(<Catch><Draws /></Catch>)
+    expect(faultOf(caught)).toEqual({ error: 'TypeError', line: 0 })
+    expect(isPages(caught)).toBe(true)
+  })
+
   it('has the line of a syntax error, found before the code ran', () => {
     let error: unknown
     try { compile('function View() {\n  return <div>\n}') } catch (e) { error = e }

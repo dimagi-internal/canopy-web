@@ -280,7 +280,7 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
     sealed = [c for c in sorted(encrypted_records.collections(m)) if services.may_read(m["collections"][c], roles)]
     return InstallationOut(**_summary(inst), my_roles=sorted(roles), may_maintain=maintain,
                            may_manage=access.may_manage(request.user, inst.workspace_id),
-                           pages=[_page_out(m, p) for p in pages], menu=m.get("menu"),
+                           pages=[_page_out(m, p) for p in pages], shared=m.get("shared", ""), menu=m.get("menu"),
                            data_model=_schema(m), settings=_settings(m),
                            draft=draft, connections=m.get("connections") or [],
                            manifest=m if maintain else None, agents=_offered_agents(inst, maintain),
@@ -1481,7 +1481,7 @@ def get_public_app(request: HttpRequest, workspace: str, key: str) -> PublicAppO
     m = inst.manifest
     return PublicAppOut(key=inst.key, name=inst.name, workspace=ws.slug, workspace_name=ws.display_name,
                         pages=[PageOut(**p) for p in m["pages"] if p["audience"] == "public"],
-                        data_model=_public_schema(m), settings=_settings(m))
+                        shared=m.get("shared", ""), data_model=_public_schema(m), settings=_settings(m))
 
 
 @public_router.get("/public-apps/{workspace}/{key}/query", response=list[dict], auth=None,
@@ -1599,6 +1599,7 @@ def get_link_page(request: HttpRequest, workspace: str, key: str, token: str) ->
     ws: Workspace = inst.workspace
     return LinkPageOut(key=inst.key, name=inst.name, workspace=ws.slug, workspace_name=ws.display_name,
                        link=view["link"], label=view["label"], record=view["record"], page=PageOut(**view["page"]),
+                       shared=link["manifest"].get("shared", ""),
                        actions=view["actions"], data_model=view["data_model"], settings=_settings(link["manifest"]),
                        draft=view["draft"])
 

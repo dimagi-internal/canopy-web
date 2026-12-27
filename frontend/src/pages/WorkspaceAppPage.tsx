@@ -196,6 +196,7 @@ export default function WorkspaceAppPage() {
       app={{ key: app.key, name: app.name, email_on: app.email_on, samples: app.samples, practice: app.practice, vault: p.audience === 'member' ? vault : null }}
       version={app.live_version}
       page={p}
+      shared={app.shared}
       roles={p.audience === 'public' ? ['public'] : [...app.my_roles]}
       params={params}
       surface={p.audience === 'public' ? 'preview' : 'member'}

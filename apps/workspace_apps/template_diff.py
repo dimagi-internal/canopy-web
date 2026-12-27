@@ -262,6 +262,12 @@ def changes(old: dict, new: dict) -> list[str]:
             out.append(f"changes the {p['audience']} page “{p['title']}”")
         elif before.get("role") != p.get("role"):
             out.append(f"changes who opens “{p['title']}”: {before.get('role')} → {p.get('role')}")
+    # Shared code runs on every JSX page, those outside the workspace included.
+    if (old.get("shared") or "") != (new.get("shared") or ""):
+        reached = [p["title"] for p in new.get("pages") or [] if p["audience"] in OUTSIDE and p.get("code")]
+        if reached:
+            out.append("changes the shared code, which runs on its public and link pages: "
+                       + ", ".join(f"“{t}”" for t in reached))
     out += _action_changes(old, new)
     # Private links.
     if (old.get("links") or {}) != (new.get("links") or {}):

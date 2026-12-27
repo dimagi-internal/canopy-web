@@ -77,12 +77,14 @@ class TooManyRequests(Exception):
 
 
 def _read_bundled(key: str) -> dict:
-    """A bundled app's manifest, its pages' code read from `pages/<slug>.jsx`."""
+    """A bundled app's manifest, its pages' code read from `pages/<slug>.jsx`, what they share from `shared.jsx`."""
     root = BUNDLED_DIR / key
     path = root / "manifest.json"
     if not mf.KEY.match(key) or not path.is_file():
         raise LookupError(f"no bundled app '{key}'")
     raw = json.loads(path.read_text())
+    if (root / "shared.jsx").is_file() and "shared" not in raw:
+        raw["shared"] = (root / "shared.jsx").read_text()
     for page in raw.get("pages", []):
         if "code" not in page:
             page["code"] = (root / "pages" / f"{page['slug']}.jsx").read_text()
