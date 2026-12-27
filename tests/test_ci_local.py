@@ -68,6 +68,7 @@ def test_a_backend_change_runs_its_test_files_and_the_whole_backend_suite(branch
 
 def test_a_change_to_a_runners_root_broker_names_the_run_only_ci_can_do(branch):
     assert branch("runner/ec2/job_broker.py")[1] == {"Job broker", "Run the migration tests"}
+    assert "Runner on Windows" in branch("runner/canopy_runner/canopy_runner/main.py")[1]
 
 
 def test_a_runner_change_runs_the_runner_suites_the_pull_request_checks_skip(branch):

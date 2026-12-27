@@ -5,19 +5,9 @@ name: Runner on Windows
 # runner check runs on Linux, where `platform_jobs.is_windows()` is False and none of
 # the Windows code paths execute.
 #
-# WHEN IT RUNS — only when Windows-relevant code changes, plus nightly (owner's call):
-# not on every PR, not in the merge queue, and NOT a required check. It informs; it
-# does not block a merge. A red nightly is a finding to fix, not a gate.
-#
-# KEEPING THE PATHS LIST HONEST: it names the code that has a Windows branch.
-# When you add one (is_windows(), os.name == "nt", sys.platform == "win32",
-# platform.system() == "Windows", winreg, schtasks, ncrypt, CREATE_NO_WINDOW /
-# platform_jobs.no_window(), a .ps1 or the .iss), add that file here. To re-derive:
-#   git grep -lE 'is_windows\(|platform_jobs\.|_platform\.system|os\.name == .nt.|sys\.platform == .win32.|winreg|schtasks|ncrypt|"Windows"' \
-#     -- runner/canopy_runner/canopy_runner runner/canopy_acp packages
-# main.py is deliberately left out (its Windows bits are console/log plumbing, and it
-# changes with nearly every runner PR); the nightly covers it.
-# The nightly run catches whatever the list misses.
+# WHEN IT RUNS: on a pull request that changes the runner's code (scripts/ci_scope.py
+# `REAL_MACHINES`), where ci.yml's required check waits for it, and nightly. Not in the merge
+# queue, and no second time on main.
 
 on:
   schedule:
@@ -25,34 +15,8 @@ on:
     # (GitHub drops scheduled runs at :00 under load).
     - cron: '17 6 * * *'
   workflow_dispatch:
-  pull_request:
-    paths: &windows_paths
-      - '.github/workflows/runner-windows.yml'
-      - 'runner/packaging/windows/**'
-      - 'runner/packaging/smoke/*windows*'
-      - 'runner/packaging/build_payload.py'
-      - 'runner/packaging/versions.json'
-      - 'runner/canopy_runner/scripts/*.ps1'
-      - 'runner/canopy_runner/canopy_runner/platform_jobs.py'
-      - 'runner/canopy_runner/canopy_runner/handoff.py'
-      - 'runner/canopy_runner/canopy_runner/clones.py'
-      - 'runner/canopy_runner/canopy_runner/setup_cmd.py'
-      - 'runner/canopy_runner/canopy_runner/self_update.py'
-      - 'runner/canopy_runner/canopy_runner/update.py'
-      - 'runner/canopy_runner/canopy_runner/bundle.py'
-      - 'runner/canopy_runner/canopy_runner/device_proof*.py'
-      - 'runner/canopy_runner/canopy_runner/desktop.py'
-      - 'runner/canopy_runner/canopy_runner/dialog.py'
-      - 'runner/canopy_runner/canopy_runner/browser_pair.py'
-      - 'runner/canopy_runner/canopy_runner/pair.py'
-      - 'runner/canopy_runner/canopy_runner/cli_extras.py'
-      - 'runner/canopy_runner/canopy_runner/upgrade_check.py'
-      - 'runner/canopy_runner/canopy_runner/native_permissions.py'
-      - 'runner/canopy_runner/canopy_runner/cdp_control.py'
-      - 'runner/canopy_acp/canopy_acp/**'
-  push:
-    branches: [main]
-    paths: *windows_paths
+  # From ci.yml's required check. Its own `pull_request` or `push` would be a second run nobody waits for.
+  workflow_call:
 
 permissions:
   contents: read
