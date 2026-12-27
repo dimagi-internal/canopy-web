@@ -64,6 +64,7 @@ from .schemas import (
     LiveTextIn,
     LiveTextOut,
     PageBriefOut,
+    TurnEnqueuedOut,
     TurnEventCountOut,
     TurnEventsIn,
     TurnEventsOut,
@@ -116,7 +117,7 @@ def list_my_unclaimable_turns(request: HttpRequest):
     return sorted(rows, key=lambda r: r["created_at"])
 
 
-@router.post("/turns/", response={200: TurnOut, 201: TurnOut, **refusals(422)})
+@router.post("/turns/", response={200: TurnEnqueuedOut, 201: TurnEnqueuedOut, **refusals(422)})
 @gate("agent.work", kind="turn")  # agent and project turns alike
 def enqueue_turn(request: HttpRequest, payload: TurnIn):
     """Queue a turn for a runner. Started from inside a canopy session? Pass

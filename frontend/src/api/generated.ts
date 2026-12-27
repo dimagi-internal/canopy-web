@@ -33581,28 +33581,6 @@ export interface components {
              */
             readonly error: string;
         };
-        /**
-         * AlsoOpenOut
-         * @description Open work of the same agent that names the same thing (`harness.same_work`).
-         */
-        readonly AlsoOpenOut: {
-            /**
-             * Turn Id
-             * Format: uuid
-             */
-            readonly turn_id: string;
-            /** Status */
-            readonly status: string;
-            /** About */
-            readonly about: readonly string[];
-            /**
-             * Created At
-             * Format: date-time
-             */
-            readonly created_at: string;
-            /** Canopy Session Id */
-            readonly canopy_session_id?: string | null;
-        };
         /** ContactTurnOut */
         readonly ContactTurnOut: {
             /**
@@ -33772,11 +33750,6 @@ export interface components {
              * @default
              */
             readonly content_hidden_reason: string;
-            /**
-             * Also Open
-             * @default []
-             */
-            readonly also_open: readonly components["schemas"]["AlsoOpenOut"][];
             /**
              * Created At
              * Format: date-time
@@ -61022,11 +60995,6 @@ export interface components {
              */
             readonly content_hidden_reason: string;
             /**
-             * Also Open
-             * @default []
-             */
-            readonly also_open: readonly components["schemas"]["AlsoOpenOut"][];
-            /**
              * Created At
              * Format: date-time
              */
@@ -62564,6 +62532,275 @@ export interface components {
              */
             readonly can_cancel: boolean;
         };
+        /**
+         * AlsoOpenOut
+         * @description Open work of the same agent that names the same thing (`harness.same_work`).
+         */
+        readonly AlsoOpenOut: {
+            /**
+             * Turn Id
+             * Format: uuid
+             */
+            readonly turn_id: string;
+            /** Status */
+            readonly status: string;
+            /** About */
+            readonly about: readonly string[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Canopy Session Id */
+            readonly canopy_session_id?: string | null;
+        };
+        /** TurnEnqueuedOut */
+        readonly TurnEnqueuedOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Agent Slug */
+            readonly agent_slug: string | null;
+            /** Project */
+            readonly project: string;
+            /** Target */
+            readonly target: string;
+            /** Workspace Slug */
+            readonly workspace_slug: string | null;
+            /** Origin */
+            readonly origin: string;
+            /** Status */
+            readonly status: string;
+            /** Routing */
+            readonly routing: string;
+            /** Prompt */
+            readonly prompt: string;
+            /** Origin Ref */
+            readonly origin_ref: {
+                readonly [key: string]: unknown;
+            };
+            /** Claimed By Name */
+            readonly claimed_by_name: string | null;
+            /** Claimed By Location */
+            readonly claimed_by_location?: string | null;
+            /**
+             * Claimed By Owner Name
+             * @default
+             */
+            readonly claimed_by_owner_name: string;
+            /** Enqueued By Email */
+            readonly enqueued_by_email: string | null;
+            readonly initiator: components["schemas"]["InitiatorOut"];
+            /**
+             * Turn Mode
+             * @default
+             */
+            readonly turn_mode: string;
+            /**
+             * Turn Mode Basis
+             * @default
+             */
+            readonly turn_mode_basis: string;
+            /**
+             * Requested Turn Mode
+             * @default
+             */
+            readonly requested_turn_mode: string;
+            /** Requested Turn Mode By Email */
+            readonly requested_turn_mode_by_email?: string | null;
+            /** Pinned Runner Id */
+            readonly pinned_runner_id?: string | null;
+            /** Pinned Runner Name */
+            readonly pinned_runner_name?: string | null;
+            /** Rides Turn Id */
+            readonly rides_turn_id?: string | null;
+            /**
+             * Cli
+             * @default
+             */
+            readonly cli: string;
+            /**
+             * Requested Cli
+             * @default
+             */
+            readonly requested_cli: string;
+            /**
+             * Provenance
+             * @default {}
+             */
+            readonly provenance: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Loaded Plugins
+             * @default {}
+             */
+            readonly loaded_plugins: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Memory Use
+             * @default {}
+             */
+            readonly memory_use: {
+                readonly [key: string]: unknown;
+            };
+            /** Parent Turn Id */
+            readonly parent_turn_id?: string | null;
+            /** Parent Session Id */
+            readonly parent_session_id?: string | null;
+            /**
+             * Parent Task
+             * @default
+             */
+            readonly parent_task: string;
+            /**
+             * Parent Claude Session
+             * @default
+             */
+            readonly parent_claude_session: string;
+            /**
+             * Ownership
+             * @default
+             */
+            readonly ownership: string;
+            /** Handoff To */
+            readonly handoff_to?: string | null;
+            /**
+             * Handoff Reason
+             * @default
+             */
+            readonly handoff_reason: string;
+            /** Raised From Task Ext Id */
+            readonly raised_from_task_ext_id?: string | null;
+            /** Session Id */
+            readonly session_id: string;
+            /** Canopy Session Id */
+            readonly canopy_session_id?: string | null;
+            /** Canopy Session Url */
+            readonly canopy_session_url?: string | null;
+            /**
+             * Profile
+             * @default
+             */
+            readonly profile: string;
+            /**
+             * Workspace App
+             * @default
+             */
+            readonly workspace_app: string;
+            /** Result Note */
+            readonly result_note: string;
+            /**
+             * Job
+             * @default
+             */
+            readonly job: string;
+            /**
+             * Job Repo
+             * @default
+             */
+            readonly job_repo: string;
+            /**
+             * Closeout Verdict
+             * @default
+             */
+            readonly closeout_verdict: string;
+            /**
+             * Closeout Line
+             * @default
+             */
+            readonly closeout_line: string;
+            /**
+             * Content Hidden
+             * @default false
+             */
+            readonly content_hidden: boolean;
+            /**
+             * Content Hidden Reason
+             * @default
+             */
+            readonly content_hidden_reason: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Claimed At */
+            readonly claimed_at: string | null;
+            /** Started At */
+            readonly started_at: string | null;
+            /** Finished At */
+            readonly finished_at: string | null;
+            /** Lease Expires At */
+            readonly lease_expires_at: string | null;
+            /**
+             * Also Open
+             * @default []
+             */
+            readonly also_open: readonly components["schemas"]["AlsoOpenOut"][];
+        };
+        /** TurnIn */
+        readonly TurnIn: {
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
+            /** Ownership */
+            readonly ownership?: ("managed" | "handoff") | null;
+            /** Handoff To */
+            readonly handoff_to?: string | number | null;
+            /** Handoff Reason */
+            readonly handoff_reason?: string | null;
+            /**
+             * Agent Slug
+             * @default
+             */
+            readonly agent_slug: string;
+            /**
+             * Project
+             * @default
+             */
+            readonly project: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            readonly origin: "api" | "ace_web" | "email" | "slack";
+            /** Idempotency Key */
+            readonly idempotency_key: string;
+            /**
+             * Prompt
+             * @default
+             */
+            readonly prompt: string;
+            /**
+             * Origin Ref
+             * @default {}
+             */
+            readonly origin_ref: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Routing
+             * @default prefer_local
+             * @enum {string}
+             */
+            readonly routing: "prefer_local" | "local_only" | "any";
+            /** Runner Id */
+            readonly runner_id?: string | null;
+            /** Turn Mode */
+            readonly turn_mode?: ("auto" | "manual") | null;
+            /** Acts As */
+            readonly acts_as?: ("" | "editor" | "viewer") | null;
+            readonly parent?: components["schemas"]["ParentIn"] | null;
+            /** Cli */
+            readonly cli?: ("claude-code" | "codex") | null;
+            /** Reads For */
+            readonly reads_for?: string | null;
+            /** Approved */
+            readonly approved?: string | null;
+        };
         /** TurnOut */
         readonly TurnOut: {
             /**
@@ -62734,11 +62971,6 @@ export interface components {
              */
             readonly content_hidden_reason: string;
             /**
-             * Also Open
-             * @default []
-             */
-            readonly also_open: readonly components["schemas"]["AlsoOpenOut"][];
-            /**
              * Created At
              * Format: date-time
              */
@@ -62751,65 +62983,6 @@ export interface components {
             readonly finished_at: string | null;
             /** Lease Expires At */
             readonly lease_expires_at: string | null;
-        };
-        /** TurnIn */
-        readonly TurnIn: {
-            /** Close When Finished */
-            readonly close_when_finished?: boolean | null;
-            /** Ownership */
-            readonly ownership?: ("managed" | "handoff") | null;
-            /** Handoff To */
-            readonly handoff_to?: string | number | null;
-            /** Handoff Reason */
-            readonly handoff_reason?: string | null;
-            /**
-             * Agent Slug
-             * @default
-             */
-            readonly agent_slug: string;
-            /**
-             * Project
-             * @default
-             */
-            readonly project: string;
-            /**
-             * Origin
-             * @enum {string}
-             */
-            readonly origin: "api" | "ace_web" | "email" | "slack";
-            /** Idempotency Key */
-            readonly idempotency_key: string;
-            /**
-             * Prompt
-             * @default
-             */
-            readonly prompt: string;
-            /**
-             * Origin Ref
-             * @default {}
-             */
-            readonly origin_ref: {
-                readonly [key: string]: unknown;
-            };
-            /**
-             * Routing
-             * @default prefer_local
-             * @enum {string}
-             */
-            readonly routing: "prefer_local" | "local_only" | "any";
-            /** Runner Id */
-            readonly runner_id?: string | null;
-            /** Turn Mode */
-            readonly turn_mode?: ("auto" | "manual") | null;
-            /** Acts As */
-            readonly acts_as?: ("" | "editor" | "viewer") | null;
-            readonly parent?: components["schemas"]["ParentIn"] | null;
-            /** Cli */
-            readonly cli?: ("claude-code" | "codex") | null;
-            /** Reads For */
-            readonly reads_for?: string | null;
-            /** Approved */
-            readonly approved?: string | null;
         };
         /** EmdashSessionOut */
         readonly EmdashSessionOut: {
@@ -102669,7 +102842,7 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["TurnOut"];
+                    readonly "application/json": components["schemas"]["TurnEnqueuedOut"];
                 };
             };
             /** @description Created */
@@ -102678,7 +102851,7 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["TurnOut"];
+                    readonly "application/json": components["schemas"]["TurnEnqueuedOut"];
                 };
             };
             /** @description Unprocessable Content */

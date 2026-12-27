@@ -2,7 +2,7 @@
 
 Two dispatches of one pull request used to become two sessions that never heard of each
 other. `POST /api/harness/turns/` answers with the agent's open work naming the same
-pull request, issue or board task (`TurnOut.also_open`), so whoever dispatched can join
+pull request, issue or board task (`TurnEnqueuedOut.also_open`), so whoever dispatched can join
 that session or cancel this turn. It tells; it never refuses.
 
 * **Same thing** is a reference both prompts hold: a GitHub pull request or issue (its URL

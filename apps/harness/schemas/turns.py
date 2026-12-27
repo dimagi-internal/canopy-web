@@ -269,9 +269,6 @@ class TurnOut(Schema):
     # Set when the hidden content can be read elsewhere by this caller (a person's chat
     # with the caller's own agent: `turn_access.OWN_CHAT_REASON`). Empty otherwise.
     content_hidden_reason: str = ""
-    # On the answer to `POST /turns/` only: what this agent already has open on the pull
-    # request, issue or task this prompt names, as far as the caller may read it.
-    also_open: list[AlsoOpenOut] = []
     created_at: dt.datetime
     claimed_at: dt.datetime | None
     started_at: dt.datetime | None
@@ -391,6 +388,12 @@ class TurnOut(Schema):
         from ..initiator import describe
 
         return describe(obj)
+
+
+class TurnEnqueuedOut(TurnOut):
+    # What this agent already has open on the pull request, issue or task the prompt
+    # names, as far as the caller may read it (`harness.same_work`).
+    also_open: list[AlsoOpenOut] = []
 
 
 class CallerContextOut(Schema):
