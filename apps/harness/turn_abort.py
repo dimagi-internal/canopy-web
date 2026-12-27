@@ -32,6 +32,7 @@ from apps.realtime import groups
 
 from . import runner_sync
 from .ledger import append_events
+from .login_refusal import ABORTED
 from .models import Turn
 from .routing import EXECUTING
 from .turn_close import close_turn
@@ -48,7 +49,7 @@ class NotAbortable(Exception):
 def abort_note(reason: str, tool: str = "") -> str:
     reason = " ".join((reason or "").split())[:REASON_MAX] or "no reason given"
     where = f" in {tool}" if tool else ""
-    return f"Aborted by canopy: the turn could not do its work{where}. {reason}"
+    return f"{ABORTED}{where}. {reason}"
 
 
 def abort(turn: Turn, *, reason: str, tool: str = "", by: str = "") -> Turn:

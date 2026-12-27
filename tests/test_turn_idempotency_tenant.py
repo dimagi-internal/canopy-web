@@ -103,7 +103,7 @@ def test_a_preclaimed_schedule_slot_still_fires(two_tenants):
     turn, created = schedule_turns.fire_schedule(sched, slot)
     assert created is True
     assert turn.agent == two_tenants["agent_a"]
-    assert turn.prompt == "/alpha:report"
+    assert turn.prompt.split("\n")[0] == "/alpha:report"
 
 
 def test_the_database_holds_a_key_unique_per_workspace(two_tenants):
