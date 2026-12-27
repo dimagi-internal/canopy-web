@@ -98,6 +98,10 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   (`apps/harness/login_refusal.py`). Besides the senders of the messages it stopped, it tells whoever set up
   each scheduled run it stopped, once per outage (`stuck_message._missed_runs`); a refusal after a resolve is
   never filed as an old fix waiting to deploy (`auto_debug._recurred_after_fix`).
+- **`left_over` is what a fix leaves broken for someone** (`apps/harness/alerts/left_over.py`). An agent that resolves an
+  investigation must say in `still_broken` what is still wrong for a person, or `""`; what it says goes to someone who may
+  handle that investigation, as an alert of its own that stays until they mark it done. It may not resolve with an
+  unmerged PR, nor say nothing while the message a stalled session holds is still unanswered (`faults.unanswered`).
 - **`turn_failure` is also a product's problem** ([`product-problems.md`](product-problems.md)): the same investigation and
   alert, in the product's workspace, held by the product's agent instead of the debugger.
 - **`team_turn_failed` is a team's own** ([`teams.md`](teams.md)): no investigation is kept for a team, so

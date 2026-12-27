@@ -183,8 +183,9 @@ A finding must quote a session the run read, so a run cannot write one about its
 that instead, as counts and kinds, never a session's words: each finished run gets a verdict (`health.verdict`, from
 the reads never acknowledged and what its own turn reported with `brain_report`; a failed turn has its own alert). The scorecard lists each target's latest runs
 with theirs and the runs list shows it per run. A run with trouble is looked into like a failed turn: its end opens a
-failure investigation and a debug turn (`health.investigate`, `auto_debug.on_turn_troubled`), except one that only said
-where its budget ended. While a target's latest finished run could not read (`health.could_not_read`) it has a
+failure investigation for each separate fault and one debug turn for all of them (`health.investigate`,
+`auto_debug.on_turn_troubles`), except one that only said where its budget ended. A fault an open investigation already
+has, going by what the run said of it and the sessions it named, counts there whatever kind it was filed under. While a target's latest finished run could not read (`health.could_not_read`) it has a
 `learning_run_health` alert, which the next run that reads ends: the operator agent's and silent after one such run, the
 accountable person's after two in a row that no agent has in hand (`alerts_run_health._in_hand`). A run that read what it was served and left notes raises no alert.
 

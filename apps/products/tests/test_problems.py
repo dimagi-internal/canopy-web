@@ -19,7 +19,7 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
-from apps.harness import auto_debug
+from apps.harness import alert_work, auto_debug
 from apps.harness.models import FailureInvestigation, Turn
 from apps.products import own_errors, problem_work, problems
 from apps.products import canopy_usage
@@ -132,7 +132,7 @@ def test_a_refused_key_in_a_background_job_is_one_problem_one_alert_and_comes_ba
     assert mail.outbox == []                                    # an agent has it: nobody is told
 
     c = as_user(world["login"])                                 # its agent fixes it
-    r = post(c, f"/api/harness/failure-investigations/{row.investigation_id}/resolve", {"note": "Replaced the key."})
+    r = post(c, f"/api/harness/failure-investigations/{row.investigation_id}/resolve", {"note": "Replaced the key.", "still_broken": ""})
     assert r.status_code == 200, r.content
     row.refresh_from_db()
     alert.refresh_from_db()
@@ -363,6 +363,45 @@ def test_one_bad_release_is_a_few_turns_and_nothing_is_lost(world):
     problem_work.drain()                                        # tomorrow, with no new report needed
     assert turns().count() == problem_work.MAX_PER_DAY + 1 and not Inv.objects.filter(status=Inv.HELD).exists()
     assert mail.outbox == []
+
+
+@pytest.mark.parametrize("source", ["worker", "installed"])
+def test_an_error_seen_once_behind_the_scenes_starts_a_turn_when_it_is_seen_again(world, source):
+    report(world, problem(), source=source)
+    problem_work.drain()
+    alert = Alert.objects.get()
+    assert not turns().exists() and Inv.objects.get().status == Inv.HELD
+    assert (alert.status, alert.handler_agent, alert.work_started_at) == (Alert.OPEN, world["keeper"], None)
+    report(world, problem(), source=source, release="r2")       # it outlived a deploy
+    problem_work.drain()
+    assert turns().get().agent == world["keeper"] and Inv.objects.get().status == Inv.OPEN
+
+
+def test_an_error_seen_once_is_in_its_agents_next_turn_on_alerts(world):
+    report(world, problem(), source="worker")
+    [turn] = alert_work.start_waiting(timezone.now() + alert_work.SETTLE + dt.timedelta(minutes=1))
+    assert turn.agent == world["keeper"] and f"alert {Alert.objects.get().pk} " in turn.prompt
+
+
+@pytest.mark.parametrize("found, source", [
+    (problem(request_id="req-0001"), "web"), (problem(), "web"), (problem(), ""), (problem(count=2), "worker")])
+def test_an_error_somebody_may_have_met_or_seen_twice_starts_a_turn_at_once(world, found, source):
+    report(world, found, source=source)
+    assert turns().count() == 1
+
+
+def test_an_error_seen_once_rides_in_the_turn_another_starts(world):
+    report(world, problem(function="once"), source="worker")
+    report(world, problem(function="page"), source="web")
+    assert "once" in turns().get().prompt and not Inv.objects.filter(status=Inv.HELD).exists()
+
+
+def test_an_error_seen_once_and_opened_again_by_a_person_starts_a_turn(world):
+    report(world, problem(), source="worker")
+    row = ProductProblem.objects.get()
+    _decide(row, "fixed", by=world["owner"])
+    _decide(row, "open", by=world["owner"])
+    assert turns().count() == 1
 
 
 def test_a_product_that_stopped_does_not_wait_behind_a_day_of_bugs(world, monkeypatch):

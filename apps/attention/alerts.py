@@ -65,6 +65,7 @@ logger = logging.getLogger(__name__)
 SOURCES: list[str] = [
     "apps.harness.alerts.runner_credential",
     "apps.harness.alerts.turn_failure",
+    "apps.harness.alerts.left_over",
     "apps.harness.alerts.stuck_message",
     "apps.harness.alerts.stalled_turn",
     "apps.harness.alerts.team_turn",

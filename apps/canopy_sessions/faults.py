@@ -35,6 +35,7 @@ debug is off, the conversation is sensitive or on a personal project, or it has 
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import logging
 
@@ -325,6 +326,21 @@ def investigate(session, turn: Turn | None, kind: str):
             return None
         return auto_debug.on_turn_troubled(turn, kind=f"session-{kind}:{session.pk}:{turn.pk}",
                                            note=_note(session, turn, kind))
+
+
+def unanswered(inv: FailureInvestigation):
+    """The session `inv` was opened on (`investigate`) while the person's message it is about still has no answer: the
+    session has not moved since. None otherwise. Closing the session answers nobody, so it counts for nothing here."""
+    kind, _, about = (inv.normalized_note or "").partition(":")
+    session_id, _, turn_id = about.partition(":")
+    if kind not in (f"session-{feed.STALLED}", f"session-{feed.UNPICKED}"):
+        return None
+    session = Session.objects.select_related("runner_binding", "runner_binding__runner").filter(pk=session_id).first()
+    turn = staleness.driving_turns_of(session).order_by("-created_at").first() if session is not None else None
+    if turn is None or str(turn.pk) != turn_id or not persons_run(session, turn):
+        return None
+    verdict = feed.move_of(dataclasses.replace(feed.facts_for(session), archived=False))
+    return session if (verdict["delayed"] or {}).get("kind") in (feed.STALLED, feed.UNPICKED) else None
 
 
 def _note(session, turn: Turn, kind: str) -> str:

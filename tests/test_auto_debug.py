@@ -11,11 +11,13 @@ import uuid
 from unittest import mock
 
 import pytest
+from django.core import mail
 from django.db.models import F
 from django.test import override_settings
 from django.utils import timezone
 
 from apps.agents.models import Agent
+from apps.attention import alerts
 from apps.attention.models import Alert, AlertEvent
 from apps.canopy_sessions.models import Session
 from apps.events.models import Event
@@ -615,7 +617,7 @@ def test_the_debugger_hands_off_then_closes_it_once_the_person_fixed_it(
 
     # Once the person says they made the fix, the debugger closes it itself,
     # and its note keeps what the hand-off asked for.
-    r = c.post(f"{base}/resolve", data={"note": "Checked: Claude is signed in on cloud-ec2-2."},
+    r = c.post(f"{base}/resolve", data={"note": "Checked: Claude is signed in on cloud-ec2-2.", "still_broken": ""},
                content_type="application/json")
     assert r.status_code == 200, r.content
     inv.refresh_from_db()
@@ -820,7 +822,7 @@ def test_the_debugger_lists_and_resolves_through_the_api(ada, ws, runner):
     assert c.get(f"/api/harness/failure-investigations/{inv.pk}").json()["occurrences"] == 1
 
     r = c.post(f"/api/harness/failure-investigations/{inv.pk}/resolve",
-               data={"note": "fixed the delivery check"}, content_type="application/json")
+               data={"note": "fixed the delivery check", "still_broken": ""}, content_type="application/json")
     assert r.status_code == 200, r.content
     inv.refresh_from_db()
     assert inv.status == FailureInvestigation.RESOLVED and inv.resolution_note == "fixed the delivery check"
@@ -835,7 +837,7 @@ def test_one_call_resolves_every_investigation_of_one_cause(ada, ws, runner):
     WorkspaceMembership.objects.create(workspace=ws, user=ada_login, role=WorkspaceMembership.EDITOR)
     Agent.objects.filter(pk=ada.pk).update(user=ada_login)
     c, url = _client(ada_login), f"/api/harness/failure-investigations/{first.pk}/resolve"
-    said = {"note": "one bad query", "pr": "https://github.com/x/y/pull/1"}
+    said = {"note": "one bad query", "pr": "https://github.com/x/y/pull/1", "merged": True, "still_broken": ""}
 
     # One that is not there: nothing is resolved, not even the ones that are.
     r = c.post(url, data={**said, "also": [second.pk, 999_999]}, content_type="application/json")
@@ -849,6 +851,77 @@ def test_one_call_resolves_every_investigation_of_one_cause(ada, ws, runner):
     assert [(i.status, i.resolution_note, i.fix_pr) for i in (first, second)] == [
         (FailureInvestigation.RESOLVED, said["note"], said["pr"])] * 2
     assert third.status != FailureInvestigation.RESOLVED
+
+
+@pytest.fixture
+def debugger(ada, ws):
+    login = a_user("ada@dimagi-ai.com")
+    WorkspaceMembership.objects.create(workspace=ws, user=login, role=WorkspaceMembership.EDITOR)
+    WorkspaceMembership.objects.get_or_create(workspace=ws, user=ada.owner, defaults={"role": WorkspaceMembership.OWNER})
+    Agent.objects.filter(pk=ada.pk).update(user=login)
+    return _client(login)
+
+
+def _resolve(client, inv, **said):
+    return client.post(f"/api/harness/failure-investigations/{inv.pk}/resolve", data={"note": "Fixed the cause.", **said},
+                       content_type="application/json")
+
+
+LOST = "Two of the morning reports were never sent. Send them again from the reports page."
+
+
+def test_what_a_fix_leaves_broken_goes_to_a_person_and_the_failure_is_still_resolved(
+        ada, ws, runner, debugger, django_capture_on_commit_callbacks):
+    _fail(_agent(ws, "ace"), runner, "boom")
+    inv = FailureInvestigation.objects.get()
+    with django_capture_on_commit_callbacks(execute=True):
+        r = _resolve(debugger, inv, still_broken=LOST)
+    assert r.status_code == 200, r.content
+    inv.refresh_from_db()
+    assert inv.status == FailureInvestigation.RESOLVED and LOST in inv.resolution_note
+    assert _alert(inv).status == Alert.RESOLVED
+    left = Alert.objects.get(kind="left_over")
+    assert (left.status, left.handler_user, left.body) == (Alert.OPEN, ada.owner, LOST)
+    [sent] = [m for m in mail.outbox if m.to == [ada.owner.email]]
+    assert LOST in sent.body
+    alerts.tick(timezone.now() + dt.timedelta(days=9))          # it does not go away by itself
+    left.refresh_from_db()
+    assert left.status == Alert.OPEN
+    assert [a.id for a in alerts.visible_actions(left, ada.owner)] == ["open", "done"]
+    alerts.act(left, ada.owner, "done")
+    assert left.status == Alert.RESOLVED
+
+
+def test_an_agent_says_whether_anything_is_still_broken(ada, ws, runner, debugger):
+    _fail(_agent(ws, "ace"), runner, "boom")
+    inv = FailureInvestigation.objects.get()
+    r = _resolve(debugger, inv)
+    assert r.status_code == 409 and "still_broken" in r.json()["detail"]
+    r = _resolve(debugger, inv, still_broken="The turn on that runner was lost.")
+    assert r.status_code == 409 and "everyday" not in r.json()["detail"] and "runner" in r.json()["detail"]
+    inv.refresh_from_db()
+    assert inv.status == FailureInvestigation.OPEN and not Alert.objects.filter(kind="left_over").exists()
+    assert "`still_broken`" in _debug_turns().get().prompt
+    assert _resolve(_client(ada.owner), inv).status_code == 200      # a person is not asked
+
+
+def test_what_is_left_goes_only_to_someone_who_handles_failures_there(ada, ws, runner, debugger):
+    _fail(_agent(ws, "ace"), runner, "boom")
+    inv = FailureInvestigation.objects.get()
+    outsider = a_user("outsider@dimagi.com")
+    for to in (outsider.email, "nobody@dimagi.com"):
+        assert _resolve(debugger, inv, still_broken=LOST, still_broken_with=to).status_code == 409
+    inv.refresh_from_db()
+    assert inv.status == FailureInvestigation.OPEN and not Alert.objects.filter(kind="left_over").exists()
+
+
+@pytest.mark.parametrize("merged", [None, False])
+def test_an_agent_cannot_call_an_unmerged_fix_a_fix(ada, ws, runner, debugger, merged):
+    _fail(_agent(ws, "ace"), runner, "boom")
+    inv = FailureInvestigation.objects.get()
+    r = _resolve(debugger, inv, still_broken="", pr="https://github.com/x/y/pull/1", merged=merged)
+    assert r.status_code == 409 and "merge it" in r.json()["detail"]
+    assert _resolve(debugger, inv, still_broken="", pr="https://github.com/x/y/pull/1", merged=True).status_code == 200
 
 
 def test_an_ordinary_editor_cannot_see_investigations(ada, ws, runner):

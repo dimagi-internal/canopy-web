@@ -24,13 +24,16 @@ from django.http import HttpRequest
 from ninja import Router
 from ninja.errors import HttpError
 
+from apps.agents.models import Agent
 from apps.api.auth import session_auth
 from apps.api.pagination import Page, clamp_limit, clamp_offset, paginate
 from apps.api.route_gates import gate
+from apps.canopy_sessions import faults
 from apps.canopy_sessions.models import Session
 from apps.workspaces import services as wsvc
 
 from . import auto_debug
+from .alerts import left_over
 from . import investigation_view as investigation_view_mod
 from .models import FailureInvestigation, Turn
 from .schemas import (
@@ -145,6 +148,30 @@ def _failed_turns(inv: FailureInvestigation) -> list[dict]:
     return out
 
 
+def _person(email: str):
+    """The active person at `email`, None for ""."""
+    if not email.strip():
+        return None
+    person = get_user_model().objects.filter(email__iexact=email.strip(), is_active=True).first()
+    if person is None:
+        raise ValueError(f"nobody here has the address {email.strip()}")
+    return person
+
+
+def _refuse_unfinished(same_cause: list[FailureInvestigation], payload: ResolveInvestigationIn, left: str) -> None:
+    """ValueError when an agent calls a failure fixed that is not over for somebody, or does not say."""
+    if payload.pr.strip() and payload.merged is not True:
+        raise ValueError("an unmerged fix fixes nothing: merge it, put it live, then resolve with merged=true; "
+                         "or hand the investigation to the person who has to")
+    if payload.still_broken is None:
+        raise ValueError("say in `still_broken` what is still broken for someone after this fix (work that was lost, a "
+                         "message nobody answered, a step only a person can do), or \"\" when nothing is")
+    waiting = [s for s in map(faults.unanswered, same_cause) if s is not None]
+    if waiting and not left:
+        raise ValueError(f"somebody still waits for an answer in session {waiting[0].pk}: get it answered first (stop what "
+                         "is stuck, then send the message again), or say so in `still_broken`")
+
+
 @router.post("/{investigation_id}/resolve", response=FailureInvestigationOut,
              summary="Resolve a failure investigation")
 @gate("logs.read", "agent-admin", kind="content")
@@ -158,11 +185,22 @@ def resolve_failure_investigation(request: HttpRequest, investigation_id: int,
     may be resolved by the debugger too, once it has checked their fix: say what
     you checked in `note`. For a product's problem, name the `pr` or `fix_commit` that fixes
     it: until the product runs a new release the error is only counted, not reopened.
-    When several have one cause, name the others in `also`; the answer is this one."""
+    When several have one cause, name the others in `also`; the answer is this one.
+
+    An agent also says what the fix leaves broken for someone in `still_broken` ("" for nothing): that person gets it
+    as an alert of their own, and the failure is still resolved. It may not resolve with a `pr` that is not merged
+    (409): merge it and put it live first, or hand it off."""
     same_cause = [_investigation_or_404(request, pk) for pk in dict.fromkeys([investigation_id, *payload.also])]
+    left = (payload.still_broken or "").strip()
     try:
+        if Agent.objects.filter(user=request.user).exists():
+            _refuse_unfinished(same_cause, payload, left)
         with transaction.atomic():
-            return [auto_debug.resolve(inv, note=payload.note, by=request.user,
+            note = payload.note
+            if left:
+                left_over.tell(same_cause[0], left, to=_person(payload.still_broken_with))
+                note = f"{note.rstrip()}\n\nStill broken, and a person was told: {left}"
+            return [auto_debug.resolve(inv, note=note, by=request.user,
                                        fix_commit=payload.fix_commit,
                                        fix_committed_at=payload.fix_committed_at,
                                        pr=payload.pr, merged=payload.merged) for inv in same_cause][0]

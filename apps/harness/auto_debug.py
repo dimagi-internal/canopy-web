@@ -132,6 +132,12 @@ MAX_DEBUG_TURNS = 2
 #: The `kind` prefix of a learning run's own report of trouble (`apps/brain/health.py`).
 LEARNING_RUN = "learning-run:"
 ASK_MAX = 300
+#: What an agent says about what its fix leaves behind, in every prompt that offers a resolve.
+STILL_BROKEN_WORDS = (
+    "Merge your fix and put it live before you resolve: a `pr` needs `merged` true. Always give `still_broken`: \"\", or "
+    "what is still wrong for someone after the fix and what they must do about it (work that was lost and nobody will "
+    "redo, a message still unanswered, a step only a person can do), in one line of everyday words, with "
+    "`still_broken_with`, their email (default: your own owner). They get it as their own alert.")
 #: How an agent words a hand-off, in every prompt that offers one.
 HAND_OFF_WORDS = (
     "Their email and the page it opens say only these two things, to someone who has not seen any of this. "
@@ -277,17 +283,33 @@ def on_turn_troubled(turn: Turn, *, kind: str, note: str) -> FailureInvestigatio
     three ways is still one thing to fix. `note` reaches the debugger and the alert's
     readers, so the caller passes nothing a conversation said. Returns the investigation it
     was recorded on, None when none is kept for this turn. Never raises."""
+    return on_turn_troubles(turn, [(kind, note)])[0]
+
+
+def on_turn_troubles(turn: Turn, faults: list[tuple[str, str]]) -> list[FailureInvestigation | None]:
+    """`on_turn_troubled` for a turn with several separate faults, each `(kind, note)`: an investigation for each,
+    in their order, and at most one debug turn for all of them."""
     try:
         with transaction.atomic():
             if not getattr(settings, "CANOPY_AUTO_DEBUG", False):
-                return None
+                return [None] * len(faults)
             if is_debug_turn(turn):
                 _debugger_failed(turn)   # it never starts another
-                return None
-            return _investigate(turn, note, status="troubled", normalized=kind)
+                return [None] * len(faults)
+            found = [_record(turn, note, status="troubled", normalized=kind) for kind, note in faults]
+            due = [inv for inv, wants_turn in found if wants_turn]
+            for rider in due[1:]:   # held, so the first one's turn carries them (`_trigger`)
+                rider.status = FailureInvestigation.HELD
+                rider.save(update_fields=["status", "updated_at"])
+                sync_alert(rider)
+            if due:
+                _start(due[0], turn)
+                for rider in due[1:]:
+                    rider.refresh_from_db()
+            return [inv for inv, _ in found]
     except Exception:  # noqa: BLE001
         logger.exception("auto-debug: could not handle the trouble of turn %s", turn.pk)
-    return None
+    return [None] * len(faults)
 
 
 def _on_turn_failed(turn: Turn) -> None:
@@ -325,24 +347,36 @@ def _on_turn_failed(turn: Turn) -> None:
     _investigate(turn, note, status=turn.status)
 
 
-def _investigate(turn: Turn, note: str, *, status: str, normalized: str = "") -> FailureInvestigation | None:
-    """Record `note` against its investigation (its fingerprint is `normalized`, else the
-    note with everything incidental taken out), and start a debug turn when one is due."""
+def _investigate(turn: Turn, note: str, *, status: str) -> None:
+    """Record `note` against its investigation, and start a debug turn when one is due."""
+    inv, wants_turn = _record(turn, note, status=status)
+    if wants_turn:
+        _start(inv, turn)
+
+
+def _start(inv: FailureInvestigation, turn: Turn) -> None:
+    _trigger(inv, turn, debugger_agent(), timezone.now(), alert=sync_alert(inv))
+    sync_alert(inv)
+
+
+def _record(turn: Turn, note: str, *, status: str, normalized: str = "") -> tuple[FailureInvestigation | None, bool]:
+    """`note`'s investigation (its fingerprint is `normalized`, else the note with everything incidental taken out)
+    with this occurrence on it, and whether a debug turn is due; (None, False) when none is kept for this turn."""
     from . import runner_requirements as rr
 
     if rr.requirements_of(turn):
         # A conversation that must stay on sensitive-data runners: its note can quote what the
         # turn read, and the debugger runs wherever ada does. Never re-processed.
-        return None
+        return None, False
     if turn_access.on_personal_project(turn):
         # The same reason: its note can quote the project, and neither the debugger nor
         # the people an investigation's alert reaches may read it.
-        return None
+        return None, False
     debugger = debugger_agent()
     if debugger is None:
-        return None
+        return None, False
     if not _in_tree(turn.tenant_slug, debugger.workspace_id):
-        return None
+        return None, False
 
     agent_slug = _agent_of(turn)
     runner = _runner_name(turn)
@@ -381,18 +415,15 @@ def _investigate(turn: Turn, note: str, *, status: str, normalized: str = "") ->
     inv.save()
     # Alert first: the failure is an alert the moment it is recorded — the
     # debugger's, so silent — and the debug turn that alert starts names it.
-    alert = sync_alert(inv)
-    if wants_turn:
-        _trigger(inv, turn, debugger, now, alert=alert)
-        sync_alert(inv)
-    return inv
+    sync_alert(inv)
+    return inv, wants_turn
 
 
 def _many_faults(inv) -> bool:
-    """Does `inv` hold every fault of a class, not one? A learning run names only the class of its trouble (`tool`,
-    `read`), so the next one is most likely something else: no sign that the last fix failed, and nothing a person
-    was asked before answers it."""
-    return inv.normalized_note.startswith(LEARNING_RUN)
+    """Does `inv` hold every fault of a class, not one? What canopy itself saw of a learning run's trouble names only
+    a class (`learning-run:reading`), so the next one is most likely something else: no sign that the last fix failed,
+    and nothing a person was asked before answers it. A fault the run described (`learning-run:tool: …`) is one."""
+    return inv.normalized_note.startswith(LEARNING_RUN) and ": " not in inv.normalized_note
 
 
 def _needed(inv) -> str:
@@ -1077,7 +1108,8 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
         "tells nobody. With a fix commit some runner does not run yet, the alert "
         "stays open quietly as 'fix pending deploy' and closes itself once every "
         "runner it hit runs the fix; until then a recurrence on a runner without "
-        "the fix only counts. Several with one cause: one call, naming the others in `also`.",
+        "the fix only counts. Several with one cause: one call, naming the others in `also`. "
+        f"{STILL_BROKEN_WORDS}",
         f"- NEEDS A PERSON: POST {base}/api/harness/failure-investigations/<id>/hand-off "
         "(MCP `hand_off_failure_investigation`) with `ask`, `found` and `to`, the "
         "email of the person who can do it. A problem with the machine itself (a sign-in, "
