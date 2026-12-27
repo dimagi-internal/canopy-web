@@ -546,8 +546,8 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
 
 
 def relay_closeout(turn) -> Turn | None:
-    """A managed child's turn closed out (`POST /api/agents/{slug}/turns/`) without its agent
-    reporting back since that turn started: relay the close-out (its title and summary, the
+    """A managed child's turn is over and closed out (`POST /api/agents/{slug}/turns/`) without its
+    agent reporting back since that turn started: relay the close-out (its title and summary, the
     agent's own words about its turn; none for a sensitive one) to the parent, once per
     turn, as a final report. Returns the parent's new turn, or None when there is nothing to
     relay or nobody to relay it to. Never raises: the close-out has already been recorded."""

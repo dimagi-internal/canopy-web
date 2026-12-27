@@ -1128,7 +1128,9 @@ def create_turn(request: HttpRequest, slug: str, payload: AgentTurnIn) -> Status
     # caller posting its close-out is the best account of who that was.
     turn = agent_report.upsert_turn(agent, payload,
                                 initiator=who.for_request(request, via="closeout"))
-    # A managed child that closed out without reporting back: its parent hears the close-out.
-    relay_closeout(turn)
+    # A managed child that closed out without reporting back: its parent hears the close-out, once the turn is
+    # over (`child_signals`): until then its agent may still report.
+    if turn.status in Turn.TERMINAL:
+        relay_closeout(turn)
     agent_report.stamp_share_urls([turn])
     return Status(201, AgentTurnOut.model_validate(turn))

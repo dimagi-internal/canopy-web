@@ -16,6 +16,7 @@ from apps.canopy_sessions import lineage, lineage_api, reaper
 from apps.canopy_sessions.models import Session
 from apps.harness import caller_context
 from apps.harness.models import Turn
+from apps.harness.turn_close import close_turn
 from tests.token_helpers import pat_client
 
 from .fixtures.session_ownership import (  # noqa: F401 — the fixture
@@ -82,11 +83,31 @@ def _closeout(w, turn, **body):
     return pat_client(w["hal"].user).post("/api/agents/hal/turns/", payload, content_type="application/json")
 
 
-def test_a_close_out_without_a_report_is_relayed_to_the_parent_once(w):
+def _end(turn, run_on_commit):
+    with run_on_commit(execute=True):
+        assert close_turn(turn, Turn.DONE, from_states=[Turn.RUNNING])
+
+
+def test_a_report_after_the_close_out_is_the_only_one_the_parent_gets(w, django_capture_on_commit_callbacks):
+    """The turn is still running when it files its close-out, and may report after."""
+    child = _managed_child(w)
+    turn = _dispatched_turn(child, w)
+    assert _closeout(w, turn).status_code == 201
+    assert not _reports_in_parent(w).exists()
+
+    report = {"turn_id": str(turn.pk), "summary": "Done: https://x/pr/2"}
+    assert _report(pat_client(w["hal"].user), report).status_code == 200
+    _end(turn, django_capture_on_commit_callbacks)
+
+    assert "without reporting back" not in _reports_in_parent(w).get().prompt
+
+
+def test_a_close_out_without_a_report_is_relayed_to_the_parent_once(w, django_capture_on_commit_callbacks):
     child = _managed_child(w)
     turn = _dispatched_turn(child, w)
 
     assert _closeout(w, turn).status_code == 201
+    _end(turn, django_capture_on_commit_callbacks)
     relayed = _reports_in_parent(w).get()
     assert "closed out its turn without reporting back" in relayed.prompt
     assert "Built the KMC bot" in relayed.prompt and "https://x/pr/2" in relayed.prompt
