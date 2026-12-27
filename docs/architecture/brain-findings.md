@@ -185,7 +185,7 @@ with theirs and the runs list shows it per run. A run with trouble is looked int
 failure investigation and a debug turn (`health.investigate`, `auto_debug.on_turn_troubled`), except one that only said
 where its budget ended. While a target's latest finished run could not read (`health.could_not_read`) it has a
 `learning_run_health` alert, which the next run that reads ends: the operator agent's and silent after one such run, the
-accountable person's after two in a row. A run that read what it was served and left notes raises no alert.
+accountable person's after two in a row that no agent has in hand (`alerts_run_health._in_hand`). A run that read what it was served and left notes raises no alert.
 
 ## What learning may fix by itself (`apps/brain/autonomy.py`, `GET /api/brain/autonomy`)
 
