@@ -17613,9 +17613,10 @@ def _maybe_report_usage(runner_id: str) -> None:
         return
 
     def post(chunk):
-        code, _ = _api("POST", f"/runners/{runner_id}/usage", {"sessions": chunk})
+        code, answer = _api("POST", f"/runners/{runner_id}/usage", {"sessions": chunk})
         if code != 200:
             raise RuntimeError(f"usage report refused: {code}")
+        return answer
 
     try:
         n = ct.send_usage_report(post, home=pathlib.Path.home(), repos=scope.get("repos") or [],

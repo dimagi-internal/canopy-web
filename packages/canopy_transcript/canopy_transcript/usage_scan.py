@@ -52,7 +52,8 @@ def repo_for_cwd(cwd: str, *, home: Path, repos: set[str]) -> str:
     return ""
 
 
-def _cwd(path: Path) -> str:
+def _cwd(path: Path) -> str | None:
+    """Where the session ran, "" when its first records do not say, None when it cannot be read now."""
     try:
         with io.TextIOWrapper(open_plain(path), encoding="utf-8", errors="replace") as f:
             for i, line in enumerate(f):
@@ -67,7 +68,7 @@ def _cwd(path: Path) -> str:
                 if isinstance(rec, dict) and isinstance(rec.get("cwd"), str):
                     return rec["cwd"]
     except OSError:
-        pass
+        return None
     return ""
 
 
@@ -171,8 +172,10 @@ def scan(claude_home: Path, *, home: Path, repos: set[str], seen: dict | None = 
     for _, key, path, extra, stamp in sorted(changed, reverse=True, key=lambda c: c[:2]):
         if time.monotonic() > until:
             break
-        seen[key] = stamp
         cwd = _cwd(path)
+        if cwd is None:
+            continue  # not remembered: it is read once it can be
+        seen[key] = stamp
         repo = repo_for_cwd(cwd, home=home, repos=repos)
         if not repo and not _in_work(cwd, work):
             continue
@@ -186,13 +189,17 @@ def scan(claude_home: Path, *, home: Path, repos: set[str], seen: dict | None = 
 REPORT_CHUNK = 100
 
 
-#: Where `seen` keeps the `work` it was made under. Never a transcript's path.
+#: Where `seen` keeps the `work` it was made under, with the number of the rules it was made by: raised
+#: when a scan learns to report what an earlier one skipped, so boxes scan again. Never a transcript's path.
 _WORK = "work"
+_RULES = 2
+#: How long a session canopy did not know is sent again: its record can arrive after the box's report.
+UNKNOWN_SECONDS = 24 * 3600
 
 
 def send_report(post, *, home: Path, repos: list[str], work: Path | None = None) -> int:
     """Scan and send: THE report both runners make. `post(sessions)` sends one
-    chunk. What was sent is remembered in
+    chunk and returns canopy's answer; the sessions it did not know (`unknown`) are sent again for a day. What was sent is remembered in
     `~/.canopy/usage-seen.json`, written only after every chunk was taken, so a
     failed post is simply sent again. What was remembered under another `work` skipped
     sessions this one reports, so it is dropped. Returns how many sessions were reported."""
@@ -201,11 +208,16 @@ def send_report(post, *, home: Path, repos: list[str], work: Path | None = None)
         seen = json.loads(seen_path.read_text())
     except (OSError, ValueError):
         seen = {}
-    if work is not None and seen.get(_WORK) != str(work):
-        seen = {_WORK: str(work)}
+    if work is not None and seen.get(_WORK) != [_RULES, str(work)]:
+        seen = {_WORK: [_RULES, str(work)]}
     sessions, seen = scan(home / ".claude" / "projects", home=home, repos=set(repos), seen=seen, work=work)
+    unknown: set[str] = set()
     for i in range(0, len(sessions), REPORT_CHUNK):
-        post(sessions[i:i + REPORT_CHUNK])
+        answer = post(sessions[i:i + REPORT_CHUNK])
+        unknown.update((answer or {}).get("unknown") or [])
+    if unknown:
+        since = time.time() - UNKNOWN_SECONDS
+        seen = {k: v for k, v in seen.items() if k == _WORK or Path(k).stem not in unknown or v[0] < since}
     seen_path.parent.mkdir(parents=True, exist_ok=True)
     seen_path.write_text(json.dumps(seen))
     return len(sessions)

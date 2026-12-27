@@ -467,7 +467,7 @@ def test_a_report_is_matched_to_the_turn_that_ran_it_and_replaces_itself(tree):
     turn = _turn(tree["hal"], "r1", tree["builder"])
     Turn.objects.filter(pk=turn.pk).update(session_key="claude-x")
     box = _box(tree)
-    assert usage.record(box, [_report("claude-x", "hal", out=10)]) == {"stored": 1, "matched": 1}
+    assert usage.record(box, [_report("claude-x", "hal", out=10)]) == {"stored": 1, "matched": 1, "unknown": []}
     usage.record(box, [_report("claude-x", "hal", out=12)])  # the session grew: replaced, not added
     row = SessionUsage.objects.get()
     assert (row.workspace_id, row.agent_slug, row.user, row.output_tokens) == ("connect", "hal", tree["builder"], 12)
@@ -477,7 +477,8 @@ def test_a_session_canopy_has_no_record_of_is_not_kept(tree):
     """canopy counts only what a person's machine sent it; it never keeps, lists or
     asks for a session it was not sent."""
     box = _box(tree)
-    assert usage.record(box, [_report("claude-lost", "canopy-web")]) == {"stored": 0, "matched": 0}
+    assert usage.record(box, [_report("claude-lost", "canopy-web")]) == {
+        "stored": 0, "matched": 0, "unknown": ["claude-lost"]}
     assert not SessionUsage.objects.exists()
     box.refresh_from_db()
     assert box.usage_reported_at is not None

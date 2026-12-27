@@ -60862,6 +60862,11 @@ export interface components {
             readonly stored: number;
             /** Matched */
             readonly matched: number;
+            /**
+             * Unknown
+             * @description The sessions canopy has no record of, not kept.
+             */
+            readonly unknown?: readonly string[];
         };
         /** UsageDayIn */
         readonly UsageDayIn: {

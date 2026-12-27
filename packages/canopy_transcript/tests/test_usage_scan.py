@@ -128,3 +128,43 @@ def test_a_scan_out_of_time_leaves_the_rest_for_the_next(tmp_path):
     reports, seen = scan_usage(projects, home=tmp_path, repos={"hal"}, seconds=-1)
     assert (reports, seen) == ([], {})
     assert len(scan_usage(projects, home=tmp_path, repos={"hal"}, seen=seen)[0]) == 1
+
+
+def test_a_session_canopy_did_not_know_is_sent_again_for_a_day(tmp_path):
+    """Its record can arrive after the box's report. A finished transcript never changes, so remembering
+    it as sent lost its tokens for good."""
+    import os
+    import time
+
+    from canopy_transcript import send_usage_report
+
+    path = tmp_path / ".claude" / "projects" / "a" / "s1.jsonl"
+    _write(path, [{"type": "user", "cwd": "/x/hal", "message": {"content": "go"}}, _assistant("m1", "2026-10-01", 3)])
+
+    def send(answer):
+        return send_usage_report(lambda c: answer, home=tmp_path, repos=["hal"], work=tmp_path / "work")
+
+    assert send({"unknown": ["s1"]}) == 1
+    assert send({"unknown": []}) == 1  # known by now
+    assert send({"unknown": []}) == 0
+    old = time.time() - 2 * 24 * 3600
+    os.utime(path, (old, old))
+    assert send({"unknown": ["s1"]}) == 1
+    assert send({"unknown": ["s1"]}) == 0  # canopy will never have it
+
+
+def test_a_transcript_that_cannot_be_read_now_is_read_later(tmp_path, monkeypatch):
+    from canopy_transcript import usage_scan
+
+    projects = tmp_path / ".claude" / "projects"
+    _write(projects / "a" / "s1.jsonl", [{"type": "user", "cwd": "/x/hal", "message": {"content": "go"}},
+                                         _assistant("m1", "2026-10-01", 3)])
+
+    def refused(path):
+        raise PermissionError(path)
+
+    with monkeypatch.context() as m:
+        m.setattr(usage_scan, "open_plain", refused)
+        reports, seen = scan_usage(projects, home=tmp_path, repos={"hal"})
+    assert (reports, seen) == ([], {})
+    assert len(scan_usage(projects, home=tmp_path, repos={"hal"}, seen=seen)[0]) == 1

@@ -84,8 +84,10 @@ def _dt(value: str):
 
 def record(runner, sessions: list[dict]) -> dict:
     """Store a box's report: each session's days replace what was held for it. A
-    session canopy has no record of is dropped, never kept."""
+    session canopy has no record of is dropped, never kept, and named in the answer (`unknown`): its
+    record may come after the report, so the box sends it again (`usage_scan.send_report`)."""
     stored = matched = 0
+    unknown: list[str] = []
     with transaction.atomic():
         for s in sessions:
             cs = str(s.get("claude_session") or "")[:64]
@@ -96,6 +98,7 @@ def record(runner, sessions: list[dict]) -> dict:
             repo = str(s.get("repo") or "")[:100]
             who = _attribution(runner, repo, session, turn)
             if who is None:
+                unknown.append(cs)
                 continue
             matched += 1
             agent = who["agent"]
@@ -117,4 +120,6 @@ def record(runner, sessions: list[dict]) -> dict:
                 stored += 1
             SessionUsage.objects.filter(claude_session=cs).exclude(day__in=kept).delete()
         type(runner).objects.filter(pk=runner.pk).update(usage_reported_at=timezone.now())
-    return {"stored": stored, "matched": matched}
+    logger.info("usage report from %s: %d session(s), %d known, unknown: %s", runner.name, len(sessions), matched,
+                ", ".join(unknown[:20]) or "none")
+    return {"stored": stored, "matched": matched, "unknown": unknown}
