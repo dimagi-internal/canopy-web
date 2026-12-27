@@ -72,8 +72,18 @@ def _http(method, url, body, headers):
     return r.status_code, r.content
 
 
+class MailClient(wire.ProductClient):
+    """The SDK's client and signature, with this endpoint's two calls."""
+
+    def send_mail(self, to, subject, text, *, idempotency_key):
+        return self._call("POST", "mail", {"to": to, "subject": subject, "text": text, "idempotency_key": idempotency_key})
+
+    def mail_ready(self):
+        return self._call("GET", "mail")
+
+
 def games(w, send=_http):
-    return wire.ProductClient("games", canopy_url=BASE, site_name="games-site", signing_key=w.key, workspace="marsh", send=send)
+    return MailClient("games", canopy_url=BASE, site_name="games-site", signing_key=w.key, workspace="marsh", send=send)
 
 
 def mail(w, to="pat@home.example", key="reset-0001", subject="Your new password", text=TEXT, **kw):
@@ -216,7 +226,7 @@ def test_the_longest_text_and_subject_go(w):
 def test_a_product_key_works_too_and_a_person_does_not(w):
     turn_on(w)
     _, key = ProductKey.mint(w.product, by=w.owner)
-    client = wire.ProductClient("games", canopy_url=BASE, key=key, send=_http)
+    client = MailClient("games", canopy_url=BASE, key=key, send=_http)
     assert client.send_mail("pat@home.example", "s", TEXT, idempotency_key="k-0000001")["status"] == "sent"
     assert logged_in(w.owner).post("/api/product/v1/mail", data="{}", content_type="application/json").status_code == 401
 
