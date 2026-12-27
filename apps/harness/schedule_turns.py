@@ -183,6 +183,21 @@ def _skip_if_running(turn: Turn, was_running: bool) -> Turn:
     return turn
 
 
+#: Said to every scheduled run, after its own prompt. A run that could not do its work and ended like one that did
+#: tells nobody: an abort ends it failed, which its schedule shows and its person hears (`stuck_message._missed_runs`).
+IF_IT_CANNOT_BE_DONE = (
+    "(canopy adds this to every scheduled run.) Nobody is watching this run. If it cannot do what it is for, because a "
+    "login is missing or refused or something it needs is down, do not end it as if it were done: make `canopy turn "
+    "abort --reason \"<what stopped it, in one line>\"` your last step. That tells the person the schedule is for and "
+    "starts a repair. Finding nothing to do is a run that is done.")
+
+
+def _prompt(schedule) -> str:
+    """What a run is told: nothing for a job. The schedule's own prompt stays first, alone on its lines: a slash
+    command is read from the first one."""
+    return "" if schedule.job else f"{schedule.prompt}\n\n{IF_IT_CANNOT_BE_DONE}"
+
+
 def _turn_routing(schedule) -> str:
     """A job's turn goes only to a cloud box that can run it, whatever the row says."""
     return Turn.CLOUD_ONLY if schedule.job else schedule.routing
@@ -248,7 +263,7 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
             agent=schedule.agent,
             origin=Turn.ORIGIN_CANOPY_SCHEDULER,
             idempotency_key=key,
-            prompt="" if schedule.job else schedule.prompt,
+            prompt=_prompt(schedule),
             # `schedule_name` is carried for the emdash session NAME. Without it the
             # runner names a cron turn after the prompt's slash command, so every
             # schedule an agent has reads `c-turn-<disc>` in the sidebar; with it
@@ -314,7 +329,7 @@ def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE) -
             agent=schedule.agent,
             origin=Turn.ORIGIN_CANOPY_SCHEDULER,
             idempotency_key=f"sched:{schedule.id}:manual:{uuid.uuid4()}",
-            prompt="" if schedule.job else schedule.prompt,
+            prompt=_prompt(schedule),
             origin_ref={"schedule_id": schedule.id, "manual": True,
                         "schedule_name": schedule.name},
             routing=_turn_routing(schedule),

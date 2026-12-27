@@ -14,7 +14,7 @@ from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
 from apps.canopy_sessions.models import Session
-from apps.harness import auto_debug, turn_abort
+from apps.harness import auto_debug, schedule_turns, services, turn_abort
 from apps.harness.models import AgentSchedule, FailureInvestigation, Runner, Turn
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_user, a_workspace
@@ -131,14 +131,64 @@ def test_a_schedule_is_told_once_per_outage_and_again_at_the_next_one(
     assert len(_to(person)) == 2
 
 
+NO_LABS = "Labs has no saved login for this agent, so today's post was not written."
+
+
+def _gives_up(box, schedule, reason=NO_LABS):
+    """The clock fires `schedule`; its agent finds it cannot do it and says so."""
+    turn = schedule_turns.run_schedule_now(schedule)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, claimed_by=box, claimed_at=timezone.now())
+    turn.refresh_from_db()
+    return turn_abort.abort(turn, reason=reason)
+
+
+@pytest.mark.parametrize("set_up_by_the_agent", [False, True])
+def test_a_scheduled_run_that_could_not_be_done_fails_and_its_person_hears_once(
+        iris, box, person, briefings, set_up_by_the_agent, django_capture_on_commit_callbacks):
+    told = person
+    if set_up_by_the_agent:
+        iris.user = a_user("iris@dimagi-ai.com")
+        iris.save()
+        WorkspaceMembership.objects.create(user=iris.user, workspace=iris.workspace, role=WorkspaceMembership.EDITOR)
+        WorkspaceMembership.objects.get_or_create(user=iris.owner, workspace=iris.workspace,
+                                                  defaults={"role": WorkspaceMembership.OWNER})
+        AgentSchedule.objects.filter(pk=briefings.pk).update(created_by=iris.user)
+        briefings.refresh_from_db()
+        told = iris.owner
+    with django_capture_on_commit_callbacks(execute=True):
+        first = _gives_up(box, briefings)
+        _gives_up(box, briefings, reason="No Labs token is declared, exit 1 in fetch_rows().")
+    assert first.status == Turn.FAILED
+    inv = FailureInvestigation.objects.get()                    # one fault, however each day's run worded it
+    assert inv.occurrences == 2
+    (sent,) = _to(told)
+    assert "Iris couldn't finish “Morning briefings”" in sent.subject and "Google" not in sent.body
+    assert "Labs has no saved login" in sent.body and "is not run again by itself" in sent.body
+
+
+def test_every_scheduled_run_is_told_to_say_when_it_cannot_be_done(iris, briefings):
+    turn = schedule_turns.run_schedule_now(briefings)
+    assert turn.prompt.split("\n")[0] == briefings.prompt and "canopy turn abort" in turn.prompt
+    slot, _ = schedule_turns.fire_schedule(briefings, timezone.now())
+    assert "canopy turn abort" in slot.prompt
+
+
+def test_the_agents_own_words_stay_on_the_investigation_when_a_person_could_not_read_them(
+        iris, box, person, briefings, django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True):
+        _gives_up(box, briefings, reason="ReadTimeoutError in fetch_rows() on the runner")
+    (sent,) = _to(person)
+    assert "ReadTimeoutError" not in sent.body and "had to stop before it was done" in sent.body
+
+
 def test_a_scheduled_run_that_failed_some_other_way_tells_nobody_yet(
         iris, box, person, briefings, django_capture_on_commit_callbacks):
     with django_capture_on_commit_callbacks(execute=True):
         turn = Turn.objects.create(agent=iris, origin=Turn.ORIGIN_CANOPY_SCHEDULER, status=Turn.RUNNING,
-                                   claimed_by=box, claimed_at=timezone.now(), idempotency_key="x",
+                                   claimed_by=box, claimed_at=timezone.now(), idempotency_key="x", session_key="s-1",
                                    initiator_kind="system", initiator_user=person,
                                    origin_ref={"schedule_id": briefings.pk, "schedule_name": briefings.name})
-        turn_abort.abort(turn, reason="boom")
+        services.finish_turn(turn, status=Turn.FAILED, result_note="boom")
     assert FailureInvestigation.objects.count() == 1 and _to(person) == []
 
 

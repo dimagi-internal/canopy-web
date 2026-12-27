@@ -204,7 +204,7 @@ def test_run_now_enqueues_a_manual_turn(client, agent):
     turn = Turn.objects.get()
     assert turn.origin == Turn.ORIGIN_CANOPY_SCHEDULER
     assert turn.origin_ref["manual"] is True  # off-cycle, but the same SOURCE
-    assert turn.prompt == "/echo:manager-report"
+    assert turn.prompt.split("\n")[0] == "/echo:manager-report"
 
 
 def test_unknown_agent_404s(client):

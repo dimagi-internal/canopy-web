@@ -239,6 +239,12 @@ def _note_for(turn: Turn) -> str:
     return turn.result_note or "(no result note)"
 
 
+def _schedule_fault_key(turn: Turn, note: str) -> str:
+    """One fault per schedule whose run said it could not be done: each day's run words the same thing anew."""
+    schedule = (turn.origin_ref or {}).get("schedule_id") if turn.origin == Turn.ORIGIN_CANOPY_SCHEDULER else None
+    return f"scheduled-run-not-done:{schedule}" if schedule and login_refusal.gave_up(note) else ""
+
+
 def stopped_by_a_person(turn: Turn) -> bool:
     """Did `turn` end because a person stopped it, or it waited on one? Not a fault."""
     return bool(_HUMAN_NOTES.search(_note_for(turn)))
@@ -381,7 +387,7 @@ def _record(turn: Turn, note: str, *, status: str, normalized: str = "") -> tupl
     agent_slug = _agent_of(turn)
     runner = _runner_name(turn)
     known = {runner: "<runner>", turn.session_key: "<session>", agent_slug: "<agent>"}
-    normalized = (normalized or login_refusal.fault_key(note, agent_slug)
+    normalized = (normalized or login_refusal.fault_key(note, agent_slug) or _schedule_fault_key(turn, note)
                   or normalize_note(note, known=known))
     fp = fingerprint(status, normalized)
     now = timezone.now()

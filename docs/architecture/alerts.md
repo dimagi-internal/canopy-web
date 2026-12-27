@@ -96,7 +96,8 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   [`api-turns-and-routing.md`](api-turns-and-routing.md)).
 - **An agent's refused Google login is one `turn_failure`, however each command words it**
   (`apps/harness/login_refusal.py`). Besides the senders of the messages it stopped, it tells whoever set up
-  each scheduled run it stopped, once per outage (`stuck_message._missed_runs`); a refusal after a resolve is
+  each scheduled run it stopped, once per outage (`stuck_message._missed_runs`; the agent's owner, when the agent set
+  it up itself); a refusal after a resolve is
   never filed as an old fix waiting to deploy (`auto_debug._recurred_after_fix`).
 - **`left_over` is what a fix leaves broken for someone** (`apps/harness/alerts/left_over.py`). An agent that resolves an
   investigation must say in `still_broken` what is still wrong for a person, or `""`; what it says goes to someone who may
@@ -111,7 +112,9 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   `apps/harness/turn_abort.py` ends it FAILED with the reason, which enters the
   `turn_failure` lifecycle, and stops the box still running it. The canopy plugin's
   credential guard calls it when a tool fails on credentials; agents use
-  `canopy turn abort`.
+  `canopy turn abort`. Every scheduled run is told to when it cannot do what it is for
+  (`schedule_turns.IF_IT_CANNOT_BE_DONE`): one failure per schedule, however each day's run words it, and its person is
+  told as for a refused Google login.
 - **`vault_key_missing` is one alert per machine, not per agent** (`apps/agents/alerts_vault_key.py`
   docstring: who can end the wait and how it closes): it resolves itself when the key arrives, is
   raised at once by the refusal (`zk.device_wrap_missing`), and sends no email of its own
