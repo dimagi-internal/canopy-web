@@ -66,6 +66,10 @@ def test_a_backend_change_runs_its_test_files_and_the_whole_backend_suite(branch
     assert only_ci == {"Browser specs", "Run the migration tests"}
 
 
+def test_a_change_to_a_runners_root_broker_names_the_run_only_ci_can_do(branch):
+    assert branch("runner/ec2/job_broker.py")[1] == {"Job broker", "Run the migration tests"}
+
+
 def test_a_runner_change_runs_the_runner_suites_the_pull_request_checks_skip(branch):
     parts, only_ci = branch("runner/ec2/cloud_runner.py")
     assert _step(parts, "Run cloud_runner tests").cwd == "runner/ec2"
@@ -87,7 +91,8 @@ def test_a_frontend_change_runs_the_related_tests_the_source_walks_and_the_whole
 
 def test_a_doc_change_runs_the_docs_checks_and_the_tests_that_read_it(branch):
     parts, _ = branch("docs/guide.md")
-    assert "tests/test_docs_evidence.py" in _step(parts, "The docs' own checks").env["CHECKS"]
+    checks = ci_local.here(_step(parts, "The docs' own checks"), "abc123").run
+    assert checks.startswith("uv run python scripts/ci_new_failures.py abc123 ")
     changed = _step(parts, "The test files this PR changed, or that read a doc it changed")
     assert changed.env["CHANGED"] == "tests/test_reads_the_guide.py"
     others = _step(parts, "The runner and package tests that read those docs")
@@ -99,11 +104,11 @@ def test_every_step_a_merge_waits_for_runs_here_or_is_named_with_its_reason(bran
     the parts, prepares the machine, or is one only CI can run."""
     parts, only_ci = branch("a_new_directory/x.py", "frontend/src/App.test.tsx", "tests/test_agents.py",
                             "docs/guide.md")
-    placed = {s.name for _, steps in parts for s in steps} | ci_local.SETUP | set(ci_local.ONLY_IN_CI)
+    placed = {s.name for _, steps in parts for s in steps} | ci_local.SETUP | only_ci
     left_out = set()
     for event in (ci_local.PR, ci_local.QUEUE):
         for job in ci_local.jobs_of(event, ci_local.workflow()).values():
-            if job["name"] not in ci_local.ONLY_IN_CI:
+            if job["name"] not in ci_local.ONLY_IN_CI and "uses" not in job:
                 chose = ci_local.decided_by(job)
                 left_out |= {s["name"] for s in job["steps"] if "run" in s and s.get("id") not in chose} - placed
     assert left_out == {"Vitest (whole suite — the toolchain changed)"}  # instead of the related files
@@ -114,7 +119,7 @@ def test_every_step_a_merge_waits_for_runs_here_or_is_named_with_its_reason(bran
 
 def test_every_name_it_treats_apart_is_in_the_workflow():
     jobs = ci_local.workflow().values()
-    names = {j.get("name") for j in jobs} | {s.get("name") for j in jobs for s in j["steps"]}
+    names = {j.get("name") for j in jobs} | {s.get("name") for j in jobs for s in j.get("steps", [])}
     assert {*ci_local.SETUP, *ci_local.ONLY_IN_CI, *ci_local.PARTS, ci_local.BACKEND} <= names
 
 
@@ -126,6 +131,24 @@ def test_no_step_reaches_for_cis_database(branch):
             assert "pgtest" not in run and "--migrations" not in run and "HEAD^1" not in run, step.name
     suite = ci_local.here(_step(parts, "Run pytest"), "abc123", workers=2).run
     assert "-n 2 " in suite and 'not needs_migrations and not nightly' in suite
+
+
+def test_with_postgresql_here_the_steps_that_need_it_run_as_ci_runs_them(branch, tmp_path):
+    branch("apps/agents/models.py", "tests/test_agents.py")
+    base = subprocess.run(["git", "rev-parse", "HEAD~1"], cwd=tmp_path, capture_output=True, text=True).stdout.strip()
+    parts, only_ci = ci_local.plan(base, tmp_path, postgres=True)
+    assert set(only_ci) == {"Browser specs"}
+    suite = ci_local.here(_step(parts, "Run pytest"), base, workers=2, postgres=True)
+    assert "--ds=config.settings.pgtest --reuse-db --migrations -n 2 " in suite.run and suite.databases == 2
+    walks = ci_local.here(_step(parts, "Run the migration tests"), base, workers=2, postgres=True)
+    assert "pgtest" in walks.run and walks.databases == 0
+    assert ci_local.here(_step(parts, "Guard tests"), base, postgres=True).databases is None
+
+    script = tmp_path / ci_local.POSTGRES
+    script.write_text('#!/bin/sh\necho "$@" > ran\n')
+    script.chmod(0o755)
+    ci_local._shell(suite, base, tmp_path)
+    assert (tmp_path / "ran").read_text().startswith("--run 2 bash -e -c uv run pytest")
 
 
 def test_a_step_does_not_see_the_logins_of_the_agent_that_runs_it(tmp_path, monkeypatch):

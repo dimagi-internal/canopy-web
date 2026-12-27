@@ -273,6 +273,15 @@ jobs:
         if: github.event_name != 'push'
         run: uv run --extra dev python scripts/gen_api_types.py --check
 
+      # On the merged result too: two changes that each fit may together take a doc over its size
+      # limit. Compared with main as it is now, as scripts/ci_scope.py does, since a whole stack may
+      # land on its last entry's green. A fault main already has holds nothing up.
+      - name: The docs' own checks
+        if: github.event_name != 'push'
+        run: |
+          git fetch --quiet --depth=1 origin main || true
+          uv run python scripts/ci_new_failures.py FETCH_HEAD --only-new-fail -q $(python3 scripts/ci_scope.py --doc-checks)
+
       # A pure function of the migrations, the settings and the pinned dependencies, so it is
       # built once per distinct set of them, on the push to main; a merge_group ref reads main's
       # caches. A PR that adds a migration restores main's newest dump and applies its own on top.
@@ -444,6 +453,9 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      turn_broker: ${{ steps.changes.outputs.turn_broker }}
+      job_broker: ${{ steps.changes.outputs.job_broker }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -571,12 +583,12 @@ jobs:
         run: uv run --extra dev python scripts/gen_api_types.py --check
 
       # A test may read a doc: a PR that changes one runs the tests whose code names it, the
-      # runner's included.
-      - name: What reads the docs this PR changed
-        id: docs
+      # runner's included. And whether it changes what a root broker on a runner box runs.
+      - name: What this PR's changes need
+        id: changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git diff --name-only --no-renames "$BASE_SHA"...HEAD | python3 scripts/ci_scope.py --docs
+        run: git diff --name-only --no-renames "$BASE_SHA"...HEAD | python3 scripts/ci_scope.py --pr
 
       # Every Django-suite test file this PR touched, or that reads a doc it touched. A file
       # deleted by the PR is skipped.
@@ -584,7 +596,7 @@ jobs:
         id: changed
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          DOC_READERS: ${{ steps.docs.outputs.backend }}
+          DOC_READERS: ${{ steps.changes.outputs.backend }}
         run: |
           CHANGED=$(git diff --name-only --diff-filter=d "$BASE_SHA"...HEAD \
             | grep -E '^(tests|apps/[^/]+/tests)/(.*/)?test_[^/]*\.py$' || true)
@@ -599,23 +611,24 @@ jobs:
 
       # Every guard (a ratchet over the source, docs or a registry) runs here,
       # so one breaks its own PR instead of ejecting every merge-queue entry
-      # behind it. The guard marker picks them: a new guard needs no edit here.
+      # behind it. The guard marker picks them: a new guard needs no edit here. HEAD^1 is main as
+      # this PR was merged onto it: a failure main has too is named as main's, but still fails,
+      # because the queue runs every guard and would refuse the PR.
       - name: Guard tests
         env:
           PYTHONPYCACHEPREFIX: /tmp/pycache
-        run: uv run pytest -n auto -q -m "guard and not slow_guard and not needs_migrations"
+        run: uv run python scripts/ci_new_failures.py HEAD^1 -n auto -q -m "guard and not slow_guard and not needs_migrations"
 
-      # What a doc says must hold: what it cites exists, its links land, and it tells no history.
+      # What a doc says must hold: what it cites exists, its links land, it tells no history and
+      # fits its size. On every PR, since a code change can break what a doc cites. Only what this
+      # PR broke or made worse fails.
       - name: The docs' own checks
-        if: steps.docs.outputs.checks != ''
-        env:
-          CHECKS: ${{ steps.docs.outputs.checks }}
-        run: uv run pytest -n auto --dist loadfile -q $CHECKS
+        run: uv run python scripts/ci_new_failures.py HEAD^1 --only-new-fail -q $(python3 scripts/ci_scope.py --doc-checks)
 
       - name: The runner and package tests that read those docs
-        if: steps.docs.outputs.others != ''
+        if: steps.changes.outputs.others != ''
         env:
-          OTHERS: ${{ steps.docs.outputs.others }}
+          OTHERS: ${{ steps.changes.outputs.others }}
         run: |
           failed=0
           while read -r suite files; do
@@ -773,9 +786,24 @@ jobs:
         working-directory: frontend
         run: npm run test
 
+  # The runner's root brokers on a real systemd, which every other test stubs. A PR that changes what
+  # they run waits for its own (about a minute); for any other PR the job is skipped, which takes no
+  # machine. Not in the queue: the change was proved on its PR, and both run nightly on main.
+  pr-turn-broker:
+    name: Turn broker
+    needs: pr-fast-checks
+    if: github.event_name == 'pull_request' && needs.pr-fast-checks.outputs.turn_broker != 'false'
+    uses: ./.github/workflows/turn-broker-systemd.yml
+
+  pr-job-broker:
+    name: Job broker
+    needs: pr-fast-checks
+    if: github.event_name == 'pull_request' && needs.pr-fast-checks.outputs.job_broker != 'false'
+    uses: ./.github/workflows/job-broker-systemd.yml
+
   test-backend-gate:
     name: Backend tests
-    needs: [test-backend, test-migrations-and-packages, test-frontend, test-e2e, pr-fast-checks, pr-frontend-checks]
+    needs: [test-backend, test-migrations-and-packages, test-frontend, test-e2e, pr-fast-checks, pr-frontend-checks, pr-turn-broker, pr-job-broker]
     # always(): without it a failed `needs` SKIPS this job, and a skipped
     # required check counts as passing — the gate would wave failures through.
     # Not on push: there the suites do not run, and the commit already carries
@@ -796,12 +824,15 @@ jobs:
           # see the top of this file); everywhere else everything but them runs.
           # A job that was expected must have SUCCEEDED: skipped is not passed.
           on_pr = os.environ["EVENT"] == "pull_request"
-          pr_only = {"pr-fast-checks", "pr-frontend-checks"}
+          pr_only = {"pr-fast-checks", "pr-frontend-checks", "pr-turn-broker", "pr-job-broker"}
+          # A broker job may be skipped only when the fast checks said this PR does not need it.
+          said = needs["pr-fast-checks"].get("outputs") or {}
+          not_needed = {f"pr-{b}-broker" for b in ("turn", "job") if said.get(f"{b}_broker") == "false"}
           bad = {}
           for job, n in needs.items():
               result = n["result"]
               print(f"{job}: {result}")
-              expected = (job in pr_only) == on_pr
+              expected = (job in pr_only) == on_pr and job not in not_needed
               if result != "success" and (expected or result != "skipped"):
                   bad[job] = result
           if bad:

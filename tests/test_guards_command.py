@@ -1,6 +1,7 @@
 """scripts/guards.py finds every guard: a file it missed would pass locally by not running."""
 from __future__ import annotations
 
+import os
 import threading
 
 import pytest
@@ -57,3 +58,26 @@ def test_two_runs_at_once_take_turns_instead_of_sharing_the_cores(tmp_path):
         order.append("first")
     t.join(10)
     assert order == ["first", "second"]
+
+
+def test_a_waiting_run_says_what_it_waits_behind_and_keeps_saying_it(tmp_path):
+    """One line at the start was missed: a part cut off by its caller's time limit looked like slow tests."""
+    lock, said, enough = tmp_path / "lock", [], threading.Event()
+
+    def say(text):
+        said.append(text)
+        if len(said) == 3:
+            enough.set()
+
+    def second():
+        with guards.one_at_a_time(lock, "guards.py --part 2/4", say=say, every=0.1):
+            pass
+
+    with guards.one_at_a_time(lock, "ci_local.py 3 (Guard tests)"):
+        t = threading.Thread(target=second)
+        t.start()
+        assert enough.wait(10), said
+    t.join(10)
+    assert "nothing has run yet: guards.py --part 2/4 waits its turn behind ci_local.py 3 (Guard tests)" in said[0]
+    assert f"process {os.getpid()}" in said[1]
+    assert said[-1].endswith("guards.py --part 2/4 starts now.")

@@ -1,0 +1,148 @@
+"""The repository's quick rules, checked before a push leaves this machine.
+
+    uv run --extra dev python scripts/pre_push.py     # by hand; git runs it by itself before each push
+
+Git takes no hooks from a repository, so a fresh clone has none. The first test run in a clone puts this one
+in its `.git/hooks` (`install`, called by conftest.py and scripts/ci_local.py), unless there is a
+pre-push hook already or `core.hooksPath` is set. `git push --no-verify` goes past it.
+
+It runs the lint, the guards that take seconds and the docs' own checks, all as CI does. The slow guards are
+left to scripts/guards.py and CI. A push never waits longer than `LIMIT`: on a busy machine what has not
+finished by then is named and the push goes on.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from scripts import ci_scope, guards  # noqa: E402 — the path above finds them
+
+#: An agent's command is cut off after two minutes unless it asked for more, and a push is one.
+LIMIT = 80
+#: A guard file that takes longer than this in CI (tests/fixtures/shard_weights.json) is not a quick one.
+QUICK = 20
+MARKER = "canopy-web: scripts/pre_push.py"
+#: What it ends with to stop the push. Any other end lets it go: a rule broke, not uv or the network.
+REFUSED = 9
+#: A branch from before this script has nothing to run. `</dev/null`: git gives the hook the pushed refs.
+HOOK = f"""#!/bin/sh
+# {MARKER}
+[ -f scripts/pre_push.py ] && command -v uv >/dev/null || exit 0
+uv run --quiet --extra dev python scripts/pre_push.py </dev/null
+[ $? -ne {REFUSED} ]
+"""
+
+
+def _git(*args: str, cwd: Path = ROOT) -> str:
+    # In a hook, git names its own repository in the environment; what runs here finds it from the folder.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=False).stdout.strip()
+
+
+def install(root: Path = ROOT) -> bool:
+    """Put the hook into this clone, once. True when it was put there now."""
+    if os.environ.get("CI") or os.name == "nt":
+        return False
+    try:
+        # Neither for a folder that is no clone (an archive, a container) or a machine without git.
+        where = "" if _git("config", "core.hooksPath", cwd=root) else _git("rev-parse", "--git-path", "hooks/pre-push", cwd=root)
+    except OSError:
+        return False
+    if not where or not (root / ".git").exists():
+        return False
+    hook = root / where
+    if hook.exists() and (MARKER not in hook.read_text(errors="replace") or hook.read_text() == HOOK):
+        return False
+    try:
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        # Whole or not at all: test workers and other sessions may be here at once.
+        new = hook.with_name(f"pre-push.{os.getpid()}")
+        new.write_text(HOOK)
+        new.chmod(0o755)
+        new.replace(hook)
+    except OSError:
+        return False
+    return True
+
+
+def quick_guards(root: Path = ROOT) -> list[str]:
+    weights = json.loads((root / "tests/fixtures/shard_weights.json").read_text())
+    return [f for f in guards.guard_files(root) if weights.get(f, 0) <= QUICK]
+
+
+def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
+    """What to run for these files: a name and its command."""
+    python, new = [sys.executable, "-m"], [sys.executable, "scripts/ci_new_failures.py", base]
+    files = quick_guards()
+    if not ci_scope.needed(changed)["backend"]:
+        from tests._outside import reads_outside
+
+        files = [f for f in files if reads_outside(f)]
+    return {
+        "Lint": [*python, "ruff", "check", ".", "--quiet", "--select", "F", "--ignore", "F403,F405"],
+        "The docs' own checks": [*new, "--only-new-fail", "-q", "--no-header", *ci_scope.DOC_CHECKS],
+        "The quick guards": [*new, "-v", "--no-header", "-n", str(max(1, min(4, cores) - 1)), "--dist", "loadfile",
+                             "-m", "guard and not slow_guard and not needs_migrations", *files],
+    }
+
+
+def run(commands: dict[str, list[str]], limit: float = LIMIT, root: Path = ROOT) -> tuple[list[str], list[str]]:
+    """Run them together. (those that failed, those the limit cut short)"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    logs = {name: Path(_git("rev-parse", "--absolute-git-dir", cwd=root), f"pre-push-{i}.log")
+            for i, name in enumerate(commands)}
+    started = time.monotonic()
+    running = {}
+    for name, command in commands.items():
+        with open(logs[name], "w") as log:
+            running[name] = subprocess.Popen(command, cwd=root, env=env, stdout=log, stderr=log,
+                                             stdin=subprocess.DEVNULL, start_new_session=True)
+    failed, unfinished = [], []
+    for name, process in running.items():
+        try:
+            code = process.wait(max(0.1, limit - (time.monotonic() - started)))
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)  # its test workers too
+            process.wait()
+            unfinished.append(name)
+            if known := sorted(set(re.findall(r"FAILED (\S+::\S+)", logs[name].read_text(errors="replace")))):
+                failed.append(name)
+                print(f"\n== {name}, as far as they got", *known, sep="\n  ", file=sys.stderr)
+            continue
+        if code not in (0, 5):  # 5: no test to run
+            failed.append(name)
+            print(f"\n== {name}\n{logs[name].read_text(errors='replace')[-6000:]}", file=sys.stderr)
+    return failed, unfinished
+
+
+def main() -> int:
+    base = _git("merge-base", "origin/main", "HEAD")
+    changed = _git("diff", "--name-only", "--no-renames", f"{base}...HEAD").splitlines() if base else []
+    if not changed:
+        return 0
+    print("canopy-web: the quick rules, before the push (git push --no-verify goes past them)", file=sys.stderr, flush=True)
+    started = time.monotonic()
+    failed, unfinished = run(checks(base, changed, os.cpu_count() or 1))
+    took = f"{time.monotonic() - started:.0f}s"
+    if unfinished:
+        print(f"Not finished in {took}: {', '.join(unfinished)}. Run scripts/guards.py, or wait for CI.",
+              file=sys.stderr)
+    if failed:
+        print(f"Not pushed ({took}). CI would refuse it: {', '.join(failed)}.", file=sys.stderr)
+        return REFUSED
+    if not unfinished:
+        print(f"The quick rules hold ({took}). Next: scripts/ci_local.py lists the rest of what CI runs.", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

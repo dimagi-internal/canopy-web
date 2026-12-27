@@ -95,9 +95,10 @@ def test_topic_docs_stay_readable_whole():
         "restates what the code already says (route lists, field lists, defaults, enum values, UI copy: replace each "
         "with a one-line pointer to where the code states it) or keeps history (dates, PR numbers, 'used to', "
         "'replaced': delete it, git has it). Only a doc that is still too big after that is split by subject. "
-        f"Over {TOPIC_DOC_CEILING:,} chars: "
-        + ", ".join(f"{name} ({size:,})" for name, size in over.items())
-        + ". If you split: move whole sections into docs/architecture/<parent>-<subject>.md (verbatim, one subject per file), "
+        # A line each: scripts/ci_new_failures.py compares them with main's.
+        f"Over {TOPIC_DOC_CEILING:,} chars:\n"
+        + "\n".join(f"  {name}: {size:,}" for name, size in over.items())
+        + "\nIf you split: move whole sections into docs/architecture/<parent>-<subject>.md (verbatim, one subject per file), "
         "list the new file in the parent's index and CLAUDE.md's topic index, then fix every `file.md#anchor` "
         "and `file.md § Heading` reference (tests/test_docs_links_resolve.py finds them)."
     )

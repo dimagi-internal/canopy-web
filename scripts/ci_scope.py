@@ -1,8 +1,10 @@
 """Which suites a merge-queue run needs: those the changes not yet on main could break.
 
     python3 scripts/ci_scope.py          # in Actions: writes the answers to $GITHUB_OUTPUT
-    git diff --name-only --no-renames <base>...HEAD | python3 scripts/ci_scope.py --docs
-                                         # a PR's: which tests read the docs it changed (`doc_readers`)
+    git diff --name-only --no-renames <base>...HEAD | python3 scripts/ci_scope.py --pr
+                                         # a PR's: which tests read the docs it changed (`doc_readers`),
+                                         # and which root brokers it changes (`BROKERS`)
+    python3 scripts/ci_scope.py --doc-checks    # the docs' own checks, as arguments for pytest
 
 Every suite runs unless EVERY changed file is somewhere listed below as unable to affect it, so a
 new directory, a dependency or a workflow change runs everything. So does any doubt: GitHub not
@@ -46,9 +48,20 @@ CANNOT_AFFECT: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     # Its fake runner is built on the real runner's client, and its seed on the test fixtures.
     "browser": (("tests/", "runner/", "docs/"), ("tests/fixtures/", "runner/canopy_runner/canopy_runner/")),
 }
-#: The advisory checks that block a PR which changes a doc: each reads only the files of the checkout.
+#: The advisory checks that every PR and queue run makes, failing only what the change broke or made worse
+#: (scripts/ci_new_failures.py): each reads only the files of the checkout.
 DOC_CHECKS = ("tests/test_docs_evidence.py", "tests/test_docs_current_state.py",
               "tests/test_docs_links_resolve.py", "tests/test_claude_md_budget.py")
+#: The root brokers of a runner box, and what each runs on a real systemd: a PR that changes one of these files
+#: waits for that run. tests/test_broker_workflow_paths.py reads off the code whether a list is whole.
+_EVERY_BROKER = ("runner/ec2/broker_base.py", "runner/ec2/cloud_runner.py")
+BROKERS = {
+    "turn_broker": (*_EVERY_BROKER, ".github/workflows/turn-broker-systemd.yml", "runner/ec2/turn_*.py",
+                    "runner/ec2/agent_git.py", "runner/ec2/shared_env.py", "runner/ec2/prune_caches.py",
+                    "runner/ec2/tests/turn_broker_on_systemd.py"),
+    "job_broker": (*_EVERY_BROKER, ".github/workflows/job-broker-systemd.yml", "runner/ec2/job_broker.py",
+                   "runner/ec2/tests/job_broker_on_systemd.py"),
+}
 #: GitHub lists at most this many files in a comparison.
 MOST_FILES = 300
 
@@ -136,11 +149,11 @@ def doc_readers(files: Iterable[str]) -> dict[str, list[str]]:
     return found
 
 
-def docs_main(files: list[str]) -> int:
+def pr_main(files: list[str]) -> int:
     readers = doc_readers(files)
-    checks = DOC_CHECKS if any(is_doc(f) or f == ".docs-ignore" for f in files) else ()
     _answer([
-        f"checks={' '.join(checks)}",
+        *(f"{broker}={str(any(fnmatch(f, p) for f in files for p in paths)).lower()}"
+          for broker, paths in BROKERS.items()),
         f"backend={' '.join(readers.pop('.', []))}",
         # One "<folder> <file> <file>…" per suite, for a shell loop.
         f"others={';'.join(' '.join([suite, *tests]) for suite, tests in sorted(readers.items()))}",
@@ -181,4 +194,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(docs_main(sys.stdin.read().split()) if sys.argv[1:] == ["--docs"] else main())
+    if sys.argv[1:] == ["--doc-checks"]:
+        print(*DOC_CHECKS)
+        sys.exit()
+    sys.exit(pr_main(sys.stdin.read().split()) if sys.argv[1:] == ["--pr"] else main())
