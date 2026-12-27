@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from apps.canopy_sessions import attachment_storage
 from apps.workspace_apps import practice
-from apps.workspace_apps.models import LIVE, AppFile, AppInstallation, AppPractice, AppRecord, AppRecordEvent
+from apps.workspace_apps.models import LIVE, AppEmail, AppFile, AppInstallation, AppPractice, AppRecord, AppRecordEvent
 from tests.fixtures.workspace_apps import BASE, J, _act, _client
 
 pytestmark = pytest.mark.django_db
@@ -146,3 +146,20 @@ def test_no_route_a_page_calls_can_mistake_practice_for_live(world, ledger):
     assert admin.post(f"{S}/links/any/1?practice={p}", {}, content_type=J).status_code == 409
     assert admin.get(f"{S}/tasks?practice={p}").status_code == 409
     assert admin.post(f"{S}/tasks/actions/any?practice={p}", {"input": {}}, content_type=J).status_code == 409
+
+
+def test_an_email_an_action_sets_off_is_worded_in_practice_and_never_queued(world, hiring, emailing):
+    """`emailing` turns every switch on, so practice is the only thing in the way."""
+    boss, base = _client(world["admin"]), f"{BASE}/hiring"
+    p = boss.post(f"{base}/practice", {}, content_type=J).json()["id"]
+
+    def act(name, **body):
+        r = boss.post(f"{base}/actions/{name}?practice={p}", body, content_type=J)
+        assert r.status_code == 200, r.content
+        return r.json()
+
+    job = act("create_job", input={"title": "Made up", "department": "Engineering", "description": "Made up."})["id"]
+    cand = act("add_candidate", input={"job": job, "name": "Made Up", "email": "made@up.test"})
+    out = act("reject_and_email", record=cand["id"], input={"rejection_reason": "Other"}, params={})
+    assert out["_effects"][0]["status"] == "test copy — not sent" and out["_effects"][0]["subject"]
+    assert not AppEmail.objects.exists()
