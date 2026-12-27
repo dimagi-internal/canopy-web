@@ -169,10 +169,48 @@ def test_a_persons_draft_waits_for_publish_and_asks_nobody(w, agent):
 def test_a_second_draft_replaces_the_first(w, agent):
     c = _browser(w["editor"])
     assert _draft(c).status_code == 201
-    r = _draft(c, changes=[{"path": "persona.md", "content": "A scout.\n"}])
+    r = _draft(c, changes=[{"path": "persona.md", "content": "A scout.\n"}], replaces=2)
     assert r.status_code == 201 and r.json()["number"] == 3
     assert AgentDefinitionRevision.objects.get(agent=agent, number=2).status == "discarded"
     assert AgentDefinitionRevision.objects.filter(agent=agent, status="draft").count() == 1
+
+
+def test_a_draft_somebody_else_saved_is_not_overwritten_unseen(w, agent):
+    """Two jobs draft on the same live revision: the second is told who saved the first and
+    when, nothing of it is lost, and it goes ahead by naming the draft it has read."""
+    assert _draft(_browser(w["editor"])).status_code == 201
+    first = AgentDefinitionRevision.objects.get(agent=agent, number=2)
+    mine = [{"path": "persona.md", "content": "A scout.\n"}]
+
+    r = _draft(_browser(w["owner"]), changes=mine)
+    assert r.status_code == 409 and r.json()["error"] == "draft_moved"
+    said = r.json()["title"]
+    assert "draft 2" in said and w["editor"].email in said and first.created_at.strftime("%Y-%m-%d %H:%M") in said
+    first.refresh_from_db()
+    assert first.status == "draft"
+
+    # Named, it replaces; naming it again later is refused, for the newer one is another's.
+    assert _draft(_browser(w["owner"]), changes=mine, replaces=2).status_code == 201
+    r = _draft(_browser(w["editor"]), changes=mine, replaces=2)
+    assert r.status_code == 409 and "draft 3" in r.json()["title"] and w["owner"].email in r.json()["title"]
+    # A draft that is no longer open cannot be the one replaced.
+    assert _post(_browser(w["owner"]), f"/api/agents/{SLUG}/definition/revisions/3/discard", {}).status_code == 200
+    r = _draft(_browser(w["editor"]), changes=mine, replaces=3)
+    assert r.status_code == 409 and r.json()["error"] == "draft_moved"
+    # Another branch never meets it.
+    assert _draft(_browser(w["editor"]), changes=mine).status_code == 201
+    assert _draft(_browser(w["owner"]), changes=mine, branch="other").status_code == 201
+
+
+def test_one_turn_saves_its_own_draft_again_without_naming_it(w, agent):
+    turn, other = (Turn.objects.create(agent=agent, origin="manual", prompt="x", status=Turn.RUNNING,
+                                       idempotency_key=key) for key in ("one", "two"))
+    bot = pat_client(w["bot"])
+    assert _draft(bot, HTTP_X_CANOPY_PARENT_TURN=str(turn.pk)).status_code == 201
+    mine = [{"path": "persona.md", "content": "A scout.\n"}]
+    assert _draft(bot, changes=mine, HTTP_X_CANOPY_PARENT_TURN=str(turn.pk)).status_code == 201
+    r = _draft(bot, HTTP_X_CANOPY_PARENT_TURN=str(other.pk))
+    assert r.status_code == 409 and r.json()["error"] == "draft_moved"
 
 
 def test_a_stale_base_is_refused(w, agent):
@@ -269,7 +307,7 @@ def test_a_definition_holds_what_a_repository_may(w, agent):
 def test_a_draft_that_changes_nothing_is_refused_and_keeps_the_one_there(w, agent):
     assert _draft(_browser(w["editor"])).status_code == 201
     same = store.read_file(agent.live_revision, "persona.md").decode()
-    r = _draft(_browser(w["editor"]), changes=[{"path": "persona.md", "content": same}])
+    r = _draft(_browser(w["editor"]), changes=[{"path": "persona.md", "content": same}], replaces=2)
     assert r.status_code == 422 and r.json()["error"] == "no_change"
     assert AgentDefinitionRevision.objects.get(agent=agent, status="draft").number == 2
 
@@ -364,7 +402,8 @@ def test_approving_an_agents_draft_publishes_exactly_that_draft(w, agent):
 
 def test_a_replaced_draft_cannot_be_published_by_its_old_approval(w, agent):
     first = _draft(pat_client(w["bot"])).json()["approval_id"]
-    assert _draft(pat_client(w["bot"]), changes=[{"path": "persona.md", "content": "Other.\n"}]).status_code == 201
+    assert _draft(pat_client(w["bot"]), changes=[{"path": "persona.md", "content": "Other.\n"}],
+                  replaces=2).status_code == 201
     assert ApprovalRequest.objects.get(pk=first).status == ApprovalRequest.CANCELLED
     with pytest.raises(approvals.ApprovalError):
         approvals.decide(first, w["owner"], "approve", stepped_up=True)

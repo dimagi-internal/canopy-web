@@ -563,8 +563,11 @@ def diff_agent_definition_revisions(request: HttpRequest, slug: str, number: int
 @gate("agent-edit", "agent-login", kind="request")
 def draft_agent_definition(request: HttpRequest, slug: str, payload: DefinitionDraftIn) -> Status:
     """`changes` are applied to the LIVE revision `base`: `content` (text) or `content_b64`
-    writes a file, `content: null` deletes one. The result replaces an earlier draft on the same
-    `branch` (whose approval request, if any, is withdrawn); drafts on other branches stay. The
+    writes a file, `content: null` deletes one. The result replaces the open draft on the same
+    `branch` (whose approval request, if any, is withdrawn), which must be named in `replaces`
+    unless this same turn saved it: an open draft you did not name is 409 `draft_moved`, which says
+    who saved it and when. Read its diff and send its changes with yours, or use another `branch`;
+    drafts on other branches stay. The
     same draft can be made with `git push` to a branch of `git_url`. A `base` that is not live is 409 `stale_base`; a
     change the file policy refuses is 422 with `problems`. Nothing goes live: whoever may
     publish it does (`publish`). When an agent writes it (its own login, or any turn's token),
@@ -582,7 +585,7 @@ def draft_agent_definition(request: HttpRequest, slug: str, payload: DefinitionD
         changes.append({"path": c.path, "content": data, "executable": c.executable})
     try:
         rev = services.create_draft(agent, base=payload.base, changes=changes, message=payload.message,
-                                    branch=payload.branch, **draft_author(request, agent))
+                                    branch=payload.branch, replaces=payload.replaces, **draft_author(request, agent))
     except services.Refused as exc:
         raise _problem(exc) from None
     rev = _revision_or_404(agent, rev.number)

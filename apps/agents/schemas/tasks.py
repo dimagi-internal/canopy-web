@@ -1366,7 +1366,7 @@ class ProjectUpdateOut(StrictModel):
     #: on_track · at_risk · off_track.
     health: str
     body: str
-    #: draft (an agent's, waiting for a person) · published.
+    #: draft (an agent's, waiting for a person) · published · superseded (its author's newer draft replaced it).
     status: str
     author_email: str | None = None
     author_agent: str | None = Field(default=None, validation_alias=AliasChoices("author_agent_slug", "author_agent"))
@@ -1390,6 +1390,9 @@ class ProjectUpdateIn(StrictModel):
     draft: bool = False
     #: The check-in run it reports on, if any.
     checkin_run: int | None = None
+    #: Your own open drafts this one stands in for: they are retired (`superseded`). Name one
+    #: only when this update holds everything still worth saying in it.
+    replaces: list[int] = Field(default_factory=list, max_length=50)
 
 
 class ProjectUpdatePublishIn(StrictModel):

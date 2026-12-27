@@ -64,6 +64,7 @@ from .schemas import (
     LiveTextIn,
     LiveTextOut,
     PageBriefOut,
+    TurnEnqueuedOut,
     TurnEventCountOut,
     TurnEventsIn,
     TurnEventsOut,
@@ -116,7 +117,7 @@ def list_my_unclaimable_turns(request: HttpRequest):
     return sorted(rows, key=lambda r: r["created_at"])
 
 
-@router.post("/turns/", response={200: TurnOut, 201: TurnOut, **refusals(422)})
+@router.post("/turns/", response={200: TurnEnqueuedOut, 201: TurnEnqueuedOut, **refusals(422)})
 @gate("agent.work", kind="turn")  # agent and project turns alike
 def enqueue_turn(request: HttpRequest, payload: TurnIn):
     """Queue a turn for a runner. Started from inside a canopy session? Pass
@@ -134,7 +135,11 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
     a short scope: only from inside a running turn that verified person started, and only
     when their own yes approves this agent's outbound (owner, admin, or an editor whose
     line is not manual-only); anything else is a 403 saying why. The turn records it,
-    its brief and caller envelope state it, and it runs `auto` when they may grant that."""
+    its brief and caller envelope state it, and it runs `auto` when they may grant that.
+
+    `also_open` in the answer lists this agent's open work on the same pull request, issue
+    or board task that you may read: send to that session instead and cancel this turn
+    (`POST /turns/{id}/cancel`), or tell each of the other."""
     turn_gates.check_shape(payload)
     origin_ref = turn_gates.capped_origin_ref(request, payload)
     agent, workspace = turn_gates.resolve_target(request, payload)
@@ -189,8 +194,12 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
         closing=close_policy.Setting(payload.close_when_finished),
         dispatch_approval=approval,
     )
-    from . import turn_access
+    from . import same_work, turn_access
 
+    # What the agent already has open on the same thing, so two dispatches of one pull
+    # request learn of each other. Mail joins its own thread and asks nothing here.
+    turn.also_open = (same_work.also_open(turn, request.user)
+                      if created and payload.origin != Turn.ORIGIN_EMAIL else [])
     # Through the same content gate the get/list routes use: a replay hands back
     # an existing row, and the caller sees of it only what they may read.
     return Status(201 if created else 200, turn_access.redact([turn], request.user)[0])

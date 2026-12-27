@@ -1382,15 +1382,17 @@ class ProjectUpdate(models.Model):
     choosing the health — the agent proposes, the person decides. A workspace
     admin may let the project's lead agent publish its own drafts
     (`AgentProject.lead_agent_may_publish`); such an update names the agent in
-    `published_by_agent`. A project's health is its latest published update's."""
+    `published_by_agent`. A project's health is its latest published update's.
+    A draft its author's newer one replaces is `superseded`: kept to read, never published."""
 
     ON_TRACK, AT_RISK, OFF_TRACK = "on_track", "at_risk", "off_track"
     HEALTHS = (ON_TRACK, AT_RISK, OFF_TRACK)
-    DRAFT, PUBLISHED = "draft", "published"
+    DRAFT, PUBLISHED, SUPERSEDED = "draft", "published", "superseded"
     project = models.ForeignKey(AgentProject, on_delete=models.CASCADE, related_name="updates")
     health = models.CharField(max_length=10, choices=[(h, h) for h in HEALTHS])
     body = models.TextField(blank=True, default="")
-    status = models.CharField(max_length=10, choices=[(DRAFT, DRAFT), (PUBLISHED, PUBLISHED)], default=PUBLISHED)
+    status = models.CharField(max_length=10, choices=[(s, s) for s in (DRAFT, PUBLISHED, SUPERSEDED)],
+                              default=PUBLISHED)
     author_user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                     on_delete=models.SET_NULL, related_name="+")
     author_agent = models.ForeignKey(Agent, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")

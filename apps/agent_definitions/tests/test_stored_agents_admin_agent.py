@@ -229,7 +229,7 @@ def test_an_admin_agents_draft_asks_no_approval(w, agent, ace):
 def test_an_agents_own_draft_and_a_non_admin_agents_draft_still_ask(w, agent, nova):
     own = _draft(pat_client(w["bot"])).json()
     assert own["approval_id"] is not None
-    other = _draft(pat_client(nova.user)).json()
+    other = _draft(pat_client(nova.user), replaces=2).json()
     req = ApprovalRequest.objects.get(pk=other["approval_id"])
     assert req.requested_by_agent == nova and "nova's change to Scout" in req.title
 

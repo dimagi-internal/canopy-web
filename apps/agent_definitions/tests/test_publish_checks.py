@@ -117,7 +117,8 @@ def test_what_goes_live_is_what_was_tested(w, agent, box):
 
 def test_a_replaced_draft_is_not_published_by_the_old_ones_check(w, agent, box):
     turn = _asked(w)
-    assert _draft(_browser(w["owner"]), changes=[{"path": "notes.md", "content": "x\n"}]).status_code == 201
+    assert _draft(_browser(w["owner"]), changes=[{"path": "notes.md", "content": "x\n"}],
+                  replaces=2).status_code == 201
     _end(turn, Turn.DONE)
     agent.refresh_from_db()
     assert agent.live_revision.number == 1

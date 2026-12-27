@@ -109,8 +109,11 @@ class DefinitionChangeIn(_FileContentIn):
 class DefinitionDraftIn(StrictModel):
     #: The live revision these changes are made on.
     base: int = Field(ge=1)
-    #: The branch the draft is on. A draft already there is replaced; other branches' stay.
+    #: The branch the draft is on. The draft already there, named in `replaces`, is replaced;
+    #: other branches' stay.
     branch: str = Field(default="draft", min_length=1, max_length=100)
+    #: The open draft on `branch` these changes were written from, and replace.
+    replaces: int | None = Field(default=None, ge=1)
     changes: list[DefinitionChangeIn] = Field(min_length=1, max_length=agent_definition.MAX_FILES)
     message: str = Field(default="", max_length=4000)
 
