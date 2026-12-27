@@ -2,7 +2,7 @@
 framework's half of an alert's lifecycle (raise / reconcile / dismiss / act).
 
 A SOURCE is a module in the app that owns the subject (`apps/<app>/alerts.py`),
-registered in `SOURCES` by dotted path — like `sources.REGISTRY` — so this
+registered in `SOURCES` by dotted path (a product app adds its own with `register`) — like `sources.REGISTRY` — so this
 framework app never imports a product app. A source module exposes:
 
 - `KIND: str` — the `Alert.kind` it owns.
@@ -91,6 +91,12 @@ SOURCES: list[str] = [
     "apps.brain.alerts_run_health",
     "apps.approvals.alerts_approval",
 ]
+
+
+def register(path: str) -> None:
+    """A product app's own source, added from its `AppConfig.ready`: this module may not name a product app."""
+    if path not in SOURCES:
+        SOURCES.append(path)
 
 
 #: `HANDLER`'s values.

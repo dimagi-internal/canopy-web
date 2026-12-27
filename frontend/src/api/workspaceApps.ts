@@ -537,3 +537,20 @@ export async function listBrowserHome(): Promise<BrowserHomeApp[]> {
   const res = await apiV2.GET("/api/browser/home");
   return unwrap(res, "Failed to load your apps") as unknown as BrowserHomeApp[];
 }
+
+export type PageHealth = components["schemas"]["PageHealthOut"];
+
+/** Count one opening of a page, or one error in it. Never throws: a total not counted is no fault of the page's. */
+export async function reportAppPage(workspace: string, key: string, isPublic: boolean,
+  body: components["schemas"]["PageReportIn"]): Promise<void> {
+  const params = { path: { workspace, key } };
+  try {
+    if (isPublic) await apiV2.POST("/api/public-apps/{workspace}/{key}/opened", { params, body });
+    else await apiV2.POST("/api/workspace-apps/{workspace}/{key}/opened", { params, body });
+  } catch { /* offline, or signed out: the page itself will say so */ }
+}
+
+export async function getPageHealth(workspace: string, key: string): Promise<PageHealth> {
+  return unwrap(await apiV2.GET("/api/workspace-apps/{workspace}/{key}/page-health", { params: { path: { workspace, key } } }),
+    "Couldn’t read how the pages are doing") as unknown as PageHealth;
+}

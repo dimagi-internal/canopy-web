@@ -319,8 +319,16 @@
   function reportError(e, where) {
     var msg = { type: 'error', message: e && e.message ? e.message : String(e) }
     if (where) msg.source = where
-    if (e && typeof e.stack === 'string') msg.stack = e.stack.slice(0, 2000)
+    var stack = e && typeof e.stack === 'string' ? e.stack : ''
+    if (stack) msg.stack = stack.slice(0, 2000)
     toHost(msg)
+    // The same error as canopy counts it: its type and line, never the message (`page_health.py`).
+    var line = /:(\d+):\d+$/.exec(where || '')
+    if (!line) stack.replace(STACK_URL, function (at, u) {
+      if (!line && ownScript(u) && !CLIENT.test(u)) line = /:(\d+):\d+$/.exec(at)
+      return at
+    })
+    toHost({ type: 'fault', error: e && typeof e.name === 'string' && e.name ? e.name : 'Error', line: line ? Number(line[1]) : 0 })
   }
 
   // Only errors from THIS page's own scripts are the page's to report. The window's `error` and
@@ -332,13 +340,14 @@
   // Script FILES only: the CSP admits no inline page script or handler attribute, and Chrome
   // attributes injected code that has no URL (an extension's executeScript) to the document,
   // so an error "from" an .html file is never the page's own.
+  var CLIENT = /\/app-bundles\/client\.js$/
   var HERE = (function () { try { return new URL(location.href) } catch (e) { return null } })()
   function ownScript(url) {
     if (!url || !HERE) return false
     var u
     try { u = new URL(url, HERE.href) } catch (e) { return false }
     if (u.protocol !== HERE.protocol || u.host !== HERE.host || !/\.m?js$/i.test(u.pathname)) return false
-    return u.pathname.indexOf(ROOT) === 0 || /\/app-bundles\/client\.js$/.test(u.pathname)
+    return u.pathname.indexOf(ROOT) === 0 || CLIENT.test(u.pathname)
   }
   var STACK_URL = /\b([a-z][a-z0-9+.-]*:\/\/[^\s)'"]+?)(?::\d+){1,2}(?=[\s)]|$)/gim
   // A rejection carries no filename: judge it by the URLs in its stack. A reason with no stack

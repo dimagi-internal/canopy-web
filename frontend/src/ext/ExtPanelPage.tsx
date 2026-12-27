@@ -431,6 +431,7 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me, on
         key={`${page.slug}?${JSON.stringify(params)}`}
         workspace={{ slug: entry.workspace, name: entry.workspace_name }}
         app={{ key: app.key, name: app.name }}
+        version={app.live_version}
         page={page}
         roles={[...app.my_roles]}
         params={params}

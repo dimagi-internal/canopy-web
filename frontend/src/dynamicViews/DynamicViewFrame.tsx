@@ -111,6 +111,8 @@ interface Props {
   scope: ViewScope
   /** Called with the frame's compile or runtime error, or null once it draws again. */
   onError?: (message: string | null) => void
+  /** An error's type and line, as the frame says them: neither is to be believed (`pageReport.ts` checks). */
+  onFault?: (error: unknown, line: unknown) => void
   /** The view is the page (its own `/views/<slug>`, or a workspace app's page): it may describe
    *  itself to canopy's panel and offer the agent actions (`pagePanel.ts`). Not on a page drawing several. */
   pagePanel?: boolean
@@ -201,11 +203,13 @@ function theme(): 'light' | 'dark' {
   return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
 }
 
-export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false, browser, fill = false, host, frameQuery }: Props) {
+export function DynamicViewFrame({ view, scope, onError, onFault, app, pagePanel = false, browser, fill = false, host, frameQuery }: Props) {
   const frame = useRef<HTMLIFrameElement>(null)
   // A pointerdown/keydown the page saw a live click for, so a drop or a post-dialog write can still open a lease.
   const gestures = useRef<Gestures | null>(null)
   if (gestures.current === null) gestures.current = new Gestures(() => pageClickedFrame(frame.current))
+  const faulted = useRef(onFault)
+  faulted.current = onFault
   const loads = useRef(0)
   const [height, setHeight] = useState(240)
   // Whether the page has drawn something of its data: the frame was sent it, and is not empty.
@@ -367,6 +371,9 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           } else app.go(msg.page, params)
           return
         }
+        case 'fault':
+          faulted.current?.(msg.error, msg.line)
+          return
         case 'gesture':
           gestures.current!.note()
           return

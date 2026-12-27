@@ -82,6 +82,10 @@ up to 200 values (any of; more is refused), or a range on a number, a date, crea
 In an ENCRYPTED collection the server sees only ids and times, so pages by created_at or updated_at are quick;
 a match, a count with a match, or an order on a field makes the page read and open everything, up to 20,000 records.
 
+ERRORS: canopy counts how often each live page is opened and which errors stop it (type, line in the page's code,
+version; never the message, who, or a record). get_workspace_app_page_health reads them for a maintainer: look after
+publishing. Build a bundle with line breaks kept, or every error is on line 1. An encrypted app's have no line.
+
 SALESFORCE: when the manifest declares `connections`, a page calls
 canopy.connection.request({provider: "salesforce", method, path, query?, body?}) ->
 Promise<{status, body, text?}> (status is Salesforce's own; refusals reject with a sentence to show).
