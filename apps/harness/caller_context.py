@@ -551,7 +551,9 @@ def build(turn, *, reader_user=None) -> dict:
         # `take_session_offline`, a child session's `report_back_to_parent`. The plugin's
         # prompt hook prints them beside every prompt, because the client defers canopy's
         # tools and an agent never reads a description it did not search for. Additive.
-        "situational_tools": _situational_tools(turn, cs),
+        # Another open session of this agent on the same pull request, issue or task is told here too
+        # (`same_work.line_for`), as when to use `canopy_sessions_send`.
+        "situational_tools": _situational_tools(turn, cs, reader_user),
         # THE SPECIALTIES THE TURN'S AGENT HOLDS (`apps/agents/specialties.py`): [{address, name,
         # use_when}], the projects of kind `specialty` it adopted. The plugin's prompt hook prints
         # one line for each; the guide is `open_project`. Empty on a confined turn, which has no
@@ -613,7 +615,26 @@ def _specialties(turn, agent) -> list[dict]:
         return []
 
 
-def _situational_tools(turn, cs) -> dict:
+def _same_work(turn, reader_user) -> list[dict]:
+    from django.db import transaction
+
+    from . import same_work  # noqa: PLC0415 — as its neighbours
+
+    try:
+        with transaction.atomic():      # a database error here must not cost the claim its own transaction
+            line = same_work.line_for(turn, reader_user)
+    except Exception:  # noqa: BLE001 — a hint never costs a turn its envelope
+        logger.warning("other work like turn %s could not be read", turn.pk, exc_info=True)
+        return []
+    return [{"name": "canopy_sessions_send", "use_when": line}] if line else []
+
+
+def _situational_tools(turn, cs, reader_user=None) -> dict:
+    block = _tools_that_fit(turn, cs)
+    return {**block, "tools": _same_work(turn, reader_user) + block["tools"]}
+
+
+def _tools_that_fit(turn, cs) -> dict:
     from . import situations  # noqa: PLC0415 — as its neighbours
 
     try:
