@@ -1,0 +1,59 @@
+"""An agent's turn ends and waits for a pull request (`pr_watches.py`). Mounted at `/api/canopy-sessions/...` before
+the `/{session_id}` routes (`apps/api/api.py`)."""
+from __future__ import annotations
+
+from django.http import HttpRequest
+from ninja import Router
+from ninja.errors import HttpError
+
+from apps.api.auth import session_auth
+from apps.api.route_gates import gate
+
+from . import pr_watches
+from .schemas import PullRequestIn, PullRequestWatchIn, PullRequestWatchOut, PullRequestWatchStoppedOut
+
+router = Router(auth=session_auth, tags=["chat"])
+
+WATCHING = ("Finish what does not depend on it, say in your reply what you are waiting for and what is left, and end "
+            "your turn. canopy starts this conversation's next turn once, when the wait is over. Do not also wait here.")
+SETTLED = "There is nothing to wait for, so no wait was set: go on now."
+
+
+@router.post("/pull-request-watches", response=PullRequestWatchOut,
+             summary="End your turn and be started again when a pull request is settled")
+@gate("agent-login", kind="conversation")
+def watch_pull_request(request: HttpRequest, payload: PullRequestWatchIn):
+    """Instead of holding your turn open for a merge queue or a deploy: set this, then end your turn. canopy starts
+    your next turn in this same conversation when the pull request merges, is closed, conflicts, fails a check or
+    leaves the merge queue unmerged, with `until: deployed` when a deploy that began after the merge finished, and at
+    the latest after `hours`. The message says which, with the link. You are started once; setting it again for the
+    same pull request changes the wait you have.
+
+    For an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise): the conversation
+    is that turn's own. The next turn answers to the person this one is for, as a schedule you set up for them would,
+    and 403 says why when you could not set one up. Public repositories only (422). 409 while canopy does not know
+    the turn's conversation yet, or when it already waits for ten."""
+    try:
+        watch, end = pr_watches.register(
+            request.user, getattr(request, "auth_credential", None), repo=payload.repo, number=payload.number,
+            until=payload.until, workflow=payload.workflow, hours=payload.hours)
+    except pr_watches.WatchRefused as exc:
+        raise HttpError(exc.status, str(exc)) from None
+    where = f"https://github.com/{payload.repo.strip().lower()}/pull/{payload.number}"
+    if watch is None:
+        return {"watching": False, "outcome": end.outcome, "link": where, "until": payload.until, "note": SETTLED}
+    return {"watching": True, "link": where, "until": watch.until, "expires_at": watch.expires_at, "note": WATCHING}
+
+
+@router.post("/pull-request-watches/stop", response=PullRequestWatchStoppedOut,
+             summary="Take back your conversation's wait for a pull request")
+@gate("agent-login", kind="conversation")
+def stop_watching_pull_request(request: HttpRequest, payload: PullRequestIn):
+    """canopy no longer starts this conversation for that pull request. For an agent, from inside its running turn.
+    `stopped: false` when it was not waiting for it."""
+    try:
+        stopped = pr_watches.stop(request.user, getattr(request, "auth_credential", None), repo=payload.repo,
+                                  number=payload.number)
+    except pr_watches.WatchRefused as exc:
+        raise HttpError(exc.status, str(exc)) from None
+    return {"stopped": stopped}

@@ -42,8 +42,16 @@ class CanopySessionsConfig(AppConfig):
         # A fault the fleet owns on a session (a stall, a message no turn picked up) is
         # retried where that is safe, else handed to a failure investigation (`faults`).
         ticks.register("canopy_sessions.faults_sweep", _sweep_faults, 60)
+        # A conversation waiting for a pull request is started again when that is over (`pr_watches`).
+        ticks.register("canopy_sessions.pr_watches", _tick_pr_watches, 60)
         # An upload no send ever claimed (`manage.py sweep_orphaned_attachments` by hand).
         ticks.register("canopy_sessions.orphaned_attachments", _sweep_orphaned_attachments, 60 * 60)
+
+
+def _tick_pr_watches() -> None:
+    from .pr_watches import tick  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    tick()
 
 
 def _sweep_faults() -> None:

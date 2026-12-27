@@ -304,7 +304,7 @@ def _on_too_big(request: HttpRequest, exc: RequestDataTooBig) -> HttpResponse:
         status=413,
         detail="That is too much to send in one request: at most "
                f"{settings.DATA_UPLOAD_MAX_MEMORY_SIZE:,} bytes. An app's files go in batches "
-               "(POST /api/workspace-apps/{workspace}/bundle-blobs), each file at most about 1.9 MB.",
+               "(POST /api/workspace-app-bundles/{workspace}/blobs), each file at most about 1.9 MB.",
         instance=request.path,
     )
     return _problem_response(request, problem)
@@ -429,6 +429,7 @@ from apps.canopy_sessions.api import me_router as my_sessions_router  # noqa: E4
 from apps.canopy_sessions.api import router as canopy_sessions_router  # noqa: E402
 from apps.canopy_sessions.app_views_api import router as app_views_router  # noqa: E402
 from apps.canopy_sessions.lineage_api import router as session_lineage_router  # noqa: E402
+from apps.canopy_sessions.pr_watch_api import router as pr_watch_router  # noqa: E402
 from apps.canopy_sessions.secrets_api import router as session_secrets_router  # noqa: E402
 from apps.agent_tasks.api import router as agent_tasks_router  # noqa: E402
 from apps.recipes.api import router as recipes_router  # noqa: E402
@@ -743,6 +744,7 @@ api.add_router("/approvals", approvals_router)
 # the session paths they always had. Mounted first: fixed `/slack/...` paths.
 api.add_router("/canopy-sessions", slack_session_router)
 api.add_router("/canopy-sessions", session_lineage_router)
+api.add_router("/canopy-sessions", pr_watch_router)
 api.add_router("/canopy-sessions", canopy_sessions_router)
 api.add_router("/me", my_sessions_router)
 # MCP Apps: a rendered View's browser plumbing (apps/mcp_apps_host/mcp_apps_views.py).

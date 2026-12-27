@@ -1045,6 +1045,35 @@ class SweepRunIn(Schema):
     ignore_ttl: bool = False
 
 
+class PullRequestIn(Schema):
+    repo: str = Field(max_length=200, description="owner/name; a public repository")
+    number: int = Field(ge=1, le=2_000_000_000)
+
+
+class PullRequestWatchIn(PullRequestIn):
+    until: Literal["merged", "deployed"] = Field(
+        default="merged", description="`deployed` goes on after the merge, until a deploy that began later finished")
+    workflow: str = Field(default="deploy-labs.yml", max_length=100,
+                          description="The deploy workflow's file name, for `deployed`")
+    hours: int = Field(default=6, ge=1, le=24, description="Start the conversation again after this long whatever "
+                                                           "happened")
+
+
+class PullRequestWatchOut(Schema):
+    """`watching: true`: end your turn, and canopy starts this conversation's next one. `false`: there is nothing to
+    wait for, and `outcome` says how it stands (merged | closed | conflict)."""
+    watching: bool
+    outcome: str = ""
+    link: str
+    until: str
+    expires_at: dt.datetime | None = None
+    note: str
+
+
+class PullRequestWatchStoppedOut(Schema):
+    stopped: bool
+
+
 class SettleRunIn(Schema):
     """Settle the finished unattended top-level sessions active since `since` (default 24h
     ago), optionally one agent's (`agent`, a slug)."""

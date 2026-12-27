@@ -756,6 +756,8 @@ IDS_ONLY = {  # ids, switches and timestamps; nothing anyone said
     "harness.TurnAgentToken",
     # who owns a child, and the dispatcher's one-line reason for a handoff; nothing said in it
     "canopy_sessions.SessionOwnershipEvent",
+    # a repository, a pull request number, how it ended and canopy's own refusal; nothing said in it
+    "canopy_sessions.PullRequestWatch",
     "events.SessionUsage", "contacts.SessionAgentMemory", "contacts.PersonAccess",
     "slack.SlackAudienceMember", "slack.SlackTranscriptPost", "slack.SlackRelayPost",
     "capabilities.CapabilityLease",

@@ -1,7 +1,7 @@
 {
   "key": "github-ci",
   "name": "GitHub CI",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Add our own GitHub Actions machines for a few busy hours, then wind them down. Admins, and people named as operators, can ask for a burst and stop one; a workspace owner approves each with a passkey. Everyone in the workspace can see it.",
   "roles": {
     "operator": {"capability": "integrations", "description": "Asks for a burst, which spends AWS money once an owner approves it, and winds one down. Workspace admins hold it; give it to others by name."},
@@ -75,8 +75,10 @@
   ],
   "fixtures": {
     "burst": [
-      {"_as": "on", "status": "running", "hours": 3, "machines": 28, "repos": "connect-labs, canopy-web", "requested_by": "ada@example.org", "requested_at": "2026-12-01T14:00:00Z", "started_at": "2026-12-01T14:03:00Z", "ends_at": "2026-12-01T17:03:00Z", "machines_up": 28, "online": 26, "busy": 19, "waiting": 0, "machine_minutes": 840, "seen_at": "2026-12-01T14:33:00Z"},
-      {"_as": "old", "status": "done", "hours": 2, "machines": 16, "repos": "connect-labs, canopy-web", "requested_by": "ada@example.org", "requested_at": "2026-11-20T14:00:00Z", "started_at": "2026-11-20T14:03:00Z", "finished_at": "2026-11-20T16:12:00Z", "stopped_by": "its time limit", "message": "Everything is shut down.", "machine_minutes": 2064}
+      {"_as": "declined", "status": "cancelled", "hours": 8, "machines": 28, "repos": "connect-labs, canopy-web", "requested_by": "sam@example.org", "requested_at": "2026-11-12T15:20:00Z", "message": "Not approved."},
+      {"_as": "failed", "status": "failed", "hours": 1, "machines": 4, "repos": "canopy-web", "requested_by": "sam@example.org", "requested_at": "2026-11-13T09:00:00Z", "started_at": "2026-11-13T09:03:00Z", "finished_at": "2026-11-13T09:21:00Z", "message": "The GitHub token for canopy-web has expired. Save a new one, then ask again.", "machine_minutes": 62},
+      {"_as": "old", "status": "done", "hours": 2, "machines": 16, "repos": "connect-labs, canopy-web", "requested_by": "ada@example.org", "requested_at": "2026-11-20T14:00:00Z", "started_at": "2026-11-20T14:03:00Z", "finished_at": "2026-11-20T16:12:00Z", "stopped_by": "its time limit", "message": "Everything is shut down.", "machine_minutes": 2064},
+      {"_as": "on", "status": "running", "hours": 3, "machines": 28, "repos": "connect-labs, canopy-web", "requested_by": "ada@example.org", "requested_at": "2099-12-01T14:00:00Z", "started_at": "2099-12-01T14:03:00Z", "ends_at": "2099-12-01T17:03:00Z", "machines_up": 28, "online": 26, "busy": 19, "waiting": 3, "machine_minutes": 840, "seen_at": "2099-12-01T14:33:00Z"}
     ]
   },
   "scenarios": [
@@ -93,6 +95,13 @@
       {"act": "mark_running", "as": "controller", "record": "@on", "input": {"started_at": "x", "ends_at": "y"}, "expect_error": true}]},
     {"name": "Only the job can say a burst is finished", "steps": [
       {"act": "finish", "as": "operator", "record": "@on", "input": {"status": "done"}, "expect_error": true},
-      {"act": "finish", "as": "controller", "record": "@on", "input": {"status": "done"}}]}
+      {"act": "finish", "as": "controller", "record": "@on", "input": {"status": "done"}}]},
+    {"name": "The job reports, reaches its time limit and finishes, and then nobody can wind it down", "steps": [
+      {"act": "report", "as": "operator", "record": "@on", "input": {"busy": 5}, "expect_error": true},
+      {"act": "report", "as": "controller", "record": "@on", "input": {"busy": 5, "machine_minutes": 900}},
+      {"act": "mark_ending", "as": "controller", "record": "@on"},
+      {"expect": {"collection": "burst", "where": {"id": "@on", "status": "winding_down", "stopped_by": "its time limit"}, "count": 1}},
+      {"act": "finish", "as": "controller", "record": "@on", "input": {"status": "done", "message": "Everything is shut down."}},
+      {"act": "wind_down", "as": "operator", "record": "@on", "expect_error": true}]}
   ]
 }

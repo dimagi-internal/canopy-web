@@ -1,7 +1,7 @@
 """Regenerate the frontend's API types from the backend's OpenAPI schema, with no server running.
 
-    uv run python scripts/gen_api_types.py           # rewrite frontend/src/api/generated.ts
-    uv run python scripts/gen_api_types.py --check   # and fail when that changed it (what CI runs)
+    uv run --extra dev python scripts/gen_api_types.py           # rewrite frontend/src/api/generated.ts
+    uv run --extra dev python scripts/gen_api_types.py --check   # and fail when that changed it (what CI runs)
 
 Run it after changing a route, a schema or a route's docstring, and commit the result.
 """
@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.check and subprocess.run(["git", "diff", "--exit-code", "--", TYPES], cwd=ROOT, check=False).returncode:
         print(f"::error file={TYPES}::{TYPES} is out of date with the OpenAPI schema.\n"
               "A route, a schema or a route's docstring changed. Commit what this writes:\n"
-              "    uv run python scripts/gen_api_types.py")
+              "    uv run --extra dev python scripts/gen_api_types.py")
         return 1
     return 0
 
