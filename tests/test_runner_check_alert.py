@@ -149,6 +149,36 @@ def test_an_agents_github_token_is_one_alert_for_the_agent_whatever_the_machines
     assert agent.pk
 
 
+def test_an_agents_github_alert_stays_with_its_person_when_the_machine_is_replaced(box):
+    """A fleet replaces its machine every day, and the new one starts its own count."""
+    agent = Agent.objects.create(slug="genie", name="Genie", workspace=box["ws"], owner=box["jj"])
+    bad = {"name": "github.genie", "status": "fail", "detail": "GitHub says the token expired"}
+    old = box["runner"]
+    _beat(box, bad)
+    _age(old, "github.genie", days=2)
+    alerts.tick(timezone.now())
+    a = Alert.objects.get(kind=src.KIND)
+    Alert.objects.filter(pk=a.pk).update(handler_user=box["jj"], handler_agent=None)
+
+    new = Runner.objects.create(name="cloud-2", kind=Runner.CLOUD, owner=box["jj"], workspace=box["ws"],
+                                status=Runner.ONLINE, last_heartbeat_at=timezone.now())
+    _beat(box, bad, runner=new)
+    Runner.objects.filter(pk=old.pk).update(status=Runner.RETIRED)
+    alerts.tick(timezone.now())
+    a.refresh_from_db()
+    assert (a.status, a.handler_user_id, a.occurrences) == (Alert.OPEN, box["jj"].pk, 1)
+    assert a.title == "Genie has not been able to use GitHub for 1 day"
+    assert not a.events.filter(kind__in=["resolved", "reopened"]).exists()
+
+    _beat(box, {**bad, "status": "ok"}, runner=new)
+    alerts.tick(timezone.now())
+    a.refresh_from_db()
+    assert a.status == Alert.RESOLVED
+    _beat(box, bad, runner=new)                       # once closed, a new failure waits its day again
+    assert _raised() == []
+    assert agent.pk
+
+
 def test_a_sensitive_machine_that_fails_its_check_after_an_update_is_told_at_once(box):
     runner = box["runner"]
     runner.capabilities = {"data_mode": "sensitive_data"}
