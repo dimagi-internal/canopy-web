@@ -38,6 +38,11 @@ is derived from it (`_lib.sh`): `cloud-ec2-1` → `canopy-cloud-runner` (the liv
 and what every script means with no `--name`), `cloud-ec2-<x>` → `canopy-cloud-runner-<x>`.
 Pass `--stack` to override.
 
+`up.sh`, `wire.sh`, `down.sh` and `fleet.sh` sign in with the workbench token of the person
+running them, so they run in that person's own terminal. In an agent's session they stop before
+they read the token or call anything (`_lib.sh`, `refuse_in_agent_session`); a new script that
+reads that file must do the same (`tests/test_person_token_scripts.py`).
+
 **Replace / rebuild the live box** (the new box takes the old one's slots):
 ```bash
 cd runner/ec2

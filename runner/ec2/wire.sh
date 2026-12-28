@@ -132,6 +132,11 @@ if [[ "$STANDBY" == "1" && -z "$AGENTS" ]]; then
   exit 1
 fi
 
+[[ -z "$RUNNER_ID" ]] || runner_uuid --runner-id "$RUNNER_ID"
+whole_number --discover-minutes "$DISCOVER_MINUTES"
+whole_number --probe-minutes "$PROBE_MINUTES"
+refuse_in_agent_session wire.sh
+
 [[ -f "$TOKEN_FILE" ]] || {
   echo "!! no bearer token at $TOKEN_FILE — mint one first: /canopy:canopy-web-pat-mint" >&2
   exit 1

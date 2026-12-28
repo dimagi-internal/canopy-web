@@ -20,6 +20,8 @@ import sys
 import urllib.error
 import urllib.request
 
+import script_provenance
+
 BASE = os.environ.get("CANOPY_BASE", "https://canopy.dimagi.com")
 WS_BASE = BASE.replace("https://", "wss://").replace("http://", "ws://")
 
@@ -52,6 +54,7 @@ def api(method: str, path: str, token: str, body=None):
 
 
 async def main() -> int:
+    script_provenance.refuse_in_agent_session("probe_live_multiplayer.py")
     try:
         import websockets
     except ImportError:
