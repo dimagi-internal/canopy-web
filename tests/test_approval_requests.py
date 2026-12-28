@@ -348,6 +348,23 @@ def test_a_refusal_never_tells_an_agents_login_to_try_again_without_the_asker(wo
         assert "only a person approves" in said and "asked_by" not in said
 
 
+def test_a_person_named_by_another_of_their_addresses_is_still_that_person(world):
+    from allauth.account.models import EmailAddress
+    EmailAddress.objects.create(user=world["alice"], email="ali@home.example.org", verified=True, primary=False)
+    EmailAddress.objects.create(user=world["alice"], email="unproven@home.example.org", verified=False, primary=False)
+    params = {"agent": "hal", "action": "send", "what": "the weekly note"}
+    second = "Ali@home.example.org"
+    body = {"kind": "agent.outbound", "for_email": second, "params": {**params, "asked_by": second}}
+    assert "leave asked_by out" in file(world, body, expect=422)["detail"]
+    for one, other in ((second, "alice@dimagi.com"), ("alice@dimagi.com", second)):   # never their own, either way
+        said = file(world, {**body, "for_email": one, "params": {**params, "asked_by": other}}, expect=422)
+        assert "leave asked_by out" in said["detail"]
+    card = file(world, {**body, "params": params})
+    assert _client(world["alice"]).get(f"/api/approvals/{card['id']}").json()["can_decide"] is True
+    said = file(world, {**body, "for_email": "unproven@home.example.org", "params": params}, expect=422)["detail"]
+    assert "owner or one of its admins" in said          # an address nobody confirmed names nobody
+
+
 def test_a_refusal_about_another_kinds_subject_says_nobody_approves_their_own(world):
     said = file(world, {"kind": "workspace.member.set_role", "for_email": "ada.admin@dimagi.com",
                         "params": {"workspace": "connect", "email": "ada.admin@dimagi.com", "role": "viewer"}},

@@ -70,7 +70,7 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
     approvers = k.approvers(p, described)
     for_user = None
     if for_email:
-        for_user = next((u for u in approvers if (u.email or "").lower() == for_email.strip().lower()), None)
+        for_user = next((u for u in approvers if (u.email or "").lower() == kinds.account_email(for_email)), None)
         if for_user is None:
             why = why_not_them(k, p, described, for_email)
             raise ApprovalError(f"{for_email.strip()} cannot approve this kind of request ({why})", 422)

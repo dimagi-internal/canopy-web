@@ -20,10 +20,11 @@ def may_approve(req: ApprovalRequest, user) -> bool:
 
 def why_not_them(k, p, d, email: str) -> str:
     """For whoever files a request to `email`: why that person can't approve it."""
+    email = kinds.account_email(email)
     user = kinds.user_by_email(email)
     if user is not None and Agent.objects.filter(user=user).exists():
         return "it is an agent's login, and only a person approves"
-    about = d.about_email and email.strip().lower() == d.about_email.lower()
+    about = d.about_email and email == d.about_email.lower()
     return (about and k.own_request(p, d)) or k.needs
 
 
