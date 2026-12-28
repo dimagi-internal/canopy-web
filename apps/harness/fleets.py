@@ -326,6 +326,12 @@ class Aws:
         return {"desired": int(g.get("DesiredCapacity") or 0), "instances": rows,
                 "reuses": bool(reuse.get("ReuseOnScaleIn"))}
 
+    def console(self, instance_id: str) -> str:
+        """The end of what the machine has printed since it last booted. AWS keeps 64 KB, and
+        only of the latest boot."""
+        out = self._call("read console", self._ec2.get_console_output, InstanceId=instance_id, Latest=True)
+        return out.get("Output") or ""
+
     def set_desired(self, name: str, n: int) -> None:
         self._call("set desired capacity", self._asg.set_desired_capacity,
                    AutoScalingGroupName=name, DesiredCapacity=n, HonorCooldown=False)
@@ -1510,6 +1516,9 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
 
     if group is not None:
         fleet_replacements.track(fleet, group, members, now)
+        for iid in fleet_replacements.note_unjoined(fleet, group, now):
+            did.append(f"{iid} never finished starting")
+            _keep_boot_log(fleet, aws, iid)
     going = fleet_replacements.going(fleet)
     # 1. what AWS says each member is — per MACHINE, the same for all its runners
     live: list[Runner] = []
@@ -1562,7 +1571,9 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     in_service = {i: rs for i, rs in machines.items() if machine_power[i] == Runner.POWER_ON}
     coming = [i for i, rs in machines.items() if machine_power[i] == Runner.POWER_WAKING]
     # Members AWS has not joined yet (launching, still installing) count as coming too.
-    unjoined = sum(1 for i in in_group if i not in machines
+    # One that never will join (`never_joined`) is not coming, whatever AWS says of it.
+    lost = fleet_replacements.never_joined(fleet, group)
+    unjoined = sum(1 for i in in_group if i not in machines and i not in lost
                    and power_of(in_group[i]["lifecycle"]) == Runner.POWER_WAKING)
     # Work only a held tree's runners could take grows nothing: a new member's runner
     # for that tree would be held too.
@@ -1591,8 +1602,9 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     if (starving or tight) and not resized:
         absorbs = (len(coming) + unjoined) * fleet.member_turns
         extra = max(math.ceil(max(0, len(starving) - absorbs) / fleet.member_turns), int(tight))
-        want = min(fleet.max_members, max(desired, len(in_service) + len(coming) + unjoined + extra))
-    want = max(want, fleet_replacements.floor(fleet))
+        want = min(fleet.max_members, max(desired, len(in_service) + len(coming) + unjoined
+                                          + len(lost) + extra))
+    want = max(want, fleet_replacements.floor(fleet, len(lost)))
     if want > desired and not resized:
         aws.set_desired(fleet.group_name, want)
         did.append(f"desired {desired} → {want} for {len(starving)} waiting turn(s)" if starving else
@@ -1611,6 +1623,16 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     for holder in _holders(fleet):
         refresh_wraps(holder)
     return did
+
+
+def _keep_boot_log(fleet: RunnerFleet, aws, iid: str) -> None:
+    """Put a failed machine's boot log in canopy-web's own log: the machine is about to be
+    deleted, and its log is the only thing that says why it never joined."""
+    try:
+        said = aws.console(iid)[-60_000:] or "(it printed nothing)"
+    except AwsError as exc:
+        said = f"(its log could not be read: {exc})"
+    logger.warning("fleet %s: %s never finished starting. Its boot log:\n%s", fleet.name, iid, said)
 
 
 def machine_rooms(live: list[Runner], now: dt.datetime) -> dict:
