@@ -251,6 +251,22 @@ def test_a_final_report_replaces_the_updates_its_parent_has_not_read(w):
     assert "replaces 1 earlier interim update(s)" in final.prompt and "replaces" not in decided.prompt
 
 
+def test_a_newer_update_replaces_the_ones_its_parent_has_not_read(w):
+    child, other = _managed_child(w), _managed_child(w)
+
+    def report(who, words, kind):
+        return lineage_api.report_back(who, asker=w["jj"], summary=words, kind=kind)
+
+    first, others = report(child, "one of three", "progress"), report(other, "other work", "progress")
+    blocked = report(child, "which past?", "blocked")
+    second = report(child, "two of three", "progress")
+    last = report(child, "All but the question", "final")        # nobody answered: still blocked
+    now = {t.pk: t.status for t in Turn.objects.filter(chat_session=w["parent"])}
+    assert [now[t.pk] for t in (first, others, blocked, second, last)] == [
+        Turn.CANCELLED, Turn.QUEUED, Turn.QUEUED, Turn.CANCELLED, Turn.QUEUED]
+    assert all("replaces 1 earlier interim update(s)" in t.prompt for t in (second, last))
+
+
 def test_messages_to_siblings_are_named_when_the_child_goes_quiet(w, django_capture_on_commit_callbacks):
     child, sibling = _managed_child(w), _managed_child(w)
     turn = _child_turn(child)

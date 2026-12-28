@@ -575,7 +575,8 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
         raise ReportRefusedError(403, "only someone who can write in the conversation this came from can "
                                  "report back to it")
     initiator = initiator or who.for_user(asker, via=REPORT_VIA, assurance=who.INTERNAL)
-    overtaken = list(child_signals.unread_updates(child)) if final else []
+    # What the child says now overtakes its unread updates; a decision or a new block is about one thing only.
+    overtaken = list(child_signals.unread_updates(child)) if kind in (FINAL, PROGRESS) or still_blocked else []
     try:
         _message, turn = send_paths.send_from(
             "rest", session=parent,
