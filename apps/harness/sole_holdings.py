@@ -12,7 +12,7 @@ the agent: a careful person routes the work elsewhere first, and the token stays
 **What saves a value** is somebody left who can open it AND be given it:
 
 * another machine that is up, or that its fleet can start (`accounts.can_come_up`), and that the
-  agent (or vault) still lets hold it;
+  agent (or vault) still lets hold it. Not one on its way out as well (`_stays`);
 * the fleet itself, when it stays: every machine it starts later holds the fleet's one key. For a
   value under a vault key the fleet must also keep a copy of that key (`vault_wraps`);
 * a person: a member of the vault with a copy of its key, or its recovery code. NOT for a token
@@ -41,7 +41,7 @@ from apps.api.errors import ProblemError
 from apps.workspaces import services as wsvc
 
 from . import device_keys, fleet_rsa
-from .models import Runner, RunnerDeviceKey, RunnerFleet, RunnerFleetTree
+from .models import Runner, RunnerDeviceKey, RunnerFleet, RunnerFleetTree, RunnerLeave
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +75,14 @@ def _names_of_holder(holder) -> set[tuple[str, str]]:
     return out
 
 
+def _stays(runner) -> bool:
+    """Not itself on its way out: being emptied, or of a fleet or tree already retired, whose machines answer
+    until they are deleted."""
+    return not (RunnerLeave.objects.filter(runner=runner).exists()
+                or (runner.fleet_id and runner.fleet.status != RunnerFleet.ACTIVE)
+                or (runner.fleet_tree_id and runner.fleet_tree.status != RunnerFleetTree.ACTIVE))
+
+
 class _Leaving:
     """The leaving runners and fleets, and the ones that stay."""
 
@@ -98,8 +106,8 @@ class _Leaving:
         """Does a machine that stays, among those `allowed` to hold the value, open it?"""
         from apps.agents.credentials import accounts  # noqa: PLC0415 — agents imports harness
 
-        return any(k.runner_id not in self.runner_ids and opens(k) and accounts.can_come_up(k.runner)
-                   for k in allowed)
+        return any(k.runner_id not in self.runner_ids and opens(k) and _stays(k.runner)
+                   and accounts.can_come_up(k.runner) for k in allowed)
 
     def a_fleet(self, allowed, opens) -> bool:
         """Does a fleet that stays, one of whose machines is `allowed` to hold the value, open it?"""
@@ -285,7 +293,17 @@ def refuse_loss(user, what: str, runners, holders=(), *, accept_loss: bool) -> l
         members={"error": "sole_holder", **shown})
 
 
-def record(lost: list[Holding], what: str, *, by: str = "") -> None:
+def left_behind(user, runner) -> tuple[dict, str]:
+    """For a machine being emptied: what it alone can still open, and the sentence that says so ("" when nothing)."""
+    shown = shown_to(user, of([runner]))
+    if not shown["holdings"] and not shown["hidden"]:
+        return shown, ""
+    return shown, (f"Do not terminate the box yet: it alone can open some secrets, and they are lost with it: "
+                   f"{_sentence(shown)}. Route each agent to another running machine as well and wait a few "
+                   "minutes, or have each one given again.")
+
+
+def record(lost: list[Holding], what: str, *, by: str = "", who: str = "") -> None:
     """One event per agent, in its own workspace, and one per vault, which is told only how many:
     a workspace's members read its events, a vault's names are its people's."""
     from apps.events import services as events  # noqa: PLC0415 — as the retire route
@@ -293,7 +311,7 @@ def record(lost: list[Holding], what: str, *, by: str = "") -> None:
     groups: dict = {}
     for h in lost:
         groups.setdefault(h.vault or h.agents[0], []).append(h.name)
-    who = f"{by} retired {what} and accepted the loss" if by else f"{what} is gone"
+    who = who or (f"{by} retired {what} and accepted the loss" if by else f"{what} is gone")
     for owner, names in groups.items():
         vault = not hasattr(owner, "slug")
         said = f"{len(names)} secret(s) of a workspace vault" if vault else f"{owner.slug}'s {', '.join(names)}"

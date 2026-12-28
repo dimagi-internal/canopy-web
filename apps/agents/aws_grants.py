@@ -10,6 +10,8 @@ import re
 from fnmatch import fnmatchcase
 
 from django.conf import settings
+from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 from apps.api.errors import ProblemError
@@ -57,35 +59,56 @@ def never(role: str) -> list[str]:
     return [str(rule["what"]) for rule in _rules(role)]
 
 
-def _names(on: str) -> list[str]:
-    """What `on` may be known by: itself, each part of an ARN or path from there to its end, and, for a runner
-    fleet's machine named by its instance id, its fleet's group."""
-    from apps.harness.models import Runner  # noqa: PLC0415 — harness imports this app's models
+def _like(value: str, patterns: list[str]) -> bool:
+    return any(fnmatchcase(value.lower(), pattern.lower()) for pattern in patterns)
 
-    on = on.strip().lower()
-    names = [on, *(on[m.end():] for m in re.finditer(r"[:/]", on))]
-    if instance := re.search(r"(?:^|/)(i-[0-9a-f]{8,17})$", on):
-        names += [group.lower() for group in Runner.objects.filter(instance_id=instance[1], fleet__isnull=False)
-                  .values_list("fleet__group_name", flat=True)]
-    return names
+
+def _denies(deny: dict, action: str) -> bool:
+    return _like(action, deny["actions"]) and not _like(action, deny.get("except", []))
+
+
+#: What the AWS resources of a runner outside any fleet are called (`runner/ec2/up.sh`).
+_STANDALONE = "canopy-cloud-runner"
+
+
+def _names(on: str) -> list[str]:
+    """What `on` may be known by: itself, each one of a list, a tag's value, each part of an ARN or path from there
+    to its end, and, for a runner's machine named by its instance id, by the name canopy shows for it or by its
+    fleet's, the name its AWS resources carry."""
+    from apps.harness.models import Runner, RunnerFleet  # noqa: PLC0415 — harness imports this app's models
+
+    names: list[str] = []
+    for one in re.split(r"[\s,;]+", on.strip().lower()):
+        names += [one, *(one[m.end():] for m in re.finditer(r"[:/=]", one))]
+    names = [name for name in names if name]
+    machines = (Runner.objects.filter(kind=Runner.CLOUD).exclude(status=Runner.RETIRED)
+                .annotate(low=Lower("name")).filter(Q(instance_id__in=names) | Q(low__in=names)))
+    groups = {group or _STANDALONE for group in machines.values_list("fleet__group_name", flat=True)}
+    groups |= set(RunnerFleet.objects.annotate(low=Lower("name")).filter(low__in=names)
+                  .values_list("group_name", flat=True))
+    return [*names, *(group.lower() for group in groups)]
+
+
+def needs_a_target(role: str, actions: list[tuple[str, str]]) -> str | None:
+    """The first of `actions` that names nothing to act on, where the role can take it on some things and never on
+    others: nobody can tell before an approval whether it would work."""
+    return next((action for action, on in actions if not on.strip() for rule in _rules(role) for deny in rule["denies"]
+                 if "on" in deny and _denies(deny, action)), None)
 
 
 def refused(role: str, actions: list[tuple[str, str]]) -> tuple[str, dict] | None:
     """The first of `actions` (an AWS action, and what on or "") that `role` can never take, with the rule that says
-    so. Only what the declaration settles: an action denied on some names alone is not refused when the asker did
-    not say on what."""
-    def like(value: str, patterns: list[str]) -> bool:
-        return any(fnmatchcase(value, pattern.lower()) for pattern in patterns)
-
+    so. Only what the declaration settles: for an action denied on some names alone and given none, ask
+    `needs_a_target`."""
     for action, on in actions:
-        name, names = action.lower(), None
+        names = None
         for rule in _rules(role):
             for deny in rule["denies"]:
-                if not like(name, deny["actions"]) or like(name, deny.get("except", [])):
+                if not _denies(deny, action):
                     continue
                 if "on" in deny:
                     names = _names(on) if names is None else names
-                    if not any(like(each, deny["on"]) for each in names):
+                    if not any(_like(each, deny["on"]) for each in names):
                         continue
                 return action + (f" on {on.strip()}" if on.strip() else ""), rule
     return None

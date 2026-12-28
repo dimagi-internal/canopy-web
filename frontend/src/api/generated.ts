@@ -10388,7 +10388,7 @@ export interface paths {
          *     canopy-web does not vend; 422 for a role vended on ask (none today: every role is fenced) or one
          *     this agent already gets with no approval. Name the AWS actions you will call in `actions`: 422 with
          *     `error: role_can_never`, before anybody is asked, for one the role can never take, naming the route to
-         *     use instead. The
+         *     use instead, or `error: say_on_what` where that depends on a target you did not name. The
          *     request and its grant belong to the conversation that asks, read from its login, or to the person whose own token
          *     asks; 422 for a login that proves neither. While this asker's request for the same role is pending, asking again
          *     returns it (200).
@@ -19114,7 +19114,8 @@ export interface paths {
          *     it) is refused with the reason and stays on the box, which keeps serving it.
          *
          *     The answer is the box's state (also `GET …/leave`): `done` says nothing
-         *     remains, runs, is owed or was left behind, and the box can be terminated.
+         *     remains, runs, is owed or was left behind, and the box can be terminated. It is never
+         *     `done` while this box alone can open a vault value or a lent token (`sole_holdings`).
          *     Calling it again re-tries what it refused and keeps the deadline already running,
          *     unless it names a `time_limit_minutes`, which then counts from now; `POST …/leave/cancel` stops it.
          *     403 for a target you do not administer (each move would wait for its
@@ -20960,7 +20961,8 @@ export interface paths {
         readonly post?: never;
         /**
          * Revoke a device key
-         * @description Immediate: the next proof signed by this key is refused. Idempotent.
+         * @description Immediate: the next proof signed by this key is refused. Idempotent. Never held up, since a key is revoked
+         *     when it may be stolen; what its machine alone could open is said in the event log, for each agent.
          */
         readonly delete: operations["revoke_runner_device_key"];
         readonly options?: never;
@@ -60613,6 +60615,7 @@ export interface components {
              * @default []
              */
             readonly held_left: readonly string[];
+            readonly sole_holdings?: components["schemas"]["SoleHoldingsOut"] | null;
             /**
              * Done
              * @default false

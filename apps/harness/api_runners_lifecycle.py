@@ -218,7 +218,7 @@ def unpause_runner(request: HttpRequest, runner_id: uuid.UUID):
     return _with_roots(request, runner)
 
 
-def _leave_out(request: HttpRequest, report: dict) -> dict:
+def _leave_out(request: HttpRequest, runner: Runner, report: dict) -> dict:
     """The report with each session's name, for those the asker may read: a runner's
     administrator may empty it without reading what its people say."""
     from apps.canopy_sessions import access  # noqa: PLC0415 — canopy_sessions imports harness
@@ -228,6 +228,10 @@ def _leave_out(request: HttpRequest, report: dict) -> dict:
              .values_list("pk", "title", "workspace_id")}
     for s in report["sessions"]:
         s["title"], s["workspace"] = names.get(s["session_id"], ("", ""))
+    report["sole_holdings"], only_here = sole_holdings.left_behind(request.user, runner)
+    if only_here:
+        report["summary"] = (only_here if report["done"] else f"{report['summary']} {only_here}")
+        report["done"] = False
     return report
 
 
@@ -257,7 +261,8 @@ def leave_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerLeav
     it) is refused with the reason and stays on the box, which keeps serving it.
 
     The answer is the box's state (also `GET …/leave`): `done` says nothing
-    remains, runs, is owed or was left behind, and the box can be terminated.
+    remains, runs, is owed or was left behind, and the box can be terminated. It is never
+    `done` while this box alone can open a vault value or a lent token (`sole_holdings`).
     Calling it again re-tries what it refused and keeps the deadline already running,
     unless it names a `time_limit_minutes`, which then counts from now; `POST …/leave/cancel` stops it.
     403 for a target you do not administer (each move would wait for its
@@ -281,7 +286,7 @@ def leave_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerLeav
     out = runner_leave.drain(runner.pk)
     if out is None:  # a drain already running holds it; it answers on the next read
         out = runner_leave.report(runner.leave)
-    return _leave_out(request, out)
+    return _leave_out(request, runner, out)
 
 
 @router.get("/runners/{runner_id}/leave", response=RunnerLeaveOut)
@@ -297,7 +302,7 @@ def get_runner_leave(request: HttpRequest, runner_id: uuid.UUID):
         runner=runner).first()
     if leave is None:
         return {"runner": runner.name, "leaving": False}
-    return _leave_out(request, runner_leave.report(leave))
+    return _leave_out(request, runner, runner_leave.report(leave))
 
 
 @router.post("/runners/{runner_id}/leave/cancel", response=RunnerLeaveOut)
@@ -401,5 +406,5 @@ def retire_runner_into_fleet(request: HttpRequest, runner_id: uuid.UUID, payload
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
     runner_leave.unpin(leave)
-    out["leave"] = _leave_out(request, runner_leave.report(leave))
+    out["leave"] = _leave_out(request, runner, runner_leave.report(leave))
     return out
