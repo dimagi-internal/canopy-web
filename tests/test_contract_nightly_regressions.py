@@ -371,3 +371,16 @@ def test_the_trimmed_pattern_admits_what_pydantic_keeps(value):
 @pytest.mark.parametrize("value", [" a", "a\x85", "\xa0a", "a　"])
 def test_the_trimmed_pattern_refuses_what_pydantic_strips(value):
     assert not re.match(TRIMMED_PATTERN, value)
+
+
+@pytest.mark.guard
+def test_an_app_member_put_with_no_role_is_a_refusal_the_route_declares(client):
+    """Both role fields are optional in the schema and one of them is needed, which JSON Schema is not told."""
+    owner = User.objects.get(username="fuzz")
+    ws = Workspace.objects.create(slug="fuzz", display_name="Fuzz", created_by=owner)
+    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
+    r = client.put(f"/api/workspaces/fuzz/members/{owner.pk}/apps/0", data=json.dumps({"app_role": "", "app_roles": []}),
+                   content_type="application/json")
+    assert r.status_code == 422, r.content
+    declared = api.get_openapi_schema()["paths"]["/api/workspaces/{slug}/members/{user_id}/apps/{app_key}"]["put"]
+    assert 422 in declared["responses"]

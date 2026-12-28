@@ -13767,7 +13767,8 @@ export interface paths {
          * Put an app member in one app at one or more app roles (admin or owner)
          * @description Adds the app to an app member's apps, or sets the roles they hold in it (`app_roles`, the whole set:
          *     one left out is gone at once; `app_role` for a single one); their other apps are untouched. Like inviting one, it needs the right to maintain the app beside
-         *     managing members. 422 for a full member: their workspace role already reaches every app.
+         *     managing members. 422 for a full member (their workspace role already reaches every app), and unless exactly
+         *     one of `app_roles` and `app_role` is given.
          */
         readonly put: operations["set_app_member_app"];
         readonly post?: never;
@@ -96531,6 +96532,15 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["MemberOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
