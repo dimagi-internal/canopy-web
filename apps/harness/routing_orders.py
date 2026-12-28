@@ -425,6 +425,15 @@ def job_refusal(runner: Runner, turn: Turn) -> str | None:
     return None
 
 
+def project_repo_refusal(runner: Runner, turn: Turn) -> str | None:
+    """Why `runner` cannot have the files of the repo `turn` works in, or None (also when it works
+    in none: an agent's turn uses its agent's repo). Asked above the pin and the binding, like
+    `job_refusal`: a box that would fetch another organisation's repo of that name takes no such turn."""
+    session = turn.chat_session if turn.chat_session_id else None
+    project = turn.project or (session.project if session is not None and not session.agent_id else "")
+    return runner.project_repo_refusal(project)
+
+
 def holds_a_job(runner: Runner) -> bool:
     """Whether `runner`'s machine is executing a job now. Jobs share one Unix user on the
     box, so the MACHINE takes at most one at a time, whichever of its runners claimed it: a

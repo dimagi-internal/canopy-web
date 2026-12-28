@@ -403,6 +403,8 @@ class RunnerProjectsOut(Schema):
     box clones its agents on its own)."""
 
     projects: list[str]
+    # Each one's GitHub `owner/name`, where the runner's owner has said (`ProjectOptIn.repos`).
+    repo_addresses: dict[str, str] = {}
     requests: list[RunnerProjectRequestOut]
     can_add: bool
     agents: list[RunnerAgentCodeOut] = []

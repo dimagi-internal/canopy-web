@@ -4,7 +4,8 @@ A person may type a bare name, which means a repository of the agent's OWN organ
 of the agent's GitHub repo), or `owner/name` for any other. What is stored, shown and handed to a
 box is always the full name, so a job keeps its repository when its agent's moves, and no
 organisation is anybody's default. Whether the repo can be read is decided on the box, by the
-turn's own GitHub identity (`runner/ec2/cloud_runner.py::_job_fetch_archive`)."""
+turn's own GitHub identity (`runner/ec2/cloud_runner.py::_job_fetch_archive`). A project's repo
+is an `owner/name` too, which its box's owner says (`ProjectOptIn.repos`)."""
 from __future__ import annotations
 
 import re
@@ -26,6 +27,11 @@ def is_shape(repo: str) -> bool:
     owner, slash, name = repo.rpartition("/")
     return bool(NAME.fullmatch(name) and ".." not in name and not name.lower().endswith(".git")
                 and (OWNER.fullmatch(owner) if slash else True))
+
+
+def is_full_name(repo: str) -> bool:
+    """`owner/name` and nothing else."""
+    return "/" in repo and is_shape(repo)
 
 
 def full_name(repo: str, agent) -> str:

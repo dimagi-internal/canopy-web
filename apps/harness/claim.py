@@ -65,6 +65,7 @@ from .routing import (
     is_project_session_turn,
     is_repo_turn,
     job_refusal,
+    project_repo_refusal,
     kind_allows,
     load_assignment_rows,
     profile_q,
@@ -440,6 +441,10 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         # places work, it does not make a box able. Every claim comes through here —
         # REST and the socket — so this is the only way in.
         if (why := job_refusal(runner, turn)) is not None:
+            skips[turn.pk] = why
+            continue
+        # A repo's turn on a box that cannot have that repo's files.
+        if (why := project_repo_refusal(runner, turn)) is not None:
             skips[turn.pk] = why
             continue
         # A learning run's turn keeps nothing on the box for later turns (`isolation.is_isolated`): only a box whose

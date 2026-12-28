@@ -17,6 +17,7 @@ from apps.events import audit
 from apps.workspaces import permissions as perms
 from apps.workspaces.models import Workspace
 
+from . import job_repos
 from .models import ProjectOptIn, Runner
 from .schemas import ProjectOptInIn, ProjectOptInOut, ProjectOptInWorkspaceOut
 
@@ -36,6 +37,7 @@ def _out(user, row: ProjectOptIn) -> ProjectOptInOut:
         everything=row.everything, projects=list(row.projects or []),
         available=sorted(held | set(row.projects or [])),
         repo_workspaces=dict(row.workspaces or {}),
+        repo_addresses=dict(row.repos or {}),
         default_workspaces={repo: sorted(slugs) for repo, slugs in defaults.items()},
         workspaces=[ProjectOptInWorkspaceOut(slug=w.slug, display_name=w.display_name)
                     for w in Workspace.objects.filter(pk__in=assignable).order_by("slug")],
@@ -52,18 +54,18 @@ def get_project_opt_in(request: HttpRequest) -> ProjectOptInOut:
     return _out(request.user, ProjectOptIn.for_user_id(request.user.pk))
 
 
-@router.put("/", response={200: ProjectOptInOut, **refusals(403)}, summary="Set the repos canopy works in for you")
+@router.put("/", response={200: ProjectOptInOut, **refusals(403, 422)}, summary="Set the repos canopy works in for you")
 @gate("self", setting=True)
 def set_project_opt_in(request: HttpRequest, payload: ProjectOptInIn) -> ProjectOptInOut:
     """Replace your choice: `everything`, or exactly `projects`, and when given,
-    every repo's workspaces. Takes effect on every runner you own at once. Sessions
+    every repo's workspaces and its GitHub `owner/name`. Takes effect on every runner you own at once. Sessions
     already mirrored from a repo you remove stay in canopy, but nothing more of them
     is sent. A chat already running on a box stays there. Assigning a repo to a
     workspace you cannot run work in is a 403: the request is well formed, the
     permission is missing."""
     before = ProjectOptIn.for_user_id(request.user.pk)
     old = {"everything": before.everything, "projects": list(before.projects or []),
-           "workspaces": dict(before.workspaces or {})}
+           "workspaces": dict(before.workspaces or {}), "repos": dict(before.repos or {})}
     assigned = (dict(before.workspaces or {}) if payload.repo_workspaces is None
                 else ProjectOptIn.clean_workspaces(payload.repo_workspaces))
     if payload.repo_workspaces is not None:
@@ -75,8 +77,14 @@ def set_project_opt_in(request: HttpRequest, payload: ProjectOptInIn) -> Project
             for slug in slugs:
                 if slug not in may:
                     raise HttpError(403, f"you cannot run work in workspace '{slug}'")
+    repos = dict(before.repos or {})
+    if payload.repo_addresses is not None:
+        repos = {k.strip(): v.strip() for k, v in payload.repo_addresses.items() if k.strip() and v.strip()}
+        for repo, address in repos.items():
+            if not job_repos.is_full_name(address):
+                raise HttpError(422, f"{repo}: say its GitHub repo as owner/name, not {address!r}")
     new = {"everything": payload.everything, "projects": ProjectOptIn.clean_names(payload.projects),
-           "workspaces": assigned}
+           "workspaces": assigned, "repos": repos}
     row, _ = ProjectOptIn.objects.update_or_create(user=request.user, defaults=new)
     audit.note_change(scope="canopy-projects", before=old, after=new)
     return _out(request.user, row)

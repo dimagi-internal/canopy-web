@@ -163,6 +163,8 @@ def _bool_env(name: str, default: bool) -> bool:
 RUNNER_CAPS: dict[str, object] = {}
 if _csv("RUNNER_PROJECTS"):
     RUNNER_CAPS["projects"] = _csv("RUNNER_PROJECTS")
+# It fetches a project's repo by the `owner/name` its claim carries (`_project_worktree`).
+RUNNER_CAPS["project_repo_owner"] = True
 if _csv("RUNNER_AGENTS"):
     RUNNER_CAPS["agents"] = _csv("RUNNER_AGENTS")
 # This box can finish an agent's Google sign-in ("Connect Google mailbox") itself, so
@@ -10463,9 +10465,6 @@ REPO_URL_TEMPLATE = "https://github.com/{owner}/{repo}.git"
 #: canopy's own source, the one thing a bare name means whoever's turn it is.
 CANOPY_OWNER = "dimagi-internal"
 CANOPY_REPOS = ("canopy", "canopy-web")
-#: Whose repo a PROJECT turn's name is. canopy-web knows a project only by its repo's bare name, so
-#: a cloud box can work on this one organisation's projects and no other's.
-PROJECT_REPO_OWNER = "dimagi-internal"
 
 # Both by fullmatch: `$` would pass "repo\n". canopy-web applies the same two (`harness/job_repos.py`).
 _REPO_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}")
@@ -10504,9 +10503,10 @@ def _move_clone_under_its_owner(clones: pathlib.Path, name: str, url: str, clone
         _log(f"warn: could not point every worktree of {name} at its moved clone")
 
 
-def _repo_clone(repo: str, env: dict | None = None) -> pathlib.Path:
+def _repo_clone(repo: str, env: dict | None = None, *, must_read: bool = False) -> pathlib.Path:
     """The shared bare clone every worktree of `repo` (`owner/name`) hangs off, created on first
-    use and fetched on every call. Locked with flock, not a thread lock: the
+    use and fetched on every call. `must_read`: raise when `env`'s own identity cannot fetch it now,
+    rather than hand over what an earlier turn fetched. Locked with flock, not a thread lock: the
     `canopy-repo-worktree` helper runs in a turn's own process."""
     owner, name = _repo_parts(repo)
     clones = _repos_root() / ".clones"
@@ -10523,7 +10523,8 @@ def _repo_clone(repo: str, env: dict | None = None) -> pathlib.Path:
             # A bare clone maps branches onto refs/heads; worktrees want origin/main.
             _git_quiet("-C", str(clone), "config", "remote.origin.fetch",
                        "+refs/heads/*:refs/remotes/origin/*")
-        _git_quiet("-C", str(clone), "fetch", "--quiet", "--prune", "origin", env=env)
+        if not _git_quiet("-C", str(clone), "fetch", "--quiet", "--prune", "origin", env=env) and must_read:
+            raise RuntimeError(f"could not fetch {url}")
     return clone
 
 
@@ -12194,7 +12195,7 @@ def _turn_cwd(turn: dict, turn_id: str, env: dict | None = None) -> pathlib.Path
             else:
                 _ensure_session_worktree(clone, path, env=fetch_env)
         elif project:
-            _project_worktree(project, path, env)
+            _project_worktree(turn, path, env)
         return path
     if slug:
         agent_dir = pathlib.Path(AGENT_ROOT) / slug
@@ -12207,7 +12208,7 @@ def _turn_cwd(turn: dict, turn_id: str, env: dict | None = None) -> pathlib.Path
             return _agent_turns_root(slug) / _safe_session_dirname(turn_id[:8])   # one of its own folders
     path = pathlib.Path(WORK_DIR) / turn_id[:8]
     if project:
-        _project_worktree(project, path, env)
+        _project_worktree(turn, path, env)
     return path
 
 
@@ -12225,13 +12226,14 @@ def _ready_as_agent(slug: str, path: pathlib.Path) -> None:
     _log(f"{kind} worktree: {path} {got.get('folder')} at {str(got.get('commit'))[:8]}, as {slug}'s own user")
 
 
-def _project_worktree(project: str, path: pathlib.Path, env: dict | None) -> None:
-    """Best-effort, like the agent clone's pull: a repo that cannot be fetched
-    leaves the plain directory every project turn got before."""
+def _project_worktree(turn: dict, path: pathlib.Path, env: dict | None) -> None:
+    """`path` as a worktree of the turn's repo: the `owner/name` canopy-web sent with it (`project_repo`),
+    never one guessed from the project's name. Best-effort, like the agent clone's pull: a repo this
+    turn's own GitHub identity cannot fetch leaves a plain directory, never the clone another turn made."""
     try:
-        _ensure_session_worktree(_repo_clone(_full_repo_name(project, PROJECT_REPO_OWNER), env=env), path, env=env)
+        _ensure_session_worktree(_repo_clone(turn.get("project_repo") or "", env=env, must_read=True), path, env=env)
     except (ValueError, RuntimeError, OSError) as exc:
-        _log(f"warn: no worktree of {project!r} at {path} ({exc}); using a plain directory")
+        _log(f"warn: no worktree of {turn.get('project')!r} at {path} ({exc}); using a plain directory")
 
 
 # ── per-turn worktrees of an AGENT's repo ────────────────────────────────────

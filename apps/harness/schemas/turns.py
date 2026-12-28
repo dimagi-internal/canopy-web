@@ -461,6 +461,9 @@ class ClaimedTurnOut(TurnOut):
     person, which a turn LISTING has no reason to spread."""
 
     caller_context: dict
+    # The GitHub `owner/name` of a project turn's repo, from the box owner's own list
+    # (`Runner.project_repo`): a cloud box fetches this and nothing else. "" for any other turn.
+    project_repo: str = ""
     # (`job` / `job_repo` are on `TurnOut`. The command itself is never sent: the box
     # reads it from the repo.)
     # For a CONFINED turn only: the token the session uses for canopy's MCP in
@@ -499,6 +502,11 @@ class ClaimedTurnOut(TurnOut):
     # runner materializes and syncs it rather than cloning and pulling a GitHub
     # repo. Null for a repo agent and for a turn with no agent.
     definition: ClaimDefinitionOut | None = None
+
+    @staticmethod
+    def resolve_project_repo(obj) -> str:
+        project = TurnOut.resolve_project(obj)
+        return obj.claimed_by.project_repo(project) if project and obj.claimed_by_id else ""
 
     # Clones an earlier move of this chat packed and could not restore: the runner puts them in
     # before the agent starts, and says how it went on the handoff's `restored` route.

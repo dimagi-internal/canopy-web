@@ -20651,7 +20651,7 @@ export interface paths {
         /**
          * Set the repos canopy works in for you
          * @description Replace your choice: `everything`, or exactly `projects`, and when given,
-         *     every repo's workspaces. Takes effect on every runner you own at once. Sessions
+         *     every repo's workspaces and its GitHub `owner/name`. Takes effect on every runner you own at once. Sessions
          *     already mirrored from a repo you remove stay in canopy, but nothing more of them
          *     is sent. A chat already running on a box stays there. Assigning a repo to a
          *     workspace you cannot run work in is a 403: the request is well formed, the
@@ -58836,6 +58836,13 @@ export interface components {
         readonly RunnerProjectsOut: {
             /** Projects */
             readonly projects: readonly string[];
+            /**
+             * Repo Addresses
+             * @default {}
+             */
+            readonly repo_addresses: {
+                readonly [key: string]: string;
+            };
             /** Requests */
             readonly requests: readonly components["schemas"]["RunnerProjectRequestOut"][];
             /** Can Add */
@@ -61247,6 +61254,11 @@ export interface components {
             readonly caller_context: {
                 readonly [key: string]: unknown;
             };
+            /**
+             * Project Repo
+             * @default
+             */
+            readonly project_repo: string;
             /** Mcp Token */
             readonly mcp_token?: string | null;
             /** Chat Key */
@@ -63640,6 +63652,13 @@ export interface components {
                 readonly [key: string]: readonly string[];
             };
             /**
+             * Repo Addresses
+             * @description Which GitHub repo each one is, as `owner/name`. A cloud machine fetches it from there, and takes no work in a repo with none.
+             */
+            readonly repo_addresses: {
+                readonly [key: string]: string;
+            };
+            /**
              * Workspaces
              * @description The workspaces you may assign a repo to: those where you may run work.
              */
@@ -63670,6 +63689,10 @@ export interface components {
             /** Repo Workspaces */
             readonly repo_workspaces?: {
                 readonly [key: string]: readonly string[];
+            } | null;
+            /** Repo Addresses */
+            readonly repo_addresses?: {
+                readonly [key: string]: string;
             } | null;
         };
         /**
@@ -104147,6 +104170,15 @@ export interface operations {
             };
             /** @description Forbidden */
             readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

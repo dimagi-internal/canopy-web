@@ -36,6 +36,7 @@ from .routing import (
     is_project_session_turn,
     is_repo_turn,
     job_refusal,
+    project_repo_refusal,
     load_assignment_rows,
     load_workspace_orders,
     prime_machine_runners,
@@ -106,6 +107,8 @@ def _refined_allows(r: Runner, t: Turn, defaults: dict, priorities: dict,
         return False  # above the pin and the binding, as in claim_next_turn
     if job_refusal(r, t) is not None:
         return False  # a job: only a cloud box that runs them, pin or no pin
+    if project_repo_refusal(r, t) is not None:
+        return False  # a repo it cannot fetch, likewise
     if not ignore_hold and not _may_hold(r, t, holds):
         return False  # likewise above the pin and the binding
     if not ignore_serve and turn_serves_refusal(r, t):

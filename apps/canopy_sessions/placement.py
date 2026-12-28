@@ -57,6 +57,8 @@ def _placeable_runner(session: Session, runner_id, *, cli: str = ""):
     # a routed one: administering the box does not carry a repo to another workspace.
     elif session.project and not runner.project_assigned_to(session.project, session.workspace_id):
         return None
+    elif runner.project_repo_refusal(session.project) is not None:
+        return None
     return runner
 
 
@@ -83,6 +85,8 @@ def _placement_refused(session: Session, runner_id, default: str, *, cli: str = 
                 and not runner.project_assigned_to(session.project, session.workspace_id)):
             return ValueError(f"{session.project} on {runner.name} is not assigned to "
                               f"{session.workspace_id}; its owner sets that in Settings → Runners")
+        if not session.agent_id and (why := runner.project_repo_refusal(session.project)):
+            return ValueError(why)
         reqs = rr.requirements_of_session(session)
         return ValueError(f"this conversation requires a {rr.describe(reqs)} runner")
     return ValueError(default)

@@ -13,7 +13,7 @@ vi.mock(import('@/api/canopyProjects'), () => ({ getCanopyProjects, setCanopyPro
 const { CanopyProjectsPanel } = await import('./CanopyProjectsPanel')
 
 const projects = (over: DeepPartial<CanopyProjects>) => partial<CanopyProjects>({
-  repo_workspaces: {}, default_workspaces: {},
+  repo_workspaces: {}, default_workspaces: {}, repo_addresses: {},
   workspaces: [{ slug: 'dimagi', display_name: 'Dimagi' }, { slug: 'family', display_name: 'Family' }],
   ...over,
 })
@@ -73,7 +73,7 @@ describe('CanopyProjectsPanel', () => {
       fireEvent.click(screen.getByTestId('canopy-projects-save'))
       await Promise.resolve()
     })
-    expect(setCanopyProjects).toHaveBeenCalledWith(false, ['canopy-web', 'later'], {})
+    expect(setCanopyProjects).toHaveBeenCalledWith(false, ['canopy-web', 'later'], {}, {})
   })
 
   it('drops the tick boxes but keeps each repo\'s workspaces when every repo is chosen', async () => {
@@ -103,6 +103,27 @@ describe('CanopyProjectsPanel', () => {
       fireEvent.click(screen.getByTestId('canopy-projects-save'))
       await Promise.resolve()
     })
-    expect(setCanopyProjects).toHaveBeenCalledWith(true, [], { bailey: ['dimagi', 'family'] })
+    expect(setCanopyProjects).toHaveBeenCalledWith(true, [], { bailey: ['dimagi', 'family'] }, {})
+  })
+
+  it('saves whose GitHub repo each one is, also from an owner/name you type', async () => {
+    getCanopyProjects.mockResolvedValue(projects({
+      everything: false, projects: ['site'], available: ['site'], repo_addresses: { site: 'acme/site' },
+    }))
+    setCanopyProjects.mockResolvedValue(projects({ everything: false, projects: ['blog', 'site'], available: ['blog', 'site'] }))
+    render(<CanopyProjectsPanel />)
+    const box = await screen.findByLabelText<HTMLInputElement>('GitHub repo of site')
+    expect(box.value).toBe('acme/site')
+    expect(screen.getByTestId<HTMLButtonElement>('canopy-projects-save').disabled).toBe(true)
+    fireEvent.change(box, { target: { value: 'other/site' } })
+    fireEvent.change(screen.getByTestId('canopy-projects-add'), { target: { value: 'acme/blog' } })
+    fireEvent.click(screen.getByText('Add'))
+    expect(screen.getByLabelText<HTMLInputElement>('GitHub repo of blog').value).toBe('acme/blog')
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('canopy-projects-save'))
+      await Promise.resolve()
+    })
+    expect(setCanopyProjects).toHaveBeenCalledWith(
+      false, ['site', 'blog'], {}, { site: 'other/site', blog: 'acme/blog' })
   })
 })
