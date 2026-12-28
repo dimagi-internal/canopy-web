@@ -260,8 +260,11 @@ def step(view: View) -> tuple[list[str], bool]:
     changed the group's size, so the tick must not size it again)."""
     fleet, now = view.fleet, view.now
     with transaction.atomic():
-        # One tick at a time, if two web tasks overlap.
-        if not RunnerFleet.objects.select_for_update(skip_locked=True, of=("self",)).filter(pk=fleet.pk).exists():
+        # One tick at a time, if two web tasks overlap. `no_key`: a drain that writes a member's row
+        # twice has PostgreSQL check that its fleet exists as it commits, which a full row lock
+        # stops, while this tick may be waiting for that drain's leave (`_cancel_leaves`): a deadlock.
+        if not RunnerFleet.objects.select_for_update(skip_locked=True, of=("self",), no_key=True).filter(
+                pk=fleet.pk).exists():
             return [], True
         here = {i["id"] for i in view.group["instances"]}
         row = fleet.replacements.select_for_update(of=("self",)).filter(status__in=Row.ACTIVE).first()
