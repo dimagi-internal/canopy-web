@@ -378,6 +378,14 @@ def test_a_machine_being_emptied_is_not_done_while_it_alone_can_open_something(w
     assert w.c.get(url).json()["done"] is True
 
 
+def test_the_other_runner_of_a_box_being_emptied_saves_nothing(w):
+    """They go together: `done` means the box can be terminated."""
+    Runner.objects.filter(pk=w.live.pk).update(machine_id="arn:one")
+    w.lend(w.key, w.box("cloud-ec2-live-b", machine_id="arn:one")[1])
+    said = w.c.post(f"/api/harness/runners/{w.live.pk}/leave", {}, content_type="application/json").json()
+    assert said["done"] is False and "echo: github-token" in said["summary"]
+
+
 def test_revoking_a_key_goes_ahead_and_says_what_was_lost(w):
     w.lend(w.key)
     r = w.c.delete(f"/api/runner-device-keys/{w.key.pk}")

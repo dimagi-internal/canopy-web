@@ -57,6 +57,14 @@ HIDDEN = {
     # Shapes with no `=` or `:` between the name and the value, or with something else between them.
     "yaml env quoted": '- name: DB_PASSWORD\n  value: "{P}"',
     "yaml block": "DB_PASSWORD: |\n  {P}\n",
+    "bracket on one line": "SECRET_KEY = ('{D}')",
+    "list on one line": "SECRET_KEY_FALLBACKS = ['{D}']",
+    "triple quotes": 'SECRET_KEY = """{D}"""',
+    "backticks": "SECRET_KEY = `{P}`",
+    "key and value": '{{"key": "SECRET_KEY","value":"{D}"}}',
+    "curl -b bare": "curl -b sid={S} https://x.test/?a=1",
+    "document.cookie": 'document.cookie="sid={S}; path=/"',
+    "header pair": '[["Cookie","sid={S}"]]',
     "python bracket": "SECRET_KEY = (\n    '{D}'\n)",
     "table": "| DB_PASSWORD | {P} |",
     "tab": "DB_PASSWORD\t{P}",
@@ -166,7 +174,10 @@ def test_a_value_split_by_quotes_is_hidden_whole(text):
     "('tokens', '0051_remove_embedauditlog_a1b_idx')", 'slot: Literal["box", "token"] = "primary"',
     'if n >= max_tokens:\n    stop = "max_tokens"', 'the session cookie:\n    name=getattr(settings, "X")',
     "HostConfig(signing_key=Ed25519PrivateKey.generate(), app=1)",
-    "git checkout -b feature/cookies-2", "for key, value in secrets.items(): pass",
+    "git checkout -b feature/cookies-2", "git checkout -b topic=abc1234def5678 origin/main",
+    "curl -s https://x.test/a && git checkout -b topic=abc1234def5678 origin/main",
+    "CATEGORY_TOKENS = ['--chart-category-1']", "password: ['required', 'min:8']", '{"key": "commit", "value": "abc123def4567890abc1"}',
+    "curl -b cookies.txt https://x.test/?a=12345678", "for key, value in secrets.items(): pass",
 ])
 def test_ordinary_text_is_left_alone(text):
     assert redact.redact_text(text) == (text, 0)
@@ -198,7 +209,7 @@ PIECES = [
     "a1", "a.", "a-", "\\", "TOKEN", "A_KEY", "sessionid", "cookie", "cookie:", "cookie: a=", "cookie: a=b;",
     "'cookie': [", 'TOKEN="', "TOKEN='", 'TOKEN=\\"', "TOKEN=a'b", "TOKEN: str", "TOKEN or ", 'f("TOKEN",', 'TOKEN=f("',
     "TOKEN=f(default=", 'name="TOKEN"', "name:TOKEN ", "-b ", "TRUE\t1\t", " ", "\n", '"', "'a", "TOKEN ",
-    "TOKEN='a b ", "TOKEN=1", "SECRET_KEY=", "signing_key=a1", "TOKEN=1a'b",
+    "TOKEN='a b ", "TOKEN=1", "SECRET_KEY=", "TOKEN=['", "TOKEN=\"\"\"", "curl -b a=b ", "key='TOKEN' ", "signing_key=a1", "TOKEN=1a'b",
     "eyJ-", "-----BEGIN PRIVATE KEY-----", "TOKEN=(", "a://b:cc", "name='TOKEN' value='a b' ",
 ]
 

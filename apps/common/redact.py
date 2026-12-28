@@ -179,12 +179,16 @@ _NAMED_RULES = [
                 + r"[^'\"\n]{0,80}" + _Q + r"\s*,\s*)?" + _DEFAULT + _QUOTED, _is_fallback),
     _hide_value(_START + _SECRET_NAME + "(?:" + _Q + r")?[\])]{0,2}\s*(?:\bor\b|\|\||\?\?)\s*" + _QUOTED, _is_fallback),
     # A name and its value listed apart: a task definition, a browser's cookies, a hidden field, YAML.
-    _hide_value(_START + "name(?:" + _Q + r")?\s*[:=]\s*" + _Q + "(?P<name>[A-Za-z0-9_./-]{1,100})" + _Q
-                + r"(?:(?!\bname\b)[^{}<>]){0,200}?\bvalue(?:" + _Q + r")?\s*[:=]\s*" + _QUOTED,
+    _hide_value(_START + "(?:name|key)(?:" + _Q + r")?\s*[:=]\s*" + _Q + "(?P<name>[A-Za-z0-9_./-]{1,100})" + _Q
+                + r"(?:(?!\b(?:name|key)\b)[^{}<>]){0,200}?\bvalue(?:" + _Q + r")?\s*[:=]\s*" + _QUOTED,
                 lambda m: _is_listed_secret(m["name"], m["value"])),
     _hide_value(_START + r"name:[ \t]*(?P<name>[A-Za-z0-9_.-]{1,100})[ \t]*(?:\r?\n|\\n)[ \t]*value:[ \t]*"
                 "(?:" + _Q + r")?(?P<value>[^\s'\"\\]{6,}+)",
                 lambda m: _mixed(m["value"]) and _is_listed_secret(m["name"], m["value"])),
+    # In a bracket, a triple quote or a backtick on the same line: `NAME = ("value")`, `NAMES = ["value"]`.
+    _hide_value(_START + _SECRET_NAME + "(?:" + _Q + r")?\s*[:=]\s*"
+                r"(?:[(\[]\s*[bru]{0,2}(?:" + _Q + r"){1,3}|[bru]{0,2}(?:(?:\\{0,8}\"){3}|(?:\\{0,8}'){3}|`))"
+                r"(?P<value>(?!--|\(\?)[^\s'\"\\`‹]{8,}+)", lambda m: _mixed(m["value"])),
     # The value on the line below its name: a YAML block, a Python bracket.
     _hide_value(_START + _SECRET_NAME + r"(?::[ \t]*[|>][-+]?|\s*=\s*\()[ \t]*(?:\r?\n|\\n)[ \t]*[bru]{0,2}(?:" + _Q
                 + r")?(?P<value>[^\s'\"\\‹]{6,}+)", lambda m: _mixed(m["value"])),
@@ -217,7 +221,8 @@ _COOKIES = (r"([A-Za-z0-9_!#$%&*+.^`|~-]{1,120}="
             r"(?:(?<==)\\{0,8}\"[^\"\s;]*+\"|[^\r\n'\"\\]|(?<=[A-Za-z0-9])['\"](?=[A-Za-z0-9%]))*+)")
 _COOKIE_LINE = re.compile(
     "(" + _START + r"(?:(?:set-)?cookie(?:[ \t]*:[ \t]*|" + _Q + r"\s*(?:=>|[:,])\s*)|HTTP_COOKIE" "(?:" + _Q + r")?\s*[:=]\s*)"
-    "(?:b?" + _Q + r")?|--cookie[ =](?:" + _Q + r")?|<Cookie[ ]|(?P<b>\s-b\s*)" + _Q + ")" + _COOKIES, re.IGNORECASE)
+    "(?:b?" + _Q + r")?|--cookie[ =](?:" + _Q + r")?|<Cookie[ ]|"
+    r"\bdocument\.cookie\s*=\s*(?:" + _Q + r"|`)|(?P<b>\s-b(?:\s*" + _Q + r"|\s+)))" + _COOKIES, re.IGNORECASE)
 #: Several headers in one list, as Node prints them: `'set-cookie': ['a=...', 'b=...']`.
 _COOKIE_LIST = re.compile("(cookie" + _Q + r"\s*:\s*\[)([^\]]*+)", re.IGNORECASE)
 _COOKIE_ITEM = re.compile("(" + _Q + ")" + _COOKIES)
@@ -263,9 +268,11 @@ def _cookie_headers(text: str) -> tuple[str, int]:
 
     def _header(m: re.Match) -> str:
         nonlocal total
-        # `-b` is a cookie only to curl.
-        if m.re is _COOKIE_LINE and m["b"] and m.string.rfind("curl", max(0, m.start() - 2000), m.start()) < 0:
-            return m.group(0)
+        # `-b` is a cookie only to curl; to git it is a branch.
+        if m.re is _COOKIE_LINE and m["b"]:
+            before = m.string[max(0, m.start() - 2000):m.start()]
+            if before.rfind("curl") <= before.rfind("git "):
+                return m.group(0)
         cookies, n = _hide_cookies(m.group(m.lastindex))
         total += n
         return m.group(1) + cookies

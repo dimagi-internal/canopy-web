@@ -294,8 +294,9 @@ def refuse_loss(user, what: str, runners, holders=(), *, accept_loss: bool) -> l
 
 
 def left_behind(user, runner) -> tuple[dict, str]:
-    """For a machine being emptied: what it alone can still open, and the sentence that says so ("" when nothing)."""
-    shown = shown_to(user, of([runner]))
+    """For a machine being emptied: what it alone can still open, and the sentence that says so ("" when nothing).
+    The box goes whole, so another runner on it saves nothing."""
+    shown = shown_to(user, of(on_its_machine(runner)))
     if not shown["holdings"] and not shown["hidden"]:
         return shown, ""
     return shown, (f"Do not terminate the box yet: it alone can open some secrets, and they are lost with it: "
