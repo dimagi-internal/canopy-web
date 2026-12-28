@@ -430,6 +430,10 @@ class BrainJudgmentIn(StrictModel):
         "the next summary. hold: wait to see it again. owner: only a person can decide, asked as `question`.")
     question: str = Field("", max_length=400, description="With `owner`: the one decision, as a question a yes or no "
                           "answers, with what you recommend, in everyday words: it is shown on their Home.")
+    stricter: str = Field("", max_length=300, description="High stakes only, when the whole fix just makes something "
+                          "stricter: what it then refuses, hides, narrows or records. It lets an agent ship it with nobody "
+                          "asked. Leave it empty when any part gives somebody access, spends money, changes consent, "
+                          "sends to people, deletes data, or takes away what people use today.")
     prediction: BrainPredictionIn
     link: str = Field("", max_length=500, description="The PR or task acting on it, if there is one: its full "
                       "https:// address. Sent by the run that just emitted the finding, a new link is added and its words stay.")
@@ -440,6 +444,8 @@ class BrainJudgmentIn(StrictModel):
             raise ValueError("high stakes are never routed to act: a person decides (owner) or it waits")
         if self.route == "owner" and not self.question.strip():
             raise ValueError("route owner needs its question: the one decision, answerable yes or no")
+        if self.stricter.strip() and (self.stakes != "high" or self.route == "owner"):
+            raise ValueError("stricter is for a high-stakes finding that leaves nothing to a person's choice")
         if self.link and not self.link.startswith("https://"):
             raise ValueError("link is a full https:// address, not a path: write the site in front of it")
         return self

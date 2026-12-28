@@ -10,8 +10,9 @@ decides the level (`level`), in both directions, unless a workspace's owners cho
 A level says how readily a finding is worked with nobody asked: how lately it happened, in how many sessions, how sure
 learning still is. It is never a number of fixes: an operator works everything its level offers. The bolder levels offer
 findings learning is no longer sure of, so an operator checks that the problem is still there before fixing it. Whatever the
-level, only a finding that is low stakes, needs nobody's choice, was not held back by its run and has not faded is offered
-(`may_fix`). High stakes (who
+level, only a finding that needs nobody's choice, was not held back by its run and has not faded is offered (`may_fix`), and
+only a low-stakes one or one whose fix just makes something stricter (`judgment.stricter` says what it then refuses, hides,
+narrows or records). Any other high stakes (who
 may see or do what, consent, money, messages to people) is a person's at every level, and `STOPPED` stands whatever was
 chosen: when more fixes fail than hold, more of them is not the answer. This starts nothing: an operator reads it and works
 what it lists.
@@ -36,7 +37,7 @@ from .models import SYSTEM, BrainOutput
 RECENT_DAYS = 90
 #: How soon a fix is worth a first look: most problems that come back do so within this many days.
 EARLY_DAYS = 5
-#: The only stakes a fix nobody asked for may have.
+#: The stakes a fix nobody asked for may have; higher ones only when it is just stricter (`_safe`).
 LOW_STAKES = "low"
 #: Stop when even the upper end of the interval is under this: more fixes fail than hold.
 STOP_UNDER = 0.5
@@ -144,12 +145,18 @@ def in_force(earned: Level, setting) -> Level:
     return next((lv for lv in LEVELS if lv.name == setting.level), earned)
 
 
+def _safe(out: BrainOutput) -> bool:
+    """Whether a wrong fix of `out` could at worst refuse too much: low stakes, or high ones with a fix that is only stricter."""
+    j = out.judgment or {}
+    return j.get("stakes") == LOW_STAKES or bool(str(j.get("stricter") or "").strip())
+
+
 def may_fix(rows, at: Level, now=None) -> list[BrainOutput]:
     """Of `rows`, the findings an operator at this level may fix with nobody asked, best first (`review.score`)."""
     now = now or timezone.now()
     rows = [o for o in rows if o.kind == findings.FINDING and o.status == findings.OPEN
             and o.state == BrainOutput.ACTIVE and o.capability.purpose_class == SYSTEM
-            and (o.judgment or {}).get("stakes") == LOW_STAKES]
+            and _safe(o)]
     if not rows or at is STOPPED:
         return []
     happened_at, reach, memo = happened.times(rows), findings.breadth(rows), {}
