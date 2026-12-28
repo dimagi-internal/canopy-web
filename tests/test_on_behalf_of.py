@@ -301,6 +301,7 @@ def test_a_schedule_an_agent_sets_up_on_its_own_stays_its_own(world):
         r = _schedule(bearer, name=f"own {i}")
         assert r.status_code == 201, r.content
         assert "No person answers for this trigger" in r.json()["notice"]     # told while it can still ask
+        assert "file_approval" in r.json()["notice"]                          # and how: a yes, not a message
         assert r.json()["created_via_agent"] is None
         assert AgentSchedule.objects.get(pk=r.json()["id"]).created_by == own
 
