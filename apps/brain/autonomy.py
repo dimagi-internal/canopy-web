@@ -30,9 +30,9 @@ from django.utils import timezone
 from apps.events import activity
 from apps.events.models import Activity, Event
 
-from . import bounds, budget, facts, findings, happened, judgment, needs, opinions, pace, review
+from . import bounds, budget, facts, findings, happened, judgment, needs, opinions, pace, review, runs
 from .knowledge.consolidate import GRACE
-from .models import SYSTEM, BrainOutput, BrainRun
+from .models import SYSTEM, BrainOutput
 
 RECENT_DAYS = 90
 #: How soon a fix is worth a first look: most problems that come back do so within this many days.
@@ -151,16 +151,21 @@ def _safe(out: BrainOutput) -> bool:
     return j.get("stakes") == LOW_STAKES or bool(str(j.get("stricter") or "").strip())
 
 
+def _runs_of(o: BrainOutput) -> set[int]:
+    return {r for r in (o.run_id, *(s.get("run") for s in o.sightings or [] if isinstance(s, dict))) if isinstance(r, int)}
+
+
 def may_fix(rows, at: Level, now=None) -> list[BrainOutput]:
     """Of `rows`, the findings an operator at this level may fix with nobody asked, best first (`review.score`)."""
     now = now or timezone.now()
     rows = [o for o in rows if o.kind == findings.FINDING and o.status == findings.OPEN
             and o.state == BrainOutput.ACTIVE and o.capability.purpose_class == SYSTEM
             and _safe(o)]
-    # A learning run fixes what it routed `act` before it ends (canopy's brain-learn): until then it is taken.
-    at_work = set(BrainRun.objects.filter(pk__in={o.run_id for o in rows if (o.judgment or {}).get("route") == judgment.ACT},
-                                          state=BrainRun.OPEN).values_list("pk", flat=True))
-    rows = [o for o in rows if o.run_id not in at_work or (o.judgment or {}).get("route") != judgment.ACT]
+    # A learning run fixes what it routed `act` before it ends (canopy's brain-learn): until then it is taken, by the run
+    # that emitted it or by one that saw it again since.
+    taken = {o.pk: _runs_of(o) for o in rows if (o.judgment or {}).get("route") == judgment.ACT}
+    at_work = runs.at_work(set().union(*taken.values()))
+    rows = [o for o in rows if not taken.get(o.pk, set()) & at_work]
     if not rows or at is STOPPED:
         return []
     happened_at, reach, memo = happened.times(rows), findings.breadth(rows), {}

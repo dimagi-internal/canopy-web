@@ -146,6 +146,20 @@ def test_what_an_open_learning_run_is_fixing_itself_is_offered_once_that_run_is_
     assert offered() == [taken, told]
 
 
+def test_a_finding_a_newer_run_saw_again_is_that_runs_while_it_is_at_work(w):
+    def run(**kw):
+        return BrainRun.objects.create(capability=w["sys"], subject_type="system", subject="acme", purpose="improve",
+                                       scope="acme", **kw)
+    out, newer = finding(w, run=run(state=BrainRun.DONE)), run()
+    findings.fold(out, newer, title="t", body={}, cited=[], judged={**out.judgment, "prediction": None})
+
+    def offered():
+        return autonomy.may_fix(list(BrainOutput.objects.select_related("capability")), CAREFUL)
+    assert offered() == []
+    BrainRun.objects.filter(pk=newer.pk).update(created_at=_days(1))                # hung: past its time limit, never closed
+    assert offered() == [out]
+
+
 def test_high_stakes_are_offered_only_when_the_fix_just_makes_something_stricter(w):
     def high(route="digest", **said):
         return finding(w, judgment={"confidence": 0.8, "stakes": "high", "route": route, **said})
