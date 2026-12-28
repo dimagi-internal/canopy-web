@@ -6,14 +6,15 @@
 CI runs it on every pull request (`PR fast checks`, which the required `Backend tests` waits for). In the
 merge queue, on a push and on a schedule it passes: the pull request had to pass to get there.
 
-What is an access rule is declared below: RULE_FILES, every `access.py` and `gates.py` under apps/, any function
-there named `may_…` (the name this code gives the question "may this person do that"), and the `@gate` of a route
-that already exists. Only code counts: a comment, a docstring or a moved line is no change. So a new rule in a
-new file is caught by its name: call it `may_…`, or list its file.
+What is an access rule is declared below: RULE_FILES, every `access.py` and `gates.py` under apps/, anything
+there named `may_…` or `can_…` (the names this code gives the question "may this person do that"), and the gate of
+a route or tool that already exists. Only code counts: a comment, a docstring or a moved line is no change. So a new
+rule in a new file is caught by its name: call it `may_…`, or list its file. What a rule calls elsewhere under
+another name is not seen.
 
 The review is a section of the pull request's text that carries a fingerprint of the changed rules as they are
 now. Change a rule again and the fingerprint moves, so a review of an earlier version does not count; a rebase
-or a change elsewhere leaves it alone.
+or a change elsewhere leaves it alone. It cannot tell who did the review, or that the attempts were made again.
 """
 from __future__ import annotations
 
@@ -38,8 +39,11 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/workspaces/guests.py": EVERYTHING,
     "apps/workspaces/teams.py": EVERYTHING,
     "apps/workspaces/login_gate.py": EVERYTHING,
+    "apps/workspaces/api.py": ("_require_may_manage",),
     "apps/workspaces/services.py": (
-        "ensure_member", "_direct_slugs", "inherited_roles", "_inherited_roles_of", "inherited_owner_slugs",
+        "ensure_member", "_GUEST", "_better", "_read_pin", "_rows", "descendant_slugs", "descendant_map", "tree_roots",
+        "covering_pins", "is_last_owner", "_guarded_owner_mutation",
+        "_direct_slugs", "inherited_roles", "_inherited_roles_of", "inherited_owner_slugs",
         "user_workspace_slugs", "is_member", "_inherited_role", "membership", "_uncapped_membership",
         "member_roles", "member_roles_of", "_raw_roles_of", "member_role", "guest_scope", "guest_app_roles",
         "has_role_at_least", "pinned_read_scope", "read_scope", "write_scope", "tree_scope", "member_scope",
@@ -59,8 +63,12 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/agents/holding.py": EVERYTHING,
     "apps/agents/vault_gates.py": EVERYTHING,
     "apps/agents/credentials/vault_members.py": EVERYTHING,
+    "apps/agents/models/agent.py": ("is_admin", "is_own_login"),
+    "apps/agents/api.py": ("_admin_change_gate", "_license_target"),
     "apps/agents/services/projects.py": ("project_read_q", "task_read_q", "shared_with_q"),
     # Sessions, turns and what a login or a token may reach.
+    "apps/canopy_sessions/api.py": ("_session_or_404",),
+    "apps/canopy_sessions/housekeeping.py": ("require_operator",),
     "apps/canopy_sessions/page_access.py": EVERYTHING,
     "apps/harness/turn_access.py": EVERYTHING,
     "apps/harness/turn_queries.py": ("visible_sessions", "visible_turns_qs"),
@@ -85,15 +93,16 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     # This check: what it covers, and what it asks for.
     "scripts/access_review.py": EVERYTHING,
 }
-#: A file of this name anywhere under apps/ is access rules and nothing else.
+#: A file (or a package) of this name anywhere under apps/ is access rules and nothing else.
 RULE_FILE_NAMES = ("access.py", "gates.py")
-MAY = re.compile(r"^_?may(_\w+)?$")
+MAY = re.compile(r"^_?(may|can)(_\w+)?$")
+#: Who may call each tool written by hand; each entry is a gate, like a route's.
+TOOL_GATES = ("apps/api/route_gates.py", "HAND_TOOL_GATES")
 #: Worth parsing: a file nobody listed holds no rule without one of these.
-MIGHT_HOLD_ONE = re.compile(r"def _?may\b|def _?may_|@gate\(")
+MIGHT_HOLD_ONE = re.compile(r"\b_?(may|can)(_\w+)?\s*[(:=]|@gate\(")
 HEADING = "Access rule review"
 #: How many ways round the rule a review tried, at least.
 ATTEMPTS = 3
-OUTCOMES = ("refused", "gap")
 
 
 # ── what changed ────────────────────────────────────────────────────────────────
@@ -120,30 +129,58 @@ def rules_in(path: str, source: str) -> dict[str, str]:
     """name -> code of every access rule in one file, a route's gate as `@gate of <view>`."""
     listed = is_rule_file(path)
     names = RULE_FILES.get(path, EVERYTHING)
+    whole = listed and names is EVERYTHING
     found: dict[str, str] = {}
 
-    def visit(body: list[ast.stmt], prefix: str) -> None:
+    def add(name: str, code: str) -> None:  # a name defined twice (a property's setter) counts twice
+        found[name] = found.get(name, "") + code
+
+    def is_rule(name: str) -> bool:
+        return bool(MAY.match(name)) or (listed and (whole or name in names))
+
+    def visit(body: list[ast.stmt], prefix: str, top: bool) -> None:
         for node in body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 gate = _gate(node)
                 if gate:
-                    found[f"@gate of {prefix}{node.name}"] = gate
-                if MAY.match(node.name) or (listed and (names is EVERYTHING or node.name in names)):
-                    found[prefix + node.name] = ast.unparse(node)
+                    add(f"@gate of {prefix}{node.name}", gate)
+                if is_rule(node.name) and (top or MAY.match(node.name)):
+                    add(prefix + node.name, ast.unparse(node))
+                else:
+                    visit(node.body, f"{prefix}{node.name}.", False)
             elif isinstance(node, ast.ClassDef):
-                visit(node.body, f"{prefix}{node.name}.")
-                if listed and names is EVERYTHING:
+                visit(node.body, f"{prefix}{node.name}.", top)
+                if whole and top:
                     rest = [n for n in node.body if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-                    found[f"class {prefix}{node.name}"] = "\n".join(
-                        [ast.unparse(b) for b in node.bases] + [ast.unparse(n) for n in rest if not _is_words(n)])
-            elif listed and names is EVERYTHING and not _is_words(node) \
-                    and not isinstance(node, (ast.Import, ast.ImportFrom)):
-                targets = getattr(node, "targets", None) or [getattr(node, "target", None)]
-                name = ast.unparse(targets[0]) if targets[0] is not None else type(node).__name__.lower()
-                found[prefix + name] = found.get(prefix + name, "") + ast.unparse(node)
+                    add(f"class {prefix}{node.name}", "\n".join(
+                        ast.unparse(n) for n in (*node.decorator_list, *node.bases, *node.keywords, *rest)
+                        if not _is_words(n)))
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                for a in node.names if whole else ():
+                    if a.asname and a.asname != a.name:  # the one import that says who a name is
+                        add(f"import {prefix}{a.asname}", f"{getattr(node, 'module', '')}.{a.name}")
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                target = (node.targets if isinstance(node, ast.Assign) else [node.target])[0]
+                name = ast.unparse(target)
+                if (path, name) == TOOL_GATES and isinstance(node.value, ast.Dict):
+                    for tool, gate in zip(node.value.keys, node.value.values, strict=True):
+                        add(f"@gate of tool {getattr(tool, 'value', tool)}", ast.unparse(gate))
+                elif top and not prefix and is_rule(name):
+                    add(prefix + name, ast.unparse(node))
+            elif whole and top and not prefix and not _is_words(node):
+                add(prefix + type(node).__name__.lower(), ast.unparse(node))
+            else:  # under an `if`, a `try`, a `with`
+                for inner in ("body", "orelse", "finalbody"):
+                    visit(getattr(node, inner, None) or [], prefix, top)
+                for handler in getattr(node, "handlers", ()):
+                    visit(handler.body, prefix, top)
 
-    if listed or MIGHT_HOLD_ONE.search(source):
-        visit(_without_words(ast.parse(source)).body, "")
+    if listed or path == TOOL_GATES[0] or MIGHT_HOLD_ONE.search(source):
+        try:
+            tree = ast.parse(source.removeprefix("\ufeff"))
+        except (SyntaxError, ValueError) as exc:
+            raise SystemExit(f"{path} does not parse, so its access rules cannot be compared: {exc}") from None
+        visit(_without_words(tree).body, "", True)
     return found
 
 
@@ -158,7 +195,8 @@ def _app_code(path: str) -> bool:
 
 
 def is_rule_file(path: str) -> bool:
-    return path in RULE_FILES or (_app_code(path) and path.rpartition("/")[2] in RULE_FILE_NAMES)
+    return path in RULE_FILES or (_app_code(path) and any(
+        path.endswith(f"/{n}") or f"/{n.removesuffix('.py')}/" in path for n in RULE_FILE_NAMES))
 
 
 def looked_at(path: str) -> bool:
@@ -169,6 +207,8 @@ def changed(files: list[str], before: Callable[[str], str], after: Callable[[str
     """`path: rule` -> its code now ("" once gone), for every access rule these files add, alter or remove."""
     now: dict[tuple[str, str], str] = {}
     gone: dict[tuple[str, str], str] = {}  # its code before
+    gates_gone: dict[str, set[str]] = {}
+    gates_new: dict[tuple[str, str], str] = {}
     new: set[tuple[str, str]] = set()
     for path in sorted({f for f in files if looked_at(f)}):
         old, here = rules_in(path, before(path)), rules_in(path, after(path))
@@ -176,13 +216,20 @@ def changed(files: list[str], before: Callable[[str], str], after: Callable[[str
             if old.get(name) == here.get(name):
                 continue
             if name.startswith("@gate of ") and not (name in old and name in here):
-                continue  # a new route's own gate moves no rule (tests/test_every_route_declares_its_gate.py)
+                # A new route's own gate moves no rule (tests/test_every_route_declares_its_gate.py), unless it is
+                # an old route's, altered as it moved.
+                if name in old:
+                    gates_gone.setdefault(name, set()).add(old[name])
+                else:
+                    gates_new[path, name] = here[name]
+                continue
             if name not in here:
                 gone[path, name] = old[name]
                 continue
             now[path, name] = here[name]
             if name not in old:
                 new.add((path, name))
+    now |= {(p, n): code for (p, n), code in gates_new.items() if n in gates_gone and code not in gates_gone[n]}
     # A rule that only moved to another file is no change to it.
     for (path, name), code in list(gone.items()):
         for to in sorted(new):
@@ -207,7 +254,7 @@ def _git(*args: str, ok_missing: bool = False) -> str:
 
 
 def between(base: str, head: str) -> dict[str, str]:
-    files = _git("diff", "--name-only", "--no-renames", base, head).splitlines()
+    files = _git("-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base, head).splitlines()
     return changed(files, lambda p: _git("show", f"{base}:{p}", ok_missing=True),
                    lambda p: _git("show", f"{head}:{p}", ok_missing=True))
 
@@ -220,45 +267,51 @@ def compare(base: str, head: str) -> dict[str, str]:
 # ── the review ──────────────────────────────────────────────────────────────────
 
 
-def section(body: str) -> str | None:
-    """The review's part of the pull request's text, up to the next heading."""
-    text = re.sub(r"<!--.*?-->", "", body.replace("\r\n", "\n"), flags=re.S)
-    found = re.search(rf"^#+\s*{HEADING}\s*$(.*?)(?=^#+\s|\Z)", text, re.M | re.S | re.I)
-    return found[1] if found else None
+def section(body: str) -> list[str]:
+    """The review's part of the pull request's text, up to the next heading as high as its own; one per section."""
+    text = re.sub(r"<!--.*?(-->|\Z)", "", body.replace("\r\n", "\n"), flags=re.S).replace("**", "")
+    return [m[2] for m in re.finditer(rf"^(#+)\s*{HEADING}\W*?$(.*?)(?=^(?!\1#)#+\s|\Z)", text, re.M | re.S | re.I)]
 
 
-def _said(text: str, least: int) -> bool:
-    """Filled in, not the template's `<…>`."""
-    text = text.strip(" `*_.\n")
-    return len(text) >= least and not re.match(r"<[^>]*>$", text)
+#: The template's own `<…>`: left in a line, that line was not filled in.
+BLANKS = ("<a fresh agent that did not write the change>", "<one way round the rule, as whom>",
+          "<what came back>", "<another>", "<how, and the test that holds it>")
+UNDONE = re.compile(r"\b(TODO|TBD|pending|not (run|tried|tested|checked)|expected to be)\b", re.I)
+NOBODY = re.compile(r"^\W*(TODO|TBD|n/?a|none|nobody|no one|pending|me|myself|(the )?(author|writer))\b", re.I)
+ITEM = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?", re.M)
 
 
 def problems(body: str, rules: dict[str, str]) -> list[str]:
     """What is missing from the review; nothing when it holds."""
     if not rules:
         return []
-    text = section(body)
-    if text is None:
-        return [f"the pull request's text has no `## {HEADING}` section"]
-    out = []
-    mark = fingerprint(rules)
+    found = section(body)
+    if len(found) != 1:
+        return [f"the pull request's text has {len(found) or 'no'} `## {HEADING}` section{'s' if found else ''}"
+                + (": keep the one of the rules as they are now" if found else "")]
+    text, out, mark = found[0], [], fingerprint(rules)
     given = re.search(r"^\W*Fingerprint:\W*([0-9a-f]+)", text, re.M | re.I)
     if given is None:
         out.append(f"the review names no `Fingerprint:`. The rules as they are now: {mark}")
-    elif given[1] != mark:
+    elif given[1].lower() != mark:
         out.append(f"the review is of an earlier version: it names {given[1]}, and the rules are now "
                    f"{mark}. Try them again as they are now, then name that")
     who = re.search(r"^\W*Reviewed by:(.*)$", text, re.M | re.I)
-    if who is None or not _said(who[1], 3):
-        out.append("`Reviewed by:` does not say who tried to get round the rule")
+    if who is None or len(who[1].strip()) < 3 or NOBODY.match(who[1]) or any(b in who[1] for b in BLANKS):
+        out.append("`Reviewed by:` does not say who, other than the author, tried to get round the rule")
     tried: set[str] = set()
-    for item in re.split(r"^\s*[-*]\s+(?=\W*Tried:)", text, flags=re.M | re.I)[1:]:
-        line = " ".join(item.split("\n\n")[0].split())
-        parts = re.match(r"\W*Tried:(.+?)(?:→|->)\W*(\w+)\W*:(.+)$", line, re.I)
-        if parts is None or parts[2].lower() not in OUTCOMES or not _said(parts[1], 15) or not _said(parts[3], 10):
-            out.append(f"this line is not `- Tried: <what> → refused: <what came back>` (or `→ gap: …`): {line[:120]}")
-        elif parts[2].lower() == "gap" and not re.search(r"\b(fixed|closed)\b", parts[3], re.I):
-            out.append(f"a gap is still open: say how it was fixed (`→ gap: …; fixed: …`): {line[:120]}")
+    for item in ITEM.split(text)[1:]:
+        line = " ".join(re.split(r"\n\n|\n#", item)[0].split())
+        parts = re.match(r"Tried:(.+?)(?:→|->|=>)\W*(refused|gap)\b[^:]{0,40}:(.+)$", line, re.I)
+        said = f"{line[:120]}"
+        if parts is None or len(parts[1].strip()) < 15 or len(parts[3].strip()) < 10:
+            out.append(f"this line is not `- Tried: <what> → refused: <what came back>` (or `→ gap: …`): {said}")
+        elif any(b in line for b in BLANKS):
+            out.append(f"this line is still the template's: {said}")
+        elif UNDONE.search(parts[3]) and parts[2].lower() == "refused":
+            out.append(f"this attempt was not done: try it, and say what came back: {said}")
+        elif parts[2].lower() == "gap" and not re.search(r"\b(fix|fixed|closed): *\S.{9,}", parts[3], re.I):
+            out.append(f"a gap is still open: say how it was fixed (`→ gap: …; fixed: …`): {said}")
         else:
             tried.add(re.sub(r"\W+", " ", parts[1]).strip().lower())
     if len(tried) < ATTEMPTS:

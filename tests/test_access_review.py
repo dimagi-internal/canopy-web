@@ -38,7 +38,18 @@ def _changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
      "@r.get('/')\n@gate('member')\ndef v(request): ...\n", ["@gate of v"]),
     ("apps/things/api.py", "@gate('own', setting=True, step_up=True)\ndef v(request): ...\n",
      "@gate('own', setting=True, step_up='none')\ndef v(request): ...\n", ["@gate of v"]),
+    ("apps/things/api.py", "", "def f():\n    if A:\n        def may_read(): ...\n", ["f.may_read"]),  # nested
+    ("apps/things/api.py", "may_read = strict\n", "may_read = loose\n", ["may_read"]),
+    ("apps/things/runners.py", "", "def can_run(user): ...\n", ["can_run"]),
+    (RULE, "from a import strict as ok\n", "from a import loose as ok\n", ["import ok"]),
+    (RULE, "@cached\nclass A(B, strict=True): ...\n", "@cached\nclass A(B, strict=False): ...\n", ["class A"]),
+    (RULE, "class A:\n    @property\n    def x(self): return 1\n    @x.setter\n    def x(self, v): return 1\n",
+     "class A:\n    @property\n    def x(self): return 2\n    @x.setter\n    def x(self, v): return 1\n", ["A.x"]),
+    ("apps/things/access/__init__.py", OPEN, WIDER, ["may_read"]),
+    ("apps/api/route_gates.py", "HAND_TOOL_GATES = {'t': ('member',)}\n",
+     "HAND_TOOL_GATES = {'t': ('anonymous',), 'new': ('member',)}\n", ["@gate of tool t"]),
     # Not a rule changed:
+    (RULE, "from a import b\n", "from a import b, c\n", []),
     (RULE, OPEN, "# why\ndef may_read(user, thing):\n    '''Words.'''\n    return thing.owner == user\n", []),
     ("apps/things/api.py", "", "@gate('member')\ndef v(request): ...\n", []),  # a new route
     ("apps/things/api.py", "@gate('own', kind='turn')\ndef v(request): ...\n",
@@ -57,12 +68,25 @@ def test_a_rule_that_only_moves_is_no_change_and_one_altered_on_the_way_is():
         f"{RULE}: may_read", "apps/things/rules.py: may_read"]
 
 
+def test_a_gate_loosened_as_its_view_moves_is_a_change():
+    old, new = "@gate('agent-admin')\ndef v(request): ...\n", "@gate('member')\ndef v(request): ...\n"
+    a, b = "apps/things/api.py", "apps/things/api_two.py"
+    assert _changed({a: old}, {a: "", b: new}) == [f"{b}: @gate of v"]
+    assert _changed({a: old}, {a: "", b: old}) == []
+
+
+def test_a_file_that_does_not_parse_is_named():
+    with pytest.raises(SystemExit, match="apps/things/access.py"):
+        _changed({RULE: OPEN}, {RULE: "def may_read(:\n"})
+    assert _changed({RULE: "\ufeff" + OPEN}, {RULE: OPEN}) == []
+
+
 @pytest.mark.guard
 def test_every_declared_rule_exists():
     stale = []
     for path, names in ar.RULE_FILES.items():
         here = ar.rules_in(path, (ROOT / path).read_text()) if (ROOT / path).is_file() else {}
-        stale += [f"{path}: {n}" for n in (names or ()) if n not in here] or ([] if here else [path])
+        stale += [f"{path}: {n}" for n in (names or ()) if n not in {h.rpartition(".")[2] for h in here}] or ([] if here else [path])
     assert not stale, f"scripts/access_review.py names access rules that are not there: {stale}"
 
 
@@ -95,11 +119,31 @@ def test_a_review_of_the_rules_as_they_are_holds():
     (_body(items=("looked at it, seems fine",)), "0 way(s)"),
     (_body(items=("Tried: reading it as a viewer over the list route",)), "this line is not"),
     (_body(items=("Tried: the MCP tool as another workspace's admin → gap: it answered with everything",)), "still open"),
+    (_body(items=("Tried: the MCP tool as another workspace's admin → gap: it answered; not fixed yet",)), "still open"),
+    (_body(items=("Tried: the MCP tool as another's admin → gap: it answered; fixed: <how, and the test that holds it>",)),
+     "template"),
+    (_body(items=("Tried: the tool as another workspace's admin → refused: not run; expected to be refused",)), "not done"),
+    (_body() .replace("## Tests", "### Still open\n- Gap: the socket lets a guest in\n\n## Tests"), "this line is not"),
+    (_body() + _body(), "2 `## Access rule review` sections"),
     (_body(who=""), "Reviewed by"),
+    (_body(who="TBD"), "Reviewed by"),
+    (_body(who="the author of this change"), "Reviewed by"),
     (ar.template(RULES), "Reviewed by"),   # the template, not filled in
 ])
 def test_what_is_not_a_review(body, said):
     assert any(said in p for p in ar.problems(body, RULES)), ar.problems(body, RULES)
+
+
+@pytest.mark.parametrize("change", [
+    lambda b: b.replace("Fingerprint:", "**Fingerprint**:").replace("Reviewed by:", "**Reviewed by**:"),
+    lambda b: b.replace("- Tried:", "1. **Tried**:"),
+    lambda b: b.replace("- Tried:", "- [x] Tried:"),
+    lambda b: b.replace("- Tried:", "### Attempts\n\n- Tried:", 1),
+    lambda b: b.replace("refused: 404", "refused (404): not found"),
+    lambda b: b.replace("test_x holds it", "test_x holds it\n  - and the socket the same"),
+])
+def test_the_same_review_written_another_way_holds(change):
+    assert ar.problems(change(_body()), RULES) == []
 
 
 def test_a_rule_changed_after_its_review_needs_another():

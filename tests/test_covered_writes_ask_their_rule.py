@@ -5,8 +5,9 @@ that its code asks. A rule for who may change what a specialty tells its adopter
 knowledge-base write route skipping it, each with a true-looking gate. So this follows each write route's
 code, into the helpers it calls, and fails one that never comes to a function that decides.
 
-It proves the rule is reached, not that it is asked rightly or on every branch: that is the behaviour
-tests' work, and the review scripts/access_review.py asks for. To cover another object, add a row.
+It proves the rule is reached, not that it is asked rightly, before the write or on every branch: that is the
+behaviour tests' work, and the review scripts/access_review.py asks for. A write under another path, a tool
+written by hand and a socket are not followed here. To cover another object, add a row.
 """
 from __future__ import annotations
 
@@ -22,11 +23,28 @@ from dataclasses import dataclass, field
 import pytest
 
 from apps.agents import access as agent_access
-from apps.agents import api_project_files, api_specialty_sharing, gates, project_members, specialties, specialty_sharing
+from apps.agents import api as agents_api
+from apps.agents import (
+    api_github,
+    api_project_files,
+    api_specialty_sharing,
+    contributors,
+    gates,
+    project_members,
+    specialties,
+    specialty_sharing,
+    vault_gates,
+)
+from apps.agents.credentials import credential_resolve
+from apps.agents.models import Agent
 from apps.api.api import api
+from apps.approvals import asker
 from apps.canopy_sessions import access as session_access
-from apps.canopy_sessions import api_people
+from apps.canopy_sessions import api as session_api
+from apps.canopy_sessions import api_people, filing, session_row
 from apps.harness import schedule_services
+from apps.huddles import checkins
+from apps.mcp_apps_host import mcp_apps_views
 from tests.fixtures.route_views import route_views
 
 pytestmark = pytest.mark.guard
@@ -61,20 +79,43 @@ COVERED = {
     "a chat session": Covered(
         paths=("/api/canopy-sessions/{session_id}/",),
         rules=(session_access.can_write, session_access.can_share, session_access.may_pull,
-               session_access.owns_words),
-        not_covered={"settle_session": "the housekeeping: whoever runs it in that workspace (require_operator)"}),
+               session_access.owns_words, filing.move_refusal, mcp_apps_views.Viewer.may_act),
+        not_covered={
+            "settle_session": "the housekeeping: whoever runs it in that workspace (require_operator)",
+            "continue_session": "starts the reader's own new chat; the one they read is not written",
+            "ask_to_join": "a reader asks its owner to be added; the owner decides",
+            "set_aside_my_key_copy": "only the caller's own copy, and only someone in it (_in_it_or_403)",
+            "app_view_read": "a read of the site, with the viewer's own grant (mcp_apps_views.may_read)",
+            "app_view_subscribe": "as app_view_read", "app_view_unsubscribe": "ends what any reader may start",
+        }),
     "an agent": Covered(
         paths=("/api/agents/{slug}/",),
-        rules=(gates.agent_for_read, gates.agent_for_work, gates.agent_for_edit, gates.agent_for_admin,
-               agent_access.may_edit_agent, schedule_services._resolve_agent),
+        rules=(gates.agent_for_work, gates.agent_for_edit, gates.agent_for_admin,
+               agent_access.may_edit_agent, schedule_services._resolve_agent, vault_gates.agent_vault, Agent.is_admin,
+               Agent.is_own_login, agents_api._may_transfer_owner, contributors.may_write_summary,
+               contributors.may_delete_summary, checkins.may_write),
         not_covered={
             "create_machine_login": "the agent's own stored login with a device proof; a person's token is a 404",
             "put_aws_sealed_session": "only the person who approved that grant, on their own approval",
+            "back_project": "a member's own stance; it changes nobody else's", "unback_project": "as back_project",
+            "back_task": "as back_project", "unback_task": "as back_project",
+            "add_my_device_zk_wraps": "a vault member's own machine, from their own copy of the key",
+            "store_agent_vault_mint": "only the login that asked, with its machine's device proof",
+            "abandon_agent_vault_mint": "only the login that asked",
+            "delete_agent_github": "only the caller's own delegation", "check_agent_github": "a read",
         }),
 }
 
-#: What only builds the answer. A rule asked in one tells the caller what they may do; it stops no write.
-ANSWERS = (api_specialty_sharing._shared, api_project_files.get_project_files, api_people._participants)
+#: Not followed. What only builds the answer: a rule asked in one tells the caller what they may do and stops no
+#: write. And what lets a reader in, which is not leave to write.
+NOT_FOLLOWED = (api_specialty_sharing._shared, api_project_files.get_project_files, api_people._participants,
+                session_row.session_out, api_github._github_out, agents_api._detail, asker.tell_new_keys_safely,
+                gates.agent_for_read, gates.project_or_404, credential_resolve.device_key_from_proof)
+#: Decides only when called with this argument True; without it, it only looks the thing up.
+ONLY_WITH = {session_api._session_or_404: "write", vault_gates.agent_vault: "manage"}
+#: Rules asked as `agent.is_admin(user)`: found by name, since the source does not say what `agent` is.
+METHODS = {"is_admin": Agent.is_admin, "is_own_login": Agent.is_own_login,
+           "may_act": mcp_apps_views.Viewer.may_act}
 
 
 @functools.cache
@@ -97,9 +138,14 @@ def _uses(fn: types.FunctionType) -> frozenset[types.FunctionType]:
         if isinstance(node, ast.Name):
             return names.get(node.id)
         owner = value(node.value) if isinstance(node, ast.Attribute) else None
+        if isinstance(node, ast.Attribute) and node.attr in METHODS and not isinstance(owner, types.ModuleType):
+            return METHODS[node.attr]
         return getattr(owner, node.attr, None) if isinstance(owner, (types.ModuleType, type)) else None
 
-    found = (value(n) for n in ast.walk(tree) if isinstance(n, (ast.Name, ast.Attribute)))
+    looks = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call) and not any(
+        k.arg == ONLY_WITH.get(value(n.func)) and getattr(k.value, "value", None) is True for k in n.keywords)
+        and value(n.func) in ONLY_WITH}
+    found = (value(n) for n in ast.walk(tree) if isinstance(n, (ast.Name, ast.Attribute)) and id(n) not in looks)
     return frozenset(inspect.unwrap(f) for f in found
                      if isinstance(f, types.FunctionType) and f.__module__.startswith(("apps.", __name__)))
 
@@ -108,7 +154,7 @@ def reached(view) -> set[types.FunctionType]:
     seen: set[types.FunctionType] = set()
     layer = {inspect.unwrap(view)}
     for _ in range(DEPTH):
-        layer = {f for fn in layer for f in _uses(fn)} - seen - set(ANSWERS)
+        layer = {f for fn in layer for f in _uses(fn)} - seen - set(NOT_FOLLOWED)
         seen |= layer
     return seen
 
@@ -160,6 +206,20 @@ def _view_that_skips(request, project):
 def _view_that_only_tells(request, grant):
     grant.save()
     return api_specialty_sharing._shared(request, grant)
+
+
+def _view_that_looks_a_session_up(request, session_id):
+    session = session_api._session_or_404(request, session_id)
+    session.save()
+
+
+def _view_that_asks_to_write(request, session_id):
+    return session_api._session_or_404(request, session_id, write=True)
+
+
+def test_looking_a_session_up_is_not_asking_to_write():
+    rules = set(COVERED["a chat session"].rules)
+    assert not reached(_view_that_looks_a_session_up) & rules and reached(_view_that_asks_to_write) & rules
 
 
 @pytest.mark.parametrize("view,asks", [(_view_that_asks, True), (_view_that_imports_as_it_goes, True),
