@@ -527,8 +527,10 @@ def browser_system_packages(gen: pathlib.Path, versions: set[str], env: dict, *,
 #: command-line checker, which opens a released app the way a phone would. ffmpeg (with ffprobe) cuts,
 #: joins and samples the videos agents render; the one Playwright downloads only records a page.
 #: poppler-utils (pdftotext, pdftoppm) reads a PDF, Claude Code's own Read included. bzip2 opens the
-#: .tar.bz2 archives some tools ship as.
-TOOL_PACKAGES = frozenset({"bzip2", "default-jre-headless", "ffmpeg", "poppler-utils"})
+#: .tar.bz2 archives some tools ship as. python3-pytest and python3-yaml make `python3 -m pytest` run
+#: an agent repo's tests; a repo with needs of its own runs them through uv.
+TOOL_PACKAGES = frozenset({"bzip2", "default-jre-headless", "ffmpeg", "poppler-utils", "python3-pytest",
+                           "python3-yaml"})
 
 
 def box_packages(conf: dict, gen: pathlib.Path, pins: set[str], env: dict, *, run=subprocess.run) -> set[str]:
