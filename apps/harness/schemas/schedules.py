@@ -152,6 +152,8 @@ class ScheduleOut(Schema):
     missed_reason: str = ""
     created_by_email: str | None = None  # who set it up (null for pre-attribution rows)
     created_via_agent: str | None = None  # the agent that set it up for them, in their turn
+    # Only on the answer to creating one: what its maker should know now ("" = nothing).
+    notice: str = ""
     created_at: dt.datetime
     updated_at: dt.datetime
 

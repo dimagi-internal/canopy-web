@@ -332,6 +332,11 @@ def _is_person(user) -> bool:
                 and not Agent.objects.filter(user_id=user.pk).exists())
 
 
+def is_person(user) -> bool:
+    """`user` is an active person, never an agent's own login: whether anyone answers for what is recorded as theirs."""
+    return _is_person(user)
+
+
 def turn_id_of(credential: dict | None) -> str:
     """The turn a request was made in, for a record of it: the one its credential was issued for
     (a caller token, an act-as-you permission, a turn's login; for a session's login, that

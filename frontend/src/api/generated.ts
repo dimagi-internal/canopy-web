@@ -47225,6 +47225,11 @@ export interface components {
             /** Created Via Agent */
             readonly created_via_agent?: string | null;
             /**
+             * Notice
+             * @default
+             */
+            readonly notice: string;
+            /**
              * Created At
              * Format: date-time
              */
@@ -47503,6 +47508,11 @@ export interface components {
             readonly created_by_email?: string | null;
             /** Created Via Agent */
             readonly created_via_agent?: string | null;
+            /**
+             * Notice
+             * @default
+             */
+            readonly notice: string;
             /**
              * Created At
              * Format: date-time
