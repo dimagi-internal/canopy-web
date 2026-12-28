@@ -49,9 +49,10 @@ conversation is known, and what a caller with none gets:
    and never past the grant. Under 15 minutes left (STS's shortest session) counts as no grant.
    Without one the answer is 403 with
    `{"error": "approval_required", "request_with": "POST /api/agents/<slug>/aws-role-requests"}`.
-5. `DELETE /api/agents/{slug}/aws-role-requests/{id}` revokes a grant at once — by the person
-   who approved it, a workspace owner or a superuser — or withdraws a pending request (also by
-   whoever asked). Keys already handed out last until their own expiry.
+5. `DELETE /api/agents/{slug}/aws-role-requests/{id}` ends a grant at once — by the conversation
+   that holds it (an agent that has finished hands it back), the person who approved it, a workspace
+   owner or a superuser — or withdraws a pending request (whoever asked, an owner or a superuser).
+   Keys already handed out last until their own expiry.
 
 A cloud machine's box broker (`runner/ec2/aws_broker.py`) vends labs-read too, only to a standing agent
 that has a runner of its own there (the kernel says which agent asks); never a write role, because
