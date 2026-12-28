@@ -112,6 +112,14 @@ describe('TriggerEditor what a job may do', () => {
     expect(updateTrigger.mock.calls[1][2].job_access).toEqual({ read_mail: [], run_now: [7] })
   })
 
+  it('does not show a schedule opened without its access as having none', () => {
+    const { job_access: _, ...fromTheCalendar } = job
+    render(<TriggerEditor agentSlug="hal" canSetJob trigger={partial<TriggersApi.Trigger>(fromTheCalendar)}
+                           onClose={vi.fn()} onSaved={vi.fn()} />)
+    expect(screen.getByText('What the job may do on canopy is set on the Triggers tab.')).toBeTruthy()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+  })
+
   it('ticks nothing on a new job', async () => {
     render(<TriggerEditor agentSlug="hal" canSetJob trigger={null} onClose={vi.fn()} onSaved={vi.fn()} />)
     fireEvent.click(screen.getByRole('radio', { name: 'Run a job (no AI)' }))

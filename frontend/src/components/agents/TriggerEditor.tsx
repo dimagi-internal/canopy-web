@@ -89,7 +89,9 @@ export function TriggerEditor({
   const [preview, setPreview] = useState<string[]>([])
   const [previewError, setPreviewError] = useState('')
 
-  const wantsChoices = canSetJob && (mailbox || (!mail && jobMode))
+  // The calendar opens a schedule without what its job may do: never show that as "nothing".
+  const knowsAccess = !schedule || t?.job_access !== undefined
+  const wantsChoices = canSetJob && (mailbox || (!mail && jobMode && knowsAccess))
   useEffect(() => {
     if (!wantsChoices) return
     let cancelled = false
@@ -271,6 +273,11 @@ export function TriggerEditor({
             <p className="mb-3 text-[11px] text-muted-foreground">
               {`A name alone is a repo of ${who}'s own GitHub organisation. For any other, write owner/name.`}
             </p>
+            {!knowsAccess && (
+              <p className="mb-3 text-[11px] text-muted-foreground">
+                What the job may do on canopy is set on the Triggers tab.
+              </p>
+            )}
             <JobAccessFields choices={choices} access={access ?? t?.job_access ?? { read_mail: [], run_now: [] }} setAccess={setAccess} />
           </>
         ) : (
