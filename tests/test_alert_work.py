@@ -130,6 +130,9 @@ def test_the_steward_hands_it_to_a_person_who_keeps_it_across_ticks(w):
     assert _client(w.owner).post(url, body, content_type="application/json").status_code == 404
     c = _client(w.login)
     assert [r["id"] for r in c.get("/api/me/alerts/").json()] == [a.pk]
+    # A person is never the messenger between canopy and an agent: a yes is an approval request.
+    relay = c.post(url, {**body, "what_to_do": "Tell your agent to go ahead"}, content_type="application/json")
+    assert relay.status_code == 422 and "file_approval" in relay.json()["detail"]
     r = c.post(url, body, content_type="application/json")
     assert r.status_code == 200, r.content
     a = _tick([_raise()], t0 + H)

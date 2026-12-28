@@ -28,6 +28,9 @@ the `Alert` / `AlertEvent` docstrings in `models.py`.
 - **What to do and what happened are said apart.** A failure's hand-off has `ask` (only what the person must do)
   and `found` (what happened, what it affects, what is not certain); the email and the investigation's page show them
   in that order. Every prompt that offers a hand-off words it with `auto_debug.HAND_OFF_WORDS`.
+- **A yes is a button, never a message to pass on.** An agent that needs only a person's yes files an approval
+  request, which starts its work in their name (`docs/architecture/approvals.md`); a failure's hand-off that has them
+  message an agent is refused (`plain.refuse_relay`).
 - `handler_agent` / `handler_user` — who has it: an agent working it (shown,
   **silent**: nobody is notified), a person it was handed to (told once, on the
   hand-off), or neither (the people holding a closing action).

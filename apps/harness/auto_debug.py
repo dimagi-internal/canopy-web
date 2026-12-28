@@ -146,6 +146,12 @@ HAND_OFF_WORDS = (
     "`ask` is ONLY what they must do, one or two short sentences starting with the verb. `found` is the rest, in a "
     "few short sentences: what happened, what it affects and since when, what you are not sure of, and what "
     "to do if the ask does not settle it. Write names in full.")
+#: When a person's part is only a yes: a button, never a message for them to pass on (`plain.refuse_relay`).
+ONLY_A_YES = (
+    "If all you need is their yes (your work needs a person behind it, or a decision), do not hand it off: file an "
+    "approval request (MCP `file_approval`, kind `agent.run_turns`, your own slug, `for_email` them) whose prompt says "
+    "in plain words what you will do and ends by resolving this investigation. They press Approve, in Slack or on "
+    "their phone, and it runs in their name. Leave the investigation open; this conversation hears what they decided.")
 FOUND_MAX = 1200
 #: What a person's "Mark resolved" on the alert records when nothing was fixed. It
 #: carries the open hand-off ask after it (`resolve_from_alert`), so a recurrence can
@@ -1133,7 +1139,7 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
         "email of the person who can do it. A problem with the machine itself (a sign-in, "
         "a restart, a missing checkout) goes to the failing runner's owner "
         "(`owner_email` in `list_runners`), never to someone else to pass on. Default: "
-        f"your own owner. {HAND_OFF_WORDS} "
+        f"your own owner. {HAND_OFF_WORDS} {ONLY_A_YES} "
         "That is the one notification; the alert stays "
         "open with them. When they say they made the fix, check it against live "
         "state and resolve it yourself, saying in `note` what you checked: do not "
@@ -1242,6 +1248,7 @@ def hand_off(inv: FailureInvestigation, *, ask: str, found: str = "", to=None, b
         raise ValueError("there is no one to hand it to: name `to`")
     if by is not None and Agent.objects.filter(user=by).exists():
         plain.refuse_jargon(f"{ask}\n{found}")  # an agent wrote it: for the person, not for whoever builds canopy
+        plain.refuse_relay(ask, investigator(inv))
     with_person(inv, person, ask, found)
     inv.save()
     sync_alert(inv, by=by)

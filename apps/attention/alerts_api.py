@@ -25,7 +25,7 @@ from apps.workspaces import services as wsvc
 
 from . import alerts
 from .models import Alert, AlertEvent
-from .plain import refuse_jargon
+from .plain import refuse_jargon, refuse_relay
 from .schemas import AlertActIn, AlertActionOut, AlertEventOut, AlertHandOffIn, AlertOut
 
 logger = logging.getLogger(__name__)
@@ -257,6 +257,7 @@ def hand_off_alert(request: HttpRequest, id: int, payload: AlertHandOffIn) -> Al
                                                              f"{alert.workspace_id}")
     try:
         refuse_jargon(payload.what_to_do)
+        refuse_relay(payload.what_to_do, alert.handler_agent)
         alerts.hand_off(alert, ask=payload.what_to_do, to=to, by=request.user)
     except alerts.ActionNotOffered as e:
         raise _not_offered(str(e)) from e
