@@ -284,6 +284,27 @@ def test_an_agents_login_is_not_a_person(tree):
     assert activity.reclassify() == 1
 
 
+def test_an_unlinked_agent_address_and_a_systems_account_are_not_people(tree, settings):
+    """An account at an agent's address counts as the agent though `Agent.user` is unset, a listed
+    service account as the system; an agent that uses its owner's address hides nobody."""
+    settings.ANALYTICS_SERVICE_ACCOUNTS = ["Sync@dimagi.com"]
+    Agent.objects.create(slug="muse", name="Muse", workspace_id="dimagi", email="Muse@dimagi-ai.com")
+    Agent.objects.create(slug="mine", name="Mine", workspace_id="dimagi", email="ceo@dimagi.com", owner=tree["ceo"])
+    for i, who in enumerate([_user("muse@dimagi-ai.com"), _user("sync@dimagi.com"), tree["ceo"]]):
+        _turn(tree["hal"], f"n{i}", who)
+    want = {"muse@dimagi-ai.com": "agent", "sync@dimagi.com": "system", "ceo@dimagi.com": "user"}
+
+    def kinds():
+        return dict(Activity.objects.filter(kind=activity.TURN_ENQUEUED).values_list("actor__email", "actor_kind"))
+
+    assert kinds() == want
+    body = _get(tree["ceo"], "/api/workspaces/dimagi/analytics?days=7").json()
+    assert [u["email"] for u in body["users"]] == ["ceo@dimagi.com"]
+
+    Activity.objects.update(actor_kind="user")
+    assert activity.reclassify() == 2 and kinds() == want
+
+
 def test_health_counts_projects_open_tasks_and_waits_like_the_agent_pages(tree):
     from apps.agents.models import AgentProject, AgentTask
 

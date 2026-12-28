@@ -52,7 +52,10 @@ producer by grepping its constant. What the code does not make obvious:
   `actor` is the agent's login, so the person is in `meta` and never counts as
   active. Facts are deduped on `(kind, ref)`. Nothing reads them yet (`TODOS.md`).
 - Active people = distinct `actor` with `actor_kind=user` that day. An agent acting with
-  its own login is `agent`, not a person (`activity._actor_kind`).
+  its own login is `agent`, not a person, and so is the account at an agent's own address
+  that nobody linked to it. A connected system's account is `system`: name it in the
+  `ANALYTICS_SERVICE_ACCOUNTS` setting. One rule, `activity._actor_kind`; facts recorded
+  before it knew are put right by `activity.reclassify` (History, below).
 
 ## Dimensions
 

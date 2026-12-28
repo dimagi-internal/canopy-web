@@ -903,6 +903,10 @@ CANOPY_VAULT_READ_BURST_LIMIT = env.int("CANOPY_VAULT_READ_BURST_LIMIT", default
 # Empty = off.
 CANOPY_STORED_LOGIN_NEEDS_MACHINE = env.list("CANOPY_STORED_LOGIN_NEEDS_MACHINE", default=[])
 
+# Accounts that belong to a connected system, not a person or an agent: Pulse and Analytics
+# never count them as active people (apps/events/activity.py).
+ANALYTICS_SERVICE_ACCOUNTS = env.list("ANALYTICS_SERVICE_ACCOUNTS", default=["gshub-integration@dimagi.com"])
+
 # --- Content retention (apps/retention) ---
 # OFF. When true, the off-request clock purges chat, turn and shared-transcript
 # content past its RetentionRule's keep_days, at most hourly. Off means nothing
