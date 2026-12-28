@@ -16,7 +16,7 @@ from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
 from apps.harness.alerts import runner_check as src
-from apps.harness.models import Runner, RunnerAssignment, RunnerDrill
+from apps.harness.models import Runner, RunnerAccountList, RunnerAssignment, RunnerDrill, RunnerFleet
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
 pytestmark = pytest.mark.django_db
@@ -192,4 +192,46 @@ def test_a_sensitive_machine_that_fails_its_check_after_an_update_is_told_at_onc
     (r,) = _raised()
     assert r.title == "Data may not be able to answer on cloud-1" and "it gave no answer" in r.details
     RunnerDrill.objects.filter(pk=drill.pk).update(claude_version="2.1.399")   # an older version's: being checked again
+    assert _raised() == []
+
+
+def _fleet(box):
+    logins = RunnerAccountList.objects.create(name="logins", workspace=box["ws"], owner=box["jj"])
+    return RunnerFleet.objects.create(name="fleet-1", workspace=box["ws"], owner=box["jj"], role_arn="r", role_jkt="k",
+                                      region="us-east-1", group_name="g", account_list=logins)
+
+
+def _member(box, fleet, name, **kw):
+    return Runner.objects.create(name=name, kind=Runner.CLOUD, owner=box["jj"], workspace=box["ws"], fleet=fleet,
+                                 status=Runner.ONLINE, last_heartbeat_at=timezone.now(), **kw)
+
+
+def test_a_fault_every_new_fleet_machine_has_again_is_told_after_a_day(box):
+    """A fleet replaces its machine every day, so a count kept per machine never reached one."""
+    fleet = _fleet(box)
+    old, new = _member(box, fleet, "fleet-1-a"), _member(box, fleet, "fleet-1-b")
+    _beat(box, DISK, runner=old)
+    _age(old, "disk", hours=23)
+    _beat(box, DISK, runner=new)
+    Runner.objects.filter(pk=old.pk).update(status=Runner.RETIRED)
+    assert _raised() == []
+    _age(old, "disk", hours=25)
+    newer = _member(box, fleet, "fleet-1-c")
+    _beat(box, DISK, runner=newer)
+    (r,) = _raised()
+    assert r.title == "fleet-1-c: a problem with disk space for 1 day"
+
+
+def test_a_new_failure_does_not_take_an_older_machines_count(box):
+    """Only a machine of the same fleet that was still saying so until now passes its count on."""
+    fleet = _fleet(box)
+    old, new = _member(box, fleet, "fleet-1-a"), _member(box, fleet, "fleet-1-b")
+    _beat(box, DISK, runner=old)
+    _age(old, "disk", days=3)
+    row = old.checks_failing["disk"]
+    old.checks_failing = {"disk": {**row, "seen": (timezone.now() - timedelta(hours=20)).isoformat()}}
+    old.status = Runner.RETIRED
+    old.save(update_fields=["checks_failing", "status"])
+    _beat(box, DISK, runner=new)
+    _beat(box, DISK)                                  # a machine that is in no fleet
     assert _raised() == []
