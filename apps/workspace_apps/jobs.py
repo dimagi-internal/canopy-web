@@ -38,7 +38,7 @@ from apps.agents.credentials import vault_members
 from apps.agents.models import Agent, AgentProject, Vault
 from apps.approvals import cards
 from apps.approvals import services as approvals
-from apps.harness import initiator
+from apps.harness import initiator, job_repos
 from apps.harness import services as harness
 from apps.harness.models import Turn
 from apps.harness.routing import EXECUTING
@@ -136,6 +136,10 @@ def request(inst: AppInstallation, name: str, spec: dict, rec: AppRecord, user) 
     agent = Agent.objects.filter(slug=spec["agent"], workspace_id=inst.workspace_id).first()
     if agent is None:
         raise JobRefused(f"this job runs as the agent '{spec['agent']}', which is not in {inst.workspace_id}")
+    try:   # whose repo it is, said in full: what the approver reads, and what an AWS role is bound to
+        spec = {**spec, "repo": job_repos.full_name(spec["repo"], agent)}
+    except job_repos.BadJobRepo as exc:
+        raise JobRefused(str(exc)) from None
     for role in [*spec["aws"]["while_approved"], *spec["aws"]["until_done"]]:
         if aws_role(role, app=_app(inst), repo=spec["repo"], job=spec["job"]) is None:
             raise JobRefused(f"canopy does not give this app's job the AWS role '{role}'")

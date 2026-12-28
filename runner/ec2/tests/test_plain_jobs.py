@@ -158,7 +158,7 @@ def test_spec_first_word_cannot_set_a_variable(runner):
 
 
 def test_spec_read_from_the_archive(runner):
-    data = runner._job_fetch_archive("tools", T1, None)
+    data = runner._job_fetch_archive("acme/tools", T1, None)
     assert runner._job_spec_from_archive(data, "sync").run == ["./sync.sh"]
     with pytest.raises(runner.JobRefused):
         runner._job_spec_from_archive(data, "absent")
@@ -168,7 +168,7 @@ def test_spec_missing_file_sentence(runner, origins):
     repo = origins / "tools"
     _git("rm", "-rq", ".canopy", cwd=repo)
     _commit(repo, "no jobs")
-    data = runner._job_fetch_archive("tools", T2, None)
+    data = runner._job_fetch_archive("acme/tools", T2, None)
     with pytest.raises(runner.JobRefused) as exc:
         runner._job_spec_from_archive(data, "sync")
     assert ".canopy/jobs.yaml" in str(exc.value)
@@ -181,7 +181,7 @@ def test_spec_that_is_a_link_refused(runner, origins):
     (repo / ".canopy" / "jobs.yaml").symlink_to("real.yaml")
     _git("add", "-A", cwd=repo)
     _commit(repo, "link")
-    data = runner._job_fetch_archive("tools", T1, None)
+    data = runner._job_fetch_archive("acme/tools", T1, None)
     with pytest.raises(runner.JobRefused) as exc:
         runner._job_spec_from_archive(data, "sync")
     assert "link" in str(exc.value)
@@ -204,66 +204,77 @@ def test_export_uses_main_not_a_branch(runner, origins):
     _git("checkout", "-q", "-b", "feature", cwd=repo)       # origin's HEAD is now feature
     (repo / "README.md").write_text("feature\n")
     _commit(repo, "feature")
-    assert _read(runner._job_fetch_archive("tools", T1, None), "README.md") == "main v1\n"
+    assert _read(runner._job_fetch_archive("acme/tools", T1, None), "README.md") == "main v1\n"
     # and a stale clone is brought forward: main moves on, a new job sees it
     _git("checkout", "-q", "main", cwd=repo)
     (repo / "README.md").write_text("main v2\n")
     _commit(repo, "v2")
-    assert _read(runner._job_fetch_archive("tools", T2, None), "README.md") == "main v2\n"
+    assert _read(runner._job_fetch_archive("acme/tools", T2, None), "README.md") == "main v2\n"
 
 
 def test_export_has_no_git_dir(runner):
-    names = _names(runner._job_fetch_archive("tools", T1, None))
+    names = _names(runner._job_fetch_archive("acme/tools", T1, None))
     assert ".canopy/jobs.yaml" in names
     assert not [n for n in names if n == ".git" or n.startswith(".git/")]
 
 
 def test_export_leaves_no_ref_behind(runner):
-    runner._job_fetch_archive("tools", T1, None)
-    clone = runner._repos_root() / ".clones" / "tools.git"
+    runner._job_fetch_archive("acme/tools", T1, None)
+    clone = runner._repos_root() / ".clones" / "acme.tools.git"
     refs = _git("for-each-ref", "refs/jobs", cwd=clone)
     assert refs == ""
 
 
 def test_failed_fetch_refuses_never_stale(runner, origins):
-    runner._job_fetch_archive("tools", T1, None)               # clone exists now
+    runner._job_fetch_archive("acme/tools", T1, None)               # clone exists now
     (origins / "tools").rename(origins / "gone")              # origin unreachable
     with pytest.raises(runner.JobRefused) as exc:
-        runner._job_fetch_archive("tools", T2, None)
+        runner._job_fetch_archive("acme/tools", T2, None)
     assert "latest" in str(exc.value)
 
 
 @pytest.mark.parametrize("env, said", [({}, True), ({"GH_TOKEN": "t"}, False)])
 def test_failed_first_clone_refuses_and_names_a_missing_login(runner, env, said):
     with pytest.raises(runner.JobRefused) as exc:
-        runner._job_fetch_archive("missing-repo", T1, {**os.environ, **env})
+        runner._job_fetch_archive("acme/missing-repo", T1, {**os.environ, **env})
     assert ("no GitHub login" in str(exc.value)) is said
 
 
-def test_a_repo_of_another_organisation_is_said_to_be_the_reason(runner, monkeypatch):
-    def not_found(repo, env=None):
-        raise RuntimeError("could not clone")
+def test_a_repo_that_cannot_be_read_is_named_in_full_and_no_other_is_tried(runner, monkeypatch):
+    asked = []
+    monkeypatch.setattr(runner, "_git_quiet", lambda *a, **k: asked.append(a) or False)
+    monkeypatch.setattr(runner, "REPO_URL_TEMPLATE", "https://github.com/{owner}/{repo}.git")
+    with pytest.raises(runner.JobRefused) as exc:
+        runner._job_fetch_archive("other-org/tool", T1, {"GH_TOKEN": "t"})
+    assert "other-org/tool" in str(exc.value) and "login may not include it" in str(exc.value)
+    assert [u for a in asked for u in a if "github.com" in u] == ["https://github.com/other-org/tool.git"]
 
-    monkeypatch.setattr(runner, "_repo_clone", not_found)
-    monkeypatch.setattr(runner, "REPO_URL_TEMPLATE", "https://github.com/our-org/{repo}.git")
-    with pytest.raises(runner.JobRefused) as exc:
-        runner._job_fetch_archive("their-tool", T1, {"GH_TOKEN": "t"})
-    assert "looked for our-org/their-tool" in str(exc.value) and "another organisation" in str(exc.value)
-    # An address that is no organisation's on GitHub may hold a login: none of it is said.
-    monkeypatch.setattr(runner, "REPO_URL_TEMPLATE", "https://user:secret@git.example/{repo}.git")
-    with pytest.raises(runner.JobRefused) as exc:
-        runner._job_fetch_archive("their-tool", T1, {"GH_TOKEN": "t"})
-    assert "looked for" not in str(exc.value) and "secret" not in str(exc.value)
+
+def test_two_organisations_repos_of_one_name_never_serve_each_others_code(runner, monkeypatch, origins, tmp_path):
+    for org in ("acme", "umbrella"):
+        repo = origins / org / "tools"
+        repo.parent.mkdir()
+        _git("clone", "-q", str(origins / "tools"), str(repo), cwd=tmp_path)
+        (repo / "README.md").write_text(f"{org}'s\n")
+        _commit(repo, org)
+    monkeypatch.setattr(runner, "REPO_URL_TEMPLATE", str(origins / "{owner}" / "{repo}"))
+    for turn, org in ((T1, "acme"), (T2, "umbrella"), (T1, "acme")):
+        assert _read(runner._job_fetch_archive(f"{org}/tools", turn, None), "README.md") == f"{org}'s\n"
+    # One this turn cannot read is refused, though the other organisation's is right here.
+    (origins / "umbrella").rename(origins / "private")
+    with pytest.raises(runner.JobRefused):
+        runner._job_fetch_archive("umbrella/tools", T2, None)
 
 
 def test_missing_main_refuses(runner, origins):
     repo = origins / "tools"
     _git("branch", "-m", "main", "trunk", cwd=repo)
     with pytest.raises(runner.JobRefused):
-        runner._job_fetch_archive("tools", T1, None)
+        runner._job_fetch_archive("acme/tools", T1, None)
 
 
-@pytest.mark.parametrize("repo", ["a/b", "..", ".", "", "x" * 101, "-rf", "a b", "../x", "x.git",
+@pytest.mark.parametrize("repo", ["tools", "a/b/c", "a/..", "a/.", "/b", "a/", "u:p@a/b", "a.b/c", "canopy:41",
+                                  "a/b.git", "github.com/a/b", "a/b\n", "a\n/b", "..", ".", "", "a/" + "x" * 101, "-rf", "a b", "../x", "x.git",
                                   "https://evil/x", "a;b", "repo\n"])
 def test_bad_repo_name_never_reaches_git(runner, monkeypatch, repo):
     def boom(*a, **k):
@@ -281,7 +292,7 @@ def test_bad_repo_name_never_reaches_git(runner, monkeypatch, repo):
                                      T1 + "\n", "AAAAAAAA-1111-4111-8111-111111111111", T1.replace("-", "")])
 def test_bad_turn_id_never_becomes_a_path(runner, monkeypatch, turn_id):
     with pytest.raises(runner.JobRefused):
-        runner._job_fetch_archive("tools", turn_id, None)
+        runner._job_fetch_archive("acme/tools", turn_id, None)
 
 
 def test_export_refuses_a_symlink_pointing_out(runner, origins):
@@ -290,7 +301,7 @@ def test_export_refuses_a_symlink_pointing_out(runner, origins):
     _git("add", "-A", cwd=repo)
     _commit(repo, "link")
     with pytest.raises(runner.JobRefused) as exc:
-        runner._job_fetch_archive("tools", T1, None)
+        runner._job_fetch_archive("acme/tools", T1, None)
     assert "link" in str(exc.value)
 
 
@@ -299,7 +310,7 @@ def test_export_keeps_a_symlink_within_the_checkout(runner, origins):
     (repo / "latest.md").symlink_to("README.md")
     _git("add", "-A", cwd=repo)
     _commit(repo, "inner link")
-    assert "latest.md" in _names(runner._job_fetch_archive("tools", T1, None))
+    assert "latest.md" in _names(runner._job_fetch_archive("acme/tools", T1, None))
 
 
 def _tar(*members):
@@ -433,7 +444,7 @@ def test_switch_is_on_and_nothing_is_reported_until_checked(cloud_runner):
 
 def test_repo_clone_refuses_a_trailing_newline(cloud_runner):
     with pytest.raises(ValueError):
-        cloud_runner._repo_clone("repo\n")
+        cloud_runner._repo_clone("acme/repo\n")
 
 
 def test_a_box_without_pyyaml_never_reports_jobs(can, monkeypatch):
@@ -688,7 +699,7 @@ def _define(mod, run, *, files=None, timeout=None):
 
 def _go(mod, turn_id=T1):
     out = []
-    ok, text = mod._run_job("r1", {"id": turn_id, "agent_slug": "eva", "job": "sync", "job_repo": "tools"},
+    ok, text = mod._run_job("r1", {"id": turn_id, "agent_slug": "eva", "job": "sync", "job_repo": "acme/tools"},
                             lambda events: out.extend(events))
     return ok, text, out
 
@@ -857,7 +868,7 @@ def test_scrubber_keeps_a_character_split_across_chunks(jobs):
 
 
 def _exported(mod):
-    data = mod._job_fetch_archive("tools", T1, None)
+    data = mod._job_fetch_archive("acme/tools", T1, None)
     holder = mod._job_broker_hold(data, T1)
     mod._box.holders.append(holder)
 
@@ -1025,7 +1036,7 @@ def test_a_failing_emit_never_costs_the_job(jobs):
 
     def down(events):
         raise OSError("canopy-web is away")
-    ok, _ = jobs._run_job("r1", {"id": T1, "agent_slug": "eva", "job": "sync", "job_repo": "tools"}, down)
+    ok, _ = jobs._run_job("r1", {"id": T1, "agent_slug": "eva", "job": "sync", "job_repo": "acme/tools"}, down)
     assert ok is True
 
 
@@ -1134,7 +1145,7 @@ def test_restart_sweep_does_nothing_on_a_box_without_the_user(jobs, monkeypatch)
 
 def _state(mod, tmp_path, monkeypatch, **fields):
     monkeypatch.setattr(mod, "TURN_STATE_ROOT", tmp_path / "state")
-    mod._update_turn_state(T1, turn={"id": T1, "agent_slug": "eva", "job": "sync", "job_repo": "tools"},
+    mod._update_turn_state(T1, turn={"id": T1, "agent_slug": "eva", "job": "sync", "job_repo": "acme/tools"},
                            runner_id="r1", phase="setup", adoptable=False, **fields)
 
 
@@ -1162,7 +1173,7 @@ def test_a_job_turn_is_never_adoptable_and_pins_the_updater(jobs, monkeypatch, t
     monkeypatch.setattr(jobs, "_IN_FLIGHT", {})
     monkeypatch.setattr(jobs, "_run_turn", lambda *a, **k: None)
     monkeypatch.setattr(jobs, "_lifecycle", lambda *a, **k: None)
-    assert jobs._start_turn("r1", {"id": T1, "agent_slug": "eva", "job": "sync", "job_repo": "tools"})
+    assert jobs._start_turn("r1", {"id": T1, "agent_slug": "eva", "job": "sync", "job_repo": "acme/tools"})
     state = jobs._read_json(tmp_path / "state" / T1 / "turn.json")
     assert state["adoptable"] is False and state["turn"]["job"] == "sync"
     jobs._IN_FLIGHT.update({T1: None})
@@ -1189,7 +1200,7 @@ def seam(turn_cr, monkeypatch, tmp_path):  # noqa: F811
     return mod, calls
 
 
-JOB_TURN = {"id": T1, "agent_slug": "eva", "job": "sync", "job_repo": "tools", "prompt": "",
+JOB_TURN = {"id": T1, "agent_slug": "eva", "job": "sync", "job_repo": "acme/tools", "prompt": "",
             "caller_context": {"profile": "full", "capability": None}}
 
 
@@ -1667,7 +1678,7 @@ def app_job(jobs, monkeypatch):
 
 def _go_app(mod, ref={"app_job": 7}):
     out = []
-    ok, text = mod._run_job("r1", {"id": T1, "agent_slug": "eva", "job": "sync", "job_repo": "tools", "origin_ref": ref},
+    ok, text = mod._run_job("r1", {"id": T1, "agent_slug": "eva", "job": "sync", "job_repo": "acme/tools", "origin_ref": ref},
                             out.extend)
     return ok, text, out
 
@@ -1810,6 +1821,6 @@ def test_a_draft_under_test_is_given_no_token(seam, monkeypatch):
 
 def test_a_box_says_it_tests_drafts_exactly_while_it_runs_jobs(can, monkeypatch):
     can._apply_job_cap()
-    assert can.RUNNER_CAPS["definition_checks"] is True
+    assert can.RUNNER_CAPS["definition_checks"] is True and can.RUNNER_CAPS["job_repo_owner"] is True
     can._job_drop_capability("wedged")
-    assert can.RUNNER_CAPS["definition_checks"] is False
+    assert can.RUNNER_CAPS["definition_checks"] is False and can.RUNNER_CAPS["job_repo_owner"] is False

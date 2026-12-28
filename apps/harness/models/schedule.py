@@ -83,7 +83,7 @@ class AgentSchedule(models.Model):
     # box, with no model, instead of seeding a prompt. Both or neither. The turn it
     # fires carries both and an empty prompt, and goes only to a box that can run it.
     job = models.CharField(max_length=64, blank=True, default="", db_default="")
-    job_repo = models.CharField(max_length=100, blank=True, default="", db_default="")
+    job_repo = models.CharField(max_length=140, blank=True, default="", db_default="")
     cron = models.CharField(max_length=120, blank=True,
                             help_text="5-field cron expression, e.g. '0 9 * * 5' (cron kind only)")
     # inbound_mail only: the sender this trigger answers to. Mail from it fires the

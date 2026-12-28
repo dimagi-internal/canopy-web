@@ -230,7 +230,7 @@ export function TriggerEditor({
               id="trigger-job-repo"
               value={jobRepo}
               onChange={(e) => setJobRepo(e.target.value)}
-              placeholder="canopy-salesforce"
+              placeholder="our-repo or owner/our-repo"
               className="mb-3 w-full font-mono"
             />
             <label htmlFor="trigger-job-name" className="mb-1 block text-[11px] text-muted-foreground">Which job</label>
@@ -248,7 +248,7 @@ export function TriggerEditor({
               Jobs can reach the public internet, but not private addresses inside our network.
             </p>
             <p className="mb-3 text-[11px] text-muted-foreground">
-              The repo must belong to the organisation the machine gets its code from: another organisation's can't run.
+              {`A name alone is a repo of ${who}'s own GitHub organisation. For any other, write owner/name.`}
             </p>
           </>
         ) : (

@@ -377,7 +377,7 @@ adds or changes a job is an admin's to publish.
   reads the approved values, and an edit before the yes makes it fail. One run of a job is open at a time.
 - **What the yes unlocks**, for the one turn running that run, on the machine holding it: the **locked vaults**
   (`Vault.approved_jobs_only`, [vault.md](vault.md) § Workspace vaults) attached to the project in `vault_project`, and
-  AWS roles by name. `settings.CANOPY_APP_JOB_AWS_ROLES` binds each role to one app and one repo's job; an app cannot
+  AWS roles by name. `settings.CANOPY_APP_JOB_AWS_ROLES` binds each role to one app and one repo's job (`owner/name`; a manifest's bare `repo` is one of its agent's own organisation, written out in `spec`); an app cannot
   name its way to another's, and each role's own trust policy names canopy-web's task role.
 - **It ends twice.** Roles in `aws.while_approved` stop at the approved time (AWS's shortest session is 15 minutes, so the
   last keys can outlast it by up to that). The vaults and `aws.until_done`, which should only be able to clean up, last until the

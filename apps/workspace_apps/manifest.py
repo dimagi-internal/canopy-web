@@ -108,6 +108,7 @@ from typing import Any
 from apps.connections import declarations
 from apps.dynamic_views import catalog as dv_catalog
 from apps.dynamic_views import services as dv_services
+from apps.harness import job_repos
 from apps.workspaces import permissions as perms
 
 from . import browser, bundles, relative_dates, samples, scope
@@ -1391,9 +1392,8 @@ def _validate_ai(raw) -> dict | None:
     return {"purpose": purpose}
 
 
-#: A plain job's name in a repo's `.canopy/jobs.yaml`, and a repo's bare name.
+#: A plain job's name in a repo's `.canopy/jobs.yaml`. Its repo's shape is `harness.job_repos`'s.
 _JOB = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _ROLE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 MAX_JOB_HOURS = 8
 _JOB_KEYS = {"agent", "repo", "job", "collection", "role", "hours_field", "max_hours", "vault_project", "aws", "running",
@@ -1420,9 +1420,11 @@ def _validate_jobs(raw, roles: dict, collections: dict, actions: dict) -> dict:
             _fail(where, "must be an object, under an identifier")
         if set(spec) - _JOB_KEYS:
             _fail(where, f"unknown: {', '.join(sorted(set(spec) - _JOB_KEYS))}")
-        for k, rx, words in (("agent", KEY, "an agent's slug"), ("job", _JOB, "a job's name in the repo's .canopy/jobs.yaml"),
-                             ("repo", _REPO, "a repo's bare name")):
-            if not isinstance(spec.get(k), str) or not rx.fullmatch(spec[k]):
+        for k, ok, words in (("agent", KEY.fullmatch, "an agent's slug"),
+                             ("job", _JOB.fullmatch, "a job's name in the repo's .canopy/jobs.yaml"),
+                             ("repo", job_repos.is_shape, "a GitHub repo: owner/name, or the name of one of the "
+                                                          "agent's own organisation")):
+            if not isinstance(spec.get(k), str) or not ok(spec[k]):
                 _fail(f"{where}.{k}", f"must be {words}")
         coll = spec.get("collection")
         if coll not in collections:

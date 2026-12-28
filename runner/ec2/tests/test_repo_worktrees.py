@@ -76,17 +76,17 @@ def test_a_project_session_keeps_one_worktree_across_turns(runner):
 # ── canopy-repo-worktree: an agent's own checkout of another repo ────────────
 
 def test_repo_worktree_is_keyed_and_stable(runner):
-    a = runner.repo_worktree("canopy-web", "sess-hal")
+    a = runner.repo_worktree("dimagi-internal/canopy-web", "sess-hal")
     assert (a / "README.md").read_text() == "v1\n"
-    assert runner.repo_worktree("canopy-web", "sess-hal") == a
-    assert runner.repo_worktree("canopy-web", "sess-ada") != a
+    assert runner.repo_worktree("dimagi-internal/canopy-web", "sess-hal") == a
+    assert runner.repo_worktree("dimagi-internal/canopy-web", "sess-ada") != a
 
 
 def test_repo_worktree_follows_origin_when_clean(runner, origins):
-    a = runner.repo_worktree("canopy-web", "k")
+    a = runner.repo_worktree("dimagi-internal/canopy-web", "k")
     (origins / "canopy-web" / "README.md").write_text("v2\n")
     _commit(origins / "canopy-web", "v2")
-    runner.repo_worktree("canopy-web", "k")
+    runner.repo_worktree("dimagi-internal/canopy-web", "k")
     assert (a / "README.md").read_text() == "v2\n"
 
 
@@ -94,18 +94,18 @@ def test_repo_worktree_never_moves_a_branch_with_work_on_it(runner, origins):
     # A clean status is not "no work": a turn that committed on a branch has a
     # clean tree and unpushed commits. Detaching it to origin/main mid-turn
     # would yank the agent off its own branch.
-    a = runner.repo_worktree("canopy-web", "k")
+    a = runner.repo_worktree("dimagi-internal/canopy-web", "k")
     _git("checkout", "-qb", "feature", cwd=a)
     (a / "README.md").write_text("mine\n")
     _commit(a, "mine")
     (origins / "canopy-web" / "README.md").write_text("v2\n")
     _commit(origins / "canopy-web", "v2")
-    runner.repo_worktree("canopy-web", "k")
+    runner.repo_worktree("dimagi-internal/canopy-web", "k")
     assert _git("rev-parse", "--abbrev-ref", "HEAD", cwd=a) == "feature"
     assert (a / "README.md").read_text() == "mine\n"
 
 
-@pytest.mark.parametrize("bad", ["", "..", "../etc", "a/b", "-rf", "x.git", "a b"])
+@pytest.mark.parametrize("bad", ["", "..", "../etc", "bare", "a/b/c", "a/..", "-rf", "x.git", "a/x.git", "a b"])
 def test_repo_worktree_refuses_a_name_that_is_not_a_repo(runner, bad):
     with pytest.raises(ValueError):
         runner.repo_worktree(bad, "k")
@@ -115,7 +115,7 @@ def test_the_cli_prints_the_turns_own_worktree(runner, monkeypatch, capsys):
     monkeypatch.setenv("CANOPY_REPO_WORKTREE_KEY", "sess-hal")
     assert runner._repo_worktree_cli(["canopy-web"]) == 0
     printed = capsys.readouterr().out.strip()
-    assert printed == str(runner.repo_worktree("canopy-web", "sess-hal"))
+    assert printed == str(runner.repo_worktree("dimagi-internal/canopy-web", "sess-hal"))
 
 
 def test_the_cli_refuses_without_a_turn_key(runner, monkeypatch, capsys):
@@ -124,11 +124,64 @@ def test_the_cli_refuses_without_a_turn_key(runner, monkeypatch, capsys):
     assert "CANOPY_REPO_WORKTREE_KEY" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("said, owner, repo", [
+    ("tools", "acme", "acme/tools"),                              # the agent's own organisation
+    ("other/tools", "acme", "other/tools"),
+    ("canopy-web", "acme", "dimagi-internal/canopy-web"),         # canopy's own source, whoever asks
+])
+def test_a_bare_name_is_the_agents_own_organisations(runner, said, owner, repo):
+    assert runner._full_repo_name(said, owner) == repo
+
+
+def test_a_bare_name_with_no_organisation_is_asked_about(runner, monkeypatch, capsys):
+    monkeypatch.setenv("CANOPY_REPO_WORKTREE_KEY", "k")
+    monkeypatch.delenv("CANOPY_REPO_OWNER", raising=False)
+    assert runner._repo_worktree_cli(["tools"]) == 1
+    assert "owner/tools" in capsys.readouterr().err
+
+
+def _as_before(runner, origins, name="canopy-web", key="sess-1"):
+    """The box as an older runner left it: a clone and a checkout named by the bare name alone."""
+    root = runner._repos_root()
+    clone, path = root / ".clones" / f"{name}.git", root / name / key
+    clone.parent.mkdir(parents=True)
+    _git("clone", "-q", "--bare", str(origins / name), str(clone), cwd=root)
+    _git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*", cwd=clone)
+    _git("fetch", "-q", cwd=clone)
+    _git("worktree", "add", "-q", "--detach", str(path), "origin/main", cwd=clone)
+    return clone, path
+
+
+def test_a_conversation_keeps_the_checkout_and_work_it_had(runner, origins):
+    old, path = _as_before(runner, origins)
+    _git("checkout", "-qb", "feature", cwd=path)
+    (path / "README.md").write_text("mine\n")
+    assert runner.repo_worktree("dimagi-internal/canopy-web", "sess-1") == path
+    assert not old.exists() and (path / "README.md").read_text() == "mine\n"
+    assert _git("rev-parse", "--abbrev-ref", "HEAD", cwd=path) == "feature"
+    # A new conversation's says the owner.
+    assert runner.repo_worktree("dimagi-internal/canopy-web", "s2").parent.name == "dimagi-internal.canopy-web"
+
+
+def test_another_organisations_repo_never_takes_over_an_old_clone(runner, origins, monkeypatch):
+    old, path = _as_before(runner, origins)
+    theirs = origins / "acme" / "canopy-web"
+    theirs.parent.mkdir()
+    _git("clone", "-q", str(origins / "canopy-web"), str(theirs), cwd=origins)
+    (theirs / "README.md").write_text("acme's\n")
+    _commit(theirs, "acme")
+    monkeypatch.setattr(runner, "REPO_URL_TEMPLATE", str(origins / "{owner}" / "{repo}"))
+    a = runner.repo_worktree("acme/canopy-web", "sess-1")
+    assert a != path and (a / "README.md").read_text() == "acme's\n"
+    assert old.is_dir() and (path / "README.md").read_text() == "v1\n"
+
+
 def test_a_turn_is_handed_its_worktree_key(runner):
     assert runner._repo_worktree_env(_project_turn("sess-9"), "tid-0001") == {
-        "CANOPY_REPO_WORKTREE_KEY": "sess-9"}
-    assert runner._repo_worktree_env({"agent_slug": "hal"}, "abcdef12-rest") == {
-        "CANOPY_REPO_WORKTREE_KEY": "abcdef12"}
+        "CANOPY_REPO_WORKTREE_KEY": "sess-9", "CANOPY_REPO_OWNER": ""}
+    assert runner._repo_worktree_env(
+        {"agent_slug": "bot", "definition": {"source": "repo", "repo": "acme/bot"}}, "abcdef12-rest") == {
+        "CANOPY_REPO_WORKTREE_KEY": "abcdef12", "CANOPY_REPO_OWNER": "acme"}
 
 
 def test_the_helper_is_installed_on_path(runner, tmp_path):

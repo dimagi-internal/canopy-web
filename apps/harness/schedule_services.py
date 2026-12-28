@@ -25,7 +25,7 @@ from apps.agents.models import Agent
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import clis, schedule_hooks, schedule_turns, triggers, turn_asker
+from . import clis, job_repos, schedule_hooks, schedule_turns, triggers, turn_asker
 from .models import AgentSchedule, Turn
 from .schedule_turns import fire_after_of
 from .session_ownership import Declared, own
@@ -95,18 +95,17 @@ def one_off_cron(when: dt.datetime, tz_name: str) -> str:
 
 #: A job's name: a key of the repo's `.canopy/jobs.yaml`. The box that runs it checks the same shape.
 JOB_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-#: The repo it lives in: a bare name, never a path or URL (the box builds the URL itself).
-JOB_REPO = re.compile(r"[A-Za-z0-9._-]{1,100}")
 #: A job may run up to 120 minutes; a shorter grace would release it as missed while it runs.
 JOB_MIN_GRACE_MINUTES = 125
 
 
-def validate_job(job: str, job_repo: str) -> tuple[str, str]:
-    """A schedule's plain job: both a name and a repo, or neither. Returns them stripped.
+def validate_job(job: str, job_repo: str, agent) -> tuple[str, str]:
+    """A schedule's plain job: both a name and a repo, or neither. Returns them stripped, the
+    repo as `owner/name` (`job_repos.full_name`: a bare name is one of `agent`'s organisation).
 
     canopy-web only ever stores these two names; the command comes from the repo, read by
     the box. So the shapes are the whole defence against a name meaning more than it
-    says: no `/`, no `..`, no URL."""
+    says: no path, no `..`, no URL."""
     job, job_repo = (job or "").strip(), (job_repo or "").strip()
     if not job and not job_repo:
         return "", ""
@@ -116,14 +115,13 @@ def validate_job(job: str, job_repo: str) -> tuple[str, str]:
         raise InvalidSchedule(
             "a job's name is lower-case letters, digits, '-' and '_' (up to 64), "
             "starting with a letter or digit")
-    if job_repo in (".", "..") or not JOB_REPO.fullmatch(job_repo):
-        raise InvalidSchedule(
-            "a job's repo is just the repo's name (letters, digits, '.', '-' and '_'), "
-            "not a path or a link")
-    return job, job_repo
+    try:
+        return job, job_repos.full_name(job_repo, agent)
+    except job_repos.BadJobRepo as exc:
+        raise InvalidSchedule(str(exc)) from None
 
 
-def _apply_job(fields: dict, *, current: AgentSchedule | None) -> dict:
+def _apply_job(fields: dict, agent, *, current: AgentSchedule | None) -> dict:
     """Reconcile a payload's job fields with the schedule's. A job schedule needs no
     prompt, only runs from a cron trigger, always routes `cloud_only`, and has a grace
     long enough that a 120-minute job is not released as missed while it runs."""
@@ -131,7 +129,7 @@ def _apply_job(fields: dict, *, current: AgentSchedule | None) -> dict:
     kind = fields.get("kind") or (current.kind if current else AgentSchedule.CRON)
     job, job_repo = validate_job(
         fields.get("job", current.job if current else ""),
-        fields.get("job_repo", current.job_repo if current else ""))
+        fields.get("job_repo", current.job_repo if current else ""), agent)
     if not job:
         if "job" in fields or "job_repo" in fields:
             fields["job"], fields["job_repo"] = "", ""
@@ -237,7 +235,7 @@ def _apply_mail(fields: dict, *, current: AgentSchedule | None) -> dict:
     return fields
 
 
-def _apply_kind(fields: dict, *, current: AgentSchedule | None = None) -> dict:
+def _apply_kind(fields: dict, agent, *, current: AgentSchedule | None = None) -> dict:
     """Kind, turn mode and the per-kind shape. A trigger's kind is fixed once made."""
     fields = dict(fields)
     if current is not None:
@@ -257,7 +255,7 @@ def _apply_kind(fields: dict, *, current: AgentSchedule | None = None) -> dict:
         fields.pop("sender_address", None)
         fields.pop("subject_pattern", None)
         fields.pop("mail_quiet_minutes", None)
-        fields = _apply_job(fields, current=current)
+        fields = _apply_job(fields, agent, current=current)
         prompt = fields.get("prompt", current.prompt if current else "")
         if not (prompt or "").strip() and not fields.get("job", current.job if current else ""):
             raise InvalidSchedule("a cron trigger needs a prompt")
@@ -462,7 +460,7 @@ def create_schedule(
     `triggers.may_set_up`; its creator, whose authority it fires with, is the person who
     asked for it (`_creator`)."""
     agent = _resolve_agent(user, agent_slug, workspace_slug=workspace_slug)
-    fields = _apply_kind(fields)
+    fields = _apply_kind(fields, agent)
     _check_may_set_up(user, agent, kind=fields["kind"], turn_mode=fields.get("turn_mode") or "",
                       job=bool(fields.get("job")))
     _check_cli(agent, fields)
@@ -514,7 +512,7 @@ def update_schedule(
     )
     _check_may_set_up(user, schedule.agent, kind=schedule.kind, turn_mode=schedule.turn_mode,
                       job=bool(schedule.job))
-    fields = _apply_kind(fields, current=schedule)
+    fields = _apply_kind(fields, schedule.agent, current=schedule)
     _check_may_set_up(user, schedule.agent, kind=schedule.kind,
                       turn_mode=fields.get("turn_mode", schedule.turn_mode) or "",
                       job=bool(fields.get("job", schedule.job)))
