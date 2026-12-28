@@ -16,7 +16,6 @@ import logging
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 
 from apps.workspaces import testpeople
@@ -102,26 +101,27 @@ KINDS = (TURN_ENQUEUED, TURN_FINISHED, CHAT_SESSION_CREATED, CHAT_MESSAGE, SETTI
          BRAIN_FINDING_REOPENED, PAGE_VIEW)
 
 
+_is_agent_account = None
+
+
+def register_agent_account(fn) -> None:
+    """`fn(user) -> bool`: whether an account is an agent's. Filled by `agents`, which this layer may not import."""
+    global _is_agent_account
+    _is_agent_account = fn
+
+
 def _actor_kind(actor, agent=None) -> str:
     """Who `actor` is: an agent's own canopy login is the agent — Ada sending Hal work
-    is not a person, whichever agent the fact is about. That is `Agent.user`, or the
-    account at the agent's own address when nobody linked the two (never its owner's
-    address; `Agent.email` is free text, so this decides a count and no access). No actor,
-    or a connected system's account (`ANALYTICS_SERVICE_ACCOUNTS`), is the system.
-    Everyone else is a person."""
-    from apps.agents.models import Agent
-
+    is not a person, whichever agent the fact is about (`register_agent_account`).
+    No actor, or a connected system's account (`ANALYTICS_SERVICE_ACCOUNTS`), is the
+    system. Everyone else is a person."""
     if actor is None:
         return Activity.SYSTEM
     if agent is not None and agent.is_own_login(actor):
         return Activity.AGENT
-    email = (actor.email or "").lower()
-    if email and email in {a.lower() for a in settings.ANALYTICS_SERVICE_ACCOUNTS}:
+    if (actor.email or "").lower() in {a.lower() for a in settings.ANALYTICS_SERVICE_ACCOUNTS}:
         return Activity.SYSTEM
-    is_agent = Q(user_id=actor.pk)
-    if email:
-        is_agent |= Q(email__iexact=email) & (Q(owner=None) | ~Q(owner_id=actor.pk))
-    return Activity.AGENT if Agent.objects.filter(is_agent).exists() else Activity.USER
+    return Activity.AGENT if _is_agent_account and _is_agent_account(actor) else Activity.USER
 
 
 def reclassify() -> int:

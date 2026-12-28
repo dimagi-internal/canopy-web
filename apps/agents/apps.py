@@ -12,6 +12,9 @@ class AgentsConfig(AppConfig):
         from apps.events import audit  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
 
         audit.register_workspace_resolver("agents", _audit_workspace)
+        from apps.events import activity  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        activity.register_agent_account(_is_agent_account)
         from apps.events import services as events  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
 
         events.keep("agents.aws", "who was given AWS keys, for which role and when (apps/agents/api_aws.py)")
@@ -65,6 +68,20 @@ class AgentsConfig(AppConfig):
         from .credentials import rotation_campaigns  # noqa: PLC0415 — ready(): kept beside the job it registers
 
         ticks.register("agents.rotation_campaigns", _rotation_campaigns, rotation_campaigns.interval_s)
+
+
+def _is_agent_account(user) -> bool:
+    """Whether an account is an agent's, for counting people (`events.activity`): its canopy login
+    (`Agent.user`), or the account at its own address when nobody linked the two — never its owner's.
+    `Agent.email` is free text, so this decides a count and never access."""
+    from django.db.models import Q  # noqa: PLC0415 — a hook: imported once the app is ready
+
+    from .models import Agent  # noqa: PLC0415 — models load only after the app registry
+
+    theirs = Q(user_id=user.pk)
+    if user.email:
+        theirs |= Q(email__iexact=user.email) & (Q(owner=None) | ~Q(owner_id=user.pk))
+    return Agent.objects.filter(theirs).exists()
 
 
 def _make_vault(sender, instance, created, raw=False, **kwargs) -> None:
