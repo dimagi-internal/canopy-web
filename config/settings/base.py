@@ -1105,7 +1105,8 @@ WORKSPACE_APPS_FROM_ADDRESS = env("WORKSPACE_APPS_FROM_ADDRESS", default="apps@c
 WORKSPACE_APPS_SES_CONFIGURATION_SET = env("WORKSPACE_APPS_SES_CONFIGURATION_SET", default=MAIL_CONFIGURATION_SET)
 # Who is emailed when someone sends suggested edits on a review (apps/reviews/notify.py).
 # ACE runs the DDD loops that post these reviews, so it reads them for now; the person
-# who sent the suggestions is cc'd. Comma-separated to widen it without a deploy of code.
+# who sent the suggestions is cc'd. Only those with a login in the review's own organisation are
+# mailed; a review of any other goes to its owner. Comma-separated to widen it without a deploy of code.
 REVIEW_SUGGESTION_NOTIFY_TO = env.list("REVIEW_SUGGESTION_NOTIFY_TO", default=["ace@dimagi-ai.com"])
 # Who reads access requests from the public site's request-access form
 # (apps/beta_requests). Empty = record them without mailing anyone.

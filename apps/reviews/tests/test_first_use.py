@@ -160,6 +160,7 @@ def jj_review(db):
     """Posted by someone OTHER than ACE — the email still goes to ACE (the setting),
     not to whoever owns the review."""
     jj = _user("jj@dimagi.com", WorkspaceMembership.EDITOR)
+    _user("ace@dimagi-ai.com", WorkspaceMembership.EDITOR)
     r = ReviewRequest.objects.create(
         owner=jj, run_id=REQ["run_id"], gate="concept_change", request_json=REQ,
         visibility="link", workspace=a_workspace(), narrative_slug="chlorine-dispenser-walkthroughs",
@@ -214,7 +215,35 @@ def test_guest_without_email_still_notifies_ace(jj_review):
 
 
 @pytest.mark.django_db
+def test_another_organisations_review_goes_to_its_owner_not_to_ace(jj_review):
+    theirs = a_workspace("elsewhere")
+    owner = User.objects.create_user(username="o@example.org", email="o@example.org")
+    ensure_member(theirs, owner, WorkspaceMembership.OWNER)
+    ReviewRequest.objects.filter(pk=jj_review.pk).update(workspace=theirs, owner=owner)
+    mail.outbox.clear()
+    Client().post(
+        f"{BASE}/{jj_review.id}/suggest/?t={jj_review.share_token}",
+        data={"response_json": EDIT, "email": "guest@example.com"}, content_type="application/json",
+    )
+    m = mail.outbox[0]
+    assert m.to == ["o@example.org"] and m.cc == ["guest@example.com"]
+
+
+@pytest.mark.django_db
+def test_a_watcher_elsewhere_in_the_same_organisation_is_told(jj_review):
+    team = a_workspace("unit", parent=a_workspace())
+    ReviewRequest.objects.filter(pk=jj_review.pk).update(workspace=team)
+    mail.outbox.clear()
+    Client().post(
+        f"{BASE}/{jj_review.id}/suggest/?t={jj_review.share_token}",
+        data={"response_json": EDIT}, content_type="application/json",
+    )
+    assert mail.outbox[0].to == ["ace@dimagi-ai.com"]
+
+
+@pytest.mark.django_db
 def test_recipient_is_a_setting(jj_review, settings):
+    _user("someone@dimagi.com", WorkspaceMembership.VIEWER)
     settings.REVIEW_SUGGESTION_NOTIFY_TO = ["someone@dimagi.com", "ace@dimagi-ai.com"]
     mail.outbox.clear()
     Client().post(
