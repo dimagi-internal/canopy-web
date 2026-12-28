@@ -125,11 +125,15 @@ class MailboxListOut(StrictModel):
 
 class RunnerMailboxOut(StrictModel):
     """A mailbox a runner may read: which address, for which agent, and the
-    topic to arm its watch on (blank = this workspace arms no watches)."""
+    topic to arm its watch on (blank = this workspace arms no watches).
+
+    `serves`: whether the runner named in `?runner=` may use this agent's saved logins;
+    null when the caller named none of its own runners."""
 
     address: str
     agent_slug: str = ""
     watch_topic: str
+    serves: bool | None = None
 
 
 class RunnerMailboxListOut(StrictModel):

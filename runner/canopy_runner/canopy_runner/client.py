@@ -74,6 +74,8 @@ class Client:
         self._token = token
         # (fetched_at monotonic, rows) of the last `runner_mailboxes` answer.
         self._mailboxes: tuple[float, list[dict]] | None = None
+        # This box's id, once the loop knows it: `runner_mailboxes` names it.
+        self.runner_id = ""
         # The `/sync` answer the drains read while canopy-web serves it
         # (runner_sync.py); None (or inactive) = each drain asks its own route.
         self.sync_box = None
@@ -658,7 +660,9 @@ class Client:
         return {**(payload or {}), "_created": status == 201}
 
     def runner_mailboxes(self) -> list[dict]:
-        """[{address, agent_slug, watch_topic}] — every mailbox this box may read.
+        """[{address, agent_slug, watch_topic, serves}] — every mailbox this box may read.
+        `serves` False: canopy would refuse this box the agent's saved logins (absent or
+        None: an older server, or no `runner_id` — not known).
 
         The mailbox probe takes each row as a candidate; the watch re-arm takes
         only rows with a topic. Topics are served from each workspace's
@@ -674,7 +678,8 @@ class Client:
         now = time.monotonic()
         if self._mailboxes is not None and now - self._mailboxes[0] < MAILBOXES_TTL_SECONDS:
             return list(self._mailboxes[1])
-        _status, payload = self._call_api("/inbound/runner-mailboxes", method="GET")
+        named = f"?runner={self.runner_id}" if self.runner_id else ""
+        _status, payload = self._call_api(f"/inbound/runner-mailboxes{named}", method="GET")
         rows = (payload or {}).get("items", []) if isinstance(payload, dict) else []
         self._mailboxes = (now, rows)
         return list(rows)

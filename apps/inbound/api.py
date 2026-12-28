@@ -31,6 +31,7 @@ import base64
 import binascii
 import json
 import logging
+import uuid
 
 from django.http import HttpRequest
 from ninja import Router
@@ -39,6 +40,8 @@ from ninja.errors import HttpError
 from apps.agents.models import Agent
 from apps.api.auth import session_auth
 from apps.api.route_gates import gate
+from apps.harness import device_keys, routing
+from apps.harness.models import Runner
 from apps.inbound import services
 from apps.inbound.models import InboundMailbox
 from apps.inbound.schemas import (
@@ -260,7 +263,7 @@ def delete_mailbox(request: HttpRequest, workspace: str, mailbox_id: int):
 @router.get("/runner-mailboxes", response=RunnerMailboxListOut,
             summary="Mailboxes this caller may read, and the topic to arm each on")
 @gate("member")  # every workspace the caller is in
-def runner_mailboxes(request: HttpRequest) -> dict:
+def runner_mailboxes(request: HttpRequest, runner: uuid.UUID | None = None) -> dict:
     """Every enabled mailbox in the caller's workspaces, with its agent and topic.
 
     Two readers. The runner's mailbox PROBE takes every row as a candidate and
@@ -270,6 +273,9 @@ def runner_mailboxes(request: HttpRequest) -> dict:
     hand-written into every runner's config, and serving it here makes the UI the
     single place it is set. A row with no topic is in a workspace that arms no
     watches, and is still a mailbox worth reading.
+
+    `?runner=<id>`, one of the caller's own, adds `serves` to each row: whether that
+    runner may use the agent's saved logins. It asks for none it may not use.
     """
     slugs = wsvc.user_workspace_slugs(request.user)
     qs = (
@@ -281,10 +287,14 @@ def runner_mailboxes(request: HttpRequest) -> dict:
         cfg.workspace_id: cfg.watch_topic
         for cfg in services.configs_for(slugs)
     }
+    mailboxes = list(qs)
+    box = Runner.objects.filter(pk=runner, owner=request.user).first() if runner else None
+    facts = routing.ServingFacts([box], [mb.agent for mb in mailboxes]) if box else None
     return {"items": [
         {"address": mb.address, "agent_slug": mb.agent.slug,
-         "watch_topic": topics.get(mb.agent.workspace_id, "")}
-        for mb in qs
+         "watch_topic": topics.get(mb.agent.workspace_id, ""),
+         "serves": device_keys.runner_serves_agent(box, mb.agent, facts) if box else None}
+        for mb in mailboxes
     ]}
 
 
