@@ -10,7 +10,7 @@ What is an access rule is declared below: RULE_FILES, every `access.py` and `gat
 there named `may_…` or `can_…` (the names this code gives the question "may this person do that"), and the gate of
 a route or tool that already exists. Only code counts: a comment, a docstring or a moved line is no change. So a new
 rule in a new file is caught by its name: call it `may_…`, or list its file. What a rule calls elsewhere under
-another name is not seen.
+another name is not seen, nor a gate altered as its view is renamed.
 
 The review is a section of the pull request's text that carries a fingerprint of the changed rules as they are
 now. Change a rule again and the fingerprint moves, so a review of an earlier version does not count; a rebase
@@ -99,7 +99,7 @@ MAY = re.compile(r"^_?(may|can)(_\w+)?$")
 #: Who may call each tool written by hand; each entry is a gate, like a route's.
 TOOL_GATES = ("apps/api/route_gates.py", "HAND_TOOL_GATES")
 #: Worth parsing: a file nobody listed holds no rule without one of these.
-MIGHT_HOLD_ONE = re.compile(r"\b_?(may|can)(_\w+)?\s*[(:=]|@gate\(")
+MIGHT_HOLD_ONE = re.compile(r"\b_?(may|can)(_\w+)?\s*[\[(:=]|@gate\(")
 HEADING = "Access rule review"
 #: How many ways round the rule a review tried, at least.
 ATTEMPTS = 3
@@ -276,9 +276,22 @@ def section(body: str) -> list[str]:
 #: The template's own `<…>`: left in a line, that line was not filled in.
 BLANKS = ("<a fresh agent that did not write the change>", "<one way round the rule, as whom>",
           "<what came back>", "<another>", "<how, and the test that holds it>")
-UNDONE = re.compile(r"\b(TODO|TBD|pending|not (run|tried|tested|checked)|expected to be)\b", re.I)
-NOBODY = re.compile(r"^\W*(TODO|TBD|n/?a|none|nobody|no one|pending|me|myself|(the )?(author|writer))\b", re.I)
-ITEM = re.compile(r"^(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?", re.M)
+#: How an outcome starts when nobody tried: in its label, or in what "came back".
+UNDONE = re.compile(r"^\W*(pending|skipped|untested|expected|would|should|didn.t|"
+                    r"not (yet|run|tried|tested|checked|attempted))\b|\b(TODO|TBD)\b", re.I)
+#: `fixed: <how>`, `fixed in <commit>`, `closed by <test>`; what stands before it, and how.
+FIXED = re.compile(r"(\S*)\s*\b(?:fix|fixed|closed)(?: *\([^)]*\))? *(?::|\bby\b|\bin\b)\s*(\S.{9,})", re.I)
+LATER = re.compile(r"\b(not yet|later|will be|TODO|TBD|follow[- ]?up|(next|another) (PR|release|change)|nothing)\b",
+                   re.I)
+NOBODY = re.compile(r"^\W*<|^\W*(TODO|TBD|n/?a|none|nobody|no one|not|pending|me|myself|self|I|the same|same|"
+                    r"(the )?(author|writer))(\W|$)|\((the )?author\b", re.I)
+_BULLET = r"(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?"
+ITEM = re.compile(rf"^(?:[ ]{{0,3}}{_BULLET}(?=\W*Tried:)|{_BULLET}(?!\W*(?:Fingerprint|Reviewed by):))", re.M | re.I)
+
+
+def _fixed(came_back: str) -> bool:
+    m = FIXED.search(came_back)
+    return bool(m) and m[1].lower() not in ("not", "be", "never") and not LATER.search(m[2])
 
 
 def problems(body: str, rules: dict[str, str]) -> list[str]:
@@ -297,20 +310,20 @@ def problems(body: str, rules: dict[str, str]) -> list[str]:
         out.append(f"the review is of an earlier version: it names {given[1]}, and the rules are now "
                    f"{mark}. Try them again as they are now, then name that")
     who = re.search(r"^\W*Reviewed by:(.*)$", text, re.M | re.I)
-    if who is None or len(who[1].strip()) < 3 or NOBODY.match(who[1]) or any(b in who[1] for b in BLANKS):
+    if who is None or len(who[1].strip()) < 3 or NOBODY.search(who[1]) or any(b in who[1] for b in BLANKS):
         out.append("`Reviewed by:` does not say who, other than the author, tried to get round the rule")
     tried: set[str] = set()
     for item in ITEM.split(text)[1:]:
         line = " ".join(re.split(r"\n\n|\n#", item)[0].split())
-        parts = re.match(r"Tried:(.+?)(?:→|->|=>)\W*(refused|gap)\b[^:]{0,40}:(.+)$", line, re.I)
+        parts = re.match(r"Tried:(.+?)(?:→|->|=>)\W*(refused|gap)\b([^:]{0,40}):(.+)$", line, re.I)
         said = f"{line[:120]}"
-        if parts is None or len(parts[1].strip()) < 15 or len(parts[3].strip()) < 10:
+        if parts is None or len(parts[1].strip()) < 15 or len(re.sub(r"\W", "", parts[4])) < 6:
             out.append(f"this line is not `- Tried: <what> → refused: <what came back>` (or `→ gap: …`): {said}")
         elif any(b in line for b in BLANKS):
             out.append(f"this line is still the template's: {said}")
-        elif UNDONE.search(parts[3]) and parts[2].lower() == "refused":
+        elif parts[2].lower() == "refused" and (UNDONE.search(parts[3]) or UNDONE.search(parts[4])):
             out.append(f"this attempt was not done: try it, and say what came back: {said}")
-        elif parts[2].lower() == "gap" and not re.search(r"\b(fix|fixed|closed): *\S.{9,}", parts[3], re.I):
+        elif parts[2].lower() == "gap" and not _fixed(parts[4]):
             out.append(f"a gap is still open: say how it was fixed (`→ gap: …; fixed: …`): {said}")
         else:
             tried.add(re.sub(r"\W+", " ", parts[1]).strip().lower())

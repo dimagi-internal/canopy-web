@@ -138,12 +138,38 @@ def test_what_is_not_a_review(body, said):
     lambda b: b.replace("Fingerprint:", "**Fingerprint**:").replace("Reviewed by:", "**Reviewed by**:"),
     lambda b: b.replace("- Tried:", "1. **Tried**:"),
     lambda b: b.replace("- Tried:", "- [x] Tried:"),
+    lambda b: b.replace("- Tried:", "  - Tried:"),
+    lambda b: b.replace("Fingerprint:", "- Fingerprint:").replace("Reviewed by:", "- Reviewed by:"),
     lambda b: b.replace("- Tried:", "### Attempts\n\n- Tried:", 1),
     lambda b: b.replace("refused: 404", "refused (404): not found"),
     lambda b: b.replace("test_x holds it", "test_x holds it\n  - and the socket the same"),
 ])
 def test_the_same_review_written_another_way_holds(change):
     assert ar.problems(change(_body()), RULES) == []
+
+
+@pytest.mark.parametrize("came_back,ok", [
+    *((w, False) for w in (
+        "gap: it answered; not fixed: waiting for the next release", "gap: it answered; fixed: not yet, in a follow-up PR",
+        "gap: it answered; to be fixed: in a follow-up change", "gap: it answered; fix: will be done in another PR",
+        "gap: the connection closed late, the leak remains", "refused (not tried): it would return 404",
+        "refused: not attempted, the code reads fine", "refused: untested but should be 404",
+        "refused: didn't run it, by reading only", "refused: skipped, same as the one above",
+        "refused: would be refused by may_read I think", "refused: ................")),
+    *((w, True) for w in (
+        "refused: 403, and the request stays pending", "refused: the write is not run and the row is as before",
+        "gap: it answered; fixed in 1a2b3c4, test_x holds it", "gap: it answered. Fixed by asking the rule in the tool",
+        "gap: it answered; fixed: the tool does not answer a stranger now")),
+])
+def test_what_came_back_is_a_result(came_back, ok):
+    more = tuple(f"Tried: reading it as a viewer by way {n} → refused: 404 from the rule" for n in "one two three".split())
+    body = _body(items=(f"Tried: the tool as another workspace's admin → {came_back}", *more))
+    assert (ar.problems(body, RULES) == []) is ok
+
+
+@pytest.mark.parametrize("who", ["<name>", "self", "I did", "not yet", "the same agent", "Claude (author of this PR)"])
+def test_a_reviewer_is_named(who):
+    assert ar.problems(_body(who=who), RULES)
 
 
 def test_a_rule_changed_after_its_review_needs_another():
