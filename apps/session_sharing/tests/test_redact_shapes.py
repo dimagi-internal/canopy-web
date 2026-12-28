@@ -77,7 +77,7 @@ HIDDEN = {
     "cookie in quotes": "cookie: sid='{S}'",
     "cookie unquoted": "curl --cookie sid={S} https://x.test/",
     "cgi": "HTTP_COOKIE=sid={S}",
-    "ruby": '"Cookie"=>"sid={S}"',
+    "ruby cookie": '"Cookie"=>"sid={S}"',
     "python repr": "<Cookie labs_auth={S} for x.test/>",
     "cookies dict": "cookies={{'labs_auth': '{S}'}}",
     "state with an odd name": '{{"name":"labs_login","value":"{S}"}}',
