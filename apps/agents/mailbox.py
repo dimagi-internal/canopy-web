@@ -57,6 +57,11 @@ def addresses(agent) -> list[dict]:
     return [{"address": email, "backend": "gmail", "primary": True}] if email else []
 
 
+def hosted_addresses(agent) -> set[str]:
+    """The agent's addresses whose mail canopy itself receives and keeps, lowercase."""
+    return {a["address"] for a in addresses(agent) if a["backend"] == "ses"}
+
+
 def reply(agent, *, thread_id: str, to: str, subject: str = "", body: str) -> str:
     """Reply on a canopy-hosted thread as the agent, from the thread's own address.
     Returns the sent Message-ID; raises ReplyRefused when nothing was sent."""

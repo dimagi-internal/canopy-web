@@ -13,6 +13,7 @@ vi.mock(import('@/api/triggers'), () => ({
   updateTrigger,
   createTrigger: vi.fn<typeof TriggersApi.createTrigger>(),
   deleteTrigger: vi.fn<typeof TriggersApi.deleteTrigger>(),
+  listTriggerChoices: vi.fn<typeof TriggersApi.listTriggerChoices>(async () => ({ addresses: [], schedules: [] })),
 }))
 vi.mock(import('@/api/schedules'), () => ({ previewCron: vi.fn<typeof SchedulesApi.previewCron>(async () => []) }))
 
@@ -53,7 +54,24 @@ describe('TriggersSection who set it up', () => {
   })
 })
 
+describe('TriggersSection mail to an address', () => {
+  it('says which address, the runs used and the mail waiting', async () => {
+    listTriggers.mockResolvedValueOnce(partial([
+      row({ kind: 'mailbox', mailbox_address: 'help@example.com', daily_limit: 5, turns_today: 5, mail_waiting: 2 })]))
+    render(<TriggersSection />)
+    expect(await screen.findByText('Any mail to help@example.com')).toBeTruthy()
+    expect(screen.getByText('5 of 5 runs used in 24 hours · 2 waiting')).toBeTruthy()
+  })
+})
+
 describe('TriggersSection plain jobs', () => {
+  it('says what a job may do', async () => {
+    listTriggers.mockResolvedValueOnce(partial([
+      row({ job: 'check', job_repo: 'acme/hal', job_may: ['Read all mail sent to and from help@example.com'] })]))
+    render(<TriggersSection />)
+    expect(await screen.findByText('May: Read all mail sent to and from help@example.com')).toBeTruthy()
+  })
+
   it("shows why a job's slot was missed", async () => {
     const why = 'No cloud machine that can run jobs took it in time.'
     listTriggers.mockResolvedValueOnce(partial([

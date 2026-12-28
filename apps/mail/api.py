@@ -28,7 +28,7 @@ from apps.api.errors import refusals
 from apps.api.pagination import clamp_offset
 from apps.api.route_gates import gate
 from apps.events import audit
-from apps.harness import turn_asker
+from apps.harness import mailbox_trigger, turn_asker
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces import teams
@@ -1018,6 +1018,8 @@ def set_mail_thread_state(request: HttpRequest, workspace: str, uuid: str, paylo
     if payload.trashed is not None:
         t.trashed_at = timezone.now() if payload.trashed else None
     t.save(update_fields=["unread", "archived", "spam", "trashed_at"])
+    if t.spam or t.trashed_at:
+        mailbox_trigger.withdraw([t.uuid])
     return _thread_out(t, messages=False)
 
 

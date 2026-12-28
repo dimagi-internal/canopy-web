@@ -37,6 +37,7 @@ from .schemas import (
     SchedulePreviewIn,
     SchedulePreviewOut,
     ScheduleWeekOut,
+    TriggerChoicesOut,
     TriggerIn,
     TriggerOut,
     TriggerPatch,
@@ -261,11 +262,11 @@ def run_schedule_now(request: HttpRequest, slug: str, schedule_id: int,
 
 
 @router.get("/{slug}/triggers/", response=Page[TriggerOut],
-            summary="List an agent's triggers (schedules and inbound mail)")
+            summary="List an agent's triggers (schedules and mail)")
 @gate("member")
 def list_triggers(request: HttpRequest, slug: str, limit: int = 100) -> Page[TriggerOut]:
-    """Every trigger of the agent: `cron` (a schedule) and `inbound_mail` (mail from
-    a bound sender). `stopped` says why one may not fire — its creator lost the
+    """Every trigger of the agent: `cron` (a schedule), `inbound_mail` (mail from
+    a bound sender) and `mailbox` (anybody's mail to one of its addresses). `stopped` says why one may not fire — its creator lost the
     right to it — and an alert stays open on the agent until that is fixed."""
     try:
         rows = ss.list_schedules(request.user, slug, workspace_slug=_pin(request), kind=None)
@@ -275,10 +276,22 @@ def list_triggers(request: HttpRequest, slug: str, limit: int = 100) -> Page[Tri
                     map=lambda t: TriggerOut(**ss.serialize_trigger(t)))
 
 
+@router.get("/{slug}/triggers/choices", response=TriggerChoicesOut,
+            summary="The addresses and schedules a trigger of the agent can name")
+@gate("member")
+def list_trigger_choices(request: HttpRequest, slug: str) -> TriggerChoicesOut:
+    """`addresses`: the agent's own that canopy hosts, for a `mailbox` trigger or a job's `read_mail`.
+    `schedules`: the ones a job's `run_now` may name."""
+    try:
+        return TriggerChoicesOut(**ss.trigger_choices(request.user, slug, workspace_slug=_pin(request)))
+    except ss.ScheduleNotFound as exc:
+        raise _not_found(exc) from None
+
+
 @router.post("/{slug}/triggers/", response={201: TriggerOut, **refusals(422)}, summary="Create a trigger")
 @gate("agent.work", "agent-admin", setting=True)  # per kind, in schedule_services
 def create_trigger(request: HttpRequest, slug: str, payload: TriggerIn) -> Status:
-    """A cron trigger needs `agent.work` (editor); an inbound_mail trigger, or any
+    """A cron trigger needs `agent.work` (editor); one started by mail, one that runs a job, or any
     trigger with `turn_mode: auto`, needs an admin of the agent. You become its
     creator: it fires with no more authority than yours on the agent. The shape
     rules (a valid `cron` and IANA `timezone`, a non-blank `name`, a cron trigger's

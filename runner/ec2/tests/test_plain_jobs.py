@@ -1750,6 +1750,32 @@ def test_an_app_jobs_access_is_refreshed_and_taken_away_when_it_ends(app_job, mo
     assert ok is True and "['recor', 'newer', 'gone']" in _text(out)
 
 
+# ---- a plain job's own limited login ------------------------------------------------------------
+
+LOGIN = {"url": "https://canopy.test/api/job-access", "header": "X-Canopy-Job", "token": "job-login-value",
+         "may": {"read_mail": ["help@example.com"], "run_now": [7]}}
+
+
+def test_a_job_gets_its_login_and_it_never_reaches_the_output(app_job):
+    app_job.answers = [(200, LOGIN)]
+    _define(app_job, ["python3", "x.py"], files={"x.py": (
+        "import json, os\nd = json.load(open(os.environ['CANOPY_JOB_TOKENS'] + '/canopy-login.json'))\n"
+        "print(sorted(d), d['may']['run_now'], d['token'])\n")})
+    ok, note, out = _go_app(app_job, ref={"job_access": True})
+    assert ok is True, note
+    assert "['header', 'may', 'token', 'url'] [7] [token]" in _text(out)
+    assert "job-login-value" not in _text(out) + note
+    assert app_job.asked == [("POST", f"/runners/r1/turns/{T1}/job-login")] and app_job.read == []
+
+
+@pytest.mark.parametrize("answer, says", [((404, None), "may no longer use canopy"), ((502, None), "error 502")])
+def test_a_job_never_starts_without_the_login_it_was_given(app_job, tmp_path, answer, says):
+    app_job.answers = [answer]
+    _define(app_job, ["touch", str(tmp_path / "ran")])
+    ok, note, _ = _go_app(app_job, ref={"job_access": True})
+    assert ok is False and says in note and not (tmp_path / "ran").exists()
+
+
 # ── a stored agent's draft, tested before it goes live ───────────────────────
 
 CHECK_TURN = {"id": T1, "agent_slug": "eva", "job": "check", "job_repo": "canopy:41", "prompt": "",

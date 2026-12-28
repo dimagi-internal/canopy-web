@@ -17,13 +17,15 @@ def _default_notify() -> list:
 
 class AgentSchedule(models.Model):
     """An agent's TRIGGER: something that starts a turn on this agent, with the
-    authority of the person who set it up. Two kinds (`kind`):
+    authority of the person who set it up. Three kinds (`kind`):
 
     * `cron` — a recurring (or one-off) turn: "Echo's weekly manager report,
       Fridays 9am ET". Everything below about slots, supersede and nags is this kind.
     * `inbound_mail` — aligned mail from `sender_address` (subject matching
       `subject_pattern`) to this agent's mailbox fires it: AWS CloudWatch alarm mail
       to Hal. See `apps/harness/triggers.py` and `channels/email.arrive`.
+    * `mailbox` — new mail to `mailbox_address`, one of the agent's own hosted
+      addresses, whoever wrote it. See `apps/harness/mailbox_trigger.py`.
 
     The model keeps its historical name (schedules were the first trigger kind);
     the concept, the UI and `/api/agents/{slug}/triggers/` say trigger. A trigger's
@@ -71,8 +73,8 @@ class AgentSchedule(models.Model):
         "agents.Agent", null=True, blank=True, on_delete=models.SET_NULL,
         related_name="schedules_set_up_for_people",
     )
-    CRON, INBOUND_MAIL = "cron", "inbound_mail"
-    KIND_CHOICES = [(CRON, "Schedule"), (INBOUND_MAIL, "Inbound mail")]
+    CRON, INBOUND_MAIL, MAILBOX = "cron", "inbound_mail", "mailbox"
+    KIND_CHOICES = [(CRON, "Schedule"), (INBOUND_MAIL, "Inbound mail"), (MAILBOX, "Mail to an address")]
     kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=CRON, db_default=CRON)
     name = models.CharField(max_length=200, help_text='e.g. "Weekly manager report"')
     prompt = models.TextField(
@@ -84,6 +86,9 @@ class AgentSchedule(models.Model):
     # fires carries both and an empty prompt, and goes only to a box that can run it.
     job = models.CharField(max_length=64, blank=True, default="", db_default="")
     job_repo = models.CharField(max_length=140, blank=True, default="", db_default="")
+    # What a plain job may do on canopy while it runs: `{"read_mail": [address], "run_now":
+    # [schedule id]}`; empty is nothing (`apps/harness/job_access.py`). An agent admin's to give.
+    job_access = models.JSONField(default=dict, blank=True, db_default={})
     cron = models.CharField(max_length=120, blank=True,
                             help_text="5-field cron expression, e.g. '0 9 * * 5' (cron kind only)")
     # inbound_mail only: the sender this trigger answers to. Mail from it fires the
@@ -95,6 +100,10 @@ class AgentSchedule(models.Model):
     # A Python regex (`re.search`, case-sensitive) narrowing the sender's mail to
     # what is actually this trigger's. Blank matches any subject.
     subject_pattern = models.CharField(max_length=300, blank=True, default="", db_default="")
+    # mailbox only: the agent's own address whose new mail starts it, lowercase, and the
+    # most turns it may start in 24 hours. Mail over that waits (`MailboxArrival`).
+    mailbox_address = models.CharField(max_length=320, blank=True, default="", db_default="")
+    daily_limit = models.PositiveIntegerField(default=5, db_default=5)
     # "" = the agent's routing decides (bounded by the creator); manual | auto. Auto
     # holds only while the creator is an agent admin (turn_mode.trigger_posture).
     turn_mode = models.CharField(max_length=8, blank=True, default="", db_default="")
@@ -156,12 +165,17 @@ class AgentSchedule(models.Model):
         indexes = [models.Index(fields=["agent", "enabled"])]
         constraints = [
             models.UniqueConstraint(fields=["agent", "name"], name="uniq_agent_schedule_name"),
+            models.UniqueConstraint(fields=["agent", "mailbox_address"], condition=models.Q(kind="mailbox"),
+                                    name="uniq_agent_mailbox_trigger"),
             # A cron trigger has a cron and no sender; a mail trigger the reverse.
             models.CheckConstraint(
                 condition=(
-                    (models.Q(kind="cron") & ~models.Q(cron="") & models.Q(sender_address=""))
+                    (models.Q(kind="cron") & ~models.Q(cron="") & models.Q(sender_address="")
+                     & models.Q(mailbox_address=""))
                     | (models.Q(kind="inbound_mail") & models.Q(cron="")
-                       & ~models.Q(sender_address=""))
+                       & ~models.Q(sender_address="") & models.Q(mailbox_address=""))
+                    | (models.Q(kind="mailbox") & models.Q(cron="") & models.Q(sender_address="")
+                       & ~models.Q(mailbox_address=""))
                 ),
                 name="agent_trigger_kind_shape",
             ),
@@ -181,3 +195,22 @@ class AgentSchedule(models.Model):
     @property
     def agent_slug(self) -> str:
         return self.agent.slug
+
+
+class MailboxArrival(models.Model):
+    """One message that reached a `mailbox` trigger's address, until a turn has dealt with it
+    (`apps/harness/mailbox_trigger.py`). `turn` null: it waits for one. Which thread, never who
+    wrote it or what it says."""
+
+    trigger = models.ForeignKey(AgentSchedule, on_delete=models.CASCADE, related_name="arrivals")
+    # The message, as the mail app names it: a redelivery is no new arrival.
+    key = models.CharField(max_length=200)
+    thread_id = models.CharField(max_length=64, db_index=True)
+    turn = models.ForeignKey(Turn, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    # How many turns were started with it. One that failed gives it back (`take_back`).
+    attempts = models.PositiveSmallIntegerField(default=0)
+    arrived_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["arrived_at", "pk"]
+        constraints = [models.UniqueConstraint(fields=["trigger", "key"], name="uniq_mailbox_arrival")]

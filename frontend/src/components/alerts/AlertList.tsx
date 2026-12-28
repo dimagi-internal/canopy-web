@@ -45,6 +45,7 @@ export const KIND_LABEL: Record<string, string> = {
   agent_token_expiring: 'Agent setup',
   skill_catalog_empty: 'Agent setup',
   trigger_stopped: 'Agent setup',
+  mailbox_waiting: 'Mail waiting',
   vault_key_missing: 'Access',
   vault_grant_waiting: 'Access',
   vault_rotation_dropped: 'Access',

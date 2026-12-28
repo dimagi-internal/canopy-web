@@ -12,15 +12,16 @@ from django.db import IntegrityError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
+from apps.agents import mailbox
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session
 from apps.common import request_context
-from apps.harness import invocations, session_sync, turn_asker
+from apps.harness import invocations, mailbox_trigger, session_sync, turn_asker
 from apps.harness import services as harness
 from apps.harness.channels import email as email_channel
 from apps.harness.models import Turn
 
-from . import domains, product_mail, ses, storage, threads
+from . import domains, parse, product_mail, ses, storage, threads
 from .addresses import header_line, is_address
 from .models import MailAttachment, MailDomain, MailMessage, MailRoute, MailThread
 
@@ -108,6 +109,36 @@ def _wake(route, parsed, msg, thread, via=None) -> None:
         authserv_id=settings.MAIL_SES_AUTHSERV_ID,
         initiator=None,  # email derives its initiator from the sender inside enqueue_turn
     )
+
+
+def _starts_nothing(route, parsed, thread) -> str | None:
+    """Why mail to an address anybody may write to is kept without starting a turn, or None. `_quiet`
+    and `_agent_chain` have had their say; here nobody vouches for the sender, so more is left out."""
+    agent = route.agent
+    if thread.spam:
+        return "spam"
+    if parsed.from_addr in {a["address"] for a in mailbox.addresses(agent)}:
+        return "own-mail"
+    if parse.from_a_machine(parsed.headers, parsed.from_addr):
+        return "automated"
+    contact = email_channel.record_email_contact(
+        agent, {"from": parsed.from_addr, "from_name": parsed.from_name, "headers": _auth_results(parsed)},
+        authserv_id=settings.MAIL_SES_AUTHSERV_ID)
+    return "blocked" if contact is not None and contact.is_blocked else None
+
+
+def _start(route, parsed, msg, thread, via=None) -> str:
+    """Wake the agent for its sender, or, at an address whose mail starts a turn whoever wrote it
+    (`mailbox_trigger`), leave the message for that trigger's next turn. A copy that came through a
+    team address was not sent to this one."""
+    trigger = mailbox_trigger.for_address(route.agent, route.address) if via is None else None
+    if trigger is None:
+        _wake(route, parsed, msg, thread, via)
+        return "agent"
+    if why := _starts_nothing(route, parsed, thread):
+        return f"stored:{why}"
+    mailbox_trigger.arrived(trigger, thread_id=str(thread.uuid), key=_turn_key(route.agent, thread, msg))
+    return "trigger"
 
 
 def _turn_key(agent, thread, msg) -> str:
@@ -206,20 +237,18 @@ def deliver(route, parsed, raw_key: str, *, verdicts: dict | None = None, raw_si
         if _agent_chain(parsed, thread):
             MailThread.objects.filter(pk=thread.pk).update(unread=False)
             return "stored:agent-chain"
-        _wake(route, parsed, msg, thread, via)
-        return "agent"
+        return _start(route, parsed, msg, thread, via)
 
     # Redelivery: heal a crash between commit and enqueue.
     if existing.direction != MailMessage.IN or _quiet(route, parsed):
         return "duplicate"
     agent = route.agent
     key = _turn_key(agent, existing.thread, existing)
-    if Turn.keyed(key, Turn.scope_for(agent=agent)).exists():
+    if Turn.keyed(key, Turn.scope_for(agent=agent)).exists() or mailbox_trigger.knows(agent, key):
         return "duplicate"
     if _agent_chain(parsed, existing.thread):
         return "duplicate"
-    _wake(route, parsed, existing, existing.thread, via)
-    return "agent"
+    return _start(route, parsed, existing, existing.thread, via)
 
 
 class SendRefused(Exception):

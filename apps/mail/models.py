@@ -328,7 +328,7 @@ class MailInboundLog(models.Model):
     original_from = models.CharField(max_length=320, blank=True, default="")
     subject = models.CharField(max_length=998, blank=True, default="")
     outcome = models.CharField(max_length=80)
-    """`forwarded`, `agent`, `stored:*`, `duplicate`, `dropped:<why>` or `error:<Type>`; for a team
+    """`forwarded`, `agent`, `trigger` (waits for the address's own trigger), `stored:*`, `duplicate`, `dropped:<why>` or `error:<Type>`; for a team
     address, `team:` and each copy's outcome with its count (`team_mail.summary`)."""
     verdicts = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

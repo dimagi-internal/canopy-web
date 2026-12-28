@@ -21,6 +21,8 @@ from django.db.models import Case, F, IntegerField, Q, Sum, Value, When
 from django.db.models.functions import Greatest
 from django.utils import timezone
 
+from apps.harness import mailbox_trigger
+
 from . import ses
 from .models import MailAttachment, MailDraft, MailMessage, MailThread, MailUpload
 
@@ -129,6 +131,7 @@ def delete_threads(thread_ids: list[int]) -> int:
                     .values_list("s3_key", flat=True))
         raws = set(MailMessage.objects.filter(thread_id__in=thread_ids).exclude(raw_key="")
                    .values_list("raw_key", flat=True))
+        mailbox_trigger.withdraw(MailThread.objects.filter(pk__in=thread_ids).values_list("uuid", flat=True))
         MailThread.objects.filter(pk__in=thread_ids).delete()
         cited = set(MailMessage.objects.filter(raw_key__in=raws).values_list("raw_key", flat=True))
         keys += sorted(raws - cited)

@@ -11,6 +11,8 @@ vi.mock(import('@/api/triggers'), () => ({
   createTrigger,
   updateTrigger,
   deleteTrigger: vi.fn<typeof TriggersApi.deleteTrigger>(),
+  listTriggerChoices: vi.fn<typeof TriggersApi.listTriggerChoices>(() => Promise.resolve({
+    addresses: ['help@example.com'], schedules: [{ id: 7, name: 'Tickets' }] })),
 }))
 vi.mock(import('@/api/schedules'), () => ({
   previewCron: vi.fn<typeof SchedulesApi.previewCron>(() => Promise.resolve([])),
@@ -62,6 +64,58 @@ describe('TriggerEditor inbound mail', () => {
     expect(body).toMatchObject({ kind: 'inbound_mail', name: 'Alarms',
                                  sender_address: 'no-reply@sns.amazonaws.com', turn_mode: 'manual' })
     expect(body).not.toHaveProperty('cron')
+  })
+})
+
+describe('TriggerEditor mail to an address', () => {
+  it('is offered to an agent admin only', () => {
+    render(<TriggerEditor agentSlug="hal" trigger={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    expect(screen.queryByRole('radio', { name: 'Mail to an address' })).toBeNull()
+  })
+
+  it('sends the address, the prompt, the limit and the wait, and never offers auto', async () => {
+    render(<TriggerEditor agentSlug="hal" agentName="Hal" canSetJob trigger={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Mail to an address' }))
+    await screen.findByRole('option', { name: 'help@example.com' })
+    expect(screen.queryByRole('option', { name: /^Auto/ })).toBeNull()
+    fireEvent.change(screen.getByPlaceholderText('Support mail'), { target: { value: 'Support' } })
+    fireEvent.change(screen.getByPlaceholderText('/echo:manager-report'), { target: { value: '/hal:tickets' } })
+    expect(screen.getByText('Save').closest('button')?.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Mail to'), { target: { value: 'help@example.com' } })
+    fireEvent.change(screen.getByLabelText('At most this many runs in 24 hours'), { target: { value: '3' } })
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(createTrigger).toHaveBeenCalled())
+    const body = createTrigger.mock.calls[0][1] as Record<string, unknown>
+    expect(body).toMatchObject({ kind: 'mailbox', mailbox_address: 'help@example.com', prompt: '/hal:tickets',
+                                 daily_limit: 3, mail_quiet_minutes: 10, turn_mode: '' })
+    expect(body).not.toHaveProperty('cron')
+    expect(body).not.toHaveProperty('sender_address')
+  })
+})
+
+describe('TriggerEditor what a job may do', () => {
+  const job = partial<TriggersApi.Trigger>({
+    id: 1, kind: 'cron', name: 'Check', prompt: '', job: 'check', job_repo: 'acme/hal', cron: '0 9 * * *',
+    timezone: 'UTC', job_access: { read_mail: ['help@example.com'], run_now: [] } })
+
+  it('shows what is given, and sends only a change', async () => {
+    render(<TriggerEditor agentSlug="hal" canSetJob trigger={job} onClose={vi.fn()} onSaved={vi.fn()} />)
+    const mail = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Read all mail sent to and from help@example.com' })
+    expect(mail.checked).toBe(true)
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(updateTrigger).toHaveBeenCalledTimes(1))
+    expect(updateTrigger.mock.calls[0][2]).not.toHaveProperty('job_access')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Start “Tickets”, even when it is switched off' }))
+    fireEvent.click(mail)
+    fireEvent.click(await screen.findByText('Save'))
+    await waitFor(() => expect(updateTrigger).toHaveBeenCalledTimes(2))
+    expect(updateTrigger.mock.calls[1][2].job_access).toEqual({ read_mail: [], run_now: [7] })
+  })
+
+  it('ticks nothing on a new job', async () => {
+    render(<TriggerEditor agentSlug="hal" canSetJob trigger={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Run a job (no AI)' }))
+    for (const box of await screen.findAllByRole<HTMLInputElement>('checkbox')) expect(box.checked).toBe(false)
   })
 })
 

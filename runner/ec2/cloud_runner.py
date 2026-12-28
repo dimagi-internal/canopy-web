@@ -11326,6 +11326,32 @@ class _AppJobAccess:
         self._thread.start()
 
 
+class _JobLogin:
+    """A plain job's own limited canopy login (canopy-web `apps/harness/job_access.py`), as the job's
+    `canopy-login.json`. Fetched once: it is good for exactly as long as the turn runs. A job that was
+    given one never starts without it, and it never touches the runner's own disk."""
+
+    PROVIDER = "canopy-login"
+
+    def __init__(self, runner_id: str, turn_id: str, output: _JobOutput):
+        self._path = f"/runners/{runner_id}/turns/{turn_id}/job-login"
+        self._turn_id, self._output = turn_id, output
+
+    def start(self) -> None:
+        status, got = _api("POST", self._path, {})
+        if status == 404:
+            raise JobRefused("This job may no longer use canopy, so it didn't run. An admin of the agent can look at it "
+                             "under Triggers.")
+        if status != 200 or not isinstance(got, dict) or not got.get("token"):
+            raise JobRefused(f"canopy didn't give this job its login (error {status}).")
+        self._output.add_tokens([got["token"].encode()])
+        data = json.dumps(got).encode()
+        _job_broker("write_token", data, turn=self._turn_id, provider=self.PROVIDER, size=len(data))
+
+    def tick(self) -> None:
+        """Nothing to refresh."""
+
+
 def _job_low_disk() -> bool:
     try:
         return shutil.disk_usage(JOBS_ROOT).free < JOB_MIN_FREE_BYTES
@@ -11378,7 +11404,7 @@ def _job_read_frames(conn, output: _JobOutput, result: dict, done: threading.Eve
 
 
 def _job_supervise(turn_id: str, slug: str, spec: JobSpec, output: _JobOutput,
-                   access: _AppJobAccess | None = None) -> tuple[bool, str]:
+                   access: _AppJobAccess | _JobLogin | None = None) -> tuple[bool, str]:
     """Start the unit, stream it, refresh its tokens, and end it. Closing the connection, any
     way this ends, is itself a stop: the broker stops a job whose runner has gone."""
     copied: dict = {}
@@ -11469,8 +11495,9 @@ def _run_job(runner_id: str, turn: dict, emit) -> tuple[bool, str]:
             holder = _job_broker_hold(data, turn_id)
             del data
             output = _JobOutput(emit)
-            approved = bool((turn.get("origin_ref") or {}).get("app_job"))
-            access = _AppJobAccess(runner_id, turn_id, slug, output) if approved else None
+            ref = turn.get("origin_ref") or {}
+            access = (_AppJobAccess(runner_id, turn_id, slug, output) if ref.get("app_job")
+                      else _JobLogin(runner_id, turn_id, output) if ref.get("job_access") else None)
             return _job_supervise(turn_id, slug, spec, output, access)
         except JobWedged as exc:
             _job_drop_capability(str(exc))

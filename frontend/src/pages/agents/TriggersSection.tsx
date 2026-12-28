@@ -31,6 +31,7 @@ function describeWhen(row: Trigger): string {
   if (row.kind === 'inbound_mail') {
     return `Mail from ${row.sender_address}${row.subject_pattern ? `, subject ~ ${row.subject_pattern}` : ''}`
   }
+  if (row.kind === 'mailbox') return `Any mail to ${row.mailbox_address}`
   if (row.run_once_at) {
     return `Once — ${new Date(row.run_once_at).toLocaleString(undefined, {
       month: 'short',
@@ -120,7 +121,7 @@ export function TriggersSection(): JSX.Element {
       {rows === null ? (!error && <Loading rows={5} />) : rows.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">
           Nothing starts {agent.name} on its own yet. Add a trigger to start it on a cadence, or when
-          mail from a sender (an alarm, CI) arrives.
+          mail arrives: from one sender (an alarm, CI), or from anybody at one of its addresses.
         </p>
       ) : (
         <div className="overflow-hidden rounded-lg border border-border bg-card">
@@ -141,6 +142,15 @@ export function TriggersSection(): JSX.Element {
                     <span className={row.enabled ? 'text-foreground' : 'text-foreground-subtle'}>{row.name}</span>
                     {row.job && (
                       <span className="block text-[11px] text-muted-foreground">Job: {row.job} from {row.job_repo}</span>
+                    )}
+                    {row.job_may?.map((may) => (
+                      <span key={may} className="block text-[11px] text-muted-foreground">May: {may}</span>
+                    ))}
+                    {row.kind === 'mailbox' && (
+                      <span className="block text-[11px] text-muted-foreground">
+                        {`${row.turns_today ?? 0} of ${row.daily_limit ?? 0} runs used in 24 hours`}
+                        {row.mail_waiting ? ` · ${row.mail_waiting} waiting` : ''}
+                      </span>
                     )}
                     {row.job && row.enabled && row.last_status === 'queued' && (
                       <span className="block text-[11px] text-warning">
@@ -167,7 +177,7 @@ export function TriggersSection(): JSX.Element {
                         : 'paused'
                       : row.paused_until
                         ? `paused until ${pauseEnd(row.paused_until, row.timezone)}`
-                        : row.kind === 'inbound_mail'
+                        : row.kind !== 'cron'
                           ? 'on mail'
                           : row.next_runs?.[0]
                             ? relativeAge(row.next_runs[0], new Date(), { future: true, seconds: false })

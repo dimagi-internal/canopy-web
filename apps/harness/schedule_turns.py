@@ -53,6 +53,8 @@ def _occurrences(schedule):
     mine = Q(agent_id=schedule.agent_id)
     if schedule_hooks.owns(schedule):
         mine |= Q(chat_session__agent_id=schedule.agent_id)
+    if schedule.kind == AgentSchedule.MAILBOX:   # its turns are no slots (`mailbox_trigger`)
+        return Turn.objects.filter(mine, origin_ref__trigger_id=schedule.id)
     return Turn.objects.filter(mine, origin_ref__schedule_id=schedule.id)
 
 
@@ -154,6 +156,11 @@ def _job_fields(schedule) -> dict:
     """A job schedule's turn carries the job's name and repo, and no prompt: what the
     command is, only the repo says. Blank for an ordinary schedule."""
     return {"job": schedule.job, "job_repo": schedule.job_repo} if schedule.job else {}
+
+
+def _job_access(schedule) -> dict:
+    """Tells the box to ask canopy for the job's login (`job_access`); it says nothing of what it opens."""
+    return {"job_access": True} if schedule.job and any((schedule.job_access or {}).values()) else {}
 
 
 STILL_RUNNING_NOTE = "the previous run was still going, so this one was not started"
@@ -269,7 +276,7 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
             # schedule an agent has reads `c-turn-<disc>` in the sidebar; with it
             # they read `c-weekly-manager-report`, which is what the human called it.
             origin_ref={"schedule_id": schedule.id, "slot": slot.isoformat(),
-                        "schedule_name": schedule.name},
+                        "schedule_name": schedule.name, **_job_access(schedule)},
             routing=_turn_routing(schedule),
             **_job_fields(schedule),
             requested_cli=schedule.cli,
@@ -290,7 +297,12 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     return turn, created
 
 
-def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE) -> Turn | None:
+def job_press_key(schedule, by_job: Turn) -> str:
+    return f"sched:{schedule.id}:job:{by_job.pk}"
+
+
+def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE, by_job: Turn | None = None
+                     ) -> Turn | None:
     """Manual off-cycle trigger. Supersedes any still-open occurrence first,
     exactly as fire_schedule does — you only ever owe the newest, however it was
     launched. Run now is the designed remediation for an unfinished slot, so it
@@ -304,6 +316,9 @@ def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE) -
     time). The manual flag lives in origin_ref rather than in origin because WHO
     fired it is not a different SOURCE: both route as scheduler work, which is
     the point of naming the source.
+
+    `by_job` is the plain job's turn that pressed it (`job_access`): its key makes that one
+    press per run of the job.
 
     `ownership` is what an agent that pressed it declared; unsaid, the occurrence is the
     schedule's agent's own work, as when the clock fires it.
@@ -328,10 +343,11 @@ def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE) -
         turn, _created = enqueue_turn(
             agent=schedule.agent,
             origin=Turn.ORIGIN_CANOPY_SCHEDULER,
-            idempotency_key=f"sched:{schedule.id}:manual:{uuid.uuid4()}",
+            idempotency_key=(job_press_key(schedule, by_job) if by_job is not None
+                             else f"sched:{schedule.id}:manual:{uuid.uuid4()}"),
             prompt=_prompt(schedule),
             origin_ref={"schedule_id": schedule.id, "manual": True,
-                        "schedule_name": schedule.name},
+                        "schedule_name": schedule.name, **_job_access(schedule)},
             routing=_turn_routing(schedule),
             **_job_fields(schedule),
             requested_cli=schedule.cli,
@@ -339,7 +355,8 @@ def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE) -
             ownership=ownership or own(schedule.agent),
             # The schedule's creator is who it is FOR; this is who pressed the
             # button, which is the reason it ran now.
-            provenance_extra={"clicked_by": getattr(clicked_by, "email", "") or ""},
+            provenance_extra={"clicked_by": (f"job {by_job.job}" if by_job is not None
+                                             else getattr(clicked_by, "email", "") or "")},
         )
     return turn
 
