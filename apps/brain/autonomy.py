@@ -30,7 +30,7 @@ from django.utils import timezone
 from apps.events import activity
 from apps.events.models import Activity, Event
 
-from . import bounds, budget, facts, findings, happened, judgment, needs, opinions, pace, review
+from . import bounds, budget, facts, findings, happened, judgment, needs, opinions, pace, review, runs
 from .knowledge.consolidate import GRACE
 from .models import SYSTEM, BrainOutput
 
@@ -151,12 +151,22 @@ def _safe(out: BrainOutput) -> bool:
     return j.get("stakes") == LOW_STAKES or bool(str(j.get("stricter") or "").strip())
 
 
+def _runs_of(o: BrainOutput) -> set[int]:
+    seen = o.sightings if isinstance(o.sightings, list) else []
+    return {r for r in (o.run_id, *(s.get("run") for s in seen if isinstance(s, dict))) if isinstance(r, int)}
+
+
 def may_fix(rows, at: Level, now=None) -> list[BrainOutput]:
     """Of `rows`, the findings an operator at this level may fix with nobody asked, best first (`review.score`)."""
     now = now or timezone.now()
     rows = [o for o in rows if o.kind == findings.FINDING and o.status == findings.OPEN
             and o.state == BrainOutput.ACTIVE and o.capability.purpose_class == SYSTEM
             and _safe(o)]
+    # A learning run fixes what it routed `act` before it ends (canopy's brain-learn): until then it is taken, by the run
+    # that emitted it or by one that saw it again since.
+    taken = {o.pk: _runs_of(o) for o in rows if (o.judgment or {}).get("route") == judgment.ACT}
+    at_work = runs.at_work(set().union(*taken.values()), now)
+    rows = [o for o in rows if not taken.get(o.pk, set()) & at_work]
     if not rows or at is STOPPED:
         return []
     happened_at, reach, memo = happened.times(rows), findings.breadth(rows), {}

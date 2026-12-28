@@ -213,7 +213,9 @@ ever chosen. It also has learners read until they have caught up, whatever their
 
 The read returns the record, the level in force, the one earned and the one chosen, what was started today, the same record
 after `EARLY_DAYS` (a first look at the newest fixes, which earns nothing) and the open findings the level offers
-(`may_fix`); an operator agent works from that list and never from a rule of its own. Anything that needs a
+(`may_fix`); an operator agent works from that list and never from a rule of its own. A finding routed `act` is left out while
+a learning run that emitted it or saw it again is at work (open and within its time limit), since that run fixes it before it
+ends. Anything that needs a
 person's choice is on it at no level. High stakes are on it only when the fix just makes something stricter:
 `judgment.stricter` says what it then refuses, hides, narrows or records, and is left empty when any part gives access, spends,
 changes consent, sends to people, deletes data or takes away what people use. The Setup and audit tab shows it (`frontend/src/pages/brain/Autonomy.tsx`).

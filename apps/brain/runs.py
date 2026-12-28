@@ -259,13 +259,23 @@ def _close_rederivations(run: BrainRun) -> None:
             RederiveRequest.objects.filter(pk=ask.pk, done_at__isnull=True).update(done_at=timezone.now())
 
 
+def _timed_out_before(now: dt.datetime) -> dt.datetime:
+    return now - dt.timedelta(seconds=int(getattr(settings, "BRAIN_RUN_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS)))
+
+
+def at_work(pks, now=None) -> set[int]:
+    """Which of these runs are still going: open, and not past the timeout (`abandon_stale` closes those only when a
+    target next starts)."""
+    return set(BrainRun.objects.filter(pk__in=pks, state=BrainRun.OPEN,
+                                       created_at__gte=_timed_out_before(now or timezone.now())).values_list("pk", flat=True))
+
+
 def abandon_stale(now=None) -> int:
     """Close as failed every run open longer than the timeout: its turn never reported an end. What it read
     counts for nothing, so the next run reads it again. Its turn is stopped too (`harness.cancel_turn`: a queued one
     at once, a running one by its runner), so no turn runs on for a run that is over."""
     now = now or timezone.now()
-    timeout = int(getattr(settings, "BRAIN_RUN_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
-    stale = list(BrainRun.objects.filter(state=BrainRun.OPEN, created_at__lt=now - dt.timedelta(seconds=timeout))
+    stale = list(BrainRun.objects.filter(state=BrainRun.OPEN, created_at__lt=_timed_out_before(now))
                  .values_list("pk", "session_id"))
     n = BrainRun.objects.filter(pk__in=[pk for pk, _ in stale], state=BrainRun.OPEN).update(
         state=BrainRun.FAILED, finished_at=now)

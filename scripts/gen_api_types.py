@@ -1,7 +1,7 @@
 """Regenerate the frontend's API types from the backend's OpenAPI schema, with no server running.
 
     uv run --extra dev python scripts/gen_api_types.py           # rewrite frontend/src/api/generated.ts
-    uv run --extra dev python scripts/gen_api_types.py --check   # and fail when that changed it (what CI runs)
+    uv run --extra dev python scripts/gen_api_types.py --check   # fail when that would change it, and change nothing (what CI runs)
 
 Run it after changing a route, a schema or a route's docstring, and commit the result.
 """
@@ -41,10 +41,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="exit 1 when the committed types are out of date")
     args = parser.parse_args(argv)
     write_schema()
-    subprocess.run(["npx", "--yes", generator(), SCHEMA, "--output", TYPES, "--immutable"], cwd=ROOT, check=True)
-    if args.check and subprocess.run(["git", "diff", "--exit-code", "--", TYPES], cwd=ROOT, check=False).returncode:
+    before = (ROOT / TYPES).read_bytes() if args.check else b""
+    try:
+        subprocess.run(["npx", "--yes", generator(), SCHEMA, "--output", TYPES, "--immutable"], cwd=ROOT, check=True)
+        stale = args.check and (ROOT / TYPES).read_bytes() != before
+        if stale:
+            subprocess.run(["git", "--no-pager", "diff", "--", TYPES], cwd=ROOT, check=False)
+    finally:
+        if args.check:
+            (ROOT / TYPES).write_bytes(before)
+    if stale:
         print(f"::error file={TYPES}::{TYPES} is out of date with the OpenAPI schema.\n"
-              "A route, a schema or a route's docstring changed. Commit what this writes:\n"
+              "A route, a schema or a route's docstring changed. Write it, and commit the result:\n"
               "    uv run --extra dev python scripts/gen_api_types.py")
         return 1
     return 0

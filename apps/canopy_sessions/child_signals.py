@@ -26,7 +26,9 @@ remember to look:
 An `asked` or `idle` message still queued in the parent when the child closes is withdrawn
 (`withdraw_untold`): it would ask the parent to read and close a session already closed. An
 `idle` one is also withdrawn when a later turn of the same child ends idle: the newer one
-replaces it, so a parent never has two unread about one session.
+replaces it, so a parent never has two unread about one session. In the same way a child's
+`final` report withdraws its own `progress` reports the parent has not started on
+(`withdraw_updates`).
 
 `child_failed.py` covers a turn that failed or was lost. Each message is canopy's own
 (`initiator.system`), accountable to the person behind the dispatching turn
@@ -420,6 +422,19 @@ def _waiting_in_parent(child: Session, which: Q):
 
 def _withdraw(turns, why: str) -> int:
     return sum(bool(close_turn(turn, Turn.CANCELLED, why, from_states=[Turn.QUEUED])) for turn in turns)
+
+
+def unread_updates(child: Session):
+    """The interim updates `child` reported that its parent has not started on."""
+    sent = [r["turn"] for r in (child.metadata or {}).get(lineage.REPORTS_KEY) or []
+            if r.get("kind") == "progress" and r.get("turn")]
+    return _waiting_in_parent(child, Q(pk__in=sent))
+
+
+def withdraw_updates(turns) -> int:
+    """`turns` (`unread_updates`) were overtaken by the same child's final report: the parent hears the outcome once.
+    A decision or a block it reported is never among them."""
+    return _withdraw(turns, "withdrawn: the final report of the same session replaces it")
 
 
 def withdraw_untold(child: Session) -> int:

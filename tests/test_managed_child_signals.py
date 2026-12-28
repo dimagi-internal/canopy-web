@@ -236,6 +236,21 @@ def test_a_child_that_reported_this_turn_or_is_still_busy_says_nothing(w, django
     assert not _told(w, child_signals.VIA_IDLE).exists()
 
 
+def test_a_final_report_replaces_the_updates_its_parent_has_not_read(w):
+    child, other = _managed_child(w), _managed_child(w)
+    read = lineage_api.report_back(child, asker=w["jj"], summary="one of three", kind="progress")
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    Turn.objects.filter(pk=read.pk).update(status=Turn.RUNNING)  # the parent is reading this one
+    waiting = lineage_api.report_back(child, asker=w["jj"], summary="two of three", kind="progress")
+    decided = lineage_api.report_back(child, asker=w["jj"], summary="jj chose the past", kind="decided")
+    others = lineage_api.report_back(other, asker=w["jj"], summary="other work", kind="progress")
+    final = lineage_api.report_back(child, asker=w["jj"], summary="All three done", kind="final")
+    now = {t.pk: t.status for t in Turn.objects.filter(chat_session=w["parent"])}
+    assert [now[t.pk] for t in (read, waiting, decided, others, final)] == [
+        Turn.RUNNING, Turn.CANCELLED, Turn.QUEUED, Turn.QUEUED, Turn.QUEUED]
+    assert "replaces 1 earlier interim update(s)" in final.prompt and "replaces" not in decided.prompt
+
+
 def test_messages_to_siblings_are_named_when_the_child_goes_quiet(w, django_capture_on_commit_callbacks):
     child, sibling = _managed_child(w), _managed_child(w)
     turn = _child_turn(child)
