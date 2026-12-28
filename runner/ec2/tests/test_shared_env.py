@@ -356,12 +356,13 @@ def test_browser_system_packages_are_names_root_installs_itself(se, tmp_path):
 
 def test_a_box_gets_what_agents_tools_need_with_or_without_browsers_unless_it_is_kept_small(se, tmp_path):
     """ACE's check that a released CommCare app opens is a Java program; its video skills call ffmpeg.
-    A PDF is read with poppler-utils."""
+    A PDF is read with poppler-utils. `python3 -m pytest` runs an agent repo's tests, which need yaml too."""
     def run(argv, **kw):
         return subprocess.CompletedProcess(argv, 0, "apt-get install -y --no-install-recommends libgbm1\n", "")
     env = {"PATH": "/usr/bin"}
-    assert se.box_packages({}, tmp_path, set(), env, run=run) == {"bzip2", "default-jre-headless", "ffmpeg", "poppler-utils"}
-    assert se.box_packages({}, tmp_path, {"1.59.1"}, env, run=run) == {"bzip2", "default-jre-headless", "ffmpeg", "poppler-utils", "libgbm1"}
+    tools = {"bzip2", "default-jre-headless", "ffmpeg", "poppler-utils", "python3-pytest", "python3-yaml"}
+    assert se.box_packages({}, tmp_path, set(), env, run=run) == tools
+    assert se.box_packages({}, tmp_path, {"1.59.1"}, env, run=run) == tools | {"libgbm1"}
     assert se.box_packages({"browsers": False}, tmp_path, set(), env, run=run) == set()
 
 
