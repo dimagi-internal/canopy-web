@@ -321,6 +321,7 @@ def test_a_contact_beside_an_open_lead_is_refused_and_a_time_needs_its_zone(w):
 
 # ---- they are tools ----------------------------------------------------------------------------------------------------
 
+@pytest.mark.guard
 def test_every_route_is_a_tool_agents_have():
     from apps.mcp.api_tools import api_schema, tool_spec
     names = {op["operationId"] for item in tool_spec(api_schema())["paths"].values() for op in item.values()

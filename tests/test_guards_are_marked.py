@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SUITES = ("tests", "apps")
 #: What a walk over the whole app calls.
 WALK = re.compile(r"\brglob\(|\.glob\(|\bos\.walk\(|ls-files|\biter_app_sources\(|\bget_models\(|"
-                  r"\bget_openapi_schema\(|\b_tool_operations\(")
+                  r"\bget_openapi_schema\(|\bapi_schema\(|\b_tool_operations\(")
 MARKED = re.compile(r"\bmark\.(?:guard|slow_guard|advisory|nightly|needs_migrations)\b")
 #: Files whose tests call one of those for something else, and what.
 NOT_A_GUARD = {

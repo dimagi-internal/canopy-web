@@ -527,6 +527,7 @@ def test_owner_actions_are_tools_too(db):
         assert name not in tools, name
 
 
+@pytest.mark.guard
 def test_a_script_prefix_is_not_part_of_a_tool_path():
     """Labs serves canopy under /canopy, and Ninja writes that into every path.
     The tools must still see `/api/…`, or exclusions and the workspace rewrite
