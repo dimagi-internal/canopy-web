@@ -339,6 +339,9 @@ class BrainOutput(models.Model):
     #: What fixed it (`evidence`): [{kind, url}], a pull request, commit, task or other link, given when it is marked
     #: done (an agent must give one) or added after. [] when nobody said.
     fix_refs = models.JSONField(default=list, blank=True, db_default=[])
+    #: How that stops the problem and what was tried to show it (`proof`): {how, checked}. {} when a person marked it done
+    #: and said neither.
+    fix_proof = models.JSONField(default=dict, blank=True, db_default={})
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

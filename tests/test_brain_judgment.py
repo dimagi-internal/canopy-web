@@ -302,6 +302,38 @@ def test_a_later_check_that_a_fix_did_not_hold_opens_the_finding_again(w):
     assert not findings.faded(old, findings.fade_days_of(old))      # the check just saw it: it is there to be worked
 
 
+def test_what_a_check_saw_from_before_the_fix_is_not_counted_against_it(w):
+    from apps.brain.models import BrainRunRead  # noqa: PLC0415 — only this test marks by source
+
+    run, [src] = _run(w)
+    a, b = _emit(run, src, key="a"), _emit(run, src, key="b")
+    for o in (a, b):
+        _due(o)
+        findings.set_status(BrainOutput.objects.get(pk=o.pk), "done", by=w["owner"])
+    BrainOutput.objects.filter(pk__in=(a.pk, b.pk)).update(status_at=timezone.now() - dt.timedelta(days=5))
+    nxt = _later(w, run)
+    old, new = src, reading.read_next(nxt, limit=5)["sources"][0]["source"]
+    BrainRunRead.objects.get_or_create(run=nxt, source_id=old)
+    began = BrainSource.objects.get(pk=old).session
+    type(began).objects.filter(pk=began.pk).update(created_at=timezone.now() - dt.timedelta(days=9))
+
+    def mark(o, sources, because="before_fix"):
+        return judgment.mark(nxt, o.pk, held=False, why="it was seen again", because=because, sources=sources)
+
+    for named in ([], [new], [old, new]):                                  # its word is not enough: canopy dates them
+        with pytest.raises(judgment.JudgmentError, match="before_fix"):
+            mark(a, named)
+    with pytest.raises(judgment.JudgmentError, match="did not read"):
+        mark(a, [999_999])
+    mark(a, [old], because="weak_fix")
+    mark(b, [old, new], because="less_often")
+    a.refresh_from_db()
+    b.refresh_from_db()
+    assert a.status == "done" and not a.judgment.get("scored")
+    assert a.judgment["prediction"]["check_by"] == _day(judgment.AGAIN_DAYS)
+    assert b.status == "open" and b.judgment["scored"][0]["because"] == "less_often"
+
+
 def test_a_run_links_the_fix_of_a_finding_it_saw_last_by_id_alone(w):
     """With neither its words nor its sources: a long run's client compacts them away."""
     run, [src] = _run(w)

@@ -30,7 +30,7 @@ function earnedBy(l: Level): string {
 }
 
 const REASONS: Record<string, string> = {
-  weak_fix: 'the fix was too weak', wrong_cause: 'the cause was wrong', no_fix: 'nothing was live to stop it',
+  weak_fix: 'the fix was too weak', less_often: 'it still happens, but less often', wrong_cause: 'the cause was wrong', no_fix: 'nothing was live to stop it',
   not_a_problem: 'it was never a problem', bad_claim: 'the check tested something else', other_problem: 'the check saw a different problem',
   before_fix: 'the check saw something from before the fix', seen_working: 'seen working', code_only: 'read in the code only',
   not_met: 'the situation did not come up', not_said: 'the check gave no reason',

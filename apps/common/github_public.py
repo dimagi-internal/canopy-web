@@ -69,3 +69,8 @@ def get(path: str, params: dict | None = None, *, keep: bool = True):
 
 def pull_request(repo: str, number: int | str) -> dict:
     return get(f"/repos/{repo}/pulls/{number}")
+
+
+def pull_request_files(repo: str, number: int | str) -> list[dict]:
+    """The first 100 files a pull request changed."""
+    return get(f"/repos/{repo}/pulls/{number}/files", {"per_page": 100})

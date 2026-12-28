@@ -14,7 +14,10 @@ output's members who may read the project, an `individual` or `memory` output's 
 **What fixed it** (`apps/brain/evidence.py`, `BrainOutput.fix_refs`). A status change to `done` may carry `refs`: pull
 request or commit URLs, other https links, or canopy task keys (a task only one the actor's login is a member of the
 workspace of), stored as `{kind, url}`. **An agent marking a finding done must give at least one** (422 otherwise,
-unless the finding carries one already); a person may omit it. References are added to a finding already done by the
+unless the finding carries one already), **and how the fix stops the problem (`how`) with what it repeated on what is
+live to see it stopped (`checked`)**, kept as `BrainOutput.fix_proof`; `apps/brain/proof.py` says what each `how` means and
+what is refused: a rule that only asks agents to do better leaves the finding `accepted`, and pull requests that changed
+only documents are neither `prevents` nor `catches`. A person may omit all of it. References are added to a finding already done by the
 same people (`POST /api/w/<ws>/brain/outputs/{id}/refs`, `findings.add_refs`): only added, never taken away, each once.
 The Learning page shows them on the finding as links. The fix brief (`fixes.brief`) asks the fixer for them.
 A **regression test** is a reference too, given as `test:<owner>/<repo>:<path>[::<test id>]` (`evidence.TEST_FORM`) and
@@ -178,7 +181,10 @@ as **Fixed, watching** for `opinions.WATCH_DAYS`, and as stopped only if it has 
 under `done` only from then (`fixed` before). It came back (`opinions.returned`) when a repeat cites a session that began after
 the fix was in place, or when a check of its prediction made after the fix found it had not held. The second matters: a run
 that names the repeat with another key folds into nothing, so "not seen again" alone flatters. Such a check opens the finding
-again by itself (`judgment.mark`, `findings.reopen`), with the reason as its `why`.
+again by itself (`judgment.mark`, `findings.reopen`), with the reason as its `why`. What a check saw only in sessions that
+began before the fix was in (`sources` of the mark, dated by the server) says nothing of the fix: nothing is counted, the
+finding stays done, and the claim is due again `judgment.AGAIN_DAYS` later. A fix whose problem happens less often but did not
+stop still counts as not held; `progress` says beside it how many those are (`less_often`).
 
 ## Run health (`apps/brain/health.py`, `alerts_run_health.py`)
 

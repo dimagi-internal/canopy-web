@@ -82,14 +82,21 @@ def fixes_judged(slugs, now=None, *, days: int = opinions.WATCH_DAYS) -> tuple[i
     return sum(held for *_, held in got), len(got)
 
 
+def last_said(out: BrainOutput, at: dt.datetime, held: bool) -> str | None:
+    """What the last check made after `at` that agrees with `held` said it was ("" when it said nothing); None when
+    there was no such check."""
+    checks = [s for s in (out.judgment or {}).get("scored") or [] if isinstance(s, dict) and s.get("at")
+              and bool(s.get("held")) == held and dt.datetime.fromisoformat(s["at"]) > at]
+    return (checks[-1].get("because") or "") if checks else None
+
+
 def reasons(slugs, now=None) -> list[dict]:
     """The fixes `fixes_judged` counts, by whether each held and what the last check that agrees said (`judgment.MISSED`,
     `HELD`). It explains the count and is no part of it."""
     said = Counter()
     for out, at, held in judged(slugs, now, opinions.WATCH_DAYS):
-        checks = [s for s in (out.judgment or {}).get("scored") or [] if isinstance(s, dict) and s.get("at")
-                  and bool(s.get("held")) == held and dt.datetime.fromisoformat(s["at"]) > at]
-        said[held, (checks[-1].get("because") or "not_said") if checks else "unchecked"] += 1
+        because = last_said(out, at, held)
+        said[held, "unchecked" if because is None else because or "not_said"] += 1
     return [{"held": held, "because": why, "fixes": n} for (held, why), n in
             sorted(said.items(), key=lambda x: (x[0][0], -x[1], x[0][1]))]
 

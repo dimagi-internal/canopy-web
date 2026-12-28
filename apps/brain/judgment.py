@@ -10,7 +10,9 @@ A prediction is marked `held` or not by a later run of the same learner and subj
 told the ones due (`due_for`, in its context). A marked one moves to `scored` with the confidence it was made at, so the
 scorecard says how often each band of confidence is right (`bands`). A mark also says `because`: what a miss was (`MISSED`:
 the fix was too weak, the cause was wrong, there never was a fix, ...) or what a success rests on (`HELD`: seen going right,
-or only not met). It explains the record and never changes it: the learner's own word may not excuse a fix that failed. A pending prediction outlives a repeat (`folded`):
+or only not met). It explains the record and never changes it: the learner's own word may not excuse a fix that failed.
+What may is when it was seen: a miss seen only in sessions that began before the fix was in (`_from_before`, the server's own
+dates) says nothing of the fix, so it is not counted and the claim is asked again `AGAIN_DAYS` later. A pending prediction outlives a repeat (`folded`):
 a finding seen weekly would otherwise never be checked. `restate` is the people's (and an admin agent's) correction of
 an open finding's words and judgment, its evidence left alone, and its waiting prediction too unless a new one is given."""
 from __future__ import annotations
@@ -25,7 +27,8 @@ from apps.workspaces import services as wsvc
 
 from . import facts, outcomes
 from .knowledge import project as knowledge
-from .models import AGGREGATE, BrainOutput, BrainRun
+from .knowledge.consolidate import GRACE
+from .models import AGGREGATE, BrainOutput, BrainRun, BrainRunRead
 
 ACT, DIGEST, HOLD, OWNER = "act", "digest", "hold", "owner"
 ROUTES = (ACT, DIGEST, HOLD, OWNER)
@@ -37,7 +40,9 @@ MAX_DUE_IN_CONTEXT = 20
 SCORED_KEPT = 20
 #: Why a prediction did not come true. The first is what to do again, the second what to think again; from `bad_claim` on,
 #: the check says little about the fix.
-MISSED = ("weak_fix", "wrong_cause", "no_fix", "not_a_problem", "bad_claim", "other_problem", "before_fix")
+MISSED = ("weak_fix", "less_often", "wrong_cause", "no_fix", "not_a_problem", "bad_claim", "other_problem", "before_fix")
+#: How long a claim waits again when all that spoke against it was from before the fix.
+AGAIN_DAYS = 14
 #: What a prediction that came true rests on: the situation came up and went right, the code was read, or it never came up.
 HELD = ("seen_working", "code_only", "not_met")
 #: The confidence bands of the scorecard, as (from, below).
@@ -151,9 +156,22 @@ def due_for(run: BrainRun, *, limit: int = MAX_DUE_IN_CONTEXT, now=None) -> list
             for p, o in rows[:limit]]
 
 
-def mark(run: BrainRun, output_id: int, *, held: bool, why: str, because: str) -> BrainOutput:
+def _from_before(run: BrainRun, out: BrainOutput, sources) -> bool:
+    """Whether every one of `sources` this run read is a session begun before `out`'s fix was in. False for an open
+    finding, for none, and when one cannot be dated."""
+    if out.status != "done" or not sources:
+        return False
+    began = dict(BrainRunRead.objects.filter(run=run, source__in=sources).values_list("source_id", "source__session__created_at"))
+    if missing := sorted(set(sources) - set(began)):
+        raise JudgmentError(f"this run did not read source {', '.join(map(str, missing))}")
+    fixed = (out.status_at or out.created_at) + GRACE
+    return all(at is not None and at <= fixed for at in began.values())
+
+
+def mark(run: BrainRun, output_id: int, *, held: bool, why: str, because: str, sources=()) -> BrainOutput:
     """Mark the pending prediction of one of this run's own findings as having held or not, and say what showed it. One
-    that did not hold reopens a finding whose fix was in place: the problem did not stop (`findings.reopen`)."""
+    that did not hold reopens a finding whose fix was in place: the problem did not stop (`findings.reopen`), unless
+    `sources`, where this run saw it, are all from before that fix: then the claim goes on waiting."""
     from . import findings  # noqa: PLC0415 — cycle: findings -> judgment
     from .emit import _scrub  # noqa: PLC0415 — cycle: emit -> findings -> judgment
 
@@ -166,6 +184,14 @@ def mark(run: BrainRun, output_id: int, *, held: bool, why: str, because: str) -
         if not p:
             raise JudgmentError(f"output {output_id} has no prediction waiting to be marked here")
         now = timezone.now()
+        if not held and _from_before(run, o, sources):
+            again = (max(now, o.status_at or now) + dt.timedelta(days=AGAIN_DAYS)).date()
+            o.judgment = {**o.judgment, "prediction": {**p, "check_by": again.isoformat()}}
+            o.save(update_fields=["judgment", "updated_at"])
+            return o
+        if because == "before_fix" and o.status == findings.DONE:
+            raise JudgmentError("before_fix: name in `sources` where you saw it. All of them must be sessions that began "
+                                "before the fix was in; otherwise say what the miss was")
         marked = {**p, "held": bool(held), "because": because, "why": _scrub(why.strip())[:600], "at": now.isoformat(), "run": run.pk}
         o.judgment = {**o.judgment, "prediction": None, "scored": [*(o.judgment.get("scored") or []), marked][-SCORED_KEPT:]}
         o.save(update_fields=["judgment", "updated_at"])

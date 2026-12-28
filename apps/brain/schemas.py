@@ -196,6 +196,12 @@ class BrainFixRef(StrictModel):
                      "when one was named, after `#`).")
 
 
+class BrainFixProof(StrictModel):
+    how: Literal["prevents", "catches", "corrects", "stopped"] = Field(description="How the fix stops the problem "
+                                                                       "(`apps/brain/proof.py`).")
+    checked: str = Field(description="What was repeated to see it stopped, and what happened.")
+
+
 class BrainOutcomeWindow(StrictModel):
     bad: int = Field(description="Failed or lost runs, or MCP calls that came back an error; for an area metric, its "
                      "sum over the window's whole weeks.")
@@ -286,6 +292,7 @@ class BrainOutputOut(StrictModel):
     fix_refs: list[BrainFixRef] = Field(default_factory=list, description="What fixed it, as given when it was marked "
                                         "done or added after (`/refs`): pull requests, commits, tasks, regression "
                                         "tests, links.")
+    fix_proof: BrainFixProof | None = Field(None, description="How that stops the problem, and what was tried.")
     tried: list[BrainFixRef] = Field(default_factory=list, description="For an open or accepted finding fixed before (it "
                                      "was reopened, or repeats a done one): what those fixes were. The next one "
                                      "should be different.")
@@ -444,9 +451,13 @@ class BrainMarkIn(StrictModel):
     output: int = Field(description="The finding whose prediction it is (`predictions_due`).")
     held: bool = Field(description="Did what it claimed come true?")
     why: str = Field(min_length=5, max_length=600, description="What showed it, in a sentence.")
-    because: Literal["weak_fix", "wrong_cause", "no_fix", "not_a_problem", "bad_claim", "other_problem", "before_fix",
+    sources: list[int] = Field(default_factory=list, max_length=20, description="Not held: the sources of this run where you "
+                               "saw it. When all of them began before the fix was in, canopy counts nothing against the "
+                               "fix and asks again later; needed with `before_fix`.")
+    because: Literal["weak_fix", "less_often", "wrong_cause", "no_fix", "not_a_problem", "bad_claim", "other_problem", "before_fix",
                      "seen_working", "code_only", "not_met"] = Field(description=(
-        "Not held, one of: `weak_fix` (right problem and cause, but the fix does not stop it or covers part), `wrong_cause` "
+        "Not held, one of: `weak_fix` (right problem and cause, but the fix does not stop it or covers part), `less_often` (it still "
+        "happens, but plainly less than before the fix), `wrong_cause` "
         "(the fix worked on the wrong thing), `no_fix` (nothing was live to stop it), `not_a_problem` (it was meant to work "
         "that way), `bad_claim` (the claim tests something else than the fix), `other_problem` (what you saw is a different "
         "one), `before_fix` (what you saw is from before the fix was live). Held, one of: `seen_working` (the situation came "
@@ -469,6 +480,8 @@ class BrainLinkOut(StrictModel):
 class BrainMarkOut(StrictModel):
     id: int
     held: bool
+    counted: bool = Field(description="False when all you named is from before the fix was in: nothing is counted against "
+                          "the fix, and the claim is due again later.")
 
 
 class BrainRestatedJudgmentIn(BrainJudgmentIn):
@@ -806,6 +819,13 @@ class BrainOutputStatusIn(StrictModel):
                             description="With `done`: what fixed it, each a pull request or commit URL, another https "
                             "link, a canopy task key, or a regression test as `test:<owner>/<repo>:<path>[::<test "
                             "id>]`. An agent marking a finding done gives at least one.")
+    how: Literal["prevents", "catches", "corrects", "stopped"] | None = Field(None, description=(
+        "With `done`, needed from an agent: how the fix stops the problem. `prevents`: code, a setting or access makes it "
+        "impossible. `catches`: a check or alert sees it and somebody acts on that. `corrects`: an instruction said "
+        "something false and now doesn't. `stopped`: nothing was built, it was already fixed or overtaken. A rule that only "
+        "asks agents to do better is none of these: leave the finding `accepted`."))
+    checked: str | None = Field(None, max_length=1000, description="With `done`, needed from an agent: what you repeated of "
+                                "what went wrong, on what is live, and what happened. Not that it merged or tests pass.")
     outcome_signal: str | None = Field(None, description="With `done`: the number the fix should move, put on the finding's "
                                 "body: `agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.")
     worth_knowing: str | None = Field(None, max_length=300, description="With `done`: one line for the people who read the "
@@ -1433,6 +1453,8 @@ class BrainProgressPart(StrictModel):
     before: BrainProgressShare
     verdict: Literal["improved", "no_change", "worse", "too_few"]
     earlier: list[BrainProgressWeek] = Field(description="`now` of the rounds before, oldest first.")
+    less_often: int = Field(0, description="Of `held`'s fixes now that did not hold, those whose problem happens less than "
+                            "before the fix.")
 
 
 class BrainProgressOut(StrictModel):

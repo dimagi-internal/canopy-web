@@ -25772,7 +25772,9 @@ export interface paths {
          *     `done` (acted on) or back to `open`. Yours only if you see it and act for its audience: a system finding's
          *     workspace owners and admins (or an ancestor's), a project output's members who may read the project, an output
          *     about you; an admin agent in its own turn, a system or project finding where it and its person manage learning.
-         *     A repeat later folds into it while it is open or accepted. Every change is in its workspace's log. With `done`, an
+         *     A repeat later folds into it while it is open or accepted. Every change is in its workspace's log. An agent's `done`
+         *     says what fixed it (`refs`), how that stops the problem (`how`) and what it repeated to see it stopped (`checked`):
+         *     merged is not fixed, and a written rule that only asks agents to do better leaves it `accepted`. With `done`, an
          *     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
          *     back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
          *     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
@@ -54452,6 +54454,20 @@ export interface components {
             readonly may_add: boolean;
             readonly rule: components["schemas"]["PulseAreaRuleOut"];
         };
+        /** BrainFixProof */
+        readonly BrainFixProof: {
+            /**
+             * How
+             * @description How the fix stops the problem (`apps/brain/proof.py`).
+             * @enum {string}
+             */
+            readonly how: "prevents" | "catches" | "corrects" | "stopped";
+            /**
+             * Checked
+             * @description What was repeated to see it stopped, and what happened.
+             */
+            readonly checked: string;
+        };
         /** BrainFixRef */
         readonly BrainFixRef: {
             /**
@@ -54716,6 +54732,8 @@ export interface components {
              * @description What fixed it, as given when it was marked done or added after (`/refs`): pull requests, commits, tasks, regression tests, links.
              */
             readonly fix_refs?: readonly components["schemas"]["BrainFixRef"][];
+            /** @description How that stops the problem, and what was tried. */
+            readonly fix_proof?: components["schemas"]["BrainFixProof"] | null;
             /**
              * Tried
              * @description For an open or accepted finding fixed before (it was reopened, or repeats a done one): what those fixes were. The next one should be different.
@@ -71478,6 +71496,11 @@ export interface components {
             readonly id: number;
             /** Held */
             readonly held: boolean;
+            /**
+             * Counted
+             * @description False when all you named is from before the fix was in: nothing is counted against the fix, and the claim is due again later.
+             */
+            readonly counted: boolean;
         };
         /** BrainMarkIn */
         readonly BrainMarkIn: {
@@ -71497,11 +71520,16 @@ export interface components {
              */
             readonly why: string;
             /**
+             * Sources
+             * @description Not held: the sources of this run where you saw it. When all of them began before the fix was in, canopy counts nothing against the fix and asks again later; needed with `before_fix`.
+             */
+            readonly sources?: readonly number[];
+            /**
              * Because
-             * @description Not held, one of: `weak_fix` (right problem and cause, but the fix does not stop it or covers part), `wrong_cause` (the fix worked on the wrong thing), `no_fix` (nothing was live to stop it), `not_a_problem` (it was meant to work that way), `bad_claim` (the claim tests something else than the fix), `other_problem` (what you saw is a different one), `before_fix` (what you saw is from before the fix was live). Held, one of: `seen_working` (the situation came up and went right), `code_only` (you read it in the code), `not_met` (it did not come up).
+             * @description Not held, one of: `weak_fix` (right problem and cause, but the fix does not stop it or covers part), `less_often` (it still happens, but plainly less than before the fix), `wrong_cause` (the fix worked on the wrong thing), `no_fix` (nothing was live to stop it), `not_a_problem` (it was meant to work that way), `bad_claim` (the claim tests something else than the fix), `other_problem` (what you saw is a different one), `before_fix` (what you saw is from before the fix was live). Held, one of: `seen_working` (the situation came up and went right), `code_only` (you read it in the code), `not_met` (it did not come up).
              * @enum {string}
              */
-            readonly because: "weak_fix" | "wrong_cause" | "no_fix" | "not_a_problem" | "bad_claim" | "other_problem" | "before_fix" | "seen_working" | "code_only" | "not_met";
+            readonly because: "weak_fix" | "less_often" | "wrong_cause" | "no_fix" | "not_a_problem" | "bad_claim" | "other_problem" | "before_fix" | "seen_working" | "code_only" | "not_met";
         };
         /** BrainReportOut */
         readonly BrainReportOut: {
@@ -72030,6 +72058,12 @@ export interface components {
              * @description `now` of the rounds before, oldest first.
              */
             readonly earlier: readonly components["schemas"]["BrainProgressWeek"][];
+            /**
+             * Less Often
+             * @description Of `held`'s fixes now that did not hold, those whose problem happens less than before the fix.
+             * @default 0
+             */
+            readonly less_often: number;
         };
         /** BrainProgressShare */
         readonly BrainProgressShare: {
@@ -72062,6 +72096,16 @@ export interface components {
              * @description With `done`: what fixed it, each a pull request or commit URL, another https link, a canopy task key, or a regression test as `test:<owner>/<repo>:<path>[::<test id>]`. An agent marking a finding done gives at least one.
              */
             readonly refs?: readonly string[];
+            /**
+             * How
+             * @description With `done`, needed from an agent: how the fix stops the problem. `prevents`: code, a setting or access makes it impossible. `catches`: a check or alert sees it and somebody acts on that. `corrects`: an instruction said something false and now doesn't. `stopped`: nothing was built, it was already fixed or overtaken. A rule that only asks agents to do better is none of these: leave the finding `accepted`.
+             */
+            readonly how?: ("prevents" | "catches" | "corrects" | "stopped") | null;
+            /**
+             * Checked
+             * @description With `done`, needed from an agent: what you repeated of what went wrong, on what is live, and what happened. Not that it merged or tests pass.
+             */
+            readonly checked?: string | null;
             /**
              * Outcome Signal
              * @description With `done`: the number the fix should move, put on the finding's body: `agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.

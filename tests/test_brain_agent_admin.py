@@ -391,7 +391,7 @@ def test_an_agent_working_for_a_projects_lead_sets_a_project_findings_status(pw)
     r = Client().post(path, {"status": "done"}, content_type=J, **bearer_headers(token))
     assert r.status_code == 422 and "reference" in r.json()["detail"]        # an agent says what fixed it
     pr = "https://github.com/acme/relay/pull/7"
-    r = Client().post(path, {"status": "done", "refs": [pr]}, content_type=J, **bearer_headers(token))
+    r = Client().post(path, {"status": "done", "refs": [pr], **PROOF}, content_type=J, **bearer_headers(token))
     assert r.status_code == 200, r.content
     assert r.json()["fix_refs"] == [{"kind": "pr", "url": pr}]
     out.refresh_from_db()
@@ -534,6 +534,65 @@ def test_opt_in_refuses_a_non_admin_a_learning_run_a_stranger_and_reach_beyond_w
 
 # ---- what fixed it, and who started it --------------------------------------------------------------------------
 
+PROOF = {"how": "prevents", "checked": "Sent the same relay again on the live site: it arrived once, as it should."}
+
+
+def test_an_agent_says_how_a_fix_works_and_what_it_tried_before_a_finding_is_done(w, monkeypatch):
+    from apps.common import github_public  # noqa: PLC0415
+    from apps.events import activity  # noqa: PLC0415
+
+    path, token = f"/api/w/connect/brain/outputs/{w['finding'].pk}/status", _login(w)
+    pr = "https://github.com/a/b/pull/2"
+    changed = {"files": []}
+    monkeypatch.setattr(github_public, "pull_request_files", lambda repo, number: changed["files"])
+
+    def done(**body):
+        r = Client().post(path, {"status": "done", "refs": [pr], **body}, content_type=J, **bearer_headers(token))
+        return r.status_code, r.json()
+
+    code, said = done()
+    assert code == 422 and "`how`" in said["detail"] and "accepted" in said["detail"]
+    code, said = done(how="prevents", checked="It merged.")
+    assert code == 422 and "repeated" in said["detail"]
+    assert done(how="advice", checked=PROOF["checked"])[0] == 422
+    changed["files"] = [{"filename": "skills/review/SKILL.md", "additions": 9}, {"filename": "VERSION", "additions": 1}]
+    code, said = done(**PROOF)
+    assert code == 422 and "only documents" in said["detail"]                # a rule prevents nothing
+    w["finding"].refresh_from_db()
+    assert w["finding"].status != "done" and w["finding"].fix_proof == {}
+    changed["files"].append({"filename": "hooks/links.py", "additions": 40})
+    code, said = done(**PROOF)
+    assert code == 200 and said["fix_proof"] == PROOF
+    assert _facts(activity.BRAIN_FINDING_DONE)[-1]["how"] == "prevents"
+    # Fixed another way later: the earlier fix's proof is not this one's, and a person need not give any.
+    c = Client()
+    c.force_login(w["connect_admin"])
+    assert c.post(path, {"status": "open"}, content_type=J).status_code == 200
+    assert c.post(path, {"status": "accepted", **PROOF}, content_type=J).status_code == 422
+    assert c.post(path, {"status": "done"}, content_type=J).json()["fix_proof"] is None
+
+
+@pytest.mark.parametrize(("files", "words"), [
+    ([{"filename": "a/README.md", "additions": 3}], True),
+    ([{"filename": "pyproject.toml", "additions": 1}], False),                          # a release alone says nothing
+    ([{"filename": "a.md", "additions": 3}, {"filename": "pyproject.toml", "additions": 12}], False),
+    ([{"filename": "a.md", "additions": 1}] * 100, False),                              # there may be more of them
+    (None, False)])                                                                     # GitHub shows it to nobody
+def test_a_fix_is_only_words_when_every_file_it_changed_can_be_seen_to_be(monkeypatch, files, words):
+    from apps.brain import proof  # noqa: PLC0415
+    from apps.common import github_public  # noqa: PLC0415
+
+    def read(repo, number):
+        if files is None:
+            raise github_public.NotPublic("no")
+        return files
+    monkeypatch.setattr(github_public, "pull_request_files", read)
+    pr = {"kind": "pr", "url": "https://github.com/a/b/pull/2"}
+    assert proof.only_words([pr]) is words
+    assert proof.only_words([pr, {"kind": "test", "url": "https://github.com/a/b/blob/HEAD/tests/t.py"}]) is False
+    assert proof.only_words([]) is False
+
+
 def _facts(kind):
     from apps.events.models import Activity  # noqa: PLC0415 — only these tests read the fact log
 
@@ -549,7 +608,7 @@ def test_a_finding_done_says_what_fixed_it_and_how_the_change_was_started(w):
                          **bearer_headers(asked)).status_code == 422
     assert Client().post(path, {"status": "accepted", "refs": ["https://github.com/a/b/pull/1"]}, content_type=J,
                          **bearer_headers(asked)).status_code == 422      # references go with done
-    r = Client().post(path, {"status": "done", "refs": ["https://github.com/a/b/commit/abcdef1"]}, content_type=J,
+    r = Client().post(path, {"status": "done", "refs": ["https://github.com/a/b/commit/abcdef1"], **PROOF}, content_type=J,
                       **bearer_headers(asked))
     assert r.status_code == 200, r.content
     assert r.json()["fix_refs"] == [{"kind": "commit", "url": "https://github.com/a/b/commit/abcdef1"}]
@@ -561,7 +620,7 @@ def test_a_finding_done_says_what_fixed_it_and_how_the_change_was_started(w):
                                            subject_type="system", subject="connect", title="another")
     scheduled = _login(w, kind="system", via="schedule", assurance="internal")
     r = Client().post(f"/api/w/connect/brain/outputs/{findings_.pk}/status",
-                      {"status": "done", "refs": ["https://github.com/a/b/pull/2"]}, content_type=J,
+                      {"status": "done", "refs": ["https://github.com/a/b/pull/2"], **PROOF}, content_type=J,
                       **bearer_headers(scheduled))
     assert r.status_code == 200, r.content
     assert [m["initiative"] for m in _facts(activity.BRAIN_FINDING_DONE)] == ["asked", "unprompted"]
