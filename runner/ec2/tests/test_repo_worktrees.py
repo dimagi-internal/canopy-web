@@ -143,6 +143,18 @@ def test_the_cli_prints_the_turns_own_worktree(runner, monkeypatch, capsys):
     assert printed == str(runner.repo_worktree("dimagi-internal/canopy-web", "sess-hal"))
 
 
+def test_an_own_users_failed_checkout_is_an_error_not_an_empty_folder(runner, monkeypatch, capsys):
+    monkeypatch.setenv("CANOPY_REPO_WORKTREE_KEY", "sess-hal")
+    git = runner._git_quiet
+    monkeypatch.setattr(runner, "_git_quiet", lambda *a, **k: "worktree" not in a and git(*a, **k))
+    assert runner._repo_worktree_cli(["--own-user", "canopy-web"]) == 1
+    said = capsys.readouterr()
+    assert said.out == "" and "could not make a checkout" in said.err
+    monkeypatch.setattr(runner, "_git_quiet", git)
+    assert runner._repo_worktree_cli(["--own-user", "canopy-web"]) == 0        # and the next call makes it
+    assert (runner.pathlib.Path(capsys.readouterr().out.strip()) / "README.md").exists()
+
+
 def test_the_cli_refuses_without_a_turn_key(runner, monkeypatch, capsys):
     monkeypatch.delenv("CANOPY_REPO_WORKTREE_KEY", raising=False)
     assert runner._repo_worktree_cli(["canopy-web"]) != 0

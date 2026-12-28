@@ -19,6 +19,7 @@ import time
 
 import pytest
 import turn_farm
+import turn_names
 import turn_upkeep
 
 EC2 = pathlib.Path(__file__).resolve().parent.parent
@@ -129,9 +130,12 @@ def test_a_build_publishes_one_whole_read_only_generation(se, tmp_path):
     prefix = tmp_path / "shared"
     gen = se.current_gen(prefix)
     assert gen is not None and gen.name == status["built"]
-    assert se.read_manifest(gen)["versions"] == VERSIONS
-    assert sorted(os.listdir(gen / "bin")) == ["canopy", "claude", "claude-agent-acp", "gog", "tsx", "uv", "uvx"]
-    # A runner takes everything but the canopy CLI, which it keeps in step with its own plugin.
+    versions = se.read_manifest(gen)["versions"]
+    assert versions.pop("repo_worktree") and versions == VERSIONS
+    assert sorted(os.listdir(gen / "bin")) == ["canopy", "canopy-repo-worktree", "claude", "claude-agent-acp", "gog",
+                                               "tsx", "uv", "uvx"]
+    # A runner takes everything but the canopy CLI, which it keeps in step with its own plugin, and
+    # canopy-repo-worktree, which it installs itself.
     assert sorted(os.listdir(gen / "tools")) == sorted(se.RUNNER_TOOLS)
     assert "canopy" not in os.listdir(gen / "tools")
     assert se.audit(gen, uid=os.getuid()) == []
@@ -558,6 +562,65 @@ def test_a_turn_user_gets_the_shared_tools_and_its_own_home(se, tb, tmp_path, mo
     assert tb.shared_overlay({}, ["/usr/bin/git"], runner_home, pathlib.Path("/h"), prefix)[1] == ["/usr/bin/git"]
     assert tb.shared_overlay({}, ["/home/cu-dimagi/x"], runner_home, pathlib.Path("/h"), prefix)[1] == \
         ["/home/cu-dimagi/x"]
+
+
+def test_a_turn_user_finds_canopy_repo_worktree_and_gets_its_own_checkout(se, tb, tmp_path, monkeypatch):
+    """The command agents' procedures name, run as a turn user has it: found on its PATH, made in its own
+    home. The repo's default branch is not `main`, and its origin is reached by the turn's own git settings."""
+    monkeypatch.setattr(turn_farm, "shared_env_module", lambda: se)
+    assert se.RUNNER_PROGRAM == turn_names.RELAY           # what a turn user already runs
+    monkeypatch.setattr(se, "RUNNER_PROGRAM", str(EC2 / "cloud_runner.py"))
+    prefix = _published(se, tmp_path)
+
+    def git(*args, cwd):
+        return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(text):
+        (origin / "README.md").write_text(text)
+        git("add", "-A", cwd=origin)
+        git("commit", "-qm", text, cwd=origin)
+
+    origin = tmp_path / "github" / "acme" / "tools.git"
+    origin.mkdir(parents=True)
+    git("init", "-q", "-b", "trunk", cwd=origin)
+    commit("v1")
+    home, theirs = tmp_path / "home", "/home/cu-dimagi"
+    home.mkdir()
+    env, _ = tb.shared_overlay(
+        {"PATH": f"{theirs}/.local/bin:/usr/bin:/bin", "WORK_DIR": str(home / "work"), "CANOPY_REPO_OWNER": "acme",
+         "CANOPY_REPO_WORKTREE_KEY": "sess-1", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_VALUE_0": "https://github.com/",
+         "GIT_CONFIG_KEY_0": f"url.{tmp_path}/github/.insteadOf"}, ["claude"], pathlib.Path(theirs), home, prefix)
+
+    def ask(*args, **more):
+        return subprocess.run(["sh", "-c", 'canopy-repo-worktree "$@"', "sh", *args], env={**env, **more}, cwd=home,
+                              capture_output=True, text=True)
+
+    first = ask("tools")
+    assert first.returncode == 0, first.stderr
+    path = home / "work" / "repos" / "acme.tools" / "sess-1"
+    assert first.stdout == f"{path}\n"
+    assert git("status", "--porcelain", cwd=path) == "" and (path / "README.md").read_text() == "v1"
+    assert path.stat().st_uid == os.getuid() and os.access(path, os.W_OK)
+    commit("v2")
+    assert ask("tools").stdout == first.stdout and (path / "README.md").read_text() == "v2"
+    assert (pathlib.Path(ask("tools", CANOPY_REPO_WORKTREE_KEY="sess-2").stdout.strip()) / "README.md").read_text() == "v2"
+
+    # A repo this turn's login cannot read is refused, though an earlier turn of the agent's cloned it.
+    origin.rename(origin.with_name("private"))
+    for args, more in ((["tools"], {"CANOPY_REPO_WORKTREE_KEY": "sess-3"}), (["nowhere"], {}), (["../x"], {}), ([], {}),
+                       (["tools"], {"CANOPY_REPO_WORKTREE_KEY": ""})):
+        refused = ask(*args, **more)
+        assert refused.returncode != 0 and refused.stdout == "" and refused.stderr.strip(), args
+    assert not path.with_name("sess-3").exists()
+
+
+def test_a_box_whose_tools_are_otherwise_current_builds_to_get_a_changed_command(se, tmp_path, monkeypatch):
+    world = World(se)
+    _build(se, tmp_path, world)
+    monkeypatch.setattr(se, "RUNNER_PROGRAM", "/elsewhere.py")
+    assert _build(se, tmp_path, world)["built"]
+    assert "/elsewhere.py" in (se.current_gen(tmp_path / "shared") / "bin" / "canopy-repo-worktree").read_text()
 
 
 def test_a_runners_newer_canopy_plugin_rebuilds_the_shared_toolchain(tmp_path, monkeypatch):

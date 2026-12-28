@@ -304,7 +304,7 @@ the egress answer (`apply_egress`), one build per ask. A turn user's PATH names 
 
 On unless switched off from canopy-web (below), or with `RUNNER_SHARED_ENV=1` in box.env whatever canopy-web says
 (`cloud_runner.install_shared_env`). Each runner puts the
-generation's `tools/` (all of it but the canopy CLI, which a runner keeps in step with its own plugin) first
+generation's `tools/` (without the canopy CLI, kept in step with the runner's own plugin, and `canopy-repo-worktree`) first
 on PATH, `bootstrap_agents.sh` stops updating a Claude Code of its own, and the runner reads root's
 `/opt/canopy-web` instead of keeping and fetching an updater clone of its own.
 

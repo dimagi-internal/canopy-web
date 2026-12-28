@@ -10412,11 +10412,11 @@ def _clone_refresh_env(slug: str, env: dict | None) -> dict | None:
 
 
 def _ensure_session_worktree(clone: pathlib.Path, path: pathlib.Path,
-                             env: dict | None = None) -> None:
+                             env: dict | None = None, ref: str = "origin/main") -> None:
     """Give an agent chat session its OWN worktree of the agent's repo, at the
     session's stable path — the cloud equivalent of the emdash worktree a laptop
     chat runs in. The path never changes (`--resume` resolves a Claude session
-    by cwd), so this only decides what is IN it:
+    by cwd), so this only decides what is IN it (`ref`: the branch it follows, origin/main below):
 
     * absent → a new detached worktree at origin/main (HEAD if a fetch fails);
     * a worktree with no local changes → moved to origin/main, so a week-old
@@ -10441,11 +10441,11 @@ def _ensure_session_worktree(clone: pathlib.Path, path: pathlib.Path,
         if dirty or _git_quiet("-C", str(path), "symbolic-ref", "-q", "HEAD"):
             return
         _fetch_clone(clone, env)
-        _git_quiet("-C", str(path), "checkout", "--quiet", "--detach", "origin/main")
+        _git_quiet("-C", str(path), "checkout", "--quiet", "--detach", ref)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     _fetch_clone(clone, env)
-    for ref in ("origin/main", "HEAD"):
+    for ref in dict.fromkeys((ref, "origin/main", "HEAD")):
         if _git_quiet("-C", str(clone), "worktree", "add", "--quiet", "--detach", str(path), ref):
             _log(f"session worktree: {path} from {clone.name} {ref}")
             return
@@ -10528,18 +10528,31 @@ def _repo_clone(repo: str, env: dict | None = None, *, must_read: bool = False) 
     return clone
 
 
-def repo_worktree(repo: str, key: str, env: dict | None = None) -> pathlib.Path:
+def repo_worktree(repo: str, key: str, env: dict | None = None, *, own_user: bool = False) -> pathlib.Path:
     """`owner/name`'s worktree for one conversation or turn: WORK_DIR/repos/<owner>.<name>/<key>.
     Same refresh rules as a session's worktree (see `_ensure_session_worktree`):
-    created at origin/main, brought forward only when clean and detached."""
-    clone = _repo_clone(repo, env=env)
+    created at origin/main, brought forward only when clean and detached.
+
+    `own_user`: asked by a turn that runs as its agent's own user, whose WORK_DIR is in that agent's
+    home. It follows the repo's own default branch, and raises rather than hand over a new checkout
+    this turn's login could not fetch, or an empty folder."""
     path = _repos_root() / _repo_key(repo) / _safe_session_dirname(key)
+    clone = _repo_clone(repo, env=env, must_read=own_user and not path.exists())
     # A conversation from before folders said the owner keeps the checkout it has.
     before = _repos_root() / _repo_parts(repo)[1] / path.name
     if not path.exists() and (_git_out("-C", str(before), "rev-parse", "--git-common-dir", timeout=10)
                               or "").strip() == str(clone.resolve()):
         path = before
-    _ensure_session_worktree(clone, path, env=env)
+    if not own_user:
+        _ensure_session_worktree(clone, path, env=env)
+        return path
+    # A bare clone's HEAD names the branch that was the repo's default.
+    default = (_git_out("-C", str(clone), "symbolic-ref", "--short", "HEAD", timeout=10) or "").strip() or "main"
+    _ensure_session_worktree(clone, path, env=env, ref=f"origin/{default}")
+    if not (path / ".git").exists():
+        with contextlib.suppress(OSError):
+            path.rmdir()   # the empty folder left in its place, which the next call would hand over
+        raise RuntimeError(f"could not make a checkout of {repo} at {path}")
     return path
 
 
@@ -11479,7 +11492,10 @@ def _run_job(runner_id: str, turn: dict, emit) -> tuple[bool, str]:
 
 def _repo_worktree_cli(argv: list[str]) -> int:
     """`canopy-repo-worktree <repo>` — print this turn's own worktree of <repo>: `owner/name`, or a
-    bare name for one of the agent's own organisation (`_full_repo_name`)."""
+    bare name for one of the agent's own organisation (`_full_repo_name`). `--own-user` is what the
+    shared toolchain's copy adds, for a turn run as its agent's own user (`repo_worktree`)."""
+    own_user = argv[:1] == ["--own-user"]
+    argv = argv[1:] if own_user else argv
     if len(argv) != 1:
         print("usage: canopy-repo-worktree <repo>   (e.g. canopy-web, or owner/name)", file=sys.stderr)
         return 2
@@ -11492,17 +11508,18 @@ def _repo_worktree_cli(argv: list[str]) -> int:
         # stdout is the answer (`cd "$(canopy-repo-worktree x)"`): logs go to stderr.
         with contextlib.redirect_stdout(sys.stderr):
             repo = _full_repo_name(argv[0], os.environ.get("CANOPY_REPO_OWNER", ""))
-            path = repo_worktree(repo, key, env=dict(os.environ))
+            path = repo_worktree(repo, key, env=dict(os.environ), own_user=own_user)
         print(path)
-    except (ValueError, RuntimeError) as exc:
+    except (ValueError, RuntimeError, OSError) as exc:
         print(f"canopy-repo-worktree: {exc}", file=sys.stderr)
         return 1
     return 0
 
 
 def _install_repo_worktree_shim(bindir: pathlib.Path | None = None) -> pathlib.Path:
-    """Put `canopy-repo-worktree` on every turn's PATH (~/.local/bin is first on
-    the unit's PATH, as for gog). It runs THIS file, so it ships with it."""
+    """Put `canopy-repo-worktree` on the PATH of every turn run as the runner (~/.local/bin is first on
+    the unit's PATH, as for gog). It runs THIS file, so it ships with it. A turn run as its agent's
+    own user cannot see it, and has the shared toolchain's (`shared_env.install_repo_worktree`)."""
     bindir = bindir or pathlib.Path.home() / ".local" / "bin"
     bindir.mkdir(parents=True, exist_ok=True)
     shim = bindir / "canopy-repo-worktree"
