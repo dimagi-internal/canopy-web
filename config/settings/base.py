@@ -1029,7 +1029,7 @@ CANOPY_AWS_ROLE_SUMMARIES = env.json("CANOPY_AWS_ROLE_SUMMARIES", default={
                       "access roles, no audit tampering, no deleting the production database or its backups, no "
                       "sharing snapshots, nothing on the canopy runner fleet, and spending limits.",
     "labs-config": "Create and update labs app secrets named labs-jj-app-*, and read labs' metadata, metrics and scrubbed "
-                   "logs, not raw logs, S3 objects or task definitions. "
+                   "logs: not the raw logs, S3 objects and task definitions labs-read reads. "
                    "It never reads a secret value, deletes no secret and changes no IAM.",
 })
 # What each role can NEVER do, whatever a request's reason says: read by the approver (each `what`), and asked of the

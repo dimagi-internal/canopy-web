@@ -116,10 +116,9 @@ def refused(role: str, actions: list[tuple[str, str]]) -> tuple[str, dict] | Non
                 if "on" in deny or "only_on" in deny:
                     if _names_nothing(on):
                         continue
-                    if "only_on" in deny:              # each one of a list, and never a word around it
+                    if "only_on" in deny:              # each one of a list, whatever is said around its name
                         if all(any(_like(each, deny["only_on"]) for each in _names(one))
-                               for one in re.split(r"[\s,;]+", on) if re.search(r"[\d:/=_-]", one)
-                               and not re.fullmatch(r"\(?[a-z]{2}-[a-z]+-\d\)?", one)):   # a region
+                               for one in re.split(r"[,;]", on) if one.strip()):
                             continue
                     else:
                         names = _names(on) if names is None else names
