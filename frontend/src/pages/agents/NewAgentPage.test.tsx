@@ -60,7 +60,7 @@ function fill() {
   fireEvent.change(screen.getByPlaceholderText('Find good first issues for new contributors.'), {
     target: { value: 'Find good first issues.' },
   })
-  fireEvent.change(screen.getByPlaceholderText('dimagi-internal'), { target: { value: 'olive' } })
+  fireEvent.change(screen.getByPlaceholderText('your-org'), { target: { value: 'olive' } })
 }
 
 beforeEach(() => {
@@ -181,7 +181,7 @@ describe('a stored agent', () => {
     fireEvent.change(screen.getByPlaceholderText('Find good first issues for new contributors.'), {
       target: { value: 'Find good first issues.' },
     })
-    fireEvent.change(screen.getByPlaceholderText(/^scout-bot@(?!dimagi-ai)/), { target: { value: 'scout@example.org' } })
+    fireEvent.change(screen.getByPlaceholderText(/^scout-bot@(?!your-google)/), { target: { value: 'scout@example.org' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create agent' }))
     await waitFor(() => expect(screen.getByTestId('landed').textContent).toBe('?created=stored'))
     expect(createStored).toHaveBeenCalledWith({ workspace: 'scouts', slug: 'scout-bot', name: 'Scout Bot',
