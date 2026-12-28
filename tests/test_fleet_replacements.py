@@ -13,9 +13,11 @@ The rules these hold:
 from __future__ import annotations
 
 import datetime as dt
+import threading
 
 import pytest
 from django.contrib.auth.models import User
+from django.db import connection, connections
 from django.test import Client
 from django.utils import timezone
 
@@ -579,6 +581,57 @@ def test_a_machine_the_fleet_no_longer_needs_hands_its_open_chats_over_before_it
     Turn.objects.update(status=Turn.DONE)
     w.tick(late)
     assert aws.calls == [("protect", NEW, False), ("desired", 1)]
+    assert {RunnerBinding.objects.get(session=s).runner_id for s in chats} == {w.old[0].pk}
+
+
+@pytest.mark.skipif(connection.vendor != "postgresql", reason="row locks need PostgreSQL")
+@pytest.mark.django_db(transaction=True)
+def test_keeping_a_machine_while_its_chats_are_being_moved_does_not_deadlock(w, aws, monkeypatch):
+    """The drain moves two chats, so it updates each runner's row twice, and PostgreSQL then checks
+    that row's fleet again as it commits. The tick holds the fleet and waits for the drain's leave."""
+    new = w.machine(NEW)
+    aws.desired = 2
+    for k in ("a", "b", "c"):
+        w.session(w.old[0], k)
+    chats = [w.session(new[0], k)[0] for k in ("d", "e")]
+    late = dt.timedelta(minutes=31)
+    fleets.tick(timezone.now() + late)
+    assert w.row(NEW).reason == Row.IDLE and w.row(NEW).status == Row.DRAINING
+    aws.desired = 1  # the fleet needs it after all
+
+    moved, waiting, failed = threading.Event(), threading.Event(), []
+    unpin, cancel = runner_leave.unpin, runner_leave.cancel
+
+    def unpin_then_let_the_tick_in(leave):
+        unpin(leave)
+        moved.set()
+        waiting.wait(20)
+        # The tick is about to ask for this drain's leave: commit once it is waiting for it.
+        threading.Event().wait(0.5)
+
+    def cancel_says_so(runner):
+        if runner.pk == new[0].pk:
+            waiting.set()
+        return cancel(runner)
+
+    monkeypatch.setattr(runner_leave, "unpin", unpin_then_let_the_tick_in)
+    monkeypatch.setattr(runner_leave, "cancel", cancel_says_so)
+
+    def drain():
+        try:
+            runner_leave.drain(new[0].pk)
+        except Exception as e:  # noqa: BLE001 — carried back to the test's own thread
+            failed.append(e)
+        finally:
+            connections.close_all()
+
+    t = threading.Thread(target=drain)
+    t.start()
+    assert moved.wait(20)
+    fleets.tick(timezone.now() + late)
+    t.join(20)
+    assert not t.is_alive() and not failed, failed
+    assert waiting.is_set() and w.row(NEW).status == Row.CANCELLED and not RunnerLeave.objects.exists()
     assert {RunnerBinding.objects.get(session=s).runner_id for s in chats} == {w.old[0].pk}
 
 
