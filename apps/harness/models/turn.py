@@ -673,11 +673,11 @@ class PendingMail(models.Model):
 
 
 class FailureInvestigation(models.Model):
-    """One KIND of turn failure, and what the fleet's debugger agent did about it.
+    """One KIND of turn failure, and what the agent that looks into its organisation's failures did about it.
 
     A failed turn nobody looks at stays broken until a human notices. A board task
     would wait for a turn to read it, so a failure IMMEDIATELY starts a turn of the
-    conductor agent (`ada`) to investigate, learn and fix — `apps/harness/auto_debug.py` is that hook, and
+    agent the organisation named (`RepairAgent`) to investigate and fix — `apps/harness/auto_debug.py` is that hook, and
     this row is its memory.
 
     Keyed on a FINGERPRINT of the failure (the result note with every quoted
@@ -685,7 +685,7 @@ class FailureInvestigation(models.Model):
     breakage on three agents is one thing to fix, so it is one row whose
     `occurrences` grows — never three turns. The row is also what keeps the
     feedback loop from running away: a repeat only counts, a fix that did not hold
-    escalates once and then only counts, and a fleet-wide cap holds anything over
+    escalates once and then only counts, and a cap per organisation holds anything over
     the limit here (`held`) instead of starting a turn.
     """
 
@@ -713,13 +713,14 @@ class FailureInvestigation(models.Model):
     #: turn and no runner, its workspace is the product's, and `agent` has it.
     PRODUCT_PREFIX = "product-problem:"
 
-    #: The debugger agent's workspace. Every failure it hears about is in this
-    #: workspace or below it (auto_debug refuses the rest), so this is the tenant
+    #: The organisation's top workspace, which is the debugger agent's. Every failure it hears about
+    #: is in it or below it (auto_debug refuses the rest), so this is the tenant
     #: the evidence belongs to — NOT NULL, the nullable-tenant-FK bug class.
     workspace = models.ForeignKey(
         "workspaces.Workspace", on_delete=models.CASCADE, related_name="failure_investigations",
     )
-    fingerprint = models.CharField(max_length=64, unique=True)
+    #: One per organisation: the same words in two of them are two investigations.
+    fingerprint = models.CharField(max_length=64)
     normalized_note = models.TextField(blank=True, default="")
     #: The latest raw note, verbatim — what the debugger actually reads.
     sample_note = models.TextField(blank=True, default="")
@@ -766,7 +767,7 @@ class FailureInvestigation(models.Model):
     #: What the investigator found, in that person's words: what happened, what it affects and
     #: what is not certain. Apart from `ask`, so the one thing to do is never buried in the why.
     found = models.TextField(blank=True, default="", db_default="")
-    #: The agent that investigates it, for a product's problem; null = the fleet's debugger.
+    #: The agent that investigates it, for a product's problem; null = the organisation's debugger.
     agent = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     #: What canopy knew about the failing runner when it saw the failure
     #: (`auto_debug.runner_snapshot`) — refreshed on each trigger and rendered
@@ -778,6 +779,8 @@ class FailureInvestigation(models.Model):
     class Meta:
         ordering = ["-last_seen"]
         indexes = [models.Index(fields=["status", "-last_seen"])]
+        constraints = [models.UniqueConstraint(fields=["workspace", "fingerprint"],
+                                               name="one_investigation_per_failure")]
 
     @property
     def is_product(self) -> bool:

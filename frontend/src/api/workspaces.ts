@@ -2,7 +2,7 @@
 // plus the members/invites admin surface (Task 4) and the pre-auth invite
 // preview + accept calls the /invite/:token page drives (Task 5).
 import { apiV2 } from './client.v2'
-import { ensureOk } from './problem'
+import { ensureOk, unwrap } from './problem'
 import type { components } from './generated'
 
 export type WorkspaceOut = components['schemas']['WorkspaceOut']
@@ -458,6 +458,20 @@ export async function getWorkspaceHealth(slug: string, opts: { setup?: boolean }
   })
   ensureOk(res, 'Failed to load workspace health')
   return res.data as unknown as WorkspaceHealthOut
+}
+
+export type RepairAgentOut = components['schemas']['RepairAgentOut']
+
+/** Which agent looks into failed work in this workspace's organisation (`agent` null: none is named). */
+export async function getRepairAgent(slug: string): Promise<RepairAgentOut> {
+  const res = await apiV2.GET('/api/workspaces/{slug}/repair-agent', { params: { path: { slug } } })
+  return unwrap(res, 'Failed to load who looks into failed work') as RepairAgentOut
+}
+
+/** Name it, or '' for none: an admin of the organisation's top workspace. */
+export async function setRepairAgent(slug: string, agent: string): Promise<RepairAgentOut> {
+  const res = await apiV2.PUT('/api/workspaces/{slug}/repair-agent', { params: { path: { slug } }, body: { agent } })
+  return unwrap(res, 'Failed to change who looks into failed work') as RepairAgentOut
 }
 
 /** The checklist and vault state of some of the tree's agents (at most 25). */

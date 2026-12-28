@@ -21,6 +21,7 @@ from apps.harness.models import AgentSchedule, FailureInvestigation, Turn
 from tests.fixtures.brain_world import aim, brain_world, member, user
 from tests.fixtures.brain_world import start_target as _start
 from tests.fixtures.built_once import built_once
+from tests.fixtures.repair_agent import looks_into_failures
 
 pytestmark = pytest.mark.django_db
 
@@ -38,7 +39,7 @@ def w():
     out = brain_world()
     out.pop("session").delete()
     ws, owner = out["ws"], out["owner"]
-    out["op"] = Agent.objects.create(slug="ada", name="Ada", owner=owner, workspace=ws, user=user("ada_login"))
+    out["op"] = looks_into_failures(Agent.objects.create(slug="ada", name="Ada", owner=owner, workspace=ws, user=user("ada_login")))
     member(out["op"].user, ws)
     sys = out["sys"]
     sys.purposes, sys.output_kinds, sys.entry, sys.registered_by, sys.subject_type = (

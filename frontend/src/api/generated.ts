@@ -14258,6 +14258,37 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspaces/{slug}/repair-agent": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Which agent looks into failed work here
+         * @description The agent canopy starts when a turn in this organisation fails, to find the cause and fix it or
+         *     hand it to a person. `agent` null: none is named, so failed work starts nothing. It is set once for
+         *     the whole organisation (`organisation`, its top workspace); `candidates` is who may be named, for
+         *     whoever may set it. Admin and above.
+         */
+        readonly get: operations["get_repair_agent"];
+        /**
+         * Name the agent that looks into failed work (an admin, in person)
+         * @description Name the `agent` (its slug) that looks into this organisation's failures, or "" for none. An admin of the
+         *     organisation's top workspace, as themselves: an agent's login is refused, so no agent gives itself or another this
+         *     work. It must be an agent of that workspace with its own canopy login. It is started on each new kind of failure
+         *     (at most a few times an hour), is given what the failed work left behind, and gets the organisation's other alerts
+         *     that an agent can work. No agent of another organisation is ever given them.
+         */
+        readonly put: operations["set_repair_agent"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspaces/{slug}/health": {
         readonly parameters: {
             readonly query?: never;
@@ -53162,6 +53193,30 @@ export interface components {
              * @default true
              */
             readonly enabled: boolean;
+        };
+        /** RepairAgentChoiceOut */
+        readonly RepairAgentChoiceOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+        };
+        /** RepairAgentOut */
+        readonly RepairAgentOut: {
+            /** Organisation */
+            readonly organisation: string;
+            /** Team */
+            readonly team: boolean;
+            readonly agent: components["schemas"]["RepairAgentChoiceOut"] | null;
+            /** Can Set */
+            readonly can_set: boolean;
+            /** Candidates */
+            readonly candidates: readonly components["schemas"]["RepairAgentChoiceOut"][];
+        };
+        /** RepairAgentIn */
+        readonly RepairAgentIn: {
+            /** Agent */
+            readonly agent: string;
         };
         /** AgentHealthOut */
         readonly AgentHealthOut: {
@@ -97103,6 +97158,81 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["RunnerOrderRowOut"][];
+                };
+            };
+        };
+    };
+    readonly get_repair_agent: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RepairAgentOut"];
+                };
+            };
+        };
+    };
+    readonly set_repair_agent: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RepairAgentIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RepairAgentOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

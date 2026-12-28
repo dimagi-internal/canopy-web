@@ -16,6 +16,7 @@ from apps.harness.alerts import turn_failure as src
 from apps.harness.models import FailureInvestigation, Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_named as _user
+from tests.fixtures.repair_agent import looks_into_failures
 
 pytestmark = pytest.mark.django_db
 
@@ -52,7 +53,7 @@ def test_resolved_investigation_raises_nothing(fleet):
 
 @pytest.fixture
 def ada(fleet):
-    return Agent.objects.create(slug="ada", name="Ada", workspace=fleet["ws"], owner=fleet["jj"])
+    return looks_into_failures(Agent.objects.create(slug="ada", name="Ada", workspace=fleet["ws"], owner=fleet["jj"]))
 
 
 @pytest.mark.parametrize("status", ["open", "debugger_failed", "held", "pending_deploy"])

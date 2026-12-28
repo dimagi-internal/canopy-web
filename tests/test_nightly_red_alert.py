@@ -13,11 +13,13 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
-from apps.harness import alert_work, auto_debug
+from apps.harness import alert_work
 from apps.harness.alerts import nightly_red as src
-from apps.harness.models import Turn
+from apps.harness.models import RepairAgent, Turn
+from apps.products.models import Product
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests._source import ROOT
+from tests.fixtures.repair_agent import looks_into_failures
 
 CONTRACT = "contract-nightly.yml"
 
@@ -59,8 +61,8 @@ def keeper(db, django_user_model, settings):
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
     WorkspaceMembership.objects.create(workspace=ws, user=owner, role=WorkspaceMembership.OWNER)
     WorkspaceMembership.objects.create(workspace=ws, user=own, role=WorkspaceMembership.EDITOR)
-    settings.CANOPY_AUTO_DEBUG_AGENT = "fixer"
-    return Agent.objects.create(slug="fixer", name="Fixer", email=own.email, workspace=ws, owner=owner, user=own)
+    Product.objects.create(slug="canopy", name="canopy", workspace=ws, built_in=True)
+    return looks_into_failures(Agent.objects.create(slug="fixer", name="Fixer", email=own.email, workspace=ws, owner=owner, user=own))
 
 
 def _later(**ago):
@@ -120,9 +122,8 @@ def test_github_not_answering_closes_nothing_and_is_not_asked_every_minute(githu
     assert github["asked"] == asked
 
 
-def test_with_nobody_to_give_it_to_github_is_not_asked(github, db, settings):
-    settings.CANOPY_AUTO_DEBUG_AGENT = ""
-    assert auto_debug.debugger_agent() is None
+def test_with_nobody_to_give_it_to_github_is_not_asked(github, keeper):
+    RepairAgent.objects.all().delete()
     assert src.reconcile(timezone.now()) == [] and github["asked"] == 0
 
 

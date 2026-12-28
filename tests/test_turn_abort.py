@@ -18,6 +18,7 @@ from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_user, a_workspace
 from tests.fixtures.accounts import logged_in as _as
 from tests.fixtures.built_once import built_once
+from tests.fixtures.repair_agent import looks_into_failures
 
 pytestmark = pytest.mark.django_db
 
@@ -30,7 +31,7 @@ ws = pytest.fixture(a_workspace)
 
 @pytest.fixture
 def ada(ws):
-    return Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=a_user())
+    return looks_into_failures(Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=a_user()))
 
 
 @pytest.fixture

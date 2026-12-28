@@ -32,8 +32,8 @@ the `Alert` / `AlertEvent` docstrings in `models.py`.
   **silent**: nobody is notified), a person it was handed to (told once, on the
   hand-off), or neither (the people holding a closing action).
 - **Every kind says who has it first** (`HANDLER` in its module, held by the registry test):
-  `agent` goes to the workspace's steward agent (`apps/harness/alert_work.py::steward_for`, the fleet's
-  debugger where its login is a member), `people` is for what only a person can do (a passkey, a
+  `agent` goes to the workspace's steward agent (`apps/harness/alert_work.py::steward_for`, the agent
+  its organisation named for failures, where its login is a member), `people` is for what only a person can do (a passkey, a
   login, a yes) and for anything `blocking`, `source` names the agent or person itself. A steward
   that finds only a person can finish one hands it over with the one thing it asks of them
   (`hand_off_alert`), and it stays with them across ticks. With no steward, the people who can close it have it and nobody is told, except a source with

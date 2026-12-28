@@ -28,6 +28,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.workspaces.testing import a_member, a_user, a_workspace
 from tests.fixtures.accounts import logged_in as _client
 from tests.fixtures.built_once import built_once
+from tests.fixtures.repair_agent import looks_into_failures
 
 pytestmark = pytest.mark.django_db
 
@@ -44,7 +45,7 @@ ws = pytest.fixture(a_workspace)
 
 @pytest.fixture
 def ada(ws):
-    return Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=a_user())
+    return looks_into_failures(Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=a_user()))
 
 
 @built_once
@@ -763,7 +764,7 @@ def test_turns_another_workspace_keys_like_debug_turns_do_not_spend_the_cap(ada,
             prompt="hi", origin_ref={"auto_debug": i},
             initiator=who.for_user(mallory, via="api", assurance=who.PAT),
         )
-    assert auto_debug.cap_blocks(timezone.now()) == ""
+    assert auto_debug.cap_blocks(timezone.now(), ws.slug) == ""
 
     _fail(_agent(ws, "ace"), runner, "boom")
     inv = FailureInvestigation.objects.get()

@@ -69,9 +69,9 @@ SEEN_ONCE = Q(product_problem__kind=ProductProblem.ERROR, product_problem__count
 
 
 def responder(product: Product) -> Agent | None:
-    """The agent responsible for the product's problems: the one its managers chose, else the fleet's debugger agent.
+    """The agent responsible for the product's problems: the one its managers chose, else the one its organisation named for failures.
     Only an agent of the product's organisation: its problems name its code."""
-    agent = product.responder or auto_debug.debugger_agent()
+    agent = product.responder or auto_debug.debugger_for(product.workspace_id)
     return agent if agent is not None and in_organisation(product.workspace_id, agent) else None
 
 

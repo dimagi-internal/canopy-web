@@ -120,6 +120,7 @@ from .investigations import (  # noqa: F401
     InvestigationViewOut,
     ResolveInvestigationIn,
 )
+from .repair_agent import RepairAgentChoiceOut, RepairAgentIn, RepairAgentOut  # noqa: F401
 from .invitations import (  # noqa: F401
     RUNNER_NAME_PATTERN,
     InvitationRunnerOut,

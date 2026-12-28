@@ -16,6 +16,7 @@ from apps.harness.models import FailureInvestigation, Runner, Turn
 from apps.products import problem_work
 from apps.products.models import Product
 from apps.workspaces.testing import a_user, a_workspace
+from tests.fixtures.repair_agent import looks_into_failures
 
 pytestmark = pytest.mark.django_db
 
@@ -29,8 +30,8 @@ ACTIVITY = {"repos": ["shop"], "branches": ["fix-for-pat-smith"], "cwd": "/Users
 @pytest.fixture
 def w():
     ws = a_workspace()
-    ada = Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=a_user(),
-                               repo_url="https://github.com/acme/ada-agent")
+    ada = looks_into_failures(Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=a_user(),
+                               repo_url="https://github.com/acme/ada-agent"))
     hal = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=a_user(),
                                repo_url="https://github.com/acme/hal-agent")
     box = Runner.objects.create(name="box", kind=Runner.CLOUD, owner=a_user(), workspace=ws, status=Runner.ONLINE,
@@ -101,7 +102,6 @@ def test_a_product_problem_prompt_names_the_work_under_way(w):
 
 
 def test_a_failed_turns_prompt_names_the_work_under_way(w, settings):
-    settings.CANOPY_AUTO_DEBUG_AGENT = "ada"
     Product.objects.filter(built_in=True).delete()
     Product.objects.create(slug="canopy", name="Canopy", workspace=w["ws"], built_in=True, repos=["shop"])
     turn = _working(w, w["ada"])

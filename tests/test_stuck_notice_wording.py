@@ -26,6 +26,7 @@ from apps.harness.models import FailureInvestigation, Runner, RunnerAssignment, 
 from apps.harness.alerts import stuck_message as stuck
 from apps.workspaces.models import WorkspaceMembership
 from tests import test_stuck_notices as base
+from tests.fixtures.repair_agent import looks_into_failures
 
 pytestmark = pytest.mark.django_db
 M = dt.timedelta(minutes=1)
@@ -53,10 +54,10 @@ def _order(body: str, *parts: str) -> None:
 
 @pytest.fixture
 def ada(w, settings):
-    settings.CANOPY_AUTO_DEBUG, settings.CANOPY_AUTO_DEBUG_AGENT = True, "ada"
+    settings.CANOPY_AUTO_DEBUG = True
     login = User.objects.create_user("ada", "ada@dimagi-ai.com", "pw")
     WorkspaceMembership.objects.create(user=login, workspace=w["ws"], role=WorkspaceMembership.EDITOR)
-    return Agent.objects.create(slug="ada", name="Ada", workspace=w["ws"], owner=w["jj"], user=login)
+    return looks_into_failures(Agent.objects.create(slug="ada", name="Ada", workspace=w["ws"], owner=w["jj"], user=login))
 
 
 def _investigation(w, turn, **fields):

@@ -38,6 +38,7 @@ from .fleet import (  # noqa: F401
     RunnerPairing,
 )
 from .machine_sample import MachineSample  # noqa: F401
+from .repair_agent import RepairAgent  # noqa: F401
 from .runner import (  # noqa: F401
     HEARTBEAT_ONLINE_WINDOW,
     SERVES,

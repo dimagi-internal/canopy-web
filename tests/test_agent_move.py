@@ -270,6 +270,8 @@ _NOT_THE_AGENTS = {
     "contacts.PersonAccess": "a person's audit of who read them stays where it happened",
     "meetings.Meeting": "a person's or a project's, and `agent` only says who helped; it stays when the agent moves",
     "harness.FailureInvestigation": "the DEBUGGER agent's workspace; `agents` only lists who failed",
+    "harness.RepairAgent": "the organisation's choice of who looks into its failures; an agent that moved out no longer "
+                           "counts (`repair_agent.for_workspace`)",
     "shareouts.Shareout": "a workspace's briefing, produced by the agent for that workspace",
     "beta_requests.BetaRequest": "`user_agent` is a browser string, not an agent",
     "events.SettingChange": "`user_agent` is a browser string; audit stays where it happened",
