@@ -26,13 +26,14 @@ from apps.harness.services import CONTINUES
 from apps.harness.testing import enrolled
 from apps.push import services as push_services
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.repair_agent import looks_into_failures
 
 pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
 def world(settings):
-    settings.CANOPY_AUTO_DEBUG, settings.CANOPY_AUTO_DEBUG_AGENT = True, "ada"
+    settings.CANOPY_AUTO_DEBUG = True
     jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     mate = User.objects.create_user("mate", "mate@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=jj)
@@ -41,7 +42,8 @@ def world(settings):
     for slug in ("hal", "ada"):
         login = User.objects.create_user(slug, f"{slug}@dimagi-ai.com", "pw")
         WorkspaceMembership.objects.create(user=login, workspace=ws, role=WorkspaceMembership.EDITOR)
-        Agent.objects.create(slug=slug, name=slug.title(), workspace=ws, owner=jj, user=login)
+        agent = Agent.objects.create(slug=slug, name=slug.title(), workspace=ws, owner=jj, user=login)
+    looks_into_failures(agent)
     laptop = enrolled(Runner.objects.create(
         name="jj-laptop", workspace=ws, kind=Runner.LOCAL, status=Runner.ONLINE, host="mac",
         last_heartbeat_at=timezone.now(), owner=jj))

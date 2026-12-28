@@ -58,7 +58,7 @@ so.
 
 ## Who works on it
 
-`Product.responder`, else the fleet's debugger agent; only an agent of the product's organisation, else nobody, and the
+`Product.responder`, else the agent its organisation named for failures (`harness.RepairAgent`); only an agent of the product's organisation, else nobody, and the
 problem waits on the page and in its managers' alerts. Each problem has one `FailureInvestigation`
 (`normalized_note` `product-problem:<id>`), kept through every return, and that investigation's `turn_failure` alert. The
 agent holds it and nobody is told; it ends it with `resolve_failure_investigation` (naming a `pr` or `fix_commit` means

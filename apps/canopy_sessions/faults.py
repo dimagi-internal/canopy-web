@@ -76,10 +76,10 @@ def handled_by(inv: FailureInvestigation, debugger_name: str) -> str:
     return debugger_name or feed.CANOPY
 
 
-def _debugger_name() -> str:
+def _debugger_name(workspace_slug: str) -> str:
     from apps.harness import auto_debug  # noqa: PLC0415 — auto_debug reaches harness services, which import this app
 
-    agent = auto_debug.debugger_agent()
+    agent = auto_debug.debugger_for(workspace_slug)
     return (agent.name or agent.slug) if agent is not None else ""
 
 
@@ -98,16 +98,16 @@ def investigations_for(turns) -> dict[str, tuple[int, str]]:
     invs = FailureInvestigation.objects.select_related("handler").order_by("last_seen")
     if known and len(known) == len(turns):
         invs = invs.filter(last_seen__gte=min(known))
-    hits = [inv for inv in invs.only("pk", "status", "handler", "turn_ids", "last_seen")
+    hits = [inv for inv in invs.only("pk", "status", "handler", "turn_ids", "last_seen", "workspace")
             if wanted.intersection(str(t) for t in inv.turn_ids or [])]
     if not hits:
         return {}
-    name = _debugger_name()
+    names = {slug: _debugger_name(slug) for slug in {inv.workspace_id for inv in hits}}
     out: dict[str, tuple[int, str]] = {}
     for inv in hits:   # oldest first, so the newest one wins
         for tid in inv.turn_ids or []:
             if str(tid) in wanted:
-                out[str(tid)] = (inv.pk, handled_by(inv, name))
+                out[str(tid)] = (inv.pk, handled_by(inv, names[inv.workspace_id]))
     return out
 
 

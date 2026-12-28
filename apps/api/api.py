@@ -476,6 +476,7 @@ from apps.harness.api import router as harness_router  # noqa: E402
 from apps.harness.api_device_key_requests import router as device_key_requests_router  # noqa: E402
 from apps.harness.api_device_keys import router as device_keys_router  # noqa: E402
 from apps.harness.api_investigations import router as investigations_router  # noqa: E402
+from apps.harness.api_repair_agent import router as repair_agent_router  # noqa: E402
 from apps.harness.api_local_turns import local_turns_router, private_runners_router  # noqa: E402
 from apps.harness.api_project_opt_in import router as project_opt_in_router  # noqa: E402
 from apps.harness.api_runner_invitations import pair_router as runner_pair_by_role_router  # noqa: E402
@@ -676,6 +677,7 @@ api.add_router("/workspaces", team_page_router)  # /{team}/team: one team, its p
 api.add_router("/workspaces", retention_router)  # /{slug}/retention… (workspace settings, served by the retention app)
 api.add_router("/workspaces", admission_rules_router)  # /{slug}/admission-… (served by the admission app)
 api.add_router("/workspaces", workspace_routing_router)  # /{slug}/runner-topology, /runner-order (harness)
+api.add_router("/workspaces", repair_agent_router)  # /{slug}/repair-agent (harness)
 api.add_router("/workspaces", workspace_health_router)  # /{slug}/health…, /agent-topology (agents)
 # Tenant-admin surface, same prefix and shape as members/invites (apps/tokens).
 api.add_router("/workspaces", host_sites_router)

@@ -28,6 +28,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as as_user
 from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import post_json as post
+from tests.fixtures.repair_agent import looks_into_failures
 
 User = get_user_model()
 Inv = FailureInvestigation
@@ -457,9 +458,9 @@ def test_a_turn_that_failed_or_said_nothing_is_not_the_end(world):
 def test_with_no_agent_it_waits_where_its_managers_see_it_until_one_is_chosen(world):
     Product.objects.update(responder=None)
     outside = Workspace.objects.create(slug="else", display_name="Else", created_by=world["owner"])
-    Agent.objects.create(slug="ada", name="Ada", workspace=outside, owner=world["owner"])
+    looks_into_failures(Agent.objects.create(slug="ada", name="Ada", workspace=outside, owner=world["owner"]))
     world["shop"].refresh_from_db()
-    report(world, problem())                                    # the default agent is another organisation's
+    report(world, problem())                                    # only another organisation has named an agent
     alert = Alert.objects.get()
     assert not turns().exists() and alert.handler_agent is None and mail.outbox == []
     assert alerts.visible_actions(alert, world["owner"]) and not alerts.visible_actions(alert, world["viewer"])
@@ -472,7 +473,7 @@ def test_with_no_agent_it_waits_where_its_managers_see_it_until_one_is_chosen(wo
 
 
 def test_a_products_investigation_never_rides_in_a_failed_turns(world, settings):
-    ada = Agent.objects.create(slug="ada", name="Ada", workspace=world["acme"], owner=world["owner"])
+    ada = looks_into_failures(Agent.objects.create(slug="ada", name="Ada", workspace=world["acme"], owner=world["owner"]))
     report(world, problem())
     Inv.objects.update(status=Inv.HELD)
     failed = Turn.objects.create(agent=ada, origin="api", idempotency_key="x", status=Turn.FAILED, result_note="broke")

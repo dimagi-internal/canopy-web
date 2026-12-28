@@ -42,6 +42,7 @@ from tests.fixtures.personal_project_world import (
     get_urls,
     path_values,
 )
+from tests.fixtures.repair_agent import looks_into_failures
 
 pytestmark = [pytest.mark.guard, pytest.mark.slow_guard, pytest.mark.django_db]
 
@@ -288,8 +289,8 @@ def test_a_hold_on_the_organisation_still_stops_the_team(world):
 def test_a_failed_turn_in_a_team_is_not_handed_to_the_organisations_debugger(world, settings):
     from apps.harness import auto_debug
 
-    ada = Agent.objects.create(slug="guard-ada", name="Ada", workspace=world["org"], owner=world["people"]["owner"])
-    settings.CANOPY_AUTO_DEBUG, settings.CANOPY_AUTO_DEBUG_AGENT = True, ada.slug
+    looks_into_failures(Agent.objects.create(slug="guard-ada", name="Ada", workspace=world["org"], owner=world["people"]["owner"]))
+    settings.CANOPY_AUTO_DEBUG = True
     before = Turn.objects.count()
     auto_debug.on_turn_failed(Turn.objects.get(status=Turn.FAILED))
     assert Turn.objects.count() == before

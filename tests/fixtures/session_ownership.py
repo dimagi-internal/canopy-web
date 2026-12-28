@@ -16,6 +16,7 @@ from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
 from tests.token_helpers import pat_client
+from tests.fixtures.repair_agent import looks_into_failures
 
 User = get_user_model()
 
@@ -30,7 +31,7 @@ def w():
     for u, role in ((jj, WorkspaceMembership.OWNER), (mate, WorkspaceMembership.EDITOR),
                     (ada_login, WorkspaceMembership.EDITOR), (hal_login, WorkspaceMembership.EDITOR)):
         WorkspaceMembership.objects.create(workspace=ws, user=u, role=role)
-    ada = Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=jj, user=ada_login)
+    ada = looks_into_failures(Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=jj, user=ada_login))
     hal = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=jj, user=hal_login)
     editors_run(hal)
     parent = Session.objects.create(workspace=ws, agent=ada, created_by=jj, title="jj and ada")

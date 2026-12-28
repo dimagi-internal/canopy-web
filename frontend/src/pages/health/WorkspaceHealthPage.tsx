@@ -12,6 +12,7 @@ import { SetupSteps, StatusIcon } from '@/components/agents/AgentSetupChecklist'
 import { AdminOnly, HealthViews } from './HealthViews'
 import { RunnersTable } from '@/components/runners/RunnersTable'
 import { useTreeRead } from './useTreeRead'
+import { RepairAgentSection } from './RepairAgentSection'
 import { useAgentSetup } from './useAgentSetup'
 import { scopedPath } from '../../lib/scopedLinks'
 import { Td, Th } from '@/components/DataTable'
@@ -123,6 +124,8 @@ function Health({ health, failed }: { health: WorkspaceHealthOut; failed: Readon
           </p>
         </section>
       )}
+
+      <RepairAgentSection slug={health.root} />
 
       <section aria-label="Workspaces">
         <h2 className="mb-2 text-[13px] font-semibold text-foreground">Workspaces</h2>

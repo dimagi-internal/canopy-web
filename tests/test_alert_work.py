@@ -17,6 +17,7 @@ from apps.harness import alert_work
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.repair_agent import looks_into_failures
 
 pytestmark = pytest.mark.django_db
 
@@ -33,9 +34,8 @@ def w(monkeypatch, settings):
     ws = Workspace.objects.create(slug="acme", display_name="Acme", created_by=org_owner)
     for user, role in ((org_owner, "owner"), (bob, "editor"), (login, "editor")):
         WorkspaceMembership.objects.get_or_create(workspace=ws, user=user, defaults={"role": role})
-    agent = Agent.objects.create(slug="steward", name="Steward", email="steward@dimagi-ai.com", workspace=ws,
-                                 owner=org_owner, user=login)
-    settings.CANOPY_AUTO_DEBUG_AGENT = "steward"
+    agent = looks_into_failures(Agent.objects.create(slug="steward", name="Steward", email="steward@dimagi-ai.com", workspace=ws,
+                                 owner=org_owner, user=login))
     mod = types.ModuleType("tests._fake_work_source")
     mod.KIND, mod.SEVERITY, mod.CONFIRM_WITHIN, mod.HANDLER = KIND, Alert.ACTION, None, alerts.AGENT
     mod.CLOSING_ACTION_IDS = ("fix",)

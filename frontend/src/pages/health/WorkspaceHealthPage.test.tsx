@@ -59,10 +59,16 @@ const getWorkspaceHealth = vi.fn<typeof WorkspacesApi.getWorkspaceHealth>(async 
 const getWorkspaceHealthSetup = vi.fn<typeof WorkspacesApi.getWorkspaceHealthSetup>(async (_slug: string, names: readonly string[]) =>
   HEALTH.agents.filter((a) => names.includes(a.slug))
     .map((a) => ({ slug: a.slug, steps: a.steps!, vault: a.vault!, left: a.left! })))
+const NOBODY = { organisation: 'dimagi', team: false, agent: null, can_set: true, candidates: [{ slug: 'ada', name: 'Ada' }] }
+const getRepairAgent = vi.fn<typeof WorkspacesApi.getRepairAgent>(async () => NOBODY)
+const setRepairAgent = vi.fn<typeof WorkspacesApi.setRepairAgent>(async (_slug, agent) => (
+  { ...NOBODY, agent: NOBODY.candidates.find((c) => c.slug === agent) ?? null }))
 vi.mock(import('@/api/workspaces'), async (orig) => ({
   ...(await orig()),
   getWorkspaceHealth: (...a) => getWorkspaceHealth(...a),
   getWorkspaceHealthSetup: (...a) => getWorkspaceHealthSetup(...a),
+  getRepairAgent: (...a) => getRepairAgent(...a),
+  setRepairAgent: (...a) => setRepairAgent(...a),
 }))
 
 const { WorkspaceHealthPage, whoCanUse } = await import('./WorkspaceHealthPage')
@@ -212,6 +218,29 @@ describe('runners on Health', () => {
     expect(detail.textContent).toContain('90% full')
     expect(detail.textContent).toContain('aaaa1111')
     expect(screen.getByRole('link', { name: 'Hal' }).getAttribute('href')).toBe('/w/connect/agents/hal/settings#running')
+  })
+})
+
+describe('who looks into failed work', () => {
+  const section = async () => within(await screen.findByRole('region', { name: 'Failed work' }))
+
+  it('says that nobody does until an admin names an agent, and names it only on Save', async () => {
+    renderPage()
+    const s = await section()
+    expect(await s.findByText(/No agent looks into failed work in dimagi/)).toBeTruthy()
+    fireEvent.change(s.getByLabelText('Agent that looks into failed work'), { target: { value: 'ada' } })
+    expect(setRepairAgent).not.toHaveBeenCalled()
+    fireEvent.click(s.getByRole('button', { name: 'Save' }))
+    expect(await s.findByText(/Ada looks into it/)).toBeTruthy()
+    expect(setRepairAgent).toHaveBeenCalledWith('dimagi', 'ada')
+  })
+
+  it('in a workspace below, says where it is set and offers no choice', async () => {
+    getRepairAgent.mockResolvedValueOnce({ ...NOBODY, organisation: 'acme', can_set: true })
+    renderPage()
+    const s = await section()
+    expect((await s.findByRole('link', { name: 'acme' })).getAttribute('href')).toBe('/w/acme/health')
+    expect(s.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 })
 

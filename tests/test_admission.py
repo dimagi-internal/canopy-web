@@ -30,6 +30,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.access_helpers import allow, declare, editors_run
 from tests.fixtures.built_once import built_once
+from tests.fixtures.repair_agent import looks_into_failures
 from tests.fixtures.runners import online_runner
 
 pytestmark = pytest.mark.django_db
@@ -304,8 +305,8 @@ def test_another_agents_address_gets_no_notice_however_the_turn_was_typed(
         fleet, django_capture_on_commit_callbacks):
     hal = fleet["hal"]
     _ask_any_contact(hal)
-    Agent.objects.create(slug="ada", name="Ada", workspace=fleet["ws"], owner=fleet["jj"],
-                         email="ada@dimagi-ai.com")
+    looks_into_failures(Agent.objects.create(slug="ada", name="Ada", workspace=fleet["ws"], owner=fleet["jj"],
+                         email="ada@dimagi-ai.com"))
     notice = _reject_on_cloud(fleet, django_capture_on_commit_callbacks,
                               sender="Ada <ada@dimagi-ai.com>", headers=[])
     assert notice.status == AdmissionNotice.SKIPPED and "another agent" in notice.detail

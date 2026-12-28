@@ -26,7 +26,7 @@ from apps.attention.models import Alert
 from apps.workspaces import services as wsvc
 
 from . import initiator as who
-from .auto_debug import _in_tree, debugger_agent
+from .auto_debug import _in_tree, debugger_for
 from .models import Turn
 from .services import enqueue_turn
 from .session_ownership import own
@@ -40,10 +40,10 @@ _NOT_RUN = (Turn.FAILED, Turn.CANCELLED, Turn.LOST)
 
 
 def steward_for(workspace_slug: str):
-    """The agent that takes `workspace_slug`'s alerts: the fleet's debugger, in its own
-    organisation, where its own login is a member (so it is given nothing it could not
+    """The agent that takes `workspace_slug`'s alerts: the agent its organisation named
+    to look into failures (`repair_agent`), where that agent's login is a member (so it is given nothing it could not
     already read). None: the people who can close them have them."""
-    agent = debugger_agent()
+    agent = debugger_for(workspace_slug)
     if agent is None or agent.user is None or not _in_tree(workspace_slug, agent.workspace_id):
         return None
     return agent if wsvc.member_role(agent.user, workspace_slug) is not None else None

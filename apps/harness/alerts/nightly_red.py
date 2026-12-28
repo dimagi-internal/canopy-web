@@ -2,7 +2,7 @@
 
 A scheduled run blocks nobody's merge, so a red one is only an issue or a line in GitHub until someone
 looks. This puts one that has not passed in its last `RED_RUNS` runs in front of the agent that keeps
-canopy running (`auto_debug.debugger_agent`), one alert per workflow, in that agent's workspace. The
+canopy running (the one canopy's own organisation named for failures, `auto_debug.debugger_for`), one alert per workflow, in that agent's workspace. The
 alert framework starts that agent's work on it (`alert_work`). No person is told.
 
 `WORKFLOWS` is every workflow with a `schedule:` (held by a test). Their runs are read from GitHub with no
@@ -87,7 +87,10 @@ def _red(now: datetime) -> dict[str, dict]:
 
 
 def reconcile(now) -> list[Raise]:
-    keeper = auto_debug.debugger_agent()
+    from apps.products.models import Product  # noqa: PLC0415 — cycle: products -> auto_debug -> alerts
+
+    canopy = Product.own()
+    keeper = auto_debug.debugger_for(canopy.workspace_id) if canopy is not None else None
     if keeper is None or keeper.workspace_id is None:
         return []
     return [Raise(
