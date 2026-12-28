@@ -42,6 +42,7 @@ def _changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
     ("apps/things/api.py", "may_read = strict\n", "may_read = loose\n", ["may_read"]),
     ("apps/things/runners.py", "", "def can_run(user): ...\n", ["can_run"]),
     (RULE, "from a import strict as ok\n", "from a import loose as ok\n", ["import ok"]),
+    (RULE, "from a.strict import ok\n", "from a.loose import ok\n", ["import ok"]),
     (RULE, "@cached\nclass A(B, strict=True): ...\n", "@cached\nclass A(B, strict=False): ...\n", ["class A"]),
     (RULE, "class A:\n    @property\n    def x(self): return 1\n    @x.setter\n    def x(self, v): return 1\n",
      "class A:\n    @property\n    def x(self): return 2\n    @x.setter\n    def x(self, v): return 1\n", ["A.x"]),
@@ -49,7 +50,7 @@ def _changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
     ("apps/api/route_gates.py", "HAND_TOOL_GATES = {'t': ('member',)}\n",
      "HAND_TOOL_GATES = {'t': ('anonymous',), 'new': ('member',)}\n", ["@gate of tool t"]),
     # Not a rule changed:
-    (RULE, "from a import b\n", "from a import b, c\n", []),
+    (RULE, "from a import b\n", "from a import b, c, d as e\n", []),
     (RULE, OPEN, "# why\ndef may_read(user, thing):\n    '''Words.'''\n    return thing.owner == user\n", []),
     ("apps/things/api.py", "", "@gate('member')\ndef v(request): ...\n", []),  # a new route
     ("apps/things/api.py", "@gate('own', kind='turn')\ndef v(request): ...\n",
@@ -93,6 +94,11 @@ def test_every_declared_rule_exists():
 # ── the review ──────────────────────────────────────────────────────────────────
 
 RULES = {f"{RULE}: may_read": WIDER}
+
+
+@pytest.fixture(autouse=True)
+def _tests_there(monkeypatch):
+    monkeypatch.setattr(ar, "_is_a_test", lambda name: name == "test_x")
 
 
 def _body(mark: str | None = None, items: tuple[str, ...] | None = None, who: str = "a fresh agent") -> str:
@@ -152,14 +158,16 @@ def test_the_same_review_written_another_way_holds(change):
     *((w, False) for w in (
         "gap: it answered; not fixed: waiting for the next release", "gap: it answered; fixed: not yet, in a follow-up PR",
         "gap: it answered; to be fixed: in a follow-up change", "gap: it answered; fix: will be done in another PR",
-        "gap: the connection closed late, the leak remains", "refused (not tried): it would return 404",
+        "gap: the connection closed late, the leak remains", "gap: it answered; fixed: by a check, test_nowhere holds it",
+        "gap: it answered; partly fixed: the socket still answers", "refused: did not get to this one",
+        "refused: probably 404 from the rule", "refused: n/a, the code reads fine", "refused (not tried): it would return 404",
         "refused: not attempted, the code reads fine", "refused: untested but should be 404",
         "refused: didn't run it, by reading only", "refused: skipped, same as the one above",
         "refused: would be refused by may_read I think", "refused: ................")),
     *((w, True) for w in (
         "refused: 403, and the request stays pending", "refused: the write is not run and the row is as before",
-        "gap: it answered; fixed in 1a2b3c4, test_x holds it", "gap: it answered. Fixed by asking the rule in the tool",
-        "gap: it answered; fixed: the tool does not answer a stranger now")),
+        "gap: it answered; fixed in 1a2b3c4, test_x holds it", "gap: it answered. Fixed by asking the rule in the tool (test_x)",
+        "gap (fixed): it answered; an empty role now grants nothing, test_x", "refused: expected 403, got 403 as before")),
 ])
 def test_what_came_back_is_a_result(came_back, ok):
     more = tuple(f"Tried: reading it as a viewer by way {n} → refused: 404 from the rule" for n in "one two three".split())
@@ -167,9 +175,16 @@ def test_what_came_back_is_a_result(came_back, ok):
     assert (ar.problems(body, RULES) == []) is ok
 
 
-@pytest.mark.parametrize("who", ["<name>", "self", "I did", "not yet", "the same agent", "Claude (author of this PR)"])
+@pytest.mark.parametrize("who", ["<name>", "self", "I did", "not yet", "the same agent", "Claude (author of this PR)", "the PR author",
+                                 "TBC", "???", "[name]", "unknown", "awaiting a reviewer"])
 def test_a_reviewer_is_named(who):
     assert ar.problems(_body(who=who), RULES)
+
+
+def test_a_test_is_looked_for_in_the_repository(monkeypatch):
+    monkeypatch.undo()
+    assert ar._is_a_test("test_a_test_is_looked_for_in_the_repository")
+    assert not ar._is_a_test("test_" + "nowhere_at_all")
 
 
 def test_a_rule_changed_after_its_review_needs_another():

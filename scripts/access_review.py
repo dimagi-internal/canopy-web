@@ -157,8 +157,7 @@ def rules_in(path: str, source: str) -> dict[str, str]:
                         if not _is_words(n)))
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
                 for a in node.names if whole else ():
-                    if a.asname and a.asname != a.name:  # the one import that says who a name is
-                        add(f"import {prefix}{a.asname}", f"{getattr(node, 'module', '')}.{a.name}")
+                    add(f"import {a.asname or a.name}", f"{getattr(node, 'module', '')}.{a.name}")
             elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
                 target = (node.targets if isinstance(node, ast.Assign) else [node.target])[0]
                 name = ast.unparse(target)
@@ -223,6 +222,8 @@ def changed(files: list[str], before: Callable[[str], str], after: Callable[[str
                 else:
                     gates_new[path, name] = here[name]
                 continue
+            if name.startswith("import ") and not (name in old and name in here):
+                continue  # what a rule does with a new name is a change to the rule
             if name not in here:
                 gone[path, name] = old[name]
                 continue
@@ -277,21 +278,19 @@ def section(body: str) -> list[str]:
 BLANKS = ("<a fresh agent that did not write the change>", "<one way round the rule, as whom>",
           "<what came back>", "<another>", "<how, and the test that holds it>")
 #: How an outcome starts when nobody tried: in its label, or in what "came back".
-UNDONE = re.compile(r"^\W*(pending|skipped|untested|expected|would|should|didn.t|"
+UNDONE = re.compile(r"^\W*(pending|skipped|un(tested|tried)|expected to|(I )?expect|would|should|did(n.t| not)|"
+                    r"haven.t|n/a|to be|"
+                    r"could not|probabl[ey]|presumabl[ey]|assumed|by reading|"
                     r"not (yet|run|tried|tested|checked|attempted))\b|\b(TODO|TBD)\b", re.I)
-#: `fixed: <how>`, `fixed in <commit>`, `closed by <test>`; what stands before it, and how.
-FIXED = re.compile(r"(\S*)\s*\b(?:fix|fixed|closed)(?: *\([^)]*\))? *(?::|\bby\b|\bin\b)\s*(\S.{9,})", re.I)
-LATER = re.compile(r"\b(not yet|later|will be|TODO|TBD|follow[- ]?up|(next|another) (PR|release|change)|nothing)\b",
-                   re.I)
-NOBODY = re.compile(r"^\W*<|^\W*(TODO|TBD|n/?a|none|nobody|no one|not|pending|me|myself|self|I|the same|same|"
-                    r"(the )?(author|writer))(\W|$)|\((the )?author\b", re.I)
+NOBODY = re.compile(r"^[^a-z]*$|^\W*[<\[]|"
+                    r"^\W*(TODO|TBD|n/?a|none|nobody|no one|not|pending|me|myself|self|I|the same|same|"
+                    r"TBC|to be|unknown|someone|awaiting|the PR author|(the )?(author|writer))(\W|$)|\((the )?author\b", re.I)
 _BULLET = r"(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?"
 ITEM = re.compile(rf"^(?:[ ]{{0,3}}{_BULLET}(?=\W*Tried:)|{_BULLET}(?!\W*(?:Fingerprint|Reviewed by):))", re.M | re.I)
 
 
-def _fixed(came_back: str) -> bool:
-    m = FIXED.search(came_back)
-    return bool(m) and m[1].lower() not in ("not", "be", "never") and not LATER.search(m[2])
+def _is_a_test(name: str) -> bool:
+    return bool(_git("grep", "-lE", rf"def {name}\b", "--", "*.py", ok_missing=True))
 
 
 def problems(body: str, rules: dict[str, str]) -> list[str]:
@@ -323,8 +322,9 @@ def problems(body: str, rules: dict[str, str]) -> list[str]:
             out.append(f"this line is still the template's: {said}")
         elif parts[2].lower() == "refused" and (UNDONE.search(parts[3]) or UNDONE.search(parts[4])):
             out.append(f"this attempt was not done: try it, and say what came back: {said}")
-        elif parts[2].lower() == "gap" and not _fixed(parts[4]):
-            out.append(f"a gap is still open: say how it was fixed (`→ gap: …; fixed: …`): {said}")
+        elif parts[2].lower() == "gap" and not any(map(_is_a_test, re.findall(r"\btest_\w+", line))):
+            out.append(f"a gap is still open: fix it, and name the test in this repo that holds it "
+                       f"(`→ gap: …; fixed: …, test_…`): {said}")
         else:
             tried.add(re.sub(r"\W+", " ", parts[1]).strip().lower())
     if len(tried) < ATTEMPTS:
