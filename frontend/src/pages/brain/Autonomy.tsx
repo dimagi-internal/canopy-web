@@ -67,8 +67,8 @@ export function Autonomy({ ws }: { ws: string }): JSX.Element {
       title="What learning may fix by itself"
       note={<>A fix held if its problem has not come back two weeks later. The more that hold, the more an agent may fix without
         being asked, and the fewer, the less. The share is read cautiously while there are few. A level says which findings are
-        worked, not how many. Its owners can choose one for a while. Anything high stakes, or that needs a choice, always waits
-        for a person, and learning stops fixing when more fixes fail than hold.</>}
+        worked, not how many. Its owners can choose one for a while. Anything that needs a choice waits for a person, and so does
+        anything high stakes unless the fix only makes something stricter, like hiding a secret. Learning stops fixing when more fixes fail than hold.</>}
     >
       {(error || loaded.error) && <p className="text-xs text-destructive">{error || messageOf(loaded.error, 'Could not load')}</p>}
       {data && (

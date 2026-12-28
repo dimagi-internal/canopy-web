@@ -59,7 +59,9 @@ def _later(w, run, who="bob"):
 
 
 @pytest.mark.parametrize("bad", [{"confidence": 1.2}, {"stakes": "high", "route": "act"}, {"route": "owner"},
-                                 {"link": "javascript:alert(1)"}, {"route": "soon"}, {"basis": ""}])
+                                 {"link": "javascript:alert(1)"}, {"route": "soon"}, {"basis": ""},
+                                 {"stricter": "it is refused"},
+                                 {"stakes": "high", "route": "owner", "question": "Shall we?", "stricter": "it is refused"}])
 def test_a_judgment_that_says_too_little_or_lets_an_agent_act_on_high_stakes_is_refused(bad):
     BrainJudgmentIn.model_validate(_j())
     with pytest.raises(ValidationError):

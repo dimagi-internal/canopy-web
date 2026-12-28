@@ -135,6 +135,19 @@ def test_only_the_safe_the_recent_and_the_repeated_are_offered(w):
                for o in autonomy.may_fix(rows, autonomy.LEVELS[-1]))
 
 
+def test_high_stakes_are_offered_only_when_the_fix_just_makes_something_stricter(w):
+    def high(route="digest", **said):
+        return finding(w, judgment={"confidence": 0.8, "stakes": "high", "route": route, **said})
+    stricter = high(stricter="the sign-in cookie is hidden from the log")
+    high()
+    high(stricter="  ")
+    high(route="owner", stricter="it is refused")
+    high(route="hold", stricter="it is refused")
+    rows = list(BrainOutput.objects.select_related("capability"))
+    assert all(autonomy.may_fix(rows, lv) == [stricter] for lv in autonomy.LEVELS)
+    assert autonomy.may_fix(rows, autonomy.STOPPED) == []
+
+
 def test_the_read_says_the_level_and_lists_only_what_the_reader_may_decide(w):
     fixed(w, 20)
     out = finding(w)

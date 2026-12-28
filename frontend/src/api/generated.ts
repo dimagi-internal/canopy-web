@@ -71554,6 +71554,12 @@ export interface components {
              * @default
              */
             readonly question: string;
+            /**
+             * Stricter
+             * @description High stakes only, when the whole fix just makes something stricter: what it then refuses, hides, narrows or records. It lets an agent ship it with nobody asked. Leave it empty when any part gives somebody access, spends money, changes consent, sends to people, deletes data, or takes away what people use today.
+             * @default
+             */
+            readonly stricter: string;
             readonly prediction: components["schemas"]["BrainPredictionIn"];
             /**
              * Link
@@ -72404,6 +72410,12 @@ export interface components {
              * @default
              */
             readonly question: string;
+            /**
+             * Stricter
+             * @description High stakes only, when the whole fix just makes something stricter: what it then refuses, hides, narrows or records. It lets an agent ship it with nobody asked. Leave it empty when any part gives somebody access, spends money, changes consent, sends to people, deletes data, or takes away what people use today.
+             * @default
+             */
+            readonly stricter: string;
             /** @description A new claim to check. Left out, the one already waiting stays exactly as it was made, its own confidence included, so how often learning is right is still measured on what it said then. */
             readonly prediction?: components["schemas"]["BrainPredictionIn"] | null;
             /**
