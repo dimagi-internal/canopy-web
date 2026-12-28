@@ -12073,6 +12073,110 @@ def _clone_missing_agents(rows: list) -> list[str]:
     return done
 
 
+#: How many slugs one question names: its URL has to fit a request line.
+DELETED_AGENTS_ASKED = 40
+#: When the last pass over deleted agents' plugins began, and its thread.
+_DELETED_AGENTS: dict = {"at": 0.0, "thread": None}
+
+
+def _agent_plugins() -> dict[str, list[str]]:
+    """{agent slug: its installed plugins}: those installed from a clone in AGENT_ROOT. canopy and the
+    plugins an agent requires come from elsewhere, so they are never in it. {} when either record
+    can't be read."""
+    plugins = pathlib.Path.home() / ".claude" / "plugins"
+    out: dict[str, list[str]] = {}
+    try:
+        known = json.loads((plugins / "known_marketplaces.json").read_text())
+        for key in _installed_plugins():
+            clone = pathlib.Path(str((known.get(key.rpartition("@")[2]) or {}).get("installLocation") or ""))
+            if clone.parent == pathlib.Path(AGENT_ROOT) and _safe_session_dirname(clone.name) == clone.name:
+                out.setdefault(clone.name, []).append(key)
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return out
+
+
+def _deleted_agents(slugs: list[str]) -> set[str]:
+    """Those of `slugs` canopy-web says were deleted. Any other answer (refused, failed, an older
+    canopy-web without the route) says nothing about any of them."""
+    gone: set[str] = set()
+    for i in range(0, len(slugs), DELETED_AGENTS_ASKED):
+        asked = slugs[i:i + DELETED_AGENTS_ASKED]
+        query = urllib.parse.urlencode([("slug", s) for s in asked])
+        status, said = _api("GET", f"/runners/{_RUNNER_ID}/deleted-agents?{query}", quiet=True)
+        if status == 200 and isinstance(said, list):
+            gone |= {s for s in asked if s in said}
+    return gone
+
+
+def _plugins_required_here(but: set[str]) -> set[str]:
+    """The plugins the agents on this box require (`required_plugins` in their config/agent.json),
+    less what the agents in `but` do. One may be another agent's own, installed once for both."""
+    out: set[str] = set()
+    for slug in set(_known_agent_slugs()) - but:
+        try:
+            declared = json.loads((pathlib.Path(AGENT_ROOT) / slug / "config" / "agent.json").read_text())
+            entries = declared.get("required_plugins") or []
+            out |= {str(e.get("name") if isinstance(e, dict) else e) for e in entries}
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+    return out
+
+
+def remove_deleted_agents_plugins() -> list[str]:
+    """Uninstall the plugin of each agent deleted from canopy: every OTHER agent's session here loads
+    it, hooks and tools and all. Its clone stays, and an agent made again under the slug is prepared
+    again at its first turn (`_own_plugin_due`). -> the agents whose plugin went."""
+    if not _RUNNER_ID:
+        return []
+    done = []
+    with _LAZY_BOOTSTRAP_LOCK:   # before asking: a turn may be installing the plugin of one made again
+        have = _agent_plugins()
+        gone = _deleted_agents(sorted(have)) if have else set()
+        if not gone:
+            return []
+        required = _plugins_required_here(gone)
+        for slug in sorted(gone - _agents_at_work()):   # one at work goes at a later pass
+            keys = [k for k in have[slug] if k.partition("@")[0] not in required]
+            if keys and all([_uninstall_plugin(k) for k in keys]):
+                _OWN_PLUGIN_TRIED.pop(slug, None)
+                _log(f"agent {slug}: deleted from canopy; its plugin is off this machine")
+                done.append(slug)
+    return done
+
+
+def _uninstall_plugin(key: str) -> bool:
+    try:
+        r = subprocess.run([CLAUDE_BIN, "plugin", "uninstall", "--keep-data", key], capture_output=True,
+                           text=True, timeout=120, env=_child_safe_env())
+    except (OSError, subprocess.SubprocessError) as exc:
+        _log(f"warn: could not uninstall {key}, whose agent was deleted: {exc}")
+        return False
+    if r.returncode != 0:
+        _log(f"warn: could not uninstall {key}, whose agent was deleted: {(r.stderr or r.stdout).strip()[-300:]}")
+    return r.returncode == 0
+
+
+def maybe_remove_deleted_agents_plugins(*, now: float | None = None) -> bool:
+    """`remove_deleted_agents_plugins` every HEALTH_SLOW_SECONDS, on a thread of its own so it never
+    delays a beat. Not beside a bootstrap, which installs plugins itself. True when one was started."""
+    now = time.time() if now is None else now
+    running = _DELETED_AGENTS["thread"]
+    if (running is not None and running.is_alive()) or bootstrap_running() \
+            or now - _DELETED_AGENTS["at"] < HEALTH_SLOW_SECONDS:
+        return False
+
+    def _pass() -> None:
+        try:
+            remove_deleted_agents_plugins()
+        except Exception as exc:  # noqa: BLE001 — the next pass tries again
+            _log(f"warn: could not look for deleted agents' plugins: {exc}")
+
+    _DELETED_AGENTS.update(at=now, thread=threading.Thread(target=_pass, daemon=True, name="deleted-agents"))
+    _DELETED_AGENTS["thread"].start()
+    return True
+
+
 def _worktrees_of(clone: pathlib.Path, theirs: pathlib.Path) -> list[pathlib.Path]:
     """This runner's own checkouts (not the turn broker's) whose `.git` names a record in `clone`, or
     in `theirs`, which is what git wrote down while `clone` was a link to it."""
@@ -21285,6 +21389,7 @@ def run_over_rest(runner_id: str) -> None:
         if not sync_in_use():
             _drain_session_interrupts(runner_id)
         maybe_sweep_disk()
+        maybe_remove_deleted_agents_plugins()
         maybe_keep_vaults()
         maybe_sweep_kept(runner_id)
         # Attached viewers are served on this path too — a runner that fell back
@@ -21569,6 +21674,7 @@ def run_over_ws(runner_id: str) -> bool:
             # restart; see maybe_self_refresh.
             maybe_self_refresh(bool((ack or {}).get("refresh_pending")))
             maybe_sweep_disk()
+            maybe_remove_deleted_agents_plugins()
             maybe_keep_vaults()
             maybe_sweep_kept(runner_id)
 
