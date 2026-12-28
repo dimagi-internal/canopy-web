@@ -122,6 +122,7 @@ class ApprovalCardOut(StrictModel):
     result: dict
     error: str
     can_decide: bool
+    why_not: str = Field(default="", description="Why you can't decide it, when it is waiting and you can't.")
     history: list[ApprovalHistoryOut]
 
 

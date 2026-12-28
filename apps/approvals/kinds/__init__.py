@@ -139,10 +139,12 @@ class Kind:
             workspace_id=d.workspace, user__in=approvers).values_list("user_id", flat=True))
         return [u for u in approvers if u.pk in direct] or approvers
 
-    def own_request(self, p, d: Described) -> str:
+    def own_request(self, p, d: Described, *, to_them: bool = False) -> str:
         """Why the person the request is about (`d.about_email`) is refused as its approver, for the caller
         who filed it: `needs` alone misleads when they do hold that authority. "" when the rule in `needs`
-        is the reason."""
+        is the reason. `to_them`: said to that person instead."""
+        if to_them:
+            return "it is about you, and nobody approves a request about themselves"
         return f"the request is about them ({d.about_email}), and nobody approves a request about themselves"
 
     def approvers(self, p, d: Described) -> list:

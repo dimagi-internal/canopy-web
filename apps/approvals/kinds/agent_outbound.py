@@ -84,10 +84,14 @@ class AgentOutbound(Kind):
             return False
         return _agent(p.agent).is_admin(user)
 
-    def own_request(self, p: Params, d: Described) -> str:
+    def own_request(self, p: Params, d: Described, *, to_them: bool = False) -> str:
         user = user_by_email(d.about_email)
         if user is None or not _agent(p.agent).is_admin(user):
             return ""
+        if to_them:
+            return (f"it names you as the person who asked (asked_by), and nobody approves their own request. "
+                    f"Another admin can decide it, or {_agent(p.agent).display_name} can ask again with "
+                    "asked_by left out")
         return (f"{d.about_email} is named as asked_by, and nobody approves their own request; leave asked_by "
                 "out when the approver is the one who asked")
 
