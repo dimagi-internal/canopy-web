@@ -3,7 +3,7 @@
 Lives here, below every app; `apps/session_sharing/redact.py` re-exports it.
 
 Transcripts routinely contain API keys, tokens, ``.env`` values, and
-``Authorization`` headers. Before a session is persisted (and therefore
+``Authorization`` and ``Cookie`` headers. Before a session is persisted (and therefore
 shareable), every turn's ``plaintext`` and every string leaf of its
 structured ``content`` is run through this scrub.
 
@@ -40,10 +40,35 @@ def _keep_prefix(kind: str, group: int = 1) -> Callable[[re.Match], str]:
     return _sub
 
 
+#: Where a name starts: not inside a word, but also right after a line break written `\n` (a file in a JSON string).
+_START = r"(?:(?<![A-Za-z0-9_])|(?<=\\[nrt]))"
+#: A quote, perhaps escaped (`\"`): a tool result often holds a file inside a JSON string.
+_Q = r"\\{0,8}['\"]"
+
 #: A name that says its value is a secret, whatever its case. Atomic, so a long word that repeats `TOKEN` and is
 #: never assigned costs one pass: no other split of the same word is tried.
 _SECRET_NAME = (r"(?>[A-Za-z0-9_]*?(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY))"
                 r"[A-Za-z0-9_]*+(?:-KEY[A-Za-z0-9_]*+)?")
+#: Any other setting named `..._KEY` in capitals, or a kind of key that is always secret. Most keys in code are not
+#: secrets (`cache_key`, `STORE_KEY = "app:view"`), so its value must be long and mix letters and digits.
+_KEY_NAME = (r"(?:(?-i:[A-Z][A-Z0-9_]*+(?:(?<=_KEY)|(?<=_KEYS)|(?<=_KEY_V[0-9])|(?<=_KEY_OLD)|(?<=_KEY_NEW)))"
+             r"|(?>[A-Za-z0-9_]*?(?:encryption|signing|fernet|hmac|master)[_-]?key)s?(?![A-Za-z0-9_]))")
+#: The cookie that signs a person in, under the names servers give it. `sessionId` and `session_id` are left out:
+#: in a transcript they name a conversation.
+_SESSION_NAME = r"(?-i:(?>[A-Za-z0-9_]*?(?:sessionid|PHPSESSID|JSESSIONID))[A-Za-z0-9_]*+|connect\.sid)"
+
+_SECRET_WORD = re.compile(_SECRET_NAME, re.IGNORECASE)
+_KEY_WORD = re.compile(_KEY_NAME, re.IGNORECASE)
+_SESSION_WORD = re.compile(_SESSION_NAME)
+_COOKIE_HEADER = re.compile(r"(?:set-)?cookie", re.IGNORECASE)
+#: A cookie or form field worth hiding where a tool lists names beside values (`storageState`, HAR, a hidden input).
+_COOKIE_WORD = re.compile(r".*(?:sess(?:ion)?id|session|csrf|xsrf|jwt|auth(?!or)|\bsid).*", re.IGNORECASE)
+
+#: A word no sentence holds: a digit between letters, a letter between digits, or a symbol inside it.
+_ODD_WORD = re.compile(r"[A-Za-z]\d+[A-Za-z]|\d[A-Za-z]+\d|\w[$^&*#~|!%]+\w")
+#: A setting whose whole name is the secret: plain words in it are a passphrase, unless they talk about one.
+_PASSPHRASE_NAME = re.compile(r"[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|SECRET_KEY)")
+_ABOUT_A_SECRET = re.compile(r"password|secret|token|key|please|enter", re.IGNORECASE)
 
 
 def _assigned(m: re.Match) -> str:
@@ -51,46 +76,212 @@ def _assigned(m: re.Match) -> str:
     return f"{m.group(1)}{m.group(2)}{_MARK.format(kind='secret')}{m.group(4)}"
 
 
+def _mixed(value: str) -> bool:
+    return bool(re.search(r"[0-9]", value) and re.search(r"[A-Za-z]", value))
+
+
+def _is_secret(name: str, value: str) -> bool:
+    """Whether the quoted `value` of a secret `name` is one. An unbroken string is; words may be a sentence
+    (`"password": "Enter your password"`)."""
+    if len(value) < 6 or value.startswith("‹"):
+        return False
+    if not re.search(r"\s", value):
+        return True
+    if _PASSPHRASE_NAME.fullmatch(name) and not _ABOUT_A_SECRET.search(value):
+        return True
+    return len(value) <= 200 and bool(_ODD_WORD.search(value))
+
+
+def _is_listed_secret(name: str, value: str) -> bool:
+    """The same for `{"name": ..., "value": ...}`, where counts, types and dates are common values."""
+    if re.fullmatch(r"[\d.,]+|string|number|boolean|integer|object|\d{4}-\d\d-\d\d.*", value):
+        return False
+    if _SECRET_WORD.fullmatch(name) or _COOKIE_HEADER.fullmatch(name):
+        return _is_secret(name, value)
+    if re.search(r"\s", value) or value.startswith("‹") or not _mixed(value):
+        return False
+    return len(value) >= 16 and bool(_KEY_WORD.fullmatch(name) or _COOKIE_WORD.fullmatch(name))
+
+
+def _hide_value(pattern: str, accept: Callable[[re.Match], bool]) -> Callable[[str], tuple[str, int]]:
+    """Hide the group `value` wherever `accept` says so. A match it turns down is not consumed: the search goes on
+    from its value, so a secret inside that is still found. Every part that can be turned down is bounded."""
+    compiled = re.compile(pattern, re.IGNORECASE)
+
+    def _rule(text: str) -> tuple[str, int]:
+        out: list[str] = []
+        done = at = n = 0
+        while m := compiled.search(text, at):
+            start, at = m.span("value")
+            if accept(m):
+                out += [text[done:start], _MARK.format(kind="secret")]
+                done, n = at, n + 1
+            else:
+                at = max(start, m.start() + 1)
+        return ("".join([*out, text[done:]]), n) if n else (text, 0)
+
+    return _rule
+
+
+#: A quoted value: up to the quote that opened it (one escaped more deeply is part of the value, and so is the shell's
+#: `'"'"'`), or to the end of the line where the output was cut. With spaces in it, it must be short and closed.
+_CHAR = r"(?:'\"'\"'|(?!(?<!\\)(?P=q))"
+_QUOTED = (r"(?P<q>" + _Q + r")(?P<value>" + _CHAR + r"\S)*+(?=(?P=q)|[\r\n]|\Z)"
+           r"|" + _CHAR + r"[^\r\n]){0,200}+(?=(?P=q)))")
+
+#: What reads a setting, so that its other argument is the setting's fallback value.
+_READS_A_SETTING = re.compile(r"(?:environ\.get|getenv|env(?:\.\w+)?|config|setdefault|setenv)\Z")
+
+
+def _is_fallback(m: re.Match) -> bool:
+    """The value a program falls back to for a secret: `env("X", default="...")`, `process.env.X || "..."`."""
+    value = m["value"]
+    if len(value) < 6 or re.search(r"\s", value) or value.startswith(("‹", "http://", "https://")):
+        return False
+    groups = m.groupdict()
+    if "call" in groups and not (groups["setting"] or groups["default"]):
+        return False                                             # `SECRET_KEY = env("X")`: the setting's name
+    call = groups.get("call") or m.string[max(0, m.start() - 40):m.start()]
+    if groups.get("default") or _READS_A_SETTING.search(call):
+        return True
+    return len(value) >= 8 and bool(_ODD_WORD.search(value))
+
+
+#: A name the rules for secret names already cover, whatever characters its value holds.
+_NOT_SECRET_NAME = "(?!" + _SECRET_NAME + ")"
+_MIXED = r"(?=[^\s'\"]{0,200}[0-9])(?=[^\s'\"]{0,200}[A-Za-z])"
+_DEFAULT = r"(?P<default>[^\n()'\"]{0,100}?\bdefault\s*=\s*)?"
+
+_NAMED_RULES = [
+    # `NAME = "value"`, `"NAME": "value"`, `environ["NAME"] = "value"`, `NAME: str = b"value"`, `NAME => 'value'`.
+    _hide_value(_START + "(?P<name>" + _SECRET_NAME + ")(?:" + _Q + r"(?P<item>\s*\])?)?\s*"
+                r"(?::[ \t]*[\w.\[\]| ]{1,40}=|=>|:=|[:=])\s*[bru]{0,2}" + _QUOTED,
+                lambda m: _is_secret(m["name"], m["value"]) and (
+                    not m["item"] or bool(re.search(r"\[\s*\\*['\"]\Z", m.string[max(0, m.start() - 12):m.start()])))),
+    # No quote around it, but one inside: `NAME=ab"cd`. Without a digit it may be a word (`password: can't be blank`).
+    _hide_value(_START + _SECRET_NAME + r"\s*[:=]\s*(?![bruf]{1,2}['\"])"
+                r"(?=\S{0,200}[0-9])(?P<value>[^\s'\"‹(\[{]{0,199}(?<=[A-Za-z0-9])['\"](?=[A-Za-z0-9])"
+                r"(?:[^\s'\"‹]|(?<=[A-Za-z0-9])['\"](?=[A-Za-z0-9]))*+)", lambda m: len(m["value"]) >= 6),
+    # The other keys (`_KEY_NAME`). In quotes the value may hold brackets and commas; without, those are code, and so is
+    # a call (`signing_key=Ed25519PrivateKey.generate()`).
+    _hide_value(_START + _NOT_SECRET_NAME + _KEY_NAME + "(?:" + _Q + r")?\s*[:=]\s*(?P<q>" + _Q + ")" + _MIXED
+                + r"(?P<value>[^\s'\"\\:{}‹]{16,})(?P=q)", lambda _m: True),
+    _hide_value(_START + _NOT_SECRET_NAME + "(?P<name>" + _KEY_NAME + ")(?:" + _Q
+                + r")?\s*[:=]\s*(?P<q>" + _Q + "|)" + _MIXED
+                + r"(?P<value>[A-Za-z0-9+/=_.~!@#$%^&*-]{16,})(?P=q)",
+                lambda m: m["name"].isupper() or len(m["value"]) > 200 or m.string[m.end():m.end() + 1] != "("),
+    # The fallback: `get("NAME", "value")`, `NAME = env("X", default="value")`, `NAME") or "value"`.
+    _hide_value(r"(?<=\w)\(\s*" + _Q + "(?:" + _SECRET_NAME + "|" + _KEY_NAME + "|" + _SESSION_NAME + ")" + _Q
+                + r"\s*,\s*" + _DEFAULT + _QUOTED, _is_fallback),
+    _hide_value(_START + _SECRET_NAME + r"\s*(?::[\w ]{1,20})?=\s*(?P<call>[\w.]{1,60})\(\s*(?P<setting>" + _Q
+                + r"[^'\"\n]{0,80}" + _Q + r"\s*,\s*)?" + _DEFAULT + _QUOTED, _is_fallback),
+    _hide_value(_START + _SECRET_NAME + "(?:" + _Q + r")?[\])]{0,2}\s*(?:\bor\b|\|\||\?\?)\s*" + _QUOTED, _is_fallback),
+    # A name and its value listed apart: a task definition, a browser's cookies, a hidden field, YAML.
+    _hide_value(_START + "name(?:" + _Q + r")?\s*[:=]\s*" + _Q + "(?P<name>[A-Za-z0-9_.-]{1,100})" + _Q
+                + r"(?:(?!\bname\b)[^{}<>]){0,200}?\bvalue(?:" + _Q + r")?\s*[:=]\s*" + _QUOTED,
+                lambda m: _is_listed_secret(m["name"], m["value"])),
+    _hide_value(_START + r"name:[ \t]*(?P<name>[A-Za-z0-9_.-]{1,100})[ \t]*(?:\r?\n|\\n)[ \t]*value:[ \t]*"
+                r"(?P<value>[^\s'\"\\]{6,}+)",
+                lambda m: _mixed(m["value"]) and _is_listed_secret(m["name"], m["value"])),
+]
+
+
+# --- cookies: every cookie's value in a header goes, the names and attributes stay ---
+
+_COOKIE_ATTRIBUTES = {"path", "domain", "expires", "max-age", "samesite", "priority", "version", "comment"}
+#: What stands for a value in documentation and templates.
+_PLACEHOLDER = re.compile(r"<.*|\$[A-Za-z_{(].*|\{.*\}\W*|\W*|x+|str|none|null|true|false|value\d?|your.*|‹.*",
+                          re.IGNORECASE)
+_COOKIE_PAIR = re.compile(r"((?:\A|[;,])\s*)([^\s=;,'\"\\]{1,120})="
+                          r"(\\{0,8}\"[^\"\s;]*\"?|(?:[^\s;,\"\\]|,(?=[^\s\"\\]))*)")
+#: From the first `name=` to the end of the line or the quote that closes the header.
+_COOKIES = (r"([A-Za-z0-9_!#$%&*+.^`|~-]{1,120}="
+            r"(?:(?<==)\\{0,8}\"[^\"\s;]*+\"|[^\r\n'\"\\]|(?<=[A-Za-z0-9])['\"](?=[A-Za-z0-9%]))*+)")
+_COOKIE_LINE = re.compile(
+    "(" + _START + r"(?:set-)?cookie(?:[ \t]*:[ \t]*|" + _Q + r"\s*[:,]\s*)(?:b?" + _Q + r")?"
+    "|--cookie[ =]" + _Q + r"|(?P<b>\s-b\s*)" + _Q + ")" + _COOKIES, re.IGNORECASE)
+#: Several headers in one list, as Node prints them: `'set-cookie': ['a=...', 'b=...']`.
+_COOKIE_LIST = re.compile("(cookie" + _Q + r"\s*:\s*\[)([^\]]*+)", re.IGNORECASE)
+_COOKIE_ITEM = re.compile("(" + _Q + ")" + _COOKIES)
+
+
+def _hide_cookies(header: str) -> tuple[str, int]:
+    """A cookie header's value with each cookie's value replaced."""
+    hidden = 0
+
+    def _sub(m: re.Match) -> str:
+        nonlocal hidden
+        value = m.group(3).strip('\\"')
+        if len(value) < 4 or m.group(2).lower() in _COOKIE_ATTRIBUTES or _PLACEHOLDER.fullmatch(value):
+            return m.group(0)
+        hidden += 1
+        return f"{m.group(1)}{m.group(2)}={_MARK.format(kind='cookie')}"
+
+    return _COOKIE_PAIR.sub(_sub, header), hidden
+
+
+def _cookie_headers(text: str) -> tuple[str, int]:
+    total = 0
+
+    def _header(m: re.Match) -> str:
+        nonlocal total
+        # `-b` is a cookie only to curl.
+        if m.re is _COOKIE_LINE and m["b"] and m.string.rfind("curl", max(0, m.start() - 2000), m.start()) < 0:
+            return m.group(0)
+        cookies, n = _hide_cookies(m.group(m.lastindex))
+        total += n
+        return m.group(1) + cookies
+
+    text = _COOKIE_LIST.sub(lambda m: m.group(1) + _COOKIE_ITEM.sub(_header, m.group(2)), text)
+    return _COOKIE_LINE.sub(_header, text), total
+
+
+_PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL)
+_PRIVATE_KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
+
+
+def _private_keys(text: str) -> tuple[str, int]:
+    """PEM private-key blocks (any flavour), looked for only up to the last END: a BEGIN with none after it would
+    be searched to the end of the text, each time."""
+    end = 0
+    for m in _PRIVATE_KEY_END.finditer(text):
+        end = m.end()
+    head, n = _PRIVATE_KEY.subn(_whole("private-key"), text[:end])
+    return head + text[end:], n
+
+
 # (compiled pattern, substitution) — applied IN ORDER.
 #
-# Ordering matters: the multi-line private-key block is greediest and runs
-# first; the single-line ``KEY = value`` assignment runs next so a secret that
+# Ordering matters: private-key blocks, cookies and the named rules above run first
+# (`_RULES`); the single-line ``KEY = value`` assignment runs next so a secret that
 # lives in an assignment (``TOKEN=ghp_…``) is redacted as one unit and the
 # shaped-secret patterns below don't fire a *second* time on the same value.
 _PATTERNS: list[tuple[re.Pattern[str], Callable[[re.Match], str]]] = [
-    # PEM private-key blocks (any flavour). Match first — greediest.
-    (
-        re.compile(
-            r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
-            re.DOTALL,
-        ),
-        _whole("private-key"),
-    ),
     # Sensitive KEY = value / KEY: value assignments. Keep the name + operator.
     # Tried only where a word starts: the name's leading `*` covers the rest of the word, and trying it again at every
     # character makes one long unbroken string (a hex or base64 blob) take minutes.
-    # A quote may be escaped (`\"`): a tool result often holds a file inside a JSON string.
+    # A value already hidden (`‹redacted:…›`) is not hidden, or counted, again.
     (
-        re.compile(r"(?<![A-Za-z0-9_])(" + _SECRET_NAME + r"\s*[:=]\s*)(\\{0,8}['\"]|)([^\s'\"]{6,})(\2)",
+        re.compile(r"(?<![A-Za-z0-9_])(" + _SECRET_NAME + r"\s*[:=]\s*)(\\{0,8}['\"]|)(?!‹)([^\s'\"]{6,})(\2)",
                    re.IGNORECASE),
         _assigned,
     ),
     # The same names quoted, as JSON writes them. The value must be quoted too: `"input_tokens": 1234567` is a count.
     (
-        re.compile(r"(?<![A-Za-z0-9_])(" + _SECRET_NAME + r"\\{0,8}['\"]\s*:\s*)(\\{0,8}['\"])([^\s'\"]{6,})(\2)",
+        re.compile(r"(?<![A-Za-z0-9_])(" + _SECRET_NAME + r"\\{0,8}['\"]\s*:\s*)(\\{0,8}['\"])(?!‹)([^\s'\"]{6,})(\2)",
                    re.IGNORECASE),
         _assigned,
     ),
-    # Any other setting named `..._KEY` in capitals (`INTERNAL_AUTH_KEY = "..."`), quoted or not. Most keys in code
-    # are not secrets (`cache_key`, `STORE_KEY = "app:view"`), so the value must be long and mix letters and digits.
+    # A session cookie assigned by name, outside any header, and a line of a cookie file (curl's `-c`).
     (
-        re.compile(r"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]*+(?<=_KEY)(?:\\{0,8}['\"])?\s*[:=]\s*)(\\{0,8}['\"]|)"
-                   r"(?=[^\s'\"]{0,200}[0-9])(?=[^\s'\"]{0,200}[A-Za-z])([A-Za-z0-9+/=_.~!@#$%^&*-]{16,})(\2)"),
-        _assigned,
+        re.compile("(" + _START + _SESSION_NAME + "(?:" + _Q + r")?\s*[:=]\s*(?:" + _Q + ")?)"
+                   r"(?=[^\s'\"]{0,200}[0-9])[A-Za-z0-9+/=_.~:%-]{16,}", re.IGNORECASE),
+        _keep_prefix("cookie"),
     ),
-    # JWTs (three base64url segments).
+    (re.compile(r"(\b(?:TRUE|FALSE)\t\d+\t[^\t\r\n]{1,120}\t)[^\s‹]\S{3,}"), _keep_prefix("cookie")),
+    # JWTs (three base64url segments). Inside a word that has dashes the first is bounded, or each `-eyJ` rescans it.
     (
-        re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
+        re.compile(r"(?:(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}+|(?<=-)eyJ[A-Za-z0-9_-]{8,512}+)\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
         _whole("jwt"),
     ),
     # OpenAI / Anthropic-style keys.
@@ -104,7 +295,7 @@ _PATTERNS: list[tuple[re.Pattern[str], Callable[[re.Match], str]]] = [
     (re.compile(r"\bcact_[A-Za-z0-9_-]{20,}"), _whole("canopy-token")),
     (re.compile(r"\bzks1[.:][A-Za-z0-9_.:+/=-]{16,}"), _whole("sealed-secret")),
     (re.compile(r"\bya29\.[A-Za-z0-9_-]{20,}"), _whole("google-token")),
-    (re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s/:@]+:)[^\s/@]{3,}(@)"),
+    (re.compile(r"(\b[a-z][a-z0-9+.-]{0,30}://[^\s/:@]+:)[^\s/@]{3,}(@)"),
      lambda m: f"{m.group(1)}{_MARK.format(kind='url-credential')}{m.group(2)}"),
     (re.compile(r"(\b[Aa]uthorization\b\s*[:=]\s*[Bb]asic\s+)[A-Za-z0-9+/=]{8,}"), _keep_prefix("basic-auth")),
     # GitHub tokens (ghp_, gho_, ghu_, ghs_, ghr_).
@@ -127,6 +318,14 @@ _PATTERNS: list[tuple[re.Pattern[str], Callable[[re.Match], str]]] = [
 ]
 
 
+#: The rules that run before `_PATTERNS`, each group with the words one of which its match must hold.
+_RULES = (
+    (("private key-----",), (_private_keys,)),
+    (("cookie", "-b"), (_cookie_headers,)),
+    (("secret", "token", "passw", "key", "sess", "csrf", "xsrf", "jwt", "auth", "sid"), _NAMED_RULES),
+)
+
+
 def redact_text(text: str) -> tuple[str, int]:
     """Return (scrubbed_text, redaction_count).
 
@@ -139,6 +338,11 @@ def redact_text(text: str) -> tuple[str, int]:
         return text, 0
     out = text.replace("\x00", "")
     total = 0
+    low = out.lower()
+    for words, rules in _RULES:                                    # most texts hold none of the words
+        for rule in rules if any(word in low for word in words) else ():
+            out, n = rule(out)
+            total += n
     for pattern, sub in _PATTERNS:
         out, n = pattern.subn(sub, out)
         total += n
@@ -160,12 +364,34 @@ def _redact_value(value: Any) -> tuple[Any, int]:
     if isinstance(value, dict):
         total = 0
         new_dict = {}
+        named = value.get("name") if isinstance(value.get("value"), str) else None
         for key, item in value.items():
-            scrubbed, n = _redact_value(item)
+            if key == "value" and isinstance(named, str) and _is_listed_secret(named, item):
+                scrubbed, n = _MARK.format(kind="secret"), 1
+            else:
+                scrubbed, n = _redact_named(key, item)
             new_dict[key] = scrubbed
             total += n
         return new_dict, total
     return value, 0
+
+
+def _redact_named(key: Any, item: Any) -> tuple[Any, int]:
+    """A dict's value, which its key may say is a secret: the text rules never see the two in one string."""
+    if not isinstance(key, str) or not isinstance(item, str | list):
+        return _redact_value(item)
+    if _COOKIE_HEADER.fullmatch(key):
+        if isinstance(item, str):
+            return _hide_cookies(item)
+        if all(isinstance(one, str) for one in item):
+            pairs = [_hide_cookies(one) for one in item]
+            return [text for text, _n in pairs], sum(n for _text, n in pairs)
+    if isinstance(item, str) and (
+            (_SECRET_WORD.fullmatch(key) and _is_secret(key, item))
+            or (_KEY_WORD.fullmatch(key) and ":" not in item and _is_listed_secret(key, item))
+            or (_SESSION_WORD.fullmatch(key) and _is_listed_secret(key, item))):
+        return _MARK.format(kind="secret"), 1
+    return _redact_value(item)
 
 
 def redact_turn(plaintext: str, content: Any) -> tuple[str, Any, int]:
