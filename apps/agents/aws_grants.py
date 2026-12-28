@@ -78,7 +78,7 @@ def _names(on: str) -> list[str]:
     from apps.harness.models import Runner, RunnerFleet  # noqa: PLC0415 — harness imports this app's models
 
     names: list[str] = []
-    for one in re.split(r"[\s,;]+", on.strip().lower()):
+    for one in re.split(r"[\s,;()\[\]{}<>'\"`]+", on.lower()):
         names += [one, *(one[m.end():] for m in re.finditer(r"[:/=]", one))]
     names = [name for name in names if name]
     machines = (Runner.objects.filter(kind=Runner.CLOUD).exclude(status=Runner.RETIRED)
@@ -89,16 +89,23 @@ def _names(on: str) -> list[str]:
     return [*names, *(group.lower() for group in groups)]
 
 
+def _names_nothing(on: str) -> bool:
+    """Is `on` empty, everything (`*`, `instance/*`), or only words (`a fleet machine`)?"""
+    words = [word for word in re.split(r"[\s,;()\[\]{}<>'\"`]+", on) if word]
+    return (all(re.search(r"(?:^|[:/=])[*?]+$", word) for word in words)
+            or len(words) > 1 and not any(re.search(r"[\d:/=_.-]", word) for word in words))
+
+
 def needs_a_target(role: str, actions: list[tuple[str, str]]) -> str | None:
     """The first of `actions` that names nothing to act on, where the role can take it on some things and never on
     others: nobody can tell before an approval whether it would work."""
-    return next((action for action, on in actions if not on.strip() for rule in _rules(role) for deny in rule["denies"]
-                 if "on" in deny and _denies(deny, action)), None)
+    return next((action for action, on in actions if _names_nothing(on) for rule in _rules(role)
+                 for deny in rule["denies"] if ("on" in deny or "only_on" in deny) and _denies(deny, action)), None)
 
 
 def refused(role: str, actions: list[tuple[str, str]]) -> tuple[str, dict] | None:
     """The first of `actions` (an AWS action, and what on or "") that `role` can never take, with the rule that says
-    so. Only what the declaration settles: for an action denied on some names alone and given none, ask
+    so. Only what the declaration settles: for an action that depends on its target and is given none, ask
     `needs_a_target`."""
     for action, on in actions:
         names = None
@@ -106,10 +113,17 @@ def refused(role: str, actions: list[tuple[str, str]]) -> tuple[str, dict] | Non
             for deny in rule["denies"]:
                 if not _denies(deny, action):
                     continue
-                if "on" in deny:
-                    names = _names(on) if names is None else names
-                    if not any(_like(each, deny["on"]) for each in names):
+                if "on" in deny or "only_on" in deny:
+                    if _names_nothing(on):
                         continue
+                    if "only_on" in deny:              # each one of a list, whatever is said around its name
+                        if all(any(_like(each, deny["only_on"]) for each in _names(one))
+                               for one in re.split(r"[,;]", on) if one.strip()):
+                            continue
+                    else:
+                        names = _names(on) if names is None else names
+                        if not any(_like(each, deny["on"]) for each in names):
+                            continue
                 return action + (f" on {on.strip()}" if on.strip() else ""), rule
     return None
 

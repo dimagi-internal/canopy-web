@@ -67,6 +67,18 @@ def on_its_machine(runner) -> list[Runner]:
     return list(Runner.objects.filter(machine_id=runner.machine_id).exclude(status=Runner.RETIRED))
 
 
+def _on_the_same_box(runner) -> list[Runner]:
+    """`on_its_machine`, and the runners that never said which machine they are on but report the same host. A guess:
+    good for warning about a loss, never for retiring anything."""
+    out = on_its_machine(runner)
+    if not runner.host:
+        return out
+    same = Runner.objects.filter(host=runner.host, owner_id=runner.owner_id).exclude(status=Runner.RETIRED)
+    if runner.machine_id:
+        same = same.filter(machine_id="")
+    return out + [r for r in same if r not in out]
+
+
 def _names_of_holder(holder) -> set[tuple[str, str]]:
     """The names a value sealed to this fleet's (or tree's) one key may carry (`zk.device_targets`)."""
     out = {("device", device_keys.thumbprint(holder.ecdh_public_jwk))} if holder.ecdh_public_jwk else set()
@@ -76,9 +88,9 @@ def _names_of_holder(holder) -> set[tuple[str, str]]:
 
 
 def _stays(runner) -> bool:
-    """Not itself on its way out: being emptied, or of a fleet or tree already retired, whose machines answer
+    """Not itself on its way out: its machine being emptied, through whichever of its runners, or of a fleet or tree already retired, whose machines answer
     until they are deleted."""
-    return not (RunnerLeave.objects.filter(runner=runner).exists()
+    return not (RunnerLeave.objects.filter(runner__in=_on_the_same_box(runner)).exists()
                 or (runner.fleet_id and runner.fleet.status != RunnerFleet.ACTIVE)
                 or (runner.fleet_tree_id and runner.fleet_tree.status != RunnerFleetTree.ACTIVE))
 
@@ -294,8 +306,9 @@ def refuse_loss(user, what: str, runners, holders=(), *, accept_loss: bool) -> l
 
 
 def left_behind(user, runner) -> tuple[dict, str]:
-    """For a machine being emptied: what it alone can still open, and the sentence that says so ("" when nothing)."""
-    shown = shown_to(user, of([runner]))
+    """For a machine being emptied: what it alone can still open, and the sentence that says so ("" when nothing).
+    The box goes whole, so another runner on it saves nothing."""
+    shown = shown_to(user, of(_on_the_same_box(runner)))
     if not shown["holdings"] and not shown["hidden"]:
         return shown, ""
     return shown, (f"Do not terminate the box yet: it alone can open some secrets, and they are lost with it: "

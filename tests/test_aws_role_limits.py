@@ -74,6 +74,23 @@ def _ask(w, role=RW, reason="fix the labs worker", actions=None):
     (READ, "ecs:RunTask", ""),
     (READ, "secretsmanager:GetSecretValue", ""),
     (READ, "ecs:UpdateService", "labs-jj-web"),
+    (READ, "ec2:StopInstances", "i-0ffffffffffffffff"),
+    (READ, "ssm:PutParameter", "/labs/x"),
+    (READ, "iam:AttachRolePolicy", "labs-web"),
+    (RW, "ssm:SendCommand", '["canopy-fleet-dimagi-1"]'),
+    (RW, "ssm:ResumeSession", "(canopy-fleet-dimagi-1)"),
+    (RW, "ec2:CreateTags", "canopy-fleet-dimagi-1"),
+    (RW, "rds:DeleteDBSnapshot", "rds:labs-jj-postgres-2026-12-01"),
+    (RW, "budgets:ModifyBudget", ""),
+    (RW, "cloudformation:UpdateStack", "labs-jj-cost-guardrails"),
+    (CONFIG, "secretsmanager:PutSecretValue", "labs-jj-db-master"),
+    (CONFIG, "ecs:UpdateService", "labs-jj-web"),
+    (CONFIG, "secretsmanager:PutSecretValue", "labs-jj-app-a, labs-jj-db-master"),
+    (CONFIG, "secretsmanager:RestoreSecret", "labs-jj-app-a"),
+    (CONFIG, "secretsmanager:PutSecretValue", "stripe"),
+    (READ, "secretsmanager:RotateSecret", "x"),
+    (READ, "route53:ChangeResourceRecordSets", "x"),
+    (READ, "logs:PutRetentionPolicy", "x"),
 ])
 def test_an_action_the_role_always_refuses_is_refused_before_anybody_is_asked(w, role, action, on):
     r = _ask(w, role, actions=[("ecs:DescribeServices", ""), (action, on)])
@@ -104,8 +121,10 @@ def test_a_fleet_machine_named_by_its_instance_id_is_known(w):
 
 def test_an_action_that_depends_on_its_target_must_name_one(w):
     """Else the approver is asked for something AWS may always refuse."""
-    r = _ask(w, actions=[("logs:StartQuery", ""), ("ssm:SendCommand", " ")])
-    assert r.status_code == 422 and r.json()["error"] == "say_on_what" and "ssm:SendCommand=" in r.json()["detail"]
+    for on in (" ", "*", "[]", "arn:aws:ec2:us-east-1:1:instance/*", "a fleet machine"):
+        r = _ask(w, actions=[("logs:StartQuery", ""), ("ssm:SendCommand", on)])
+        assert r.status_code == 422 and r.json()["error"] == "say_on_what" and "ssm:SendCommand=" in r.json()["detail"], on
+    assert _ask(w, CONFIG, actions=[("secretsmanager:PutSecretValue", "")]).json()["error"] == "say_on_what"
     assert not AgentAwsRoleRequest.objects.exists() and not ApprovalRequest.objects.exists()
 
 
@@ -121,6 +140,14 @@ def test_an_action_that_depends_on_its_target_must_name_one(w):
     (RW, "ecs:ExecuteCommand", "labs-jj-cluster"),
     (RW, "ecs:RunTask", "labs-jj-cluster"),
     (CONFIG, "secretsmanager:PutSecretValue", "labs-jj-app-stripe"),
+    (CONFIG, "secretsmanager:PutSecretValue", "arn:aws:secretsmanager:us-east-1:1:secret:labs-jj-app-stripe-AbCdEf"),
+    (RW, "rds:DeleteDBSnapshot", "labs-jj-agent-before-migration"),
+    (RW, "cloudformation:UpdateStack", "labs-jj-web"),
+    (CONFIG, "secretsmanager:PutSecretValue", "labs-jj-app-stripe in us-east-1"),
+    (CONFIG, "secretsmanager:PutSecretValue", "Secret: labs-jj-app-stripe (version 2) for labs-jj-web"),
+    (RW, "rds:DeleteDBSnapshot", "labs-jj-agent-copy (made 2026-12-01)"),
+    (RW, "kms:ListKeys", ""),
+    (RW, "secretsmanager:GetRandomPassword", ""),
     (READ, "logs:StartQuery", ""),
 ])
 def test_an_action_the_role_may_take_is_filed(w, role, action, on):
@@ -158,7 +185,7 @@ def test_every_vended_role_declares_its_limits_and_the_route_instead():
         for rule in rules:
             assert rule["what"] and rule["instead"] and rule["denies"], (role, rule)
             for deny in rule["denies"]:
-                assert set(deny) <= {"actions", "except", "on"} and all(":" in a for a in deny["actions"]), deny
+                assert set(deny) <= {"actions", "except", "on", "only_on"} and all(":" in a for a in deny["actions"]), deny
 
 
 def test_a_role_with_no_declaration_refuses_nothing(w, settings):
