@@ -204,7 +204,7 @@ def brief(out: BrainOutput, user, agent: Agent, purpose: str, *, answered: bool 
     whole = (f"Read it whole, evidence included, with `get_output` (workspace {out.workspace_id})." if closes else
              f"What it says is below; only {person} can change where it stands.")
     fixed = (f"set the finding done (`set_output_status`, output {out.pk}, `done`, with `refs`: the pull request or "
-             "commit that fixed it)" if closes else f"give {person} the link to what fixed it, to mark it done")
+             "commit that fixed it, `how` it stops the problem, and what you `checked`)" if closes else f"give {person} the link to what fixed it, to mark it done")
     if purpose == CHECK:
         how = [
             "- Look at the code on main and at what is live, starting with any work named above. Change nothing: no "
@@ -229,11 +229,13 @@ def brief(out: BrainOutput, user, agent: Agent, purpose: str, *, answered: bool 
             + ("send that in `why` with the status it already has." if closes else "tell them what you would keep.")
             + " The learner's next runs are told it, so that is how it gets better at what it raises.",
             "- If they ask for the fix here, do it as any fix: check it is still true, a branch and a pull request where "
-            "it belongs" + (", and the finding `accepted` while you work and `done` with the pull request in `refs`."
+            "it belongs" + (", and the finding `accepted` while you work and `done` with the pull request in `refs`, "
+                            "`how` it stops the problem, and what you `checked`."
                             if closes else ", and give them the link."),
         ]
     else:
-        end = (f"- When the fix has shipped, set finding {out.pk} to `done` with the pull request link in `refs`, the "
+        end = (f"- Then set finding {out.pk} to `done` with the pull request link in `refs`, `how` it stops the problem, "
+               "what you `checked` and what happened, the "
                f"regression test beside it as `{evidence.TEST_FORM}`, and the number that should move as "
                f"`outcome_signal` ({' or '.join(f'`{n}:...`' for n in outcomes.SIGNALS)}); then tell {person} here "
                "what changed, with the same link." if closes else
@@ -243,6 +245,10 @@ def brief(out: BrainOutput, user, agent: Agent, purpose: str, *, answered: bool 
             f"- Check it is still true on main first. If it is already fixed, say so here and {fixed}.",
             "- When the problem is in code or tooling, first write a regression test that fails because of it, then "
             "make it pass.",
+            "- A written rule that asks agents to do better is not a fix: make the problem impossible, or have a check "
+            "catch it.",
+            "- Shipped is not fixed. Once it is live, repeat what went wrong there and see what happens. If you can't yet, "
+            "say so and leave the finding accepted.",
             "- Make the fix where it belongs: a branch and a pull request in that repo, merged by that repo's rules. "
             "If it belongs to another agent's repo, dispatch it there and follow it until it merges.",
             end,

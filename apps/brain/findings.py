@@ -392,10 +392,10 @@ def _with_signal(out: BrainOutput, signal: str) -> dict:
 
 def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None, refs: list[dict] | None = None,
                initiative: str | None = None, signal: str = "", worth_knowing: str = "",
-               why: str = "") -> BrainOutput:
+               why: str = "", proof: dict | None = None) -> BrainOutput:
     """Set `out`'s status as `by`; `acting` (`Actor.record`) names an agent, its turn and its person in the event.
     `refs` (`evidence.normalize`) are what fixed it, added to the ones it has, and `signal` (`outcomes.check_signal`)
-    the number that should move, put on its body, only with `done`; `initiative` (`facts.initiative_of`) is how the
+    the number that should move, put on its body, only with `done`; so is `proof` (`proof.check`), how it stops the problem; `initiative` (`facts.initiative_of`) is how the
     change was started, on its decided and done facts. A done finding set back to open or accepted is reopened
     (`facts.reopened`): the people saying a fix did not do it. `worth_knowing` is the fixer's one line for the people who
     read it, put on its body (`WORTH_KNOWING`); a new one replaces it, on a finding
@@ -403,8 +403,8 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
     (`checked_at`, `recheck`), so an open finding set open again is one found still true."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {', '.join(STATUSES)}")
-    if (refs or signal or worth_knowing) and status != DONE:
-        raise ValueError("references to what fixed it, its outcome signal and `worth_knowing` go with `done`")
+    if (refs or signal or worth_knowing or proof) and status != DONE:
+        raise ValueError("references to what fixed it, `how`, `checked`, its outcome signal and `worth_knowing` go with `done`")
     with transaction.atomic():
         row = _locked(out)
         if row.status == DUPLICATE:
@@ -416,12 +416,14 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
             body = row.body if isinstance(row.body, dict) else {}
             noted = bool(worth_knowing) and body.get(WORTH_KNOWING) != worth_knowing
             BrainOutput.objects.filter(pk=out.pk).update(
-                checked_at=now, **({"status_why": why} if why else {}),
+                checked_at=now, **({"status_why": why} if why else {}), **({"fix_proof": proof} if proof else {}),
                 **({"body": {**body, WORTH_KNOWING: worth_knowing}} if noted else {}))
         if not same:
             why = why or (row.status_why if status == was else "")     # a faded one kept: the reason still stands
             extra = {"fix_refs": evidence.merged(row.fix_refs, refs)} if refs else {}
             extra |= _with_signal(row, signal)
+            if status == DONE:
+                extra["fix_proof"] = proof or {}               # an earlier fix's says nothing of this one
             if worth_knowing:
                 body = extra.get("body") or (row.body if isinstance(row.body, dict) else {})
                 extra["body"] = {**body, WORTH_KNOWING: worth_knowing}

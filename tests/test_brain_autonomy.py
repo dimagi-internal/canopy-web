@@ -7,7 +7,7 @@ import datetime as dt
 import pytest
 from django.utils import timezone
 
-from apps.brain import autonomy, facts, findings, pace, sources
+from apps.brain import autonomy, facts, findings, pace, progress, sources
 from apps.brain.models import BrainOutput, BrainPace, OutputLineage
 from apps.events.models import SettingChange
 from apps.canopy_sessions.models import Session
@@ -41,6 +41,18 @@ def fixed(w, days, **kw) -> BrainOutput:
     out = finding(w, **{"status": "done", "status_at": _days(days), "fix_refs": PR, **kw})
     facts.done(out, by=w["owner"], at=out.status_at)
     return out
+
+
+def test_a_problem_that_happens_less_often_is_told_apart_and_still_did_not_hold(w):
+    def missed(because, days=2):
+        said = {"held": False, "because": because, "at": _days(days).isoformat()}
+        fixed(w, 20, judgment={"confidence": 0.8, "scored": [said]})
+    missed("less_often")
+    missed("weak_fix")
+    missed("less_often", days=25)                                                   # said of an earlier fix, not this one
+    fixed(w, 20)
+    [held] = [p for p in progress.progress(["acme"])["parts"] if p["key"] == "held"]
+    assert (held["now"], held["less_often"]) == ({"count": 2, "of": 4}, 1)
 
 
 def test_a_fix_is_judged_after_two_weeks_and_held_only_if_the_problem_stayed_away(w):

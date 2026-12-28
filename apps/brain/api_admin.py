@@ -41,6 +41,7 @@ from . import (
     pace,
     person,
     progress,
+    proof,
     recheck,
     registry,
     reporting,
@@ -501,6 +502,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "fixer": ({"slug": f.slug, "name": f.display_name} if (f := fixer[o.pk]) is not None else None),
              "fix_session": asked.get(o.pk, {}).get("url"), "fix_agent": asked.get(o.pk, {}).get("agent"),
              "fix_refs": [r for r in (o.fix_refs or []) if isinstance(r, dict)],
+             "fix_proof": o.fix_proof or None,
              "tried": tried.get(o.pk, []),
              "outcome": moved.get(o.pk),
              "after": after.get(o.pk, ""), "record": record.get(o.pk),
@@ -538,7 +540,9 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
     `done` (acted on) or back to `open`. Yours only if you see it and act for its audience: a system finding's
     workspace owners and admins (or an ancestor's), a project output's members who may read the project, an output
     about you; an admin agent in its own turn, a system or project finding where it and its person manage learning.
-    A repeat later folds into it while it is open or accepted. Every change is in its workspace's log. With `done`, an
+    A repeat later folds into it while it is open or accepted. Every change is in its workspace's log. An agent's `done`
+    says what fixed it (`refs`), how that stops the problem (`how`) and what it repeated to see it stopped (`checked`):
+    merged is not fixed, and a written rule that only asks agents to do better leaves it `accepted`. With `done`, an
     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
     back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
@@ -552,8 +556,14 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
         signal = outcomes.check_signal(payload.outcome_signal) if payload.outcome_signal else ""
         if actor.is_agent and payload.status == findings.DONE and not refs and not out.fix_refs:
             raise evidence.RefRefusedError(evidence.AGENT_NEEDS_A_REF)
+        shown = None
+        fixing = payload.status == findings.DONE and out.status != findings.DONE
+        if payload.how or payload.checked or (actor.is_agent and fixing):
+            if payload.status != findings.DONE:
+                raise ValueError("`how` and `checked` go with `done`")
+            shown = proof.check(payload.how or "", payload.checked or "", refs or out.fix_refs)
         out = findings.set_status(out, payload.status, by=user, acting=actor.record() if actor.is_agent else None,
-                                  refs=refs, initiative=actor.initiative, signal=signal,
+                                  refs=refs, initiative=actor.initiative, signal=signal, proof=shown,
                                   worth_knowing=" ".join((payload.worth_knowing or "").split()),
                                   why=" ".join((payload.why or "").split()))
     except ValueError as e:

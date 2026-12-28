@@ -171,7 +171,8 @@ def _prediction_lines(b: dict) -> list[str]:
     if not due:
         return []
     return ["Predictions to mark now (brain_mark_prediction: did it hold, and what showed it). Check each where it can be "
-            "checked, the code or what these sessions show; leave one you cannot check:",
+            "checked, the code or what these sessions show; leave one you cannot check. For one that did not hold, name in "
+            "`sources` where you saw it, so what happened before the fix is not counted against it:",
             *(f"- #{p['id']} ({p['status']}, due {p['check_by']}): {p['claim']}" for p in due)]
 
 

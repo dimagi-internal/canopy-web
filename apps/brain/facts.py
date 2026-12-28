@@ -102,10 +102,12 @@ def decided(out: BrainOutput, *, by, status: str | None = None, at=None, initiat
 
 def fix_meta(out: BrainOutput) -> dict:
     """What a done or evidenced fact says of a fix: how many of its references are regression tests (`tests`, when
-    any), and the outcome signal it is checked by (`signal`; `signal_derived` when read from `fix_belongs.agent`)."""
+    any), how it stops the problem (`how`, `proof`), and the outcome signal it is checked by (`signal`; `signal_derived` when read from `fix_belongs.agent`)."""
     meta: dict = {}
     if tests := evidence.proven(out.fix_refs):
         meta["tests"] = tests
+    if how := (out.fix_proof or {}).get("how"):
+        meta["how"] = how
     slug = "" if outcomes.stated(out.body) else outcomes.named_agent(out.body)
     agents = set(Agent.objects.filter(slug=slug).values_list("slug", flat=True)) if slug else set()
     signal, derived = outcomes.signal_of(out.body, agents)

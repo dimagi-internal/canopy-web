@@ -170,10 +170,11 @@ def brain_mark_prediction(request: HttpRequest, payload: BrainMarkIn) -> dict:
     `predictions_due` in the run's context). How often each band of confidence is right is on its target's scorecard."""
     run, _turn = _run_of(request)
     try:
-        out = judgment.mark(run, payload.output, held=payload.held, why=payload.why, because=payload.because)
+        out = judgment.mark(run, payload.output, held=payload.held, why=payload.why, because=payload.because,
+                            sources=payload.sources)
     except judgment.JudgmentError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
-    return {"id": out.pk, "held": payload.held}
+    return {"id": out.pk, "held": payload.held, "counted": not (out.judgment or {}).get("prediction")}
 
 
 @router.post("/brain/run/report", response={200: BrainReportOut, **refusals(403, 404, 422)},

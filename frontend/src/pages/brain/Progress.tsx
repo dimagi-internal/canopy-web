@@ -55,7 +55,9 @@ export function Progress({ ws }: { ws: string }): JSX.Element {
                 return (
                   <Tr key={p.key} rule="bottom-last">
                     <Td>{PARTS[p.key][0]}<span className="block text-xs text-muted-foreground">{PARTS[p.key][1]}</span></Td>
-                    <Td><Cell share={p.now} /></Td>
+                    <Td><Cell share={p.now} />
+                      {(p.less_often ?? 0) > 0 && <span className="block text-xs text-muted-foreground">{p.less_often} more happen
+                        less often than before</span>}</Td>
                     <Td><Cell share={p.before} />
                       {earlier.length > 0 && <span className="block text-xs text-muted-foreground">Rounds before: {earlier.join(', ')}</span>}</Td>
                     <Td>{VERDICTS[p.verdict]}</Td>

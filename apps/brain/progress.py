@@ -71,9 +71,18 @@ def _held(slugs, now) -> dict:
     """The fixes marked done in the latest two weeks old enough to judge, against the four weeks before those."""
     end = now - dt.timedelta(days=opinions.WATCH_DAYS)
     mid, start = end - dt.timedelta(days=14), end - dt.timedelta(days=42)
-    got = [(at, held) for _, at, held in autonomy.judged(slugs, now, opinions.WATCH_DAYS)]
-    new, old = [h for at, h in got if at >= mid], [h for at, h in got if start <= at < mid]
-    return _line("held", True, (sum(new), len(new)), (sum(old), len(old)))
+    got = autonomy.judged(slugs, now, opinions.WATCH_DAYS)
+    new, old = [h for _, at, h in got if at >= mid], [h for _, at, h in got if start <= at < mid]
+    return {**_line("held", True, (sum(new), len(new)), (sum(old), len(old))),
+            "less_often": _less_often([(o, at) for o, at, h in got if at >= mid and not h])}
+
+
+def _less_often(failed) -> int:
+    """How many of `failed` (finding, when it was fixed) did help without stopping it: the check that saw it again said
+    so, or its own outcome signal fell. They still count as not held."""
+    fell = {pk for pk, c in outcomes.checks([o for o, _ in failed]).items()
+            if c["verdict"] == outcomes.IMPROVED and not c["derived"]}
+    return sum(o.pk in fell or autonomy.last_said(o, at, False) == "less_often" for o, at in failed)
 
 
 def _runs(slugs, week: dt.date) -> dict:

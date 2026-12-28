@@ -282,6 +282,7 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
           </ul>
         </Field>
       )}
+      {!live && o.fix_proof && <Field label={HOW_FIXED[o.fix_proof.how]}>{o.fix_proof.checked}</Field>}
       {str(body.worth_knowing) && <Field label="Worth knowing">{str(body.worth_knowing)}</Field>}
       {evidence.length > 0 && (
         <div ref={evidenceRef}>
@@ -328,6 +329,11 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
 }
 
 const FIX_REF_WORD: Record<string, string> = { pr: 'Pull request', commit: 'Commit', task: 'Task', test: 'Test', link: 'Link' }
+
+const HOW_FIXED: Record<NonNullable<BrainOutput['fix_proof']>['how'], string> = {
+  prevents: 'Can no longer happen. What was tried', catches: 'Is caught when it happens. What was tried',
+  corrects: 'What it said was corrected. What was tried', stopped: 'It had already stopped. What was looked at',
+}
 
 /** A reference to what fixed a finding, in words: a pull request, a task, a regression test, or the link. */
 export function fixRefText(r: { kind: string; url: string }): string {
