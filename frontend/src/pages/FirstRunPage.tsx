@@ -40,13 +40,13 @@ export function FirstRunPage({ alwaysOfferForm = false }: { alwaysOfferForm?: bo
   // `pending_request_id`, or set when a request we just sent came back pending.
   const [pendingSlugs, setPendingSlugs] = useState<Set<string>>(new Set())
   const [requestError, setRequestError] = useState('')
-  // The coach canopy offers (`COACHING_AGENT_SLUG`), when it is in a workspace this
-  // person may ask to join — null otherwise, and the checkbox never shows.
-  const [coach, setCoach] = useState<CoachOffer | null>(null)
-  const [coachMe, setCoachMe] = useState(false)
+  // The coaches of the workspaces this person may ask to join. A workspace with none shows
+  // no checkbox. Ticked per workspace: opting in to one's coaches says nothing of another's.
+  const [coaches, setCoaches] = useState<CoachOffer[]>([])
+  const [coachMe, setCoachMe] = useState<ReadonlySet<string>>(new Set())
   // Asked for coaching on a request that is waiting on an admin: it can only be
   // turned on once they are in, from Settings.
-  const [coachLater, setCoachLater] = useState(false)
+  const [coachLater, setCoachLater] = useState<ReadonlySet<string>>(new Set())
 
   // AuthProvider resolves `useAuth()` before any route mounts (it gates on
   // `status === 'loading'` itself), so `user` is always the real MeOut here —
@@ -84,7 +84,7 @@ export function FirstRunPage({ alwaysOfferForm = false }: { alwaysOfferForm?: bo
       })
     listMySessionReviewers()
       .then((r) => {
-        if (!cancelled) setCoach(r.coach ?? null)
+        if (!cancelled) setCoaches((r.offers ?? []).filter((o) => !o.member))
       })
       .catch(() => {
         // Best-effort: no offer, no checkbox.
@@ -106,11 +106,11 @@ export function FirstRunPage({ alwaysOfferForm = false }: { alwaysOfferForm?: bo
     setRequestError('')
     try {
       const req = await requestWorkspaceAccess(ws.slug, (notes[ws.slug] ?? '').trim())
-      const wantsCoach = coachMe && coach?.workspace === ws.slug
+      const wantsCoach = coachMe.has(ws.slug)
       if (req.status === 'approved') {
-        // Auto-approved: they are in, so the coach is now an agent of one of
-        // their workspaces and the grant can be made — their own act, ticked here.
-        if (wantsCoach && coach) {
+        // Auto-approved: they are in, so its coaches now cover them and the opt-in
+        // can be made: their own act, ticked here.
+        if (wantsCoach) {
           try {
             await addMySessionReviewer()
           } catch {
@@ -123,7 +123,7 @@ export function FirstRunPage({ alwaysOfferForm = false }: { alwaysOfferForm?: bo
         navigate(scopedPath(ws.slug, ''))
         return
       }
-      if (wantsCoach) setCoachLater(true)
+      if (wantsCoach) setCoachLater((prev) => new Set(prev).add(ws.slug))
       setPendingSlugs((prev) => new Set(prev).add(ws.slug))
     } catch (e) {
       setRequestError(e instanceof Error ? e.message : 'Could not send the request.')
@@ -206,6 +206,8 @@ export function FirstRunPage({ alwaysOfferForm = false }: { alwaysOfferForm?: bo
           <ul className="space-y-2">
             {requestable.map((ws) => {
               const pending = pendingSlugs.has(ws.slug)
+              const its = coaches.filter((c) => c.workspace === ws.slug)
+              const checked = includesCheckedCoach(its.map((c) => c.agent))
               return (
                 <li key={ws.slug} className="rounded-lg border border-border bg-card p-3">
                   <div className="flex items-start justify-between gap-3">
@@ -224,24 +226,27 @@ export function FirstRunPage({ alwaysOfferForm = false }: { alwaysOfferForm?: bo
                   {pending ? (
                     <p className="mt-2 text-[12px] text-foreground-secondary">
                       Requested — an admin will review it. You&apos;ll get an email when they decide.
-                      {coachLater && coach?.workspace === ws.slug
+                      {coachLater.has(ws.slug)
                         ? ` Once you're in, opt in to coaching from Settings.`
                         : ''}
                     </p>
                   ) : (
                     <>
-                    {coach && !coach.member && coach.workspace === ws.slug ? (
+                    {its.length > 0 ? (
                       <div className="mt-2 space-y-1">
                         <label className="flex items-start gap-2 text-[12px] text-foreground-secondary">
                           <input
                             type="checkbox"
                             className="mt-0.5"
-                            checked={coachMe}
-                            onChange={(e) => setCoachMe(e.target.checked)}
+                            checked={coachMe.has(ws.slug)}
+                            onChange={(e) => {
+                              const on = e.target.checked
+                              setCoachMe((prev) => new Set(on ? [...prev, ws.slug] : [...prev].filter((s) => s !== ws.slug)))
+                            }}
                           />
-                          <span>{coachLabel([coach.name], includesCheckedCoach([coach.agent]))}</span>
+                          <span>{coachLabel(its.map((c) => c.name), checked)}</span>
                         </label>
-                        <CoachConsentDetails checked={includesCheckedCoach([coach.agent])} />
+                        <CoachConsentDetails checked={checked} />
                       </div>
                     ) : null}
                     <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">

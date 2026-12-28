@@ -434,8 +434,8 @@ export async function removeMyViewer(agent: string): Promise<MemoryViewers> {
 export type SessionReviewers = components['schemas']['SessionReviewersOut']
 export type CoachOffer = components['schemas']['CoachOfferOut']
 
-/** Your coaching: whether you opted in, and who coaches you now; and the agent canopy offers for
- *  one-session reviews (apps/contacts/session_reviewers.py). */
+/** Your coaching: whether you opted in, who coaches you now, and the coaches of each workspace you are in or may
+ *  ask to join (apps/contacts/session_reviewers.py). */
 export async function listMySessionReviewers(): Promise<SessionReviewers> {
   const res = await apiV2.GET('/api/people/me/session-reviewers/')
   const data = unwrap(res, 'Failed to load your coaching settings')
@@ -460,16 +460,16 @@ export type SessionReviewState = components['schemas']['SessionReviewStateOut']
 export type SessionReviewOffer = components['schemas']['SessionReviewOfferOut']
 
 /** Asking a coach to review ONE session (apps/contacts/session_review_asks.py). */
-export async function getMySessionReview(sessionId: string): Promise<SessionReviewState> {
+export async function getMySessionReview(sessionId: string, agent = ''): Promise<SessionReviewState> {
   const res = await apiV2.GET('/api/people/me/session-reviewers/sessions/{session_id}/', {
-    params: { path: { session_id: sessionId } },
+    params: { path: { session_id: sessionId }, query: agent ? { agent } : {} },
   })
   return unwrap(res, 'Failed to check whether this session can be reviewed') as SessionReviewState
 }
 
-export async function askMySessionReview(sessionId: string): Promise<SessionReviewState> {
+export async function askMySessionReview(sessionId: string, agent = ''): Promise<SessionReviewState> {
   const res = await apiV2.POST('/api/people/me/session-reviewers/sessions/{session_id}/', {
-    params: { path: { session_id: sessionId } },
+    params: { path: { session_id: sessionId }, query: agent ? { agent } : {} },
   })
   return unwrap(res, 'Failed to ask for a review of this session') as SessionReviewState
 }

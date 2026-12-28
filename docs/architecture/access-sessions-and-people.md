@@ -145,11 +145,12 @@ is the person's learning consent (`brain.eligibility.coaching_allows`).
 
 **Nothing a grant reads, reads this.** It enrols no one in the weekly pass, uploads no other session
 and appears on no roster: `is_coached`, `full_upload_session_ids`, `session_reviewers.live`,
-`coach_offer`, `granted_to` and `audience._coaches` read only `CoachingOptIn` and `CoachingRole`, which is why the
+`coach_offers`, `granted_to` and `audience._coaches` read only `CoachingOptIn` and `CoachingRole`, which is why the
 scope is a separate table (`tests/test_session_review_asks.py`).
 
-**Who is offered it** (`session_review_asks.state`): only the agent `COACHING_AGENT_SLUG` names, and
-only someone in its workspace, since the reply is in a chat there. It says plainly why not when the
+**Who is offered it** (`session_review_asks.state`): the coaches designated for the session's
+workspace or one above it (`session_reviewers.coaches_covering`), never another organisation's, and
+only someone in the coach's own workspace, since the reply is in a chat there. It says plainly why not when the
 session is sensitive, canopy holds none of the session's messages, or `turn_context.resolve_turn_context` gives them nothing
 on the agent. Any access opens it, `read_only` too, because that profile is narrower than read mode. The
 coach needs no membership of the session's workspace: it reads as the person.
