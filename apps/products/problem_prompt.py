@@ -69,8 +69,9 @@ def _last_look(rows: list[ProductProblem]) -> list[str]:
 def _reading_logs(agent: Agent) -> str:
     """How this agent reads logs kept in the labs AWS account. A bare `aws` has no credentials on a runner, which reads
     as having no access, so the command is spelled out."""
-    how = ("`canopy aws profile --role labs-read` once, then `aws --profile labs-read logs ...` (a product's log "
-           "group is usually `/ecs/labs-jj-<product>`)")
+    how = ("`canopy aws profile --role labs-read` once, then `aws --profile labs-read logs ...` (find the "
+           "product's log groups with `aws --profile labs-read logs describe-log-groups --log-group-name-prefix "
+           "/ecs/labs-jj-`: most are named for the product, and Labs has one for its site and one for its worker)")
     if agent.slug in settings.CANOPY_AWS_ROLE_AGENTS.get("labs-read", []):
         return (f"- Logs in the labs AWS account: you may read them with no approval. Run {how}. `Unable to locate "
                 "credentials` means the profile was left out, not that you have no access. Say the logs could not be "

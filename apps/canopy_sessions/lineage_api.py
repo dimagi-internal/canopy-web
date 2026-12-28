@@ -34,6 +34,7 @@ from . import (
     access,
     blocked,
     caller_conversation,
+    child_signals,
     close_policy,
     housekeeping,
     lineage,
@@ -518,7 +519,7 @@ _STILL_BLOCKED = ("The work there is NOT finished: the session told you earlier 
 
 
 def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, agent=None,
-                  relayed: bool = False, still_blocked: bool = False) -> str:
+                  relayed: bool = False, still_blocked: bool = False, replaces: int = 0) -> str:
     name = (getattr(asker, "get_full_name", lambda: "")() or getattr(asker, "email", "") or "Someone").strip()
     url = links.scoped_url_or_none(child.workspace_id, f"/sessions/{child.pk}") or ""
     where = f" ({url})" if url else ""
@@ -534,6 +535,9 @@ def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, age
         who_said = (f"{name} took part of this conversation into a separate session{where} "
                     "and is reporting its outcome here.")
     head = "REPORT BACK" if kind in (FINAL, PROGRESS) else f"REPORT BACK ({kind.upper()})"
+    if replaces:
+        state += (f" It replaces {replaces} earlier interim update(s) from that session which had not been read here: "
+                  "what they said is in that session.")
     return (
         f"{head}. {who_said} {state} Reply in this conversation with the report "
         "below, as its outcome: you may tighten the wording, but keep every result, decision and link. "
@@ -571,11 +575,12 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
         raise ReportRefusedError(403, "only someone who can write in the conversation this came from can "
                                  "report back to it")
     initiator = initiator or who.for_user(asker, via=REPORT_VIA, assurance=who.INTERNAL)
+    overtaken = list(child_signals.unread_updates(child)) if final else []
     try:
         _message, turn = send_paths.send_from(
             "rest", session=parent,
             text=report_prompt(child, asker, summary, kind=kind, agent=agent, relayed=relayed,
-                               still_blocked=still_blocked),
+                               still_blocked=still_blocked, replaces=len(overtaken)),
             user=asker, client_id=client_id or f"{REPORT_VIA}-{uuid.uuid4().hex}",
             runner_requirements=(), chat_surface=False, initiator=initiator)
     except send_paths.NotInIt as e:
@@ -585,6 +590,7 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
                                  "this report is not posted into it") from None
     lineage.record_report(child, kind=kind, final=final, by=asker, turn=turn, relayed=relayed,
                           still_blocked=still_blocked, agent_slug=agent.slug if agent is not None else "")
+    child_signals.withdraw_updates(overtaken)
     return turn
 
 

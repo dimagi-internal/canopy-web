@@ -32,7 +32,7 @@ from apps.events.models import Activity, Event
 
 from . import bounds, budget, facts, findings, happened, judgment, needs, opinions, pace, review
 from .knowledge.consolidate import GRACE
-from .models import SYSTEM, BrainOutput
+from .models import SYSTEM, BrainOutput, BrainRun
 
 RECENT_DAYS = 90
 #: How soon a fix is worth a first look: most problems that come back do so within this many days.
@@ -157,6 +157,10 @@ def may_fix(rows, at: Level, now=None) -> list[BrainOutput]:
     rows = [o for o in rows if o.kind == findings.FINDING and o.status == findings.OPEN
             and o.state == BrainOutput.ACTIVE and o.capability.purpose_class == SYSTEM
             and _safe(o)]
+    # A learning run fixes what it routed `act` before it ends (canopy's brain-learn): until then it is taken.
+    at_work = set(BrainRun.objects.filter(pk__in={o.run_id for o in rows if (o.judgment or {}).get("route") == judgment.ACT},
+                                          state=BrainRun.OPEN).values_list("pk", flat=True))
+    rows = [o for o in rows if o.run_id not in at_work or (o.judgment or {}).get("route") != judgment.ACT]
     if not rows or at is STOPPED:
         return []
     happened_at, reach, memo = happened.times(rows), findings.breadth(rows), {}

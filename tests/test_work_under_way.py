@@ -99,6 +99,8 @@ def test_a_product_problem_prompt_names_the_work_under_way(w):
          "frames": [{"file": "shop/a.py", "function": "f", "line": 1}]}]})
     prompt = Turn.objects.get(initiator_via=auto_debug.PRODUCT_VIA).prompt
     assert str(turn.pk) in prompt and "acme/shop#3836" in prompt and "Pat Smith" not in prompt
+    # A product's log groups are looked up, not guessed from its name: Labs has one for its site and one for its worker.
+    assert "describe-log-groups --log-group-name-prefix /ecs/labs-jj-" in prompt and "labs-jj-<product>" not in prompt
 
 
 def test_a_failed_turns_prompt_names_the_work_under_way(w, settings):
