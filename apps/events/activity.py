@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import logging
 
+from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.workspaces import testpeople
@@ -100,29 +103,38 @@ KINDS = (TURN_ENQUEUED, TURN_FINISHED, CHAT_SESSION_CREATED, CHAT_MESSAGE, SETTI
 
 
 def _actor_kind(actor, agent=None) -> str:
-    """Who `actor` is, from the one record of each: an agent's own canopy login
-    (`Agent.user`) is the agent — Ada sending Hal work is not a person, whichever
-    agent the fact is about. No actor is the system. Everyone else is a person."""
-    from django.core.exceptions import ObjectDoesNotExist
+    """Who `actor` is: an agent's own canopy login is the agent — Ada sending Hal work
+    is not a person, whichever agent the fact is about. That is `Agent.user`, or the
+    account at the agent's own address when nobody linked the two (never its owner's
+    address; `Agent.email` is free text, so this decides a count and no access). No actor,
+    or a connected system's account (`ANALYTICS_SERVICE_ACCOUNTS`), is the system.
+    Everyone else is a person."""
+    from apps.agents.models import Agent
 
     if actor is None:
         return Activity.SYSTEM
     if agent is not None and agent.is_own_login(actor):
         return Activity.AGENT
-    try:
-        if actor.agent_identity is not None:
-            return Activity.AGENT
-    except ObjectDoesNotExist:
-        pass
-    return Activity.USER
+    email = (actor.email or "").lower()
+    if email and email in {a.lower() for a in settings.ANALYTICS_SERVICE_ACCOUNTS}:
+        return Activity.SYSTEM
+    is_agent = Q(user_id=actor.pk)
+    if email:
+        is_agent |= Q(email__iexact=email) & (Q(owner=None) | ~Q(owner_id=actor.pk))
+    return Activity.AGENT if Agent.objects.filter(is_agent).exists() else Activity.USER
 
 
 def reclassify() -> int:
     """Re-apply `_actor_kind` to facts already recorded as a person — for facts
-    written before an actor's login was known to be an agent's. Returns how many
+    written before an actor was known not to be one. Returns how many
     changed."""
     people = Activity.objects.filter(actor_kind=Activity.USER)
-    return people.filter(actor__agent_identity__isnull=False).update(actor_kind=Activity.AGENT)
+    changed = 0
+    for actor in get_user_model().objects.filter(pk__in=people.values("actor")):
+        kind = _actor_kind(actor)
+        if kind != Activity.USER:
+            changed += people.filter(actor=actor).update(actor_kind=kind)
+    return changed
 
 
 def repo_of(*, turn=None, session=None) -> str:
