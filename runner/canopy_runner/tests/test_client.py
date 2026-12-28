@@ -193,6 +193,10 @@ def test_runner_mailboxes_is_fetched_once_per_ttl(monkeypatch):
     clock[0] += 2
     c.runner_mailboxes()
     assert len(calls) == 2
+    c.runner_id = "r-1"
+    clock[0] += client_mod.MAILBOXES_TTL_SECONDS + 1
+    c.runner_mailboxes()
+    assert calls[-1] == ("GET", "/inbound/runner-mailboxes?runner=r-1")
 
 
 def test_a_failed_runner_mailboxes_fetch_raises_and_caches_nothing(monkeypatch):

@@ -105,3 +105,13 @@ def test_the_probe_keeps_its_candidates_and_can_be_rerun_soon():
     mailbox_probe.probe_soon()
     assert mailbox_probe.maybe_probe(SimpleNamespace(mailboxes={}), Client(),
                                      now_fn=lambda: 6.0, runner=gog)
+
+
+def test_an_agent_this_box_does_not_serve_is_never_asked_for(monkeypatch):
+    """Canopy refuses it every time, and a refusal delayed by sleep alarms the box's owner."""
+    monkeypatch.setattr("canopy_runner.device_key.canopy_cli", lambda *_: "/bin/canopy")
+    rows = [{**CANDIDATES[0], "serves": False}, {**CANDIDATES[1], "serves": True}]
+    cred_sync.ring("eva")
+    assert _sync([], candidates=rows)[0] == ["ada"]
+    # An older server says nothing about it: asked as before.
+    assert _sync([], candidates=CANDIDATES, now=20_000.0)[0] == ["ada", "eva"]

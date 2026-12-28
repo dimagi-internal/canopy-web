@@ -154,8 +154,25 @@ def test_runner_mailboxes_carry_the_agent_and_include_topicless_rows(client, mai
     """The probe needs every mailbox as a candidate — a workspace with no watch
     topic still has mail to read — and the agent each one belongs to."""
     items = client.get("/api/inbound/runner-mailboxes").json()["items"]
-    assert items == [{"address": ADDRESS, "agent_slug": "eva", "watch_topic": ""}]
+    assert items == [{"address": ADDRESS, "agent_slug": "eva", "watch_topic": "", "serves": None}]
     InboundPushConfig.objects.create(workspace=workspace, watch_topic="projects/p/topics/t")
     items = client.get("/api/inbound/runner-mailboxes").json()["items"]
     assert items == [{"address": ADDRESS, "agent_slug": "eva",
-                      "watch_topic": "projects/p/topics/t"}]
+                      "watch_topic": "projects/p/topics/t", "serves": None}]
+
+
+def test_a_named_runner_is_told_which_agents_it_may_use_the_logins_of(client, mailbox, agent, owner, workspace):
+    """Else a laptop asks for an agent it does not run every half hour, and is refused every time."""
+    colleague = User.objects.create_user("o3", "o3@dimagi.com", "pw")
+    agent.owner = colleague  # its owner's own laptop may always use it
+    agent.save(update_fields=["owner"])
+    box = _runner(owner, workspace)
+
+    def serves(runner):
+        [row] = client.get(f"/api/inbound/runner-mailboxes?runner={runner.pk}").json()["items"]
+        return row["serves"]
+
+    assert serves(box) is False
+    RunnerAssignment.objects.create(agent=agent, runner=box, rank=0)
+    assert serves(box) is True
+    assert serves(_runner(colleague, workspace, name="theirs")) is None, "someone else's runner is not answered for"

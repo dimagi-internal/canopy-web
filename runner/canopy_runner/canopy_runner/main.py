@@ -1749,6 +1749,7 @@ def main() -> None:
     # Signs in with this machine's device key; the PAT is only the fallback.
     credential = RunnerCredential.for_config(cfg)
     client = Client(cfg.base_url, credential)
+    client.runner_id = cfg.runner_id
     if cfg.state_path:
         from .finish_outbox import FinishOutbox
 

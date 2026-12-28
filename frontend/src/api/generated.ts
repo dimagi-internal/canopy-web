@@ -1419,6 +1419,9 @@ export interface paths {
          *     hand-written into every runner's config, and serving it here makes the UI the
          *     single place it is set. A row with no topic is in a workspace that arms no
          *     watches, and is still a mailbox worth reading.
+         *
+         *     `?runner=<id>`, one of the caller's own, adds `serves` to each row: whether that
+         *     runner may use the agent's saved logins. It asks for none it may not use.
          */
         readonly get: operations["runner_mailboxes"];
         readonly put?: never;
@@ -30975,6 +30978,9 @@ export interface components {
          * RunnerMailboxOut
          * @description A mailbox a runner may read: which address, for which agent, and the
          *     topic to arm its watch on (blank = this workspace arms no watches).
+         *
+         *     `serves`: whether the runner named in `?runner=` may use this agent's saved logins;
+         *     null when the caller named none of its own runners.
          */
         readonly RunnerMailboxOut: {
             /** Address */
@@ -30986,6 +30992,8 @@ export interface components {
             readonly agent_slug: string;
             /** Watch Topic */
             readonly watch_topic: string;
+            /** Serves */
+            readonly serves?: boolean | null;
         };
         /** WatchReportOut */
         readonly WatchReportOut: {
@@ -78420,7 +78428,9 @@ export interface operations {
     };
     readonly runner_mailboxes: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly runner?: string | null;
+            };
             readonly header?: never;
             readonly path?: never;
             readonly cookie?: never;
