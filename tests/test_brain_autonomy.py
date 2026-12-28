@@ -156,7 +156,11 @@ def test_a_finding_a_newer_run_saw_again_is_that_runs_while_it_is_at_work(w):
     def offered():
         return autonomy.may_fix(list(BrainOutput.objects.select_related("capability")), CAREFUL)
     assert offered() == []
+    later = timezone.now() + dt.timedelta(days=1)                                   # asked of a day when it has timed out
+    assert autonomy.may_fix(list(BrainOutput.objects.select_related("capability")), CAREFUL, later) == [out]
     BrainRun.objects.filter(pk=newer.pk).update(created_at=_days(1))                # hung: past its time limit, never closed
+    assert offered() == [out]
+    BrainOutput.objects.filter(pk=out.pk).update(sightings=3)                       # not a list: read as none
     assert offered() == [out]
 
 

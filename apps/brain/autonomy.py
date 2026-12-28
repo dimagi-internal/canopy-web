@@ -152,7 +152,8 @@ def _safe(out: BrainOutput) -> bool:
 
 
 def _runs_of(o: BrainOutput) -> set[int]:
-    return {r for r in (o.run_id, *(s.get("run") for s in o.sightings or [] if isinstance(s, dict))) if isinstance(r, int)}
+    seen = o.sightings if isinstance(o.sightings, list) else []
+    return {r for r in (o.run_id, *(s.get("run") for s in seen if isinstance(s, dict))) if isinstance(r, int)}
 
 
 def may_fix(rows, at: Level, now=None) -> list[BrainOutput]:
@@ -164,7 +165,7 @@ def may_fix(rows, at: Level, now=None) -> list[BrainOutput]:
     # A learning run fixes what it routed `act` before it ends (canopy's brain-learn): until then it is taken, by the run
     # that emitted it or by one that saw it again since.
     taken = {o.pk: _runs_of(o) for o in rows if (o.judgment or {}).get("route") == judgment.ACT}
-    at_work = runs.at_work(set().union(*taken.values()))
+    at_work = runs.at_work(set().union(*taken.values()), now)
     rows = [o for o in rows if not taken.get(o.pk, set()) & at_work]
     if not rows or at is STOPPED:
         return []
