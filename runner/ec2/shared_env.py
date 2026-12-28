@@ -7,8 +7,8 @@ its own user (`turn_broker.py`, `ct-<runner>-<agent>`) cannot see a runner's hom
 none of them. This builds them once, as root, at PREFIX:
 
     PREFIX/gens/<id>/            one generation, never changed once published
-        bin/                     uv uvx gog claude claude-agent-acp tsx canopy (+ uv's python)
-        tools/                   bin/ minus the canopy CLI: what a runner user puts first on PATH
+        bin/                     uv uvx gog claude claude-agent-acp tsx canopy canopy-repo-worktree
+        tools/                   bin/ minus the last two: what a runner user puts first on PATH
         node/                    the npm packages behind those bins
         uv-tools/ python/        the canopy CLI's venv and the Python it runs on
         manifest.json            what this generation holds, and from which versions
@@ -200,6 +200,8 @@ def resolve_versions(conf: dict, *, run=subprocess.run, http=_http, env=None, ha
         "tsx": npm_version(TSX_PACKAGE, run=run, env=env),
         "canopy_cli": git_head(CANOPY_CLI_REPO, run=run, env=env),
         "cli_python": CLI_PYTHON,
+        # Our own script, by its text: a machine whose tools are otherwise current builds to get it.
+        "repo_worktree": hashlib.sha256(repo_worktree_script().encode()).hexdigest()[:12],
     }
 
 
@@ -352,6 +354,26 @@ def install_gog(gen: pathlib.Path, tag: str, work: pathlib.Path, *, http=_http) 
     shutil.copy2(_find_exe(out, "gog"), gen / "bin" / "gog")
 
 
+#: The box's runner program: root's, readable by all, and what already runs as a turn user (`turn_names.RELAY`).
+RUNNER_PROGRAM = "/opt/canopy-runner/cloud_runner.py"
+
+
+def repo_worktree_script() -> str:
+    return ("#!/bin/sh\n"
+            "# Built by shared_env.py: this session's own checkout of a repo, made as whoever runs it.\n"
+            f'exec /usr/bin/python3 "{RUNNER_PROGRAM}" repo-worktree --own-user "$@"\n')
+
+
+def install_repo_worktree(gen: pathlib.Path) -> None:
+    """`canopy-repo-worktree` for a turn user, which cannot see the runner's own copy in its home
+    (`cloud_runner._install_repo_worktree_shim`). It holds no privilege and no login: the folder, the
+    git and its credentials are the caller's. Before the build user is given bin/, where root must
+    not write through a link that user may have left."""
+    shim = gen / "bin" / "canopy-repo-worktree"
+    shim.write_text(repo_worktree_script())
+    shim.chmod(0o755)
+
+
 def _run(argv: list, *, env: dict, cwd=None, timeout: int = 1800, run=subprocess.run, as_user=None) -> None:
     """A build step, through `run` — which, as root, is `as_build_user(run)`: no package manager,
     install script or git config is ever run as root. (`as_user` only says who owns new folders.)"""
@@ -461,8 +483,8 @@ with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryFile() as log:
 
 
 #: What a RUNNER user takes from the generation (`tools/`, first on its PATH): everything but
-#: the canopy CLI, which a runner keeps in step with its own canopy plugin. A turn user, which
-#: has no CLI of its own, takes all of `bin/`.
+#: the canopy CLI, which a runner keeps in step with its own canopy plugin, and canopy-repo-worktree,
+#: which it installs itself. A turn user, which has neither, takes all of `bin/`.
 RUNNER_TOOLS = ("claude", "claude-agent-acp", "tsx", "uv", "uvx", "gog")
 
 
@@ -828,6 +850,7 @@ def build_generation(prefix: pathlib.Path, versions: dict, env: dict, *, run=sub
     (gen / ".incomplete").write_text("")
     (gen / "bin").mkdir()
     try:
+        install_repo_worktree(gen)
         with tempfile.TemporaryDirectory(dir=prefix / ".root") as tmp:
             work = pathlib.Path(tmp)
             install_uv(gen, versions["uv"], work, http=http)

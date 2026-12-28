@@ -249,7 +249,9 @@ keyed by the conversation, or by the turn when there is none:
 - a project turn (a repo, no agent) starts IN its worktree of that repo;
 - any other turn runs `cd "$(canopy-repo-worktree <repo>)"` (`owner/name`, or a bare name for its agent's own organisation), the helper
   bootstrap installs in `~/.local/bin`, to get its own checkout of a repo that
-  is not its agent's.
+  is not its agent's. A turn run as its agent's own user cannot see that folder: it has the same command from
+  the shared toolchain (`shared_env.py`), which makes the clone and the checkout as that user, with the turn's own
+  GitHub login, under `$WORK_DIR/repos` in that agent's home. `--sweep-home` clears it under the same 7-day rule (§ Disk).
 
 A clean worktree on a detached HEAD is brought forward to origin/main on its next
 use; one with local changes, or on a branch, is left alone.
