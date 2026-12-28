@@ -395,7 +395,7 @@ _PATTERNS: list[tuple[re.Pattern[str], Callable[[re.Match], str]]] = [
 _RULES = (
     (("private key-----",), (_private_keys,)),
     (("cookie", "curl"), (_cookie_headers,)),
-    (("secret", "token", "passw", "key", "sess", "csrf", "xsrf", "jwt", "auth", "sid", "login", "_pwd", "salt",
+    (("secret", "token", "passw", "_pass", "key", "sess", "csrf", "xsrf", "jwt", "auth", "sid", "login", "_pwd", "salt",
       "code=", "sig"), _NAMED_RULES),
 )
 
