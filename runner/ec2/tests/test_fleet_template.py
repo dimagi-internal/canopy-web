@@ -75,3 +75,13 @@ def test_a_member_runs_tree_runners_only_and_is_never_a_sensitive_data_box():
         assert not re.fullmatch(pattern, bad), bad
     mode = text[text.index("  RunnerDataMode:"):text.index("  RunnerSeedSecret:")]
     assert "AllowedValues: ['']" in mode
+
+
+def test_a_machine_that_never_says_it_is_ready_is_never_put_in_service(rendered):
+    # With CONTINUE, AWS counted one whose first boot failed as working after an hour.
+    assert "DefaultResult: ABANDON" in rendered and "DefaultResult: CONTINUE" not in rendered
+
+
+def test_canopy_web_reads_the_boot_log_of_this_fleets_machines_only(rendered):
+    rule = rendered[rendered.index("Sid: ReadThisFleetsBootLogs"):rendered.index("Outputs:")]
+    assert "ec2:GetConsoleOutput" in rule and "aws:ResourceTag/canopy:fleet" in rule
