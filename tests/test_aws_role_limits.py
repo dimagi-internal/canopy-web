@@ -85,6 +85,11 @@ def _ask(w, role=RW, reason="fix the labs worker", actions=None):
     (RW, "cloudformation:UpdateStack", "labs-jj-cost-guardrails"),
     (CONFIG, "secretsmanager:PutSecretValue", "labs-jj-db-master"),
     (CONFIG, "ecs:UpdateService", "labs-jj-web"),
+    (CONFIG, "secretsmanager:PutSecretValue", "labs-jj-app-a, labs-jj-db-master"),
+    (CONFIG, "secretsmanager:RestoreSecret", "labs-jj-app-a"),
+    (READ, "secretsmanager:RotateSecret", "x"),
+    (READ, "route53:ChangeResourceRecordSets", "x"),
+    (READ, "logs:PutRetentionPolicy", "x"),
 ])
 def test_an_action_the_role_always_refuses_is_refused_before_anybody_is_asked(w, role, action, on):
     r = _ask(w, role, actions=[("ecs:DescribeServices", ""), (action, on)])
@@ -137,6 +142,9 @@ def test_an_action_that_depends_on_its_target_must_name_one(w):
     (CONFIG, "secretsmanager:PutSecretValue", "arn:aws:secretsmanager:us-east-1:1:secret:labs-jj-app-stripe-AbCdEf"),
     (RW, "rds:DeleteDBSnapshot", "labs-jj-agent-before-migration"),
     (RW, "cloudformation:UpdateStack", "labs-jj-web"),
+    (CONFIG, "secretsmanager:PutSecretValue", "labs-jj-app-stripe in us-east-1"),
+    (RW, "kms:ListKeys", ""),
+    (RW, "secretsmanager:GetRandomPassword", ""),
     (READ, "logs:StartQuery", ""),
 ])
 def test_an_action_the_role_may_take_is_filed(w, role, action, on):

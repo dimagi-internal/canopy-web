@@ -78,7 +78,7 @@ def _names(on: str) -> list[str]:
     from apps.harness.models import Runner, RunnerFleet  # noqa: PLC0415 — harness imports this app's models
 
     names: list[str] = []
-    for one in re.split(r"[\s,;()\[\]{}'\"`]+", on.lower()):
+    for one in re.split(r"[\s,;()\[\]{}<>'\"`]+", on.lower()):
         names += [one, *(one[m.end():] for m in re.finditer(r"[:/=]", one))]
     names = [name for name in names if name]
     machines = (Runner.objects.filter(kind=Runner.CLOUD).exclude(status=Runner.RETIRED)
@@ -91,7 +91,7 @@ def _names(on: str) -> list[str]:
 
 def _names_nothing(on: str) -> bool:
     """Is `on` empty, everything (`*`, `instance/*`), or only words (`a fleet machine`)?"""
-    words = [word for word in re.split(r"[\s,;()\[\]{}'\"`]+", on) if word]
+    words = [word for word in re.split(r"[\s,;()\[\]{}<>'\"`]+", on) if word]
     return (all(re.search(r"(?:^|[:/=])[*?]+$", word) for word in words)
             or len(words) > 1 and not any(re.search(r"[\d:/=_.-]", word) for word in words))
 
@@ -116,9 +116,15 @@ def refused(role: str, actions: list[tuple[str, str]]) -> tuple[str, dict] | Non
                 if "on" in deny or "only_on" in deny:
                     if _names_nothing(on):
                         continue
-                    names = _names(on) if names is None else names
-                    if any(_like(each, deny.get("on") or deny["only_on"]) for each in names) != ("on" in deny):
-                        continue
+                    if "only_on" in deny:              # each one of a list, and never a word around it
+                        if all(any(_like(each, deny["only_on"]) for each in _names(one))
+                               for one in re.split(r"[\s,;]+", on) if re.search(r"[\d:/=_-]", one)
+                               and not re.fullmatch(r"\(?[a-z]{2}-[a-z]+-\d\)?", one)):   # a region
+                            continue
+                    else:
+                        names = _names(on) if names is None else names
+                        if not any(_like(each, deny["on"]) for each in names):
+                            continue
                 return action + (f" on {on.strip()}" if on.strip() else ""), rule
     return None
 

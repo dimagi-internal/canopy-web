@@ -386,6 +386,26 @@ def test_the_other_runner_of_a_box_being_emptied_saves_nothing(w):
     assert said["done"] is False and "echo: github-token" in said["summary"]
 
 
+def test_two_boxes_emptied_in_turn_do_not_save_each_other(w):
+    """Whichever runner of a box is emptied, the box goes."""
+    Runner.objects.filter(pk=w.live.pk).update(machine_id="arn:one")
+    w.box("cloud-ec2-live-b", machine_id="arn:one")
+    other, key = w.box("cloud-ec2-other", machine_id="arn:two")
+    beside = Runner.objects.get(name="cloud-ec2-live-b")
+    w.lend(w.key, key)
+    said = [w.c.post(f"/api/harness/runners/{r.pk}/leave", {}, content_type="application/json").json()
+            for r in (beside, other)]
+    assert [s["done"] for s in said] == [True, False]
+
+
+def test_a_runner_that_never_named_its_machine_is_known_by_its_host(w):
+    second, key = w.box("cloud-ec2-live-b")
+    Runner.objects.filter(pk=second.pk).update(host=w.live.host)
+    w.lend(w.key, key)
+    said = w.c.post(f"/api/harness/runners/{w.live.pk}/leave", {}, content_type="application/json").json()
+    assert said["done"] is False
+
+
 def test_revoking_a_key_goes_ahead_and_says_what_was_lost(w):
     w.lend(w.key)
     r = w.c.delete(f"/api/runner-device-keys/{w.key.pk}")

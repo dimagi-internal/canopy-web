@@ -105,6 +105,18 @@ def _is_listed_secret(name: str, value: str) -> bool:
     return len(value) >= 16 and bool(_KEY_WORD.fullmatch(name) or _COOKIE_WORD.fullmatch(name))
 
 
+def _is_listed(m: re.Match) -> bool:
+    """A name and its value listed apart. A pair called `key` is any record's, so its name must say more."""
+    if m["pair"].lower() == "key" and not (_SECRET_WORD.fullmatch(m["name"]) or _KEY_WORD.fullmatch(m["name"])):
+        return False
+    return _is_listed_secret(m["name"], m["value"])
+
+
+def _in_a_bracket(m: re.Match) -> bool:
+    """A list under a secret's name may hold paths, class names or labels: those have a digit or two at most."""
+    return len(re.findall(r"\d", m["value"])) >= 3 and _mixed(m["value"])
+
+
 def _hide_value(pattern: str, accept: Callable[[re.Match], bool]) -> Callable[[str], tuple[str, int]]:
     """Hide the group `value` wherever `accept` says so. A match it turns down is not consumed: the search goes on
     from its value, so a secret inside that is still found. Every part that can be turned down is bounded."""
@@ -179,16 +191,18 @@ _NAMED_RULES = [
                 + r"[^'\"\n]{0,80}" + _Q + r"\s*,\s*)?" + _DEFAULT + _QUOTED, _is_fallback),
     _hide_value(_START + _SECRET_NAME + "(?:" + _Q + r")?[\])]{0,2}\s*(?:\bor\b|\|\||\?\?)\s*" + _QUOTED, _is_fallback),
     # A name and its value listed apart: a task definition, a browser's cookies, a hidden field, YAML.
-    _hide_value(_START + "(?:name|key)(?:" + _Q + r")?\s*[:=]\s*" + _Q + "(?P<name>[A-Za-z0-9_./-]{1,100})" + _Q
+    _hide_value(_START + "(?P<pair>name|key)(?:" + _Q + r")?\s*[:=]\s*" + _Q + "(?P<name>[A-Za-z0-9_./-]{1,100})" + _Q
                 + r"(?:(?!\b(?:name|key)\b)[^{}<>]){0,200}?\bvalue(?:" + _Q + r")?\s*[:=]\s*" + _QUOTED,
-                lambda m: _is_listed_secret(m["name"], m["value"])),
+                _is_listed),
+    _hide_value(r"\bvalue" + _Q + r"\s*:\s*" + _QUOTED + _Q + r"[^{}<>]{0,200}?" + _Q + "(?P<pair>name|key)" + _Q
+                + r"\s*:\s*" + _Q + "(?P<name>[A-Za-z0-9_./-]{1,100})" + _Q, _is_listed),
     _hide_value(_START + r"name:[ \t]*(?P<name>[A-Za-z0-9_.-]{1,100})[ \t]*(?:\r?\n|\\n)[ \t]*value:[ \t]*"
                 "(?:" + _Q + r")?(?P<value>[^\s'\"\\]{6,}+)",
                 lambda m: _mixed(m["value"]) and _is_listed_secret(m["name"], m["value"])),
     # In a bracket, a triple quote or a backtick on the same line: `NAME = ("value")`, `NAMES = ["value"]`.
     _hide_value(_START + _SECRET_NAME + "(?:" + _Q + r")?\s*[:=]\s*"
                 r"(?:[(\[]\s*[bru]{0,2}(?:" + _Q + r"){1,3}|[bru]{0,2}(?:(?:\\{0,8}\"){3}|(?:\\{0,8}'){3}|`))"
-                r"(?P<value>(?!--|\(\?)[^\s'\"\\`‹]{8,}+)", lambda m: _mixed(m["value"])),
+                r"(?P<value>(?!--|\(\?)[^\s'\"\\`‹]{8,}+)", _in_a_bracket),
     # The value on the line below its name: a YAML block, a Python bracket.
     _hide_value(_START + _SECRET_NAME + r"(?::[ \t]*[|>][-+]?|\s*=\s*\()[ \t]*(?:\r?\n|\\n)[ \t]*[bru]{0,2}(?:" + _Q
                 + r")?(?P<value>[^\s'\"\\‹]{6,}+)", lambda m: _mixed(m["value"])),
@@ -222,7 +236,7 @@ _COOKIES = (r"([A-Za-z0-9_!#$%&*+.^`|~-]{1,120}="
 _COOKIE_LINE = re.compile(
     "(" + _START + r"(?:(?:set-)?cookie(?:[ \t]*:[ \t]*|" + _Q + r"\s*(?:=>|[:,])\s*)|HTTP_COOKIE" "(?:" + _Q + r")?\s*[:=]\s*)"
     "(?:b?" + _Q + r")?|--cookie[ =](?:" + _Q + r")?|<Cookie[ ]|"
-    r"\bdocument\.cookie\s*=\s*(?:" + _Q + r"|`)|(?P<b>\s-b(?:\s*" + _Q + r"|\s+)))" + _COOKIES, re.IGNORECASE)
+    r"\bdocument\.cookie\s*=\s*(?:" + _Q + r"|`)|(?P<b>\s-[A-Za-z]{0,8}b(?:\s*" + _Q + r"|\s+)))" + _COOKIES, re.IGNORECASE)
 #: Several headers in one list, as Node prints them: `'set-cookie': ['a=...', 'b=...']`.
 _COOKIE_LIST = re.compile("(cookie" + _Q + r"\s*:\s*\[)([^\]]*+)", re.IGNORECASE)
 _COOKIE_ITEM = re.compile("(" + _Q + ")" + _COOKIES)
@@ -268,10 +282,10 @@ def _cookie_headers(text: str) -> tuple[str, int]:
 
     def _header(m: re.Match) -> str:
         nonlocal total
-        # `-b` is a cookie only to curl; to git it is a branch.
+        # `-b` is a cookie only to curl, not to git or to what curl's output is piped to.
         if m.re is _COOKIE_LINE and m["b"]:
             before = m.string[max(0, m.start() - 2000):m.start()]
-            if before.rfind("curl") <= before.rfind("git "):
+            if before.rfind("curl") <= max(before.rfind("git "), before.rfind("| ")):
                 return m.group(0)
         cookies, n = _hide_cookies(m.group(m.lastindex))
         total += n
@@ -380,7 +394,7 @@ _PATTERNS: list[tuple[re.Pattern[str], Callable[[re.Match], str]]] = [
 #: The rules that run before `_PATTERNS`, each group with the words one of which its match must hold.
 _RULES = (
     (("private key-----",), (_private_keys,)),
-    (("cookie", "-b"), (_cookie_headers,)),
+    (("cookie", "curl"), (_cookie_headers,)),
     (("secret", "token", "passw", "key", "sess", "csrf", "xsrf", "jwt", "auth", "sid", "login", "_pwd", "salt",
       "code=", "sig"), _NAMED_RULES),
 )
@@ -421,11 +435,19 @@ def _scrub(out: str) -> tuple[str, int]:
     return out, total
 
 
+#: An Authorization header's value: its scheme, and what it carries.
+_CREDENTIAL = re.compile(r"((?:Bearer|Basic|Token)\s+)[^\s‹$<{][^\s]{7,}", re.IGNORECASE)
+
+
 def _redact_value(value: Any) -> tuple[Any, int]:
     """Recursively scrub string leaves of a JSON-ish value."""
     if isinstance(value, str):
         return redact_text(value)
     if isinstance(value, list):
+        if len(value) == 2 and all(isinstance(one, str) for one in value) and (    # `["Cookie", "sid=..."]`
+                _COOKIE_HEADER.fullmatch(value[0]) or value[0].lower() == "authorization"):
+            scrubbed, n = _redact_named(*value)
+            return [value[0], scrubbed], n
         total = 0
         new_list = []
         for item in value:
@@ -436,9 +458,12 @@ def _redact_value(value: Any) -> tuple[Any, int]:
     if isinstance(value, dict):
         total = 0
         new_dict = {}
-        named = value.get("name") if isinstance(value.get("value"), str) else None
+        low = {key.lower(): item for key, item in value.items() if isinstance(key, str)}
+        named = low.get("name", low.get("key"))
+        listed = isinstance(named, str) and ("name" in low or bool(_SECRET_WORD.fullmatch(named)
+                                                                   or _KEY_WORD.fullmatch(named)))
         for key, item in value.items():
-            if key == "value" and isinstance(named, str) and _is_listed_secret(named, item):
+            if listed and isinstance(item, str) and str(key).lower() == "value" and _is_listed_secret(named, item):
                 scrubbed, n = _MARK.format(kind="secret"), 1
             else:
                 scrubbed, n = _redact_named(key, item)
@@ -458,6 +483,8 @@ def _redact_named(key: Any, item: Any) -> tuple[Any, int]:
         if all(isinstance(one, str) for one in item):
             pairs = [_hide_cookies(one) for one in item]
             return [text for text, _n in pairs], sum(n for _text, n in pairs)
+    if isinstance(item, str) and key.lower() == "authorization" and (m := _CREDENTIAL.fullmatch(item)):
+        return m.group(1) + _MARK.format(kind="secret"), 1
     if isinstance(item, str) and (
             (_SECRET_WORD.fullmatch(key) and _is_secret(key, item))
             or (_KEY_WORD.fullmatch(key) and ":" not in item and _is_listed_secret(key, item))

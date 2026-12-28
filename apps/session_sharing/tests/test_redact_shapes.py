@@ -62,6 +62,8 @@ HIDDEN = {
     "triple quotes": 'SECRET_KEY = """{D}"""',
     "backticks": "SECRET_KEY = `{P}`",
     "key and value": '{{"key": "SECRET_KEY","value":"{D}"}}',
+    "value before name": '{{"value": "{S}", "domain": "x.test", "name": "sessionid"}}',
+    "curl -sb": "curl -sb 'sid={S}' https://x.test/",
     "curl -b bare": "curl -b sid={S} https://x.test/?a=1",
     "document.cookie": 'document.cookie="sid={S}; path=/"',
     "header pair": '[["Cookie","sid={S}"]]',
@@ -177,7 +179,10 @@ def test_a_value_split_by_quotes_is_hidden_whole(text):
     "git checkout -b feature/cookies-2", "git checkout -b topic=abc1234def5678 origin/main",
     "curl -s https://x.test/a && git checkout -b topic=abc1234def5678 origin/main",
     "CATEGORY_TOKENS = ['--chart-category-1']", "password: ['required', 'min:8']", '{"key": "commit", "value": "abc123def4567890abc1"}',
-    "curl -b cookies.txt https://x.test/?a=12345678", "for key, value in secrets.items(): pass",
+    "curl -b cookies.txt https://x.test/?a=12345678",
+    "curl -s https://x.test/a | sort -b key=abcdef12", "PASSWORD_HASHERS = ['django.contrib.auth.Argon2PasswordHasher']",
+    "SECRET_NAMES = ['labs-jj-app-stripe2']", 'tokens = ["oauth2/token.py"]',
+    '{"key": "session_id", "value": "0ebc9937-94a4-4552-9b60-d2493e97ccef"}', "for key, value in secrets.items(): pass",
 ])
 def test_ordinary_text_is_left_alone(text):
     assert redact.redact_text(text) == (text, 0)
@@ -212,6 +217,23 @@ PIECES = [
     "TOKEN='a b ", "TOKEN=1", "SECRET_KEY=", "TOKEN=['", "TOKEN=\"\"\"", "curl -b a=b ", "key='TOKEN' ", "signing_key=a1", "TOKEN=1a'b",
     "eyJ-", "-----BEGIN PRIVATE KEY-----", "TOKEN=(", "a://b:cc", "name='TOKEN' value='a b' ",
 ]
+
+
+@pytest.mark.parametrize("content", [
+    {"key": "DB_PASSWORD", "value": P}, {"Name": "DB_PASSWORD", "Value": P}, {"Authorization": f"Bearer {S}"},
+    [["Cookie", f"sid={S}"], ["Accept", "*/*"]], {"value": S, "name": "sessionid"},
+])
+def test_a_pair_in_structured_content_is_hidden(content):
+    _, out, n = redact.redact_turn("", content)
+    assert n == 1 and S not in json.dumps(out) and P not in json.dumps(out), out
+
+
+@pytest.mark.parametrize("content", [
+    {"key": "commit", "value": "abc123def4567890abc1"}, {"key": "session_id", "value": "0ebc9937-94a4-4552-9b60-d2493e97"},
+    {"Authorization": "Bearer $TOKEN_VALUE"}, ["cookie", "a policy page"],
+])
+def test_an_ordinary_pair_in_structured_content_is_left_alone(content):
+    assert redact.redact_turn("", content)[1:] == (content, 0)
 
 
 @pytest.mark.parametrize(("piece", "size"), [

@@ -1028,7 +1028,8 @@ CANOPY_AWS_ROLE_SUMMARIES = env.json("CANOPY_AWS_ROLE_SUMMARIES", default={
                       "roles. AWS refuses only the guardrails: no org, SSO or IAM-user changes, no edits to the "
                       "access roles, no audit tampering, no deleting the production database or its backups, no "
                       "sharing snapshots, nothing on the canopy runner fleet, and spending limits.",
-    "labs-config": "Create and update labs app secrets named labs-jj-app-*, and read everything labs-read reads. "
+    "labs-config": "Create and update labs app secrets named labs-jj-app-*, and read labs' metadata, metrics and scrubbed "
+                   "logs, not raw logs, S3 objects or task definitions. "
                    "It never reads a secret value, deletes no secret and changes no IAM.",
 })
 # What each role can NEVER do, whatever a request's reason says: read by the approver (each `what`), and asked of the
@@ -1045,16 +1046,17 @@ _AWS_RUN_INSTEAD = ("use labs' own tools; for an emergency they do not cover, la
                     "(never on a runner machine)")
 _AWS_IDENTITY = ["organizations:*", "sso:*", "identitystore:*"]
 #: What changes something, in services where no such verb is a read (`logs:StartQuery` is one, so logs is not here).
-_AWS_WRITE = ("Add", "Allocate", "Associate", "Attach", "Authorize", "Cancel", "Continue", "Create", "Delete",
-              "Deregister", "Detach", "Disable", "Disassociate", "Enable", "Execute", "Failover", "Import", "Modify",
-              "Promote", "Put", "Reboot", "Register", "Release", "Remove", "Replace", "Reset", "Restore", "Resume",
-              "Revoke", "Run", "Set", "Start", "Stop", "Tag", "Terminate", "Untag", "Update")
+_AWS_WRITE = ("Add", "Allocate", "Associate", "Attach", "Authorize", "Cancel", "Change", "Continue", "Copy", "Create", "Delete",
+              "Deregister", "Detach", "Disable", "Disassociate", "Enable", "Execute", "Failover", "Import", "Invoke",
+              "Modify", "Promote", "Publish", "Purge", "Put", "Reboot", "Register", "Release", "Remove", "Replace", "Replicate",
+              "Reset", "Restore", "Resume", "Revoke", "Rotate", "Run", "Send", "Set", "Start", "Stop", "Tag", "Terminate", "Untag", "Update")
 
 
 def _aws_writes(*but: str) -> list[str]:
-    services = ("autoscaling", "budgets", "cloudformation", "ec2", "ecs", "elasticloadbalancing", "events", "iam",
+    services = ("autoscaling", "budgets", "cloudformation", "dynamodb", "ec2", "ecs", "elasticloadbalancing", "events", "iam",
                 "lambda", "rds", "route53", "s3", "secretsmanager", "sns", "sqs", "ssm")
-    return [f"{service}:{verb}*" for service in services if service not in but for verb in _AWS_WRITE]
+    return [*(f"{service}:{verb}*" for service in services if service not in but for verb in _AWS_WRITE),
+            *(f"{service}:{verb}*" for service in ("logs", "kms") for verb in ("Create", "Delete", "Put", "Schedule"))]
 
 
 _AWS_READ_NEVER = [
@@ -1087,12 +1089,13 @@ CANOPY_AWS_ROLE_NEVER = env.json("CANOPY_AWS_ROLE_NEVER", default={
               "except": ["autoscaling:Describe*", "autoscaling:Get*"]},
              {"on": ["canopy-fleet-*", "canopy-cloud-runner*"], "actions": ["cloudformation:*"],
               "except": ["cloudformation:Describe*", "cloudformation:Get*", "cloudformation:List*",
-                         "cloudformation:Detect*", "cloudformation:ValidateTemplate"]},
+                         "cloudformation:Detect*", "cloudformation:ValidateTemplate",
+                         "cloudformation:EstimateTemplateCost"]},
              {"on": ["canopy-fleet-*", "canopy-cloud-runner*"], "actions": ["iam:*"],
               "except": ["iam:Get*", "iam:List*", "iam:Generate*", "iam:Simulate*", "iam:*InstanceProfile*"]},
-             {"on": ["canopy-runner-ecdh/*"], "actions": ["kms:*"]},
+             {"on": ["canopy-runner-ecdh/*"], "actions": ["kms:*"], "except": ["kms:List*", "kms:CreateKey"]},
              {"on": ["canopy/cloud-runner/*"], "actions": ["secretsmanager:*"],
-              "except": ["secretsmanager:Describe*", "secretsmanager:List*", "secretsmanager:GetResourcePolicy",
+              "except": ["secretsmanager:Describe*", "secretsmanager:List*", "secretsmanager:GetResourcePolicy", "secretsmanager:GetRandomPassword",
                          "secretsmanager:BatchGetSecretValue", "secretsmanager:Stop*",
                          "secretsmanager:ValidateResourcePolicy"]}]},
         {"what": "change AWS Organizations, the account, Identity Center, IAM users, access keys or sign-in "
@@ -1143,7 +1146,9 @@ CANOPY_AWS_ROLE_NEVER = env.json("CANOPY_AWS_ROLE_NEVER", default={
         {"what": "delete or rotate a secret, change who may read one, or write one not named labs-jj-app-*",
          "instead": "ask for labs-readwrite",
          "denies": [{"actions": ["secretsmanager:DeleteSecret", "secretsmanager:RotateSecret",
-                                 "secretsmanager:PutResourcePolicy", "secretsmanager:DeleteResourcePolicy"]},
+                                 "secretsmanager:PutResourcePolicy", "secretsmanager:DeleteResourcePolicy",
+                                 "secretsmanager:UntagResource", "secretsmanager:RestoreSecret",
+                                 "secretsmanager:UpdateSecretVersionStage", "secretsmanager:ReplicateSecret*"]},
                     {"only_on": ["labs-jj-app-*"],
                      "actions": ["secretsmanager:CreateSecret", "secretsmanager:PutSecretValue",
                                  "secretsmanager:UpdateSecret", "secretsmanager:TagResource"]}]},
