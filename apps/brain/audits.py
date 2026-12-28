@@ -9,7 +9,7 @@ Once a week, `LAG_DAYS` after a week ends, each workspace whose whole tree a sys
   Half are ones a person typed in and half ran with nobody in them, in both spans: when automatic runs double, a plain
   sample would show the mix changing, not Brain. One of fewer than `MIN_ROWS` rows had no chance of a problem and is left out;
   `FINDINGS` findings raised in that week, and as many from the weeks before — is the problem real, the cause right, and
-  would the fix stop it?
+  would the fix stop it? Only ones with a session behind them the labeller may open (`_finding_frame`).
 
 **Now and before are judged in the same round, mixed together.** A model that grades more strictly next month would look
 like Brain getting worse; comparing only labels one round made (`progress`) takes that away.
@@ -85,11 +85,18 @@ def _whole_workspaces() -> list[BrainTarget]:
     return list(found.values())
 
 
-def _finding_frame(target: BrainTarget, start, end) -> list[int]:
-    return list(BrainOutput.objects.filter(
+def _finding_frame(target: BrainTarget, labeller, start, end) -> list[int]:
+    """The findings to draw from: those with a session behind them the labeller may open. Without one it can only be
+    `unsure`, which measures its access and not the finding."""
+    pks = list(BrainOutput.objects.filter(
         capability=target.capability, kind=findings.FINDING, state=BrainOutput.ACTIVE, created_at__gte=start,
         created_at__lt=end, workspace_id__in=wsvc.descendant_slugs({target.workspace_id}) | {target.workspace_id})
         .exclude(status=findings.DUPLICATE).order_by("pk").values_list("pk", flat=True))
+    cited = list(OutputLineage.objects.filter(output_kind="brain.output", output_id__in=[str(pk) for pk in pks], cited=True,
+                                              source__session__isnull=False).values_list("output_id", "source__session_id"))
+    readable = access.readable_ids(labeller, {sid for _, sid in cited})
+    seen = {int(out) for out, sid in cited if sid in readable}
+    return [pk for pk in pks if pk in seen]
 
 
 def _session_frame(target: BrainTarget, labeller, start, end, *, person: bool) -> list[int]:
@@ -121,7 +128,7 @@ def draw(now=None) -> int:
             for kind, field, frame, size in (
                     (BrainAudit.SESSION, "source_id", _session_frame(target, labeller, a, b, person=True), SESSIONS // 2),
                     (BrainAudit.SESSION, "source_id", _session_frame(target, labeller, a, b, person=False), SESSIONS // 2),
-                    (BrainAudit.FINDING, "output_id", _finding_frame(target, a, b), FINDINGS)):
+                    (BrainAudit.FINDING, "output_id", _finding_frame(target, labeller, a, b), FINDINGS)):
                 done = set(BrainAudit.objects.filter(kind=kind, labeller=labeller, capability=target.capability)
                            .values_list(field, flat=True))                     # each is judged once by one labeller
                 frame = [pk for pk in frame if pk not in done]
