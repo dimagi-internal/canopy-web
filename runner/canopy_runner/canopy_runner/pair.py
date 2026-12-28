@@ -34,6 +34,8 @@ from .platform_jobs import app_data_dir, process_account
 
 DEFAULT_BASE_URL = "https://canopy.dimagi.com"
 DEFAULT_TOKEN_REF = "@~/.claude/canopy/workbench-token"
+# What marks an agent's session (why these two: runner/ec2/_lib.sh, which holds the same list).
+AGENT_SESSION_VARS = ("CANOPY_TURN_ID", "CANOPY_AGENT")
 # The first account took the Chrome/Electron default 9222 and the hook listener's
 # default 8787; each further account steps up from there (jj 9222/8787, acedimagi
 # 9223/8788, haldimagi 9224/8789).
@@ -311,10 +313,22 @@ def cdp_up(port: int) -> bool:
 # --- orchestration ------------------------------------------------------------
 
 
+def _refuse_in_agent_session() -> None:
+    """A runner is paired as its owner, with their own token: never from an agent's turn."""
+    for name in AGENT_SESSION_VARS:
+        if os.environ.get(name):
+            raise PairError(
+                f"pairing signs in to canopy-web as the person whose token is on this machine, and this is an "
+                f"agent's session ({name} is set). Nothing was read or changed: ask that person to run "
+                "`canopy-runner pair` (or the installer) in their own terminal")
+
+
 def _token_from_ref(ref: str) -> str:
     if not ref.startswith("@"):
         return ref
     path = Path(ref[1:]).expanduser()
+    if path.name == Path(DEFAULT_TOKEN_REF).name:
+        _refuse_in_agent_session()
     try:
         tok = path.read_text().strip()
     except OSError:

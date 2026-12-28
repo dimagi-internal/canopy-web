@@ -1,6 +1,6 @@
 # shellcheck shell=bash disable=SC2034  # sourced; the constants are read by the sourcer
 # runner/ec2/_lib.sh — what up.sh, wire.sh and down.sh must agree on, in ONE place.
-# Sourced, never executed. Pure functions + constants: no AWS or network calls.
+# Sourced, never executed. Functions + constants: no AWS or network calls.
 #
 # The runner NAME is the identity everything else derives from:
 #   - Runner.name in canopy-web (what wire.sh discovers and down.sh retires),
@@ -38,4 +38,33 @@ stack_for_name() {
     return
   fi
   printf '%s-%s\n' "$DEFAULT_STACK" "${name#cloud-ec2-}"
+}
+
+#: What marks an agent's session: every turn a runner starts has CANOPY_TURN_ID, and an
+#: agent's repo sets CANOPY_AGENT in any session opened in it. A person's own shell or Claude
+#: session has neither (CLAUDECODE and CANOPY_AGENT_SLUG can be there, so they do not count).
+#: The same list: scripts/script_provenance.py, canopy_runner/pair.py.
+AGENT_SESSION_VARS=(CANOPY_TURN_ID CANOPY_AGENT)
+
+# refuse_in_agent_session <script> — exits when an agent's session runs a script that signs
+# in with a person's own canopy-web token. Call it after the arguments are checked and
+# before the token file is looked for.
+refuse_in_agent_session() {
+  local var
+  for var in "${AGENT_SESSION_VARS[@]}"; do
+    [[ -n "${!var:-}" ]] || continue
+    echo "!! $1 signs in to canopy-web as the person whose token is on this machine, and this is an agent's session ($var is set)." >&2
+    echo "   Nothing was read or changed. Ask that person to run it in their own terminal: runner/ec2/$1" >&2
+    exit 1
+  done
+}
+
+# whole_number <flag> <value> — exits unless the value is a whole number.
+whole_number() {
+  [[ "$2" =~ ^[0-9]{1,6}$ ]] || { echo "!! $1: a whole number, not '$2'" >&2; exit 1; }
+}
+
+# runner_uuid <flag> <value> — exits unless the value is a runner's id.
+runner_uuid() {
+  [[ "$2" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] || { echo "!! $1: a runner's id (a uuid), not '$2'" >&2; exit 1; }
 }

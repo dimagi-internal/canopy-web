@@ -85,8 +85,34 @@ if [[ "$CMD" == "keys" ]]; then
     || die "keys takes --name only: it reads everything else from the fleet's stacks"
 fi
 [[ "$NAME" =~ ^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$ ]] || die "--name: a lowercase slug of at most 40 characters"
+whole_number --min "$MIN"
+whole_number --max "$MAX"
+whole_number --warm "$WARM"
+whole_number --approve-minutes "$APPROVE_MINUTES"
 (( MIN >= 1 && MIN <= MAX )) || die "--min must be at least 1 and at most --max"
 [[ -z "$VOLUME_SIZE" || "$VOLUME_SIZE" =~ ^[1-9][0-9]*$ ]] || die "--volume-size: a whole number of GiB"
+# extra_trees [<the fleet's own tree>] — --runners' other trees (tree:<ws>,…: trees only, the
+# fleet's own among them, fleet.cfn.yaml's Runners). With no own tree, only the list is checked.
+extra_trees() {
+  RUNNERS="$RUNNERS" HOME_WS="$1" python3 - <<'PY'
+import os, re, sys
+items = [x.strip() for x in os.environ["RUNNERS"].split(",") if x.strip()]
+ids = []
+for item in items:
+    m = re.fullmatch(r"tree:([a-z0-9][a-z0-9-]{0,27})", item)
+    if not m:
+        sys.exit(f"!! --runners: '{item}' — a fleet's members run tree:<workspace> runners only")
+    ids.append(m.group(1))
+if len(set(ids)) != len(ids):
+    sys.exit("!! --runners names a tree twice")
+home = os.environ["HOME_WS"]
+if home and home not in ids:
+    sys.exit(f"!! --runners must include the fleet's own tree, tree:{home}")
+print(" ".join(i for i in ids if i != home))
+PY
+}
+[[ -z "$RUNNERS" ]] || extra_trees "$WORKSPACE" >/dev/null || exit 1
+refuse_in_agent_session fleet.sh
 STACK="canopy-fleet-${NAME}"
 
 for tool in aws python3 git curl; do
@@ -184,23 +210,7 @@ HOME_WS="${WORKSPACE:-$(NAME="$NAME" python3 -c 'import json,os,sys
 print(next((f["workspace"] for f in json.load(open(sys.argv[1])) if f["name"] == os.environ["NAME"]), ""))' "$TMPC/fleets.json")}"
 EXTRA_TREES=""
 if [[ -n "$RUNNERS" ]]; then
-  # tree:<ws>,… — trees only, the fleet's own among them (fleet.cfn.yaml's Runners).
-  EXTRA_TREES=$(RUNNERS="$RUNNERS" HOME_WS="$HOME_WS" python3 - <<'PY'
-import os, re, sys
-items = [x.strip() for x in os.environ["RUNNERS"].split(",") if x.strip()]
-ids = []
-for item in items:
-    m = re.fullmatch(r"tree:([a-z0-9][a-z0-9-]{0,27})", item)
-    if not m:
-        sys.exit(f"!! --runners: '{item}' — a fleet's members run tree:<workspace> runners only")
-    ids.append(m.group(1))
-if len(set(ids)) != len(ids):
-    sys.exit("!! --runners names a tree twice")
-if os.environ["HOME_WS"] not in ids:
-    sys.exit(f"!! --runners must include the fleet's own tree, tree:{os.environ['HOME_WS']}")
-print(" ".join(i for i in ids if i != os.environ["HOME_WS"]))
-PY
-) || exit 1
+  EXTRA_TREES="$(extra_trees "$HOME_WS")" || exit 1
   for ws in $EXTRA_TREES; do
     canopy GET "/api/harness/runner-invitations/check?workspace=${ws}" > "$TMPC/check.json"
     [[ "$(cat "$TMPC/code")" == "200" ]] \

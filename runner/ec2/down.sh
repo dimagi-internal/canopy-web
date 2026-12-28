@@ -58,6 +58,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 runner_name_ok "$NAME" || { echo "!! invalid runner name '$NAME'" >&2; exit 1; }
+[[ -z "$RUNNER_ID" ]] || runner_uuid --runner-id "$RUNNER_ID"
+refuse_in_agent_session down.sh
 STACK="${STACK_ARG:-${STACK:-}}"   # settled below, once canopy-web can be asked
 
 TMP="$(mktemp -d)"

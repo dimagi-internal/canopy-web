@@ -32,7 +32,8 @@ costs whatever a real agent costs.
 
 Auth comes from a canopy PAT: `--token`, else `$CANOPY_WEB_PAT`, else
 `~/.claude/canopy/workbench-token`. Host sites is owner-only, so a fleet
-AGENT's PAT will not do — those are editors.
+AGENT's PAT will not do — those are editors. In an agent's session the file is never
+read (`script_provenance.refuse_in_agent_session`): it is a person's own login.
 """
 
 from __future__ import annotations
@@ -46,6 +47,8 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+
+import script_provenance
 
 DEFAULT_BASE = "https://canopy.dimagi.com"
 
@@ -65,6 +68,7 @@ def resolve_token(explicit: str | None) -> str:
         return explicit.strip()
     if os.environ.get("CANOPY_WEB_PAT"):
         return os.environ["CANOPY_WEB_PAT"].strip()
+    script_provenance.refuse_in_agent_session("e2e_embed_widget.py")
     path = Path.home() / ".claude" / "canopy" / "workbench-token"
     if path.exists():
         return path.read_text().strip()

@@ -143,6 +143,15 @@ if [[ "$TEST" == "1" ]]; then
   [[ -n "$WORKSPACE" ]] || die "--test needs --workspace <slug>: the workspace the test box pairs into"
 fi
 [[ -z "$PROJECTS" || "$TEST" == "1" ]] || die "--projects is for a --test box"
+whole_number --approve-minutes "$APPROVE_MINUTES"
+[[ -z "$VOLUME_SIZE" ]] || whole_number --volume-size "$VOLUME_SIZE"
+if [[ -n "$RUNNERS" ]]; then
+  # Its shape; cloud_runner.py reads it in full below, once the stack's workspace is known.
+  runner_item='(tree:[a-z0-9-]+|agent:[a-z0-9-]+(@[a-z0-9-]+)?)'
+  [[ "${RUNNERS// /}" =~ ^,*${runner_item}(,+${runner_item})*,*$ ]] \
+    || die "--runners: '$RUNNERS' is not a list of tree:<workspace> or agent:<slug>[@<workspace>]"
+fi
+refuse_in_agent_session up.sh
 
 # ── preflight: every one-time human step, checked before anything is written ────
 for tool in aws python3 git curl; do
