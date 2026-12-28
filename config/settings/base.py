@@ -1031,6 +1031,106 @@ CANOPY_AWS_ROLE_SUMMARIES = env.json("CANOPY_AWS_ROLE_SUMMARIES", default={
     "labs-config": "Create and update labs app secrets named labs-jj-app-*, and read everything labs-read reads. "
                    "It never reads a secret value, deletes no secret and changes no IAM.",
 })
+# What each role can NEVER do, whatever a request's reason says: read by the approver (each `what`), and asked of the
+# actions a request names (`aws_grants.refused`), so one that could not work is refused before a person is asked.
+# A `denies` line is an action (`except` some) on anything, or only `on` names like these; it copies a Deny, or
+# something the role is never allowed, from the role's own policy in connect-labs infra/ (labs-agent-readwrite.yml,
+# labs-agent-config.yml, labs-observe-readonly.yml). Change it with them, and list only what AWS ALWAYS refuses: a
+# line that is too wide refuses an honest request. Running code on the production database is not here:
+# labs-readwrite may, in an emergency labs' own tools do not cover (canopy agent-core/gating-baseline.json).
+_AWS_ADMIN = "a person does it with their own AWS administrator sign-in"
+_AWS_RUN = ["ecs:ExecuteCommand", "ecs:RunTask", "ecs:StartTask", "ssm:StartSession", "ssm:SendCommand"]
+_AWS_RUN_INSTEAD = ("use labs' own tools; for an emergency they do not cover, labs-readwrite may run commands in labs "
+                    "(never on a runner machine)")
+_AWS_IDENTITY = ["organizations:*", "sso:*", "identitystore:*"]
+_AWS_READ_NEVER = [
+    {"what": "read a secret's value, decrypt with a KMS key or sign in to a database",
+     "instead": "an app reads its own secrets when it starts; labs-config sets one without reading it",
+     "denies": [{"actions": ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "kms:Decrypt",
+                             "kms:GenerateDataKey*", "rds-db:connect"]}]},
+    {"what": "run a command or a task anywhere", "instead": _AWS_RUN_INSTEAD, "denies": [{"actions": _AWS_RUN}]},
+    {"what": "change anything", "instead": "ask for labs-config (app secrets) or labs-readwrite (the rest)",
+     "denies": [{"actions": [f"{service}:{verb}*"
+                             for service in ("autoscaling", "cloudformation", "ec2", "ecs", "iam", "lambda", "rds",
+                                             "s3", "secretsmanager")
+                             for verb in ("Create", "Delete", "Modify", "Put", "Reboot", "Terminate", "Update")]}]},
+]
+CANOPY_AWS_ROLE_NEVER = env.json("CANOPY_AWS_ROLE_NEVER", default={
+    "labs-read": _AWS_READ_NEVER,
+    "labs-observe": _AWS_READ_NEVER,
+    "labs-readwrite": [
+        {"what": "run a command on, or change, a canopy runner machine, or touch the runners' groups, roles, stacks, "
+                 "keys or boot secrets",
+         "instead": "canopy-web itself resizes a fleet or replaces a machine for the fleet's owner, and what runners "
+                    "run ships with a canopy-web deploy; for anything else a person uses their own AWS sign-in",
+         "denies": [
+             {"on": ["canopy-fleet-*", "canopy-cloud-runner*"],
+              "actions": ["ssm:SendCommand", "ssm:StartSession", "ec2-instance-connect:SendSSHPublicKey",
+                          "ec2-instance-connect:SendSerialConsoleSSHPublicKey", "ec2:ModifyInstanceAttribute",
+                          "ec2:ModifyInstanceMetadataOptions", "ec2:StartInstances", "ec2:StopInstances",
+                          "ec2:RebootInstances", "ec2:TerminateInstances", "ec2:AssociateIamInstanceProfile",
+                          "ec2:ReplaceIamInstanceProfileAssociation", "ec2:DisassociateIamInstanceProfile",
+                          "ec2:AttachVolume", "ec2:DetachVolume", "ec2:CreateImage", "ec2:CreateSnapshots"]},
+             {"on": ["canopy-fleet-*"], "actions": ["autoscaling:*"],
+              "except": ["autoscaling:Describe*", "autoscaling:Get*"]},
+             {"on": ["canopy-fleet-*", "canopy-cloud-runner*"], "actions": ["cloudformation:*"],
+              "except": ["cloudformation:Describe*", "cloudformation:Get*", "cloudformation:List*",
+                         "cloudformation:Detect*", "cloudformation:ValidateTemplate"]},
+             {"on": ["canopy-fleet-*", "canopy-cloud-runner*"], "actions": ["iam:*"],
+              "except": ["iam:Get*", "iam:List*", "iam:Generate*", "iam:Simulate*", "iam:*InstanceProfile*"]},
+             {"on": ["canopy-runner-ecdh/*"], "actions": ["kms:*"]},
+             {"on": ["canopy/cloud-runner/*"], "actions": ["secretsmanager:*"],
+              "except": ["secretsmanager:Describe*", "secretsmanager:List*", "secretsmanager:GetResourcePolicy",
+                         "secretsmanager:BatchGetSecretValue", "secretsmanager:Stop*",
+                         "secretsmanager:ValidateResourcePolicy"]}]},
+        {"what": "change AWS Organizations, the account, Identity Center, IAM users, access keys or sign-in "
+                 "providers, or the roles that give access to labs",
+         "instead": _AWS_ADMIN,
+         "denies": [
+             {"actions": [*_AWS_IDENTITY, "account:*", "sso-directory:*", "iam:CreateUser", "iam:CreateAccessKey",
+                          "iam:UpdateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile",
+                          "iam:CreateServiceSpecificCredential", "iam:UploadSSHPublicKey",
+                          "iam:UploadSigningCertificate", "iam:AddUserToGroup", "iam:AttachUserPolicy",
+                          "iam:PutUserPolicy", "iam:CreateSAMLProvider", "iam:UpdateSAMLProvider",
+                          "iam:CreateOpenIDConnectProvider"]},
+             {"on": ["labs-jj-agent-*", "labs-jj-observe-readonly", "canopy-web-task-role"], "actions": ["iam:*"],
+              "except": ["iam:Get*", "iam:List*", "iam:PassRole", "iam:Generate*", "iam:Simulate*",
+                         "iam:*InstanceProfile*"]}]},
+        {"what": "stop or change the audit trail", "instead": _AWS_ADMIN,
+         "denies": [{"actions": ["cloudtrail:StopLogging", "cloudtrail:DeleteTrail", "cloudtrail:UpdateTrail",
+                                 "cloudtrail:PutEventSelectors", "cloudtrail:PutInsightSelectors"]}]},
+        {"what": "delete the production database, its backups or a snapshot an agent did not make, or share or export "
+                 "a snapshot",
+         "instead": _AWS_ADMIN,
+         "denies": [{"on": ["labs-jj-postgres"], "actions": ["rds:DeleteDBInstance"]},
+                    {"actions": ["rds:DeleteDBCluster", "rds:DeleteDBClusterSnapshot", "rds:DeleteGlobalCluster",
+                                 "rds:DeleteDBInstanceAutomatedBackup", "rds:ModifyDBSnapshotAttribute",
+                                 "rds:ModifyDBClusterSnapshotAttribute", "rds:StartExportTask"]}]},
+        {"what": "work outside us-east-1, start GPU or specialty machines, use Bedrock beyond embeddings, buy "
+                 "reservations or subscriptions, or raise a quota",
+         "instead": _AWS_ADMIN,
+         "denies": [{"actions": ["sagemaker:*", "gamelift:*", "braket:*", "deadline:*", "elasticmapreduce:*",
+                                 "emr-serverless:*", "emr-containers:*", "redshift:*", "redshift-serverless:*",
+                                 "savingsplans:CreateSavingsPlan", "ec2:PurchaseReservedInstancesOffering",
+                                 "ec2:PurchaseHostReservation", "ec2:PurchaseCapacityBlock", "ec2:AllocateHosts",
+                                 "ec2:CreateCapacityReservation", "rds:PurchaseReservedDBInstancesOffering",
+                                 "aws-marketplace:Subscribe", "route53domains:RegisterDomain",
+                                 "servicequotas:RequestServiceQuotaIncrease"]}]},
+    ],
+    "labs-config": [
+        {"what": "read a secret's value", "instead": "an app reads its own secrets when it starts",
+         "denies": [{"actions": ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue"]}]},
+        {"what": "delete or rotate a secret, change who may read one, or write one not named labs-jj-app-*",
+         "instead": "ask for labs-readwrite",
+         "denies": [{"actions": ["secretsmanager:DeleteSecret", "secretsmanager:RotateSecret",
+                                 "secretsmanager:PutResourcePolicy", "secretsmanager:DeleteResourcePolicy"]}]},
+        {"what": "change IAM, AWS Organizations or Identity Center",
+         "instead": "ask for labs-readwrite for an app's own IAM role; the rest a person does with their own AWS "
+                    "administrator sign-in",
+         "denies": [{"actions": [*_AWS_IDENTITY, "iam:*"]}]},
+        {"what": "run a command or a task anywhere", "instead": _AWS_RUN_INSTEAD, "denies": [{"actions": _AWS_RUN}]},
+    ],
+})
 # Fenced roles: name -> the agents that get the role with no approval. A listed role goes to
 # the agents named, and to any other agent only while it holds a grant a person approved with a
 # passkey (POST /api/agents/{slug}/aws-role-requests). Every role is fenced: labs-read is

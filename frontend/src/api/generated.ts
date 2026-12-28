@@ -10386,7 +10386,9 @@ export interface paths {
          *     the agent's workspace or a canopy superuser approves on its page (`approval_url`) with a passkey;
          *     then `POST aws-credentials` vends the role to this conversation of the agent until the grant ends. 404 for a role
          *     canopy-web does not vend; 422 for a role vended on ask (none today: every role is fenced) or one
-         *     this agent already gets with no approval. The
+         *     this agent already gets with no approval. Name the AWS actions you will call in `actions`: 422 with
+         *     `error: role_can_never`, before anybody is asked, for one the role can never take, naming the route to
+         *     use instead. The
          *     request and its grant belong to the conversation that asks, read from its login, or to the person whose own token
          *     asks; 422 for a login that proves neither. While this asker's request for the same role is pending, asking again
          *     returns it (200).
@@ -46888,6 +46890,22 @@ export interface components {
              * @default
              */
             readonly session_url: string;
+            /** Role Never */
+            readonly role_never?: readonly string[];
+        };
+        /** AwsActionIn */
+        readonly AwsActionIn: {
+            /**
+             * Action
+             * @description One AWS action by its exact name, e.g. `ssm:SendCommand`.
+             */
+            readonly action: string;
+            /**
+             * On
+             * @description What on: its name, ARN or instance id, e.g. `labs-jj-web`.
+             * @default
+             */
+            readonly on: string;
         };
         /** AwsRoleRequestIn */
         readonly AwsRoleRequestIn: {
@@ -46914,6 +46932,11 @@ export interface components {
              * @enum {string}
              */
             readonly delivery: "custodial" | "sealed";
+            /**
+             * Actions
+             * @description The AWS actions you will call, and on what. One this role can never take is refused before anybody is asked. It limits nothing: the grant is the whole role.
+             */
+            readonly actions?: readonly components["schemas"]["AwsActionIn"][];
         };
         /**
          * AwsSealingOut

@@ -20,7 +20,7 @@ from apps.agents import aws_askers, aws_grants, aws_sealed
 from apps.agents.gates import agent_for_read, agent_for_work
 from apps.agents.models import AgentAwsRoleRequest
 from apps.api.auth import session_auth
-from apps.api.errors import refusals
+from apps.api.errors import ProblemError, refusals
 from apps.api.route_gates import gate
 from apps.common.schemas import StrictModel
 from apps.passkeys import stepup
@@ -37,6 +37,13 @@ PENDING_HOURS = 24
 LIST_MAX = 50
 
 
+class AwsActionIn(StrictModel):
+    action: str = Field(max_length=128, pattern=r"^[A-Za-z0-9-]+:[A-Za-z0-9]+$",
+                        description="One AWS action by its exact name, e.g. `ssm:SendCommand`.")
+    on: str = Field(default="", max_length=2048,
+                    description="What on: its name, ARN or instance id, e.g. `labs-jj-web`.")
+
+
 class AwsRoleRequestIn(StrictModel):
     role: str = Field(max_length=64, description="A fenced role canopy-web vends, e.g. `labs-readwrite`.")
     reason: str = Field(min_length=1, max_length=2000,
@@ -48,6 +55,10 @@ class AwsRoleRequestIn(StrictModel):
         default="custodial", description="`sealed`: the approver's browser makes the keys from the role's sealed "
                                          "key and seals them to this agent's machines, so canopy-web never holds "
                                          "them (`POST aws-credentials/sealed`); needs the role's sealed key.")
+    actions: list[AwsActionIn] = Field(
+        default_factory=list, max_length=50,
+        description="The AWS actions you will call, and on what. One this role can never take is refused before "
+                    "anybody is asked. It limits nothing: the grant is the whole role.")
 
 
 class AwsRoleRequestOut(StrictModel):
@@ -75,6 +86,8 @@ class AwsRoleRequestOut(StrictModel):
     asked_from: str = ""
     session_id: str | None = None
     session_url: str = ""
+    #: What the role can never do, so what this grant will not help with (`settings.CANOPY_AWS_ROLE_NEVER`).
+    role_never: list[str] = Field(default_factory=list)
 
 
 def _email(user) -> str:
@@ -93,7 +106,8 @@ def _out(row: AgentAwsRoleRequest) -> AwsRoleRequestOut:
         approval_id=row.approval_id, approval_url=cards.page_url(row.approval) if row.approval_id else "",
         requested_by=_email(row.requested_by) or f"{row.agent.slug} (its own login)",
         approved_by=_email(row.approved_by), approved_at=row.approved_at, expires_at=row.expires_at,
-        revoked_by=_email(row.revoked_by), revoked_at=row.revoked_at, created_at=row.created_at)
+        revoked_by=_email(row.revoked_by), revoked_at=row.revoked_at, created_at=row.created_at,
+        role_never=aws_grants.never(row.role))
 
 
 def _owner_or_superuser(user, agent) -> bool:
@@ -113,7 +127,9 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
     the agent's workspace or a canopy superuser approves on its page (`approval_url`) with a passkey;
     then `POST aws-credentials` vends the role to this conversation of the agent until the grant ends. 404 for a role
     canopy-web does not vend; 422 for a role vended on ask (none today: every role is fenced) or one
-    this agent already gets with no approval. The
+    this agent already gets with no approval. Name the AWS actions you will call in `actions`: 422 with
+    `error: role_can_never`, before anybody is asked, for one the role can never take, naming the route to
+    use instead. The
     request and its grant belong to the conversation that asks, read from its login, or to the person whose own token
     asks; 422 for a login that proves neither. While this asker's request for the same role is pending, asking again
     returns it (200)."""
@@ -138,6 +154,14 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
     if payload.delivery == AgentAwsRoleRequest.SEALED and aws_sealed.holders_key(payload.role) is None:
         raise HttpError(422, f"{payload.role} has no sealed key yet, so it can only be delivered by canopy-web "
                              "(delivery custodial); a superuser registers one on the System page")
+    cannot = aws_grants.refused(payload.role, [(each.action, each.on) for each in payload.actions])
+    if cannot is not None:
+        action, rule = cannot
+        raise ProblemError(
+            422, "This AWS role can never do that",
+            detail=f"nobody was asked: {payload.role} can never {rule['what']}, so AWS would refuse {action} even "
+                   f"after an approval. Instead: {rule['instead']}.",
+            members={"error": "role_can_never"})
     asker = aws_askers.of_request(request)
     mine = asker.rows()
     if mine is None:

@@ -36,7 +36,8 @@ conversation is known, and what a caller with none gets:
 1. The agent (its own login or turn, or a member who may work it) asks:
    `POST /api/agents/{slug}/aws-role-requests {role, reason, minutes}` (15 to 480 minutes,
    default 60; `apps/approvals/api_aws_roles.py`, `canopy aws request`). An agent standing for
-   the role is refused there, since it needs no approval.
+   the role is refused there, since it needs no approval; so is one whose named `actions` the role
+   can never take (`settings.CANOPY_AWS_ROLE_NEVER`).
 2. That files an approval of kind `agent.aws_role` (`apps/approvals/kinds/agent_aws_role.py`,
    `step_up`): its preview names the agent, the role and its ARN, the role's summary line and
    the duration, beside the reason as the requester's own words. It waits 24 hours.

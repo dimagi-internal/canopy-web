@@ -6,6 +6,9 @@ routes `apps/approvals/api_aws_roles.py`).
 """
 from __future__ import annotations
 
+import re
+from fnmatch import fnmatchcase
+
 from django.conf import settings
 from django.utils import timezone
 
@@ -43,6 +46,49 @@ def sealed_only(role: str) -> bool:
 def summary(role: str) -> str:
     """What the role can do, in one line (`settings.CANOPY_AWS_ROLE_SUMMARIES`)."""
     return str((getattr(settings, "CANOPY_AWS_ROLE_SUMMARIES", {}) or {}).get(role) or "").strip()
+
+
+def _rules(role: str) -> list[dict]:
+    return list((getattr(settings, "CANOPY_AWS_ROLE_NEVER", {}) or {}).get(role) or [])
+
+
+def never(role: str) -> list[str]:
+    """What the role can never do, in the words an approver reads (`settings.CANOPY_AWS_ROLE_NEVER`)."""
+    return [str(rule["what"]) for rule in _rules(role)]
+
+
+def _names(on: str) -> list[str]:
+    """What `on` may be known by: itself, each part of an ARN or path from there to its end, and, for a runner
+    fleet's machine named by its instance id, its fleet's group."""
+    from apps.harness.models import Runner  # noqa: PLC0415 — harness imports this app's models
+
+    on = on.strip().lower()
+    names = [on, *(on[m.end():] for m in re.finditer(r"[:/]", on))]
+    if instance := re.search(r"(?:^|/)(i-[0-9a-f]{8,17})$", on):
+        names += [group.lower() for group in Runner.objects.filter(instance_id=instance[1], fleet__isnull=False)
+                  .values_list("fleet__group_name", flat=True)]
+    return names
+
+
+def refused(role: str, actions: list[tuple[str, str]]) -> tuple[str, dict] | None:
+    """The first of `actions` (an AWS action, and what on or "") that `role` can never take, with the rule that says
+    so. Only what the declaration settles: an action denied on some names alone is not refused when the asker did
+    not say on what."""
+    def like(value: str, patterns: list[str]) -> bool:
+        return any(fnmatchcase(value, pattern.lower()) for pattern in patterns)
+
+    for action, on in actions:
+        name, names = action.lower(), None
+        for rule in _rules(role):
+            for deny in rule["denies"]:
+                if not like(name, deny["actions"]) or like(name, deny.get("except", [])):
+                    continue
+                if "on" in deny:
+                    names = _names(on) if names is None else names
+                    if not any(like(each, deny["on"]) for each in names):
+                        continue
+                return action + (f" on {on.strip()}" if on.strip() else ""), rule
+    return None
 
 
 def settle(row: AgentAwsRoleRequest, now=None) -> AgentAwsRoleRequest:
