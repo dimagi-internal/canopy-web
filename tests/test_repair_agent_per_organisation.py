@@ -1,11 +1,9 @@
 """Each organisation names the agent that looks into its failures, and a failure never leaves it."""
 from __future__ import annotations
 
-import importlib
 import uuid
 
 import pytest
-from django.apps import apps as django_apps
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -115,6 +113,7 @@ def test_who_may_name_it_and_whom(dimagi, acme):
     assert _name(logged_in(dimagi["admin"]), acme, "fixer").status_code == 404
     refused = _name(logged_in(dimagi["agent"].user), acme, "fixer")     # an admin, but no person
     assert refused.status_code == 403 and "a person" in refused.json()["detail"]
+    assert logged_in(dimagi["agent"].user).get(_url(acme)).json()["can_set"] is False
     # Not another organisation's agent, not one with no login of its own, not one of a workspace below.
     for slug in ("ada", "acme-worker", "nobody"):
         assert _name(admin, acme, slug).status_code == 422
@@ -139,10 +138,3 @@ def test_an_agent_that_moved_to_another_organisation_no_longer_has_it(dimagi, ac
     _fail(acme)
     assert not auto_debug.debug_turns().exists()
     assert logged_in(acme["admin"]).get(_url(acme)).json()["agent"] is None
-
-
-def test_dimagi_keeps_ada_and_no_other_organisation_is_given_an_agent(dimagi, acme):
-    """The one-time copy of the setting this replaces. Delete once it has run."""
-    RepairAgent.objects.all().delete()
-    importlib.import_module("apps.harness.migrations.0196_name_the_agent_that_had_it").keep(django_apps, None)
-    assert [(r.workspace_id, r.agent.slug) for r in RepairAgent.objects.all()] == [("dimagi", "ada")]
