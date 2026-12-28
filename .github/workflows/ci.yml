@@ -672,12 +672,15 @@ jobs:
       # found gaps. So a PR that adds or alters one (declared in the script) carries that review in
       # its text, of the rules as they are now. always(): said beside whatever else failed. The text
       # is read from GitHub with this token, which any reader of a public repo may do, because a job
-      # run again gets the event of the first run.
+      # run again gets the event of the first run. No step before this one may have
+      # altered the script, and -P: a file beside it is never imported in place of a module it uses.
       - name: A changed access rule was reviewed before it merges
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run python scripts/access_review.py
+        run: |
+          git diff --exit-code HEAD -- scripts/access_review.py
+          uv run python -P scripts/access_review.py
 
   # The frontend half of the PR's fast checks: type-check the SPA and run the
   # vitest files that import what this PR changed. Frontend failures were a
