@@ -1,8 +1,9 @@
 """A request for an AWS role that could not work is refused before a person is asked (`settings.CANOPY_AWS_ROLE_NEVER`).
 
 Pinned: an asker may name the AWS actions it will call and on what (`actions`); one the role's own policy always
-refuses is a 422 `role_can_never` naming the route to use, with nothing filed; whatever the declaration does not
-settle is filed as before (another machine, no target named, a word in the reason, no `actions` at all, which is what
+refuses is a 422 `role_can_never` naming the route to use, with nothing filed; one that
+depends on its target must name it (`say_on_what`); whatever the declaration does not
+settle is filed as before (another machine, a word in the reason, no `actions` at all, which is what
 today's canopy CLI sends); and the approver reads what the role can never do.
 """
 from __future__ import annotations
@@ -91,14 +92,26 @@ def test_a_fleet_machine_named_by_its_instance_id_is_known(w):
                                        status=RunnerFleet.ACTIVE)
     Runner.objects.create(name="f1-0abc", kind=Runner.CLOUD, owner=w.owner, workspace=w.ws, fleet=fleet,
                           instance_id="i-0abc1234def567890")
-    r = _ask(w, actions=[("ssm:SendCommand", "arn:aws:ec2:us-east-1:1:instance/i-0abc1234def567890")])
-    assert r.status_code == 422 and r.json()["error"] == "role_can_never"
+    Runner.objects.create(name="cloud-zdr-1", kind=Runner.CLOUD, owner=w.owner, workspace=w.ws,
+                          instance_id="i-0bbb1234def567890")
+    Runner.objects.create(name="a-laptop", kind=Runner.LOCAL, owner=w.owner, workspace=w.ws)
+    for on in ("arn:aws:ec2:us-east-1:1:instance/i-0abc1234def567890", "f1-0abc", "F1", "tag:Name=canopy-fleet-f1",
+               "i-0ffffffffffffffff, i-0abc1234def567890", "cloud-zdr-1", "i-0bbb1234def567890"):
+        r = _ask(w, actions=[("ssm:SendCommand", on)])
+        assert r.status_code == 422 and r.json()["error"] == "role_can_never", on
+    assert _ask(w, actions=[("ssm:SendCommand", "a-laptop")]).status_code == 201
+
+
+def test_an_action_that_depends_on_its_target_must_name_one(w):
+    """Else the approver is asked for something AWS may always refuse."""
+    r = _ask(w, actions=[("logs:StartQuery", ""), ("ssm:SendCommand", " ")])
+    assert r.status_code == 422 and r.json()["error"] == "say_on_what" and "ssm:SendCommand=" in r.json()["detail"]
+    assert not AgentAwsRoleRequest.objects.exists() and not ApprovalRequest.objects.exists()
 
 
 @pytest.mark.parametrize(("role", "action", "on"), [
     (RW, "ssm:SendCommand", "i-0ffffffffffffffff"),              # a machine that is no runner
     (RW, "ssm:SendCommand", "my-canopy-fleet-test"),
-    (RW, "ssm:SendCommand", ""),                                 # which machine is not said: the approver decides
     (RW, "autoscaling:DescribeAutoScalingGroups", "canopy-fleet-dimagi-1"),
     (RW, "cloudformation:DescribeStacks", "canopy-fleet-dimagi-1"),
     (RW, "iam:PassRole", "labs-jj-agent-pgclient-exec"),

@@ -62,7 +62,7 @@ _KEY_WORD = re.compile(_KEY_NAME, re.IGNORECASE)
 _SESSION_WORD = re.compile(_SESSION_NAME)
 _COOKIE_HEADER = re.compile(r"(?:set-)?cookie", re.IGNORECASE)
 #: A cookie or form field worth hiding where a tool lists names beside values (`storageState`, HAR, a hidden input).
-_COOKIE_WORD = re.compile(r".*(?:sess(?:ion)?id|session|csrf|xsrf|jwt|auth(?!or)|\bsid).*", re.IGNORECASE)
+_COOKIE_WORD = re.compile(r".*(?:sess(?:ion)?id|session|csrf|xsrf|jwt|login|auth(?!or)|\bsid).*", re.IGNORECASE)
 
 #: A word no sentence holds: a digit between letters, a letter between digits, or a symbol inside it.
 _ODD_WORD = re.compile(r"[A-Za-z]\d+[A-Za-z]|\d[A-Za-z]+\d|\w[$^&*#~|!%]+\w")
@@ -93,7 +93,9 @@ def _is_secret(name: str, value: str) -> bool:
 
 
 def _is_listed_secret(name: str, value: str) -> bool:
-    """The same for `{"name": ..., "value": ...}`, where counts, types and dates are common values."""
+    """The same for `{"name": ..., "value": ...}`, where counts, types and dates are common values. A parameter
+    store's name is a path (`/app/DB_PASSWORD`)."""
+    name = name.rsplit("/", 1)[-1]
     if re.fullmatch(r"[\d.,]+|string|number|boolean|integer|object|\d{4}-\d\d-\d\d.*", value):
         return False
     if _SECRET_WORD.fullmatch(name) or _COOKIE_HEADER.fullmatch(name):
@@ -177,12 +179,28 @@ _NAMED_RULES = [
                 + r"[^'\"\n]{0,80}" + _Q + r"\s*,\s*)?" + _DEFAULT + _QUOTED, _is_fallback),
     _hide_value(_START + _SECRET_NAME + "(?:" + _Q + r")?[\])]{0,2}\s*(?:\bor\b|\|\||\?\?)\s*" + _QUOTED, _is_fallback),
     # A name and its value listed apart: a task definition, a browser's cookies, a hidden field, YAML.
-    _hide_value(_START + "name(?:" + _Q + r")?\s*[:=]\s*" + _Q + "(?P<name>[A-Za-z0-9_.-]{1,100})" + _Q
+    _hide_value(_START + "name(?:" + _Q + r")?\s*[:=]\s*" + _Q + "(?P<name>[A-Za-z0-9_./-]{1,100})" + _Q
                 + r"(?:(?!\bname\b)[^{}<>]){0,200}?\bvalue(?:" + _Q + r")?\s*[:=]\s*" + _QUOTED,
                 lambda m: _is_listed_secret(m["name"], m["value"])),
     _hide_value(_START + r"name:[ \t]*(?P<name>[A-Za-z0-9_.-]{1,100})[ \t]*(?:\r?\n|\\n)[ \t]*value:[ \t]*"
-                r"(?P<value>[^\s'\"\\]{6,}+)",
+                "(?:" + _Q + r")?(?P<value>[^\s'\"\\]{6,}+)",
                 lambda m: _mixed(m["value"]) and _is_listed_secret(m["name"], m["value"])),
+    # The value on the line below its name: a YAML block, a Python bracket.
+    _hide_value(_START + _SECRET_NAME + r"(?::[ \t]*[|>][-+]?|\s*=\s*\()[ \t]*(?:\r?\n|\\n)[ \t]*[bru]{0,2}(?:" + _Q
+                + r")?(?P<value>[^\s'\"\\‹]{6,}+)", lambda m: _mixed(m["value"])),
+    # Beside its name with no `=` or `:`: a table's cells, `ENV NAME value`, `--password value`, a pair, an element.
+    _hide_value(r"(?:(?P<cell>[|│]\s*|\A|[\r\n])|\b(?:ENV|ARG|setx|setenv|set\s+-g?x)\s+)" + _SECRET_NAME
+                + r"(?(cell)(?:[ \t]*[|│][ \t]*|\t[ \t]*)|\s+)(?P<value>[^\s'\"|│‹]{8,}+)", lambda m: _mixed(m["value"])),
+    _hide_value(r"(?<![A-Za-z0-9-])--(?>[a-z0-9-]*?(?:secret|token|password|passwd|api-key|private-key|access-key))"
+                r"[a-z0-9-]*+[ =]\s*(?:" + _Q + r")?(?P<value>[^\s'\"\\‹$<{/-][^\s'\"\\‹]{7,}+)", lambda m: _mixed(m["value"])),
+    _hide_value(r"(?<=[(\[])\s*" + _Q + "(?P<name>" + _SECRET_NAME + ")" + _Q + r"\s*,\s*" + _QUOTED,
+                lambda m: m["name"].isupper() and len(m["value"]) >= 8 and _mixed(m["value"]) and not re.search(r"\s", m["value"])),
+    _hide_value("<(?P<name>" + _SECRET_NAME + r")>(?P<value>[^\s<‹]{6,}+)(?=</)", lambda m: _mixed(m["value"])),
+    # Shorter names for a password, in capitals only.
+    _hide_value(_START + r"(?-i:[A-Z][A-Z0-9_]*+(?:(?<=_PASS)|(?<=_PWD)|(?<=_SALT)))(?:" + _Q + r")?\s*[:=]\s*(?:" + _Q
+                + r")?(?P<value>[^\s'\"\\‹/][^\s'\"\\‹]{5,}+)", lambda m: _mixed(m["value"])),
+    # A key or a one-time code in an address.
+    _hide_value(r"[?&](?:key|code|sig|signature|auth)=(?P<value>[A-Za-z0-9._~%+/-]{16,}+)", lambda m: _mixed(m["value"])),
 ]
 
 
@@ -198,11 +216,31 @@ _COOKIE_PAIR = re.compile(r"((?:\A|[;,])\s*)([^\s=;,'\"\\]{1,120})="
 _COOKIES = (r"([A-Za-z0-9_!#$%&*+.^`|~-]{1,120}="
             r"(?:(?<==)\\{0,8}\"[^\"\s;]*+\"|[^\r\n'\"\\]|(?<=[A-Za-z0-9])['\"](?=[A-Za-z0-9%]))*+)")
 _COOKIE_LINE = re.compile(
-    "(" + _START + r"(?:set-)?cookie(?:[ \t]*:[ \t]*|" + _Q + r"\s*[:,]\s*)(?:b?" + _Q + r")?"
-    "|--cookie[ =]" + _Q + r"|(?P<b>\s-b\s*)" + _Q + ")" + _COOKIES, re.IGNORECASE)
+    "(" + _START + r"(?:(?:set-)?cookie(?:[ \t]*:[ \t]*|" + _Q + r"\s*(?:=>|[:,])\s*)|HTTP_COOKIE" "(?:" + _Q + r")?\s*[:=]\s*)"
+    "(?:b?" + _Q + r")?|--cookie[ =](?:" + _Q + r")?|<Cookie[ ]|(?P<b>\s-b\s*)" + _Q + ")" + _COOKIES, re.IGNORECASE)
 #: Several headers in one list, as Node prints them: `'set-cookie': ['a=...', 'b=...']`.
 _COOKIE_LIST = re.compile("(cookie" + _Q + r"\s*:\s*\[)([^\]]*+)", re.IGNORECASE)
 _COOKIE_ITEM = re.compile("(" + _Q + ")" + _COOKIES)
+
+
+#: A header alone on its line, read to the line's end whatever quotes its values hold.
+_COOKIE_ALONE = re.compile(r"(?m)^([ \t>*<←→-]{0,40}(?:set-)?cookie:[ \t]*)([^\r\n]+)$", re.IGNORECASE)
+#: `cookies={'name': 'value'}`, whatever the names.
+_COOKIE_DICT = re.compile(r"\bcookies[ \t]*[=:][ \t]*\{[^{}]{1,4000}\}", re.IGNORECASE)
+_DICT_VALUE = re.compile("(:[ \t]*" + _Q + ")([^\\s'\"\\\\‹]{12,}+)(?=" + _Q + ")")
+
+
+def _hide_alone(m: re.Match) -> str:
+    """Each cookie of a header alone on its line; one with no name is hidden whole."""
+    parts = m.group(2).split(";")
+    for i, part in enumerate(parts):
+        name, eq, value = part.partition("=")
+        bare = (value if eq else name).strip().strip("'\"")
+        if (eq and (name.strip().lower() in _COOKIE_ATTRIBUTES or re.search(r"\s", name.strip()))) or (
+                not eq and i) or re.search(r"\s", bare) or not (len(bare) >= 16 and _mixed(bare)) or "‹" in bare:
+            continue
+        parts[i] = (name + eq if eq else "") + _MARK.format(kind="cookie")
+    return m.group(1) + ";".join(parts)
 
 
 def _hide_cookies(header: str) -> tuple[str, int]:
@@ -232,6 +270,15 @@ def _cookie_headers(text: str) -> tuple[str, int]:
         total += n
         return m.group(1) + cookies
 
+    def _count(rule: re.Pattern, sub: Callable[[re.Match], str], text: str) -> str:
+        nonlocal total
+        out = rule.sub(sub, text)
+        total += out.count("‹redacted:cookie›") - text.count("‹redacted:cookie›")
+        return out
+
+    text = _count(_COOKIE_ALONE, _hide_alone, text)
+    text = _count(_COOKIE_DICT, lambda m: _DICT_VALUE.sub(
+        lambda v: v.group(1) + _MARK.format(kind="cookie") if _mixed(v.group(2)) else v.group(0), m.group(0)), text)
     text = _COOKIE_LIST.sub(lambda m: m.group(1) + _COOKIE_ITEM.sub(_header, m.group(2)), text)
     return _COOKIE_LINE.sub(_header, text), total
 
@@ -249,6 +296,9 @@ def _private_keys(text: str) -> tuple[str, int]:
     head, n = _PRIVATE_KEY.subn(_whole("private-key"), text[:end])
     return head + text[end:], n
 
+
+#: The header, as a line, a dict's key or a tuple's first half.
+_AUTHORIZATION = r"(\bauthorization(?:" + _Q + r")?\s*[:=,]\s*(?:b?" + _Q + ")?"
 
 # (compiled pattern, substitution) — applied IN ORDER.
 #
@@ -297,7 +347,7 @@ _PATTERNS: list[tuple[re.Pattern[str], Callable[[re.Match], str]]] = [
     (re.compile(r"\bya29\.[A-Za-z0-9_-]{20,}"), _whole("google-token")),
     (re.compile(r"(\b[a-z][a-z0-9+.-]{0,30}://[^\s/:@]+:)[^\s/@]{3,}(@)"),
      lambda m: f"{m.group(1)}{_MARK.format(kind='url-credential')}{m.group(2)}"),
-    (re.compile(r"(\b[Aa]uthorization\b\s*[:=]\s*[Bb]asic\s+)[A-Za-z0-9+/=]{8,}"), _keep_prefix("basic-auth")),
+    (re.compile(_AUTHORIZATION + r"basic\s+)[A-Za-z0-9+/=]{8,}", re.IGNORECASE), _keep_prefix("basic-auth")),
     # GitHub tokens (ghp_, gho_, ghu_, ghs_, ghr_).
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"), _whole("github-token")),
     # GitHub fine-grained PAT.
@@ -310,9 +360,11 @@ _PATTERNS: list[tuple[re.Pattern[str], Callable[[re.Match], str]]] = [
     (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), _whole("slack-token")),
     # Authorization: Bearer <token> (keep the "Authorization: Bearer " prefix).
     (
-        re.compile(
-            r"(\b[Aa]uthorization\b\s*[:=]\s*[Bb]earer\s+)[A-Za-z0-9._~+/=-]{8,}"
-        ),
+        re.compile(_AUTHORIZATION + r"bearer\s+)[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE),
+        _keep_prefix("bearer"),
+    ),
+    (
+        re.compile(_AUTHORIZATION + r"(?:token|key|apikey)\s+)(?=[^\s'\"]{0,200}[0-9])[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE),
         _keep_prefix("bearer"),
     ),
 ]
@@ -322,8 +374,13 @@ _PATTERNS: list[tuple[re.Pattern[str], Callable[[re.Match], str]]] = [
 _RULES = (
     (("private key-----",), (_private_keys,)),
     (("cookie", "-b"), (_cookie_headers,)),
-    (("secret", "token", "passw", "key", "sess", "csrf", "xsrf", "jwt", "auth", "sid"), _NAMED_RULES),
+    (("secret", "token", "passw", "key", "sess", "csrf", "xsrf", "jwt", "auth", "sid", "login", "_pwd", "salt",
+      "code=", "sig"), _NAMED_RULES),
 )
+
+
+#: A terminal's colour codes, raw or as JSON writes them: `grep --color` puts them between a name and its value.
+_COLOUR = re.compile(r"(?:\x1b|\\u001b|\\x1b|\\033)\[[0-9;]{0,20}[mK]")
 
 
 def redact_text(text: str) -> tuple[str, int]:
@@ -336,7 +393,15 @@ def redact_text(text: str) -> tuple[str, int]:
     """
     if not text:
         return text, 0
-    out = text.replace("\x00", "")
+    out, n = _scrub(text.replace("\x00", ""))
+    if _COLOUR.search(text):                                       # they stay unless they hid a secret
+        plain, more = _scrub(_COLOUR.sub("", text.replace("\x00", "")))
+        if more > n:
+            return plain, more
+    return out, n
+
+
+def _scrub(out: str) -> tuple[str, int]:
     total = 0
     low = out.lower()
     for words, rules in _RULES:                                    # most texts hold none of the words

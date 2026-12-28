@@ -35,6 +35,7 @@ from apps.harness.models import (
     RunnerDeviceKey,
     RunnerFleet,
     RunnerFleetTree,
+    RunnerLeave,
 )
 from apps.harness.testing import enrolled
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -349,6 +350,40 @@ def test_a_check_that_breaks_never_keeps_a_gone_machine(w, fleet, monkeypatch):
     fleets._retire_gone(w.member, timezone.now())
     w.member.refresh_from_db()
     assert w.member.status == Runner.RETIRED
+
+
+def test_machines_on_their_way_out_do_not_save_each_other(w):
+    other, key = w.box("cloud-ec2-other")
+    w.lend(w.key, key)
+    assert w.names() == []
+    RunnerLeave.objects.create(runner=other, started_by=w.jj)
+    assert w.names() == ["github-token"]
+
+
+def test_a_retired_fleets_machines_do_not_count_while_they_still_answer(w, fleet):
+    w.lend(w.key, w.member_key)
+    assert w.names() == []
+    RunnerFleet.objects.filter(pk=fleet.pk).update(status=RunnerFleet.RETIRED)
+    assert w.names() == ["github-token"]
+
+
+def test_a_machine_being_emptied_is_not_done_while_it_alone_can_open_something(w):
+    """The answer that said "the box can be terminated" is the one a person acts on."""
+    entry = w.lend(w.key)
+    url = f"/api/harness/runners/{w.live.pk}/leave"
+    said = w.c.post(url, {}, content_type="application/json").json()
+    assert said["done"] is False and "echo: github-token" in said["summary"] and "can be terminated" not in said["summary"]
+    assert [h["name"] for h in w.c.get(url).json()["sole_holdings"]["holdings"]] == ["github-token"]
+    entry.delete()
+    assert w.c.get(url).json()["done"] is True
+
+
+def test_revoking_a_key_goes_ahead_and_says_what_was_lost(w):
+    w.lend(w.key)
+    r = w.c.delete(f"/api/runner-device-keys/{w.key.pk}")
+    assert r.status_code == 200, r.content
+    (event,) = Event.objects.filter(kind="runner.secrets_lost")
+    assert event.payload["names"] == ["github-token"] and "revoked the key of cloud-ec2-live" in event.summary
 
 
 def test_a_revoked_key_holds_nothing(w):

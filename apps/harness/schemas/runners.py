@@ -1073,6 +1073,8 @@ class RunnerLeaveOut(Schema):
     closed_to_check: int = 0
     # What is in agents' held folders there (`agent/name`) that no session of the box put there.
     held_left: list[str] = []
+    # The secrets this box alone can open: lost when it is terminated.
+    sole_holdings: SoleHoldingsOut | None = None
     # Nothing remains, runs, is owed or was left behind: the box can be terminated.
     done: bool = False
     summary: str = ""

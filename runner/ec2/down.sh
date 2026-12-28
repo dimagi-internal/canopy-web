@@ -227,6 +227,8 @@ PY
     elif [[ "$RC" != "0" ]]; then
       stop_unless_accepted "canopy-web did not say which secrets only this machine can open."
     fi
+  elif "${AWS[@]}" cloudformation describe-stacks --stack-name "$STACK" >/dev/null 2>&1; then
+    stop_unless_accepted "canopy-web lists no runner on $STACK, so which secrets only this machine can open is unknown."
   fi
 fi
 

@@ -300,3 +300,12 @@ def test_not_being_able_to_ask_is_not_nothing_to_lose(tmp_path):
     # Without a token a recycle still works, once the person says so.
     res = _down(tmp_path, "--name", "cloud-ec2-test", "--keep-runner", "--accept-loss", token=False)
     assert res.returncode == 0 and _deleted(state), res.stdout + res.stderr
+
+
+def test_a_box_canopy_web_does_not_list_is_not_nothing_to_lose(tmp_path):
+    state = _setup(tmp_path)
+    _rows(state, {"id": OTHER, "name": "cloud-ec2-1", "machine": "canopy-cloud-runner"})
+    res = _down(tmp_path, "--name", "cloud-ec2-test")
+    assert res.returncode != 0 and "lists no runner on canopy-cloud-runner-test" in res.stderr, res.stdout + res.stderr
+    assert not _deleted(state)
+    assert _down(tmp_path, "--name", "cloud-ec2-test", "--accept-loss").returncode == 0 and _deleted(state)

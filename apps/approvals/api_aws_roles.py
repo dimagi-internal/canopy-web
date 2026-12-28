@@ -129,7 +129,7 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
     canopy-web does not vend; 422 for a role vended on ask (none today: every role is fenced) or one
     this agent already gets with no approval. Name the AWS actions you will call in `actions`: 422 with
     `error: role_can_never`, before anybody is asked, for one the role can never take, naming the route to
-    use instead. The
+    use instead, or `error: say_on_what` where that depends on a target you did not name. The
     request and its grant belong to the conversation that asks, read from its login, or to the person whose own token
     asks; 422 for a login that proves neither. While this asker's request for the same role is pending, asking again
     returns it (200)."""
@@ -162,6 +162,11 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
             detail=f"nobody was asked: {payload.role} can never {rule['what']}, so AWS would refuse {action} even "
                    f"after an approval. Instead: {rule['instead']}.",
             members={"error": "role_can_never"})
+    if unsaid := aws_grants.needs_a_target(payload.role, [(each.action, each.on) for each in payload.actions]):
+        raise ProblemError(
+            422, "Say what this is to act on",
+            detail=f"nobody was asked: {payload.role} may take {unsaid} on some things and never on others, so name what "
+                   f"on ({unsaid}=<name, id or ARN>).", members={"error": "say_on_what"})
     asker = aws_askers.of_request(request)
     mine = asker.rows()
     if mine is None:
