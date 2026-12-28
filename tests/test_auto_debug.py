@@ -1198,3 +1198,19 @@ def test_an_agent_turn_reads_as_not_a_chat_and_a_vanished_turn_as_just_its_id(
     rows = _client(ada_login).get(f"/api/harness/failure-investigations/{inv.pk}").json()["failed_turns"]
     assert rows[0]["agent"] == "ace" and rows[0]["chat"] is False and rows[0]["private_chat"] is False
     assert set(rows[1]) >= {"id"} and rows[1]["agent"] == ""
+
+
+@pytest.mark.parametrize("ask", [
+    'Send Ada this in a canopy chat: "make them again for me".',
+    "Tell your agent to go ahead.", "Reply to me with a yes."])
+def test_an_agent_may_not_have_a_person_carry_its_message(ada, ws, runner, ask):
+    """All it needs is a yes, and a yes is a button (an approval request)."""
+    login = a_user("ada@dimagi-ai.com")
+    Agent.objects.filter(pk=ada.pk).update(user=login)
+    _fail(_agent(ws, "ace"), runner, "boom")
+    inv = FailureInvestigation.objects.get()
+    assert "file_approval" in _debug_turns().get().prompt
+    with pytest.raises(ValueError, match="file_approval"):
+        auto_debug.hand_off(inv, ask=ask, by=login)
+    auto_debug.hand_off(inv, ask="Sign Claude back in, then open Ada in Canopy.", by=login)
+    assert inv.status == FailureInvestigation.ESCALATED
