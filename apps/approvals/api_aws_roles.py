@@ -183,16 +183,22 @@ def list_aws_role_requests(request: HttpRequest, slug: str, role: str = "") -> l
 
 
 @router.delete("/{slug}/aws-role-requests/{request_id}", response=AwsRoleRequestOut,
-               summary="Revoke a grant, or withdraw a request still waiting")
-# revoking: the approver, an owner of the agent's workspace or a superuser; withdrawing: also whoever asked
+               summary="End a grant, or withdraw a request still waiting")
+# ending a grant: whoever holds it (the conversation or person that asked), its approver, an owner of the agent's
+# workspace or a superuser; withdrawing: whoever asked, an owner or a superuser. It only takes access away, so the
+# holder needs nobody's approval; `revoked_by` and the settings audit say who did it.
 @gate("member", setting=True, viewer_write="The route accepts any member who can see the agent, but only "
-      "the grant's approver, an owner of the agent's workspace or a canopy superuser may revoke, and only "
-      "they or whoever asked may withdraw a pending request; anyone else gets 403")
+      "the conversation or person that holds the grant, its approver, an owner of the agent's workspace or "
+      "a canopy superuser may end it, and only whoever asked, such an owner or a superuser may withdraw a "
+      "pending request; anyone else gets 403")
 def revoke_aws_role_request(request: HttpRequest, slug: str, request_id: int) -> AwsRoleRequestOut:
-    """An approved grant: revoked at once, so `aws-credentials` refuses the role from now (keys already
-    handed out last until their own expiry, at most an hour). By the person who approved it, an owner
-    of the agent's workspace, or a canopy superuser. A pending request: withdrawn, with its approval,
-    by those people or whoever asked. 409 for one already closed."""
+    """An approved grant: ended at once, so `aws-credentials` refuses the role from now (keys already
+    handed out last until their own expiry, at most an hour). By whoever holds it (the conversation
+    that asked, with the agent's login there, or the person whose own token asked), so an agent that has
+    finished hands it back; by the person who approved it, an owner of the agent's workspace, or a
+    canopy superuser. Another conversation of the agent gets 403. `revoked_by` says who ended it.
+    A pending request: withdrawn, with its approval, by whoever asked, an owner or a superuser. 409 for
+    one already closed."""
     agent = agent_for_read(request, slug)
     row = (AgentAwsRoleRequest.objects.select_related("agent", "approval", "requested_by", "approved_by")
            .filter(agent=agent, pk=request_id).first())
@@ -217,9 +223,10 @@ def revoke_aws_role_request(request: HttpRequest, slug: str, request_id: int) ->
         return _out(row)
     if row.status != AgentAwsRoleRequest.APPROVED:
         raise HttpError(409, f"this AWS role request is already {row.status}")
-    if not (row.approved_by_id == user.pk or _owner_or_superuser(user, agent)):
-        raise HttpError(403, "only the person who approved this grant, an owner of the agent's workspace "
-                             "or a superuser can revoke it")
+    if not (row.approved_by_id == user.pk or _owner_or_superuser(user, agent)
+            or aws_askers.of_request(request).holds(row)):
+        raise HttpError(403, "only the conversation that asked for this grant, the person who approved it, an "
+                             "owner of the agent's workspace or a superuser can end it")
     now = timezone.now()
     row.status = AgentAwsRoleRequest.REVOKED
     row.revoked_by = user

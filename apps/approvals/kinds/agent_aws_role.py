@@ -128,7 +128,7 @@ class AgentAwsRole(Kind):
     does = ("Lets the one conversation of the agent that asked take the named AWS role for the minutes asked, "
             "from the moment "
             "it is approved. Each set of keys lasts at most an hour and never past the grant, and AWS "
-            "names the agent on every call. The approver or a workspace owner can revoke it.")
+            "names the agent on every call. The approver, a workspace owner or the conversation itself can end it early.")
     step_up = True
 
     def describe(self, p: Params) -> Described:

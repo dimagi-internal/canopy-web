@@ -23,6 +23,7 @@ from apps.approvals import asker
 from apps.approvals.models import ApprovalRequest
 from apps.canopy_sessions import send as session_send
 from apps.canopy_sessions.models import RunnerBinding, Session
+from apps.events.models import SettingChange
 from apps.harness import initiator, turn_agent_tokens
 from apps.harness.models import Runner, Turn, TurnAgentToken
 from apps.passkeys.testing import grant_step_up
@@ -233,6 +234,73 @@ def test_a_standing_role_needs_no_conversation(w, sts, settings):
     a = w.talk()
     card = _granted(w, a)
     assert _creds(a).json()["grant"] == card["id"]                 # the CLI keeps no grant's keys
+
+
+# --- handing a grant back -------------------------------------------------------------------------
+
+
+def _end(c, grant_id, body=None):
+    return c.delete(f"/api/agents/ace/aws-role-requests/{grant_id}",
+                    **({"data": json.dumps(body), "content_type": J} if body else {}))
+
+
+@pytest.mark.parametrize("sealed", [False, True])
+def test_the_conversation_that_holds_a_grant_ends_it_early_and_the_record_says_so(w, sts, settings, sealed):
+    a = w.talk()
+    card = _granted(w, a)
+    if sealed:
+        _seal(card["id"], settings)
+    before = AgentAwsRoleRequest.objects.get(pk=card["id"])
+    r = _end(a, card["id"])
+    assert r.status_code == 200, r.content
+    assert r.json()["status"] == "revoked" and r.json()["revoked_by"] == "ace@dimagi-ai.com"
+    after = AgentAwsRoleRequest.objects.get(pk=card["id"])
+    assert after.revoked_by == w.ace_login and after.revoked_at is not None
+    assert (after.expires_at, after.minutes, after.role, after.approved_by) == (
+        before.expires_at, before.minutes, before.role, before.approved_by)
+    assert after.sealed_session == before.sealed_session
+    refused = _creds(a, sealed)
+    assert refused.status_code == 403 and refused.json()["error"] == "approval_required"
+    # Ended is ended: neither the holder nor its approver's old yes brings it back.
+    assert _end(a, card["id"]).status_code == 409
+    assert approve_approval(w.owner, card["approval_id"]).status_code != 200
+    assert AgentAwsRoleRequest.objects.get(pk=card["id"]).status == "revoked"
+
+
+def test_the_settings_audit_names_the_agent_that_ended_its_grant(w, sts):
+    a = w.talk()
+    card = _granted(w, a)
+    assert _end(a, card["id"]).status_code == 200
+    row = SettingChange.objects.get(actor=w.ace_login, method="DELETE")
+    assert row.actor_email == "ace@dimagi-ai.com" and f"aws-role-requests/{card['id']}" in row.path
+
+
+def test_a_later_turn_of_the_conversation_may_end_its_grant(w, sts):
+    chat = w.chat()
+    first = w.turn(chat=chat, by=w.owner)
+    card = _granted(w, w.login(first))
+    Turn.objects.filter(pk=first.pk).update(status=Turn.DONE)
+    assert _end(w.login(w.turn(chat=chat, by=w.owner)), card["id"]).json()["status"] == "revoked"
+
+
+def test_nobody_else_ends_a_conversations_grant(w, sts):
+    """Not another conversation of the agent, its stored login, or a member who works the agent; and a grant from
+    before canopy recorded whose it is belongs to nobody."""
+    a = w.talk()
+    card = _granted(w, a)
+    for other in (w.talk(title="Restore a backup"), pat_client(w.ace_login), pat_client(w.editor)):
+        assert _end(other, card["id"]).status_code == 403
+    assert _creds(a).status_code == 200
+    AgentAwsRoleRequest.objects.filter(pk=card["id"]).update(asked_from="", session=None, turn=None)
+    assert _end(a, card["id"]).status_code == 403
+    assert _end(pat_client(w.owner), card["id"]).json()["status"] == "revoked"
+
+
+def test_a_person_ends_the_grant_their_own_token_asked_for(w, sts):
+    card = _granted(w, pat_client(w.editor))
+    assert _end(pat_client(w.other_editor), card["id"]).status_code == 403
+    r = _end(pat_client(w.editor), card["id"])
+    assert r.status_code == 200 and r.json()["revoked_by"] == "ed@dimagi.com"
 
 
 # --- whose turn reaches it ------------------------------------------------------------------------

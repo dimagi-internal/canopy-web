@@ -173,13 +173,13 @@ def test_an_expired_grant_vends_nothing(w, sts):
     assert sts.calls == []
 
 
-def test_a_revoked_grant_vends_nothing_and_only_the_approver_or_an_owner_revokes(w, sts):
+def test_a_revoked_grant_vends_nothing_and_a_member_who_does_not_hold_it_cannot_revoke(w, sts):
     card = _requested(w)
     _decide(w.owner, card["approval_id"])
     url = f"/api/agents/ace/aws-role-requests/{card['id']}"
     assert pat_client(w.editor).delete(url).status_code == 403
     assert pat_client(w.admin).delete(url).status_code == 403    # the agent's admin is not enough
-    assert agent_client(w.ace).delete(url).status_code == 403  # nor the agent itself
+    assert agent_client(w.hal).delete(url).status_code == 403    # nor another agent, an owner of the workspace
     r = pat_client(w.owner).delete(url)
     assert r.status_code == 200 and r.json()["status"] == "revoked" and r.json()["revoked_by"] == "jj@dimagi.com"
     r = _creds(agent_client(w.ace))
