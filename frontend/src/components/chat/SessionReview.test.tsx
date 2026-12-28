@@ -34,6 +34,20 @@ describe('SessionReviewPanel', () => {
     expect(api.askMySessionReview).toHaveBeenCalledTimes(1)
   })
 
+  it('offers the choice when the workspace has several coaches, and asks the one chosen', async () => {
+    const several = { ...offer, others: [{ agent: 'hal', name: 'Hal' }] }
+    const hal = { ...offer, agent: 'hal', name: 'Hal', others: [{ agent: 'trellis', name: 'Trellis' }] }
+    api.getMySessionReview.mockResolvedValue({ offer: hal })
+    api.askMySessionReview.mockResolvedValue({ offer: live })
+    const onChange = vi.fn()
+    const { rerender } = render(<SessionReviewPanel sessionId="s1" offer={several} onChange={onChange} />)
+    fireEvent.change(screen.getByLabelText('Coach'), { target: { value: 'hal' } })
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(hal))
+    rerender(<SessionReviewPanel sessionId="s1" offer={hal} onChange={onChange} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Hal' }))
+    await waitFor(() => expect(api.askMySessionReview).toHaveBeenCalledWith('s1', 'hal'))
+  })
+
   it('says plainly why it cannot be asked, with no button', () => {
     const reason = 'canopy does not hold this session\'s messages, so Trellis would have nothing to read.'
     render(<SessionReviewPanel sessionId="s1" offer={{ ...offer, available: false, reason }} onChange={vi.fn()} />)

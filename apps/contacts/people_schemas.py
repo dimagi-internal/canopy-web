@@ -495,9 +495,9 @@ class SessionReviewerOut(StrictModel):
 
 
 class CoachOfferOut(StrictModel):
-    agent: str = Field(description="The coaching agent's slug (the COACHING_AGENT_SLUG setting).")
+    agent: str = Field(description="The coach's slug.")
     name: str
-    workspace: str = Field(description="The workspace the coach is in.")
+    workspace: str = Field(description="The workspace it coaches (and those below it).")
     member: bool = Field(description="Whether you are in that workspace yet (you can turn it on only then).")
     on: bool = Field(description="Whether it may review your sessions now.")
 
@@ -508,6 +508,11 @@ class SessionReviewAskLiveOut(StrictModel):
     workspace: str = Field(description="The workspace that chat is in.")
 
 
+class SessionReviewCoachOut(StrictModel):
+    agent: str
+    name: str
+
+
 class SessionReviewOfferOut(StrictModel):
     agent: str = Field(description="The coach's slug.")
     name: str
@@ -515,6 +520,7 @@ class SessionReviewOfferOut(StrictModel):
     reason: str = Field(description="Why you cannot, in plain words. Empty when you can.")
     note: str = Field(description="What to know first, such as canopy holding only part of the session.")
     ask: SessionReviewAskLiveOut | None = Field(None, description="Your live ask about this session, if any.")
+    others: list[SessionReviewCoachOut] = Field(default_factory=list, description="Other coaches you can ask instead.")
 
 
 class SessionReviewStateOut(StrictModel):
@@ -540,7 +546,9 @@ class SessionReviewersOut(StrictModel):
                     "asked by you sees only itself.")
     agents: list[ViewerChoiceOut] = Field(description="Deprecated: always empty.")
     coach: CoachOfferOut | None = Field(
-        None, description="The agent canopy offers for one-session reviews, when there is one you can reach.")
+        None, description="The first of `offers`, for older pages.")
+    offers: list[CoachOfferOut] = Field(
+        default_factory=list, description="The coaches of each workspace you are in or may ask to join. An offer grants nothing.")
 
 
 class SessionGranterOut(StrictModel):

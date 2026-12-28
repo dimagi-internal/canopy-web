@@ -15,7 +15,7 @@ const { SessionReviewersPanel } = await import('./SessionReviewersPanel')
 
 const trellis = partial<components['schemas']['CoachOut']>({ kind: 'agent', slug: 'trellis', name: 'Trellis', workspace: 'dimagi' })
 const ada = partial<components['schemas']['CoachOut']>({ kind: 'agent', slug: 'ada', name: 'Ada', workspace: 'dimagi' })
-const off = partial<SessionReviewers>({ on: false, since: null, coaches: [trellis, ada], reviewers: [], agents: [], coach: null })
+const off = partial<SessionReviewers>({ on: false, since: null, coaches: [trellis, ada], reviewers: [], agents: [], coach: null, offers: [] })
 const at = '2026-10-01T00:00:00Z'
 
 afterEach(() => {

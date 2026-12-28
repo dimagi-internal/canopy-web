@@ -1101,12 +1101,13 @@ def _session_reviewers(person: Person, user) -> dict:
     """The coaching state: opted in or not, since when, and who coaches them now (what they agree to)."""
     row = session_reviewers.live(user).first()
     coaches = session_reviewers.coaches_for(user)
+    offers = session_reviewers.coach_offers(user, wsvc.user_workspace_slugs(user))
     return {"on": row is not None, "since": row.created_at if row is not None else None,
             "coaches": coaches,
             "reviewers": [{"agent": c["slug"], "name": c["name"], "granted_at": row.created_at}
                           for c in coaches if row is not None and c["kind"] == "agent"],
             "agents": [],
-            "coach": session_reviewers.coach_offer(user, wsvc.user_workspace_slugs(user))}
+            "coach": offers[0] if offers else None, "offers": offers}
 
 
 def _asker_turn_agent(request: HttpRequest):
@@ -1257,24 +1258,25 @@ def _session_for_review(request: HttpRequest, session_id: uuid.UUID):
 @router.get("/me/session-reviewers/sessions/{session_id}/", response=SessionReviewStateOut,
             summary="Whether a coach can be asked to review this session")
 @gate("self")  # only the person; a session that is not their own has no offer
-def get_my_session_review(request: HttpRequest, session_id: uuid.UUID) -> dict:
+def get_my_session_review(request: HttpRequest, session_id: uuid.UUID, agent: str = "") -> dict:
     """The coach you could ask to review this one session, why you cannot if you
-    cannot, and your live ask if you made one. Only you see this."""
+    cannot, and your live ask if you made one. It is a coach of the session's workspace: `agent` picks one of
+    several (`others` lists them), else it is the first designated that you can ask. Only you see this."""
     _the_person_themself(request)
-    return {"offer": session_review_asks.state(request.user, _session_for_review(request, session_id))}
+    return {"offer": session_review_asks.state(request.user, _session_for_review(request, session_id), agent)}
 
 
 @router.post("/me/session-reviewers/sessions/{session_id}/", response=SessionReviewStateOut,
              summary="Ask a coach to review this one session")
 @gate("self", setting=True)  # who may read this session
-def ask_my_session_review(request: HttpRequest, session_id: uuid.UUID) -> dict:
-    """Your act: for 7 days the coach may read this session, and only inside the chat
+def ask_my_session_review(request: HttpRequest, session_id: uuid.UUID, agent: str = "") -> dict:
+    """Your act: for 7 days the coach (`agent`, one of the session's workspace, else the one offered) may read this session, and only inside the chat
     this opens, where it replies to you. It enrols you in nothing and reads nothing else
     of yours, and it can change, send or share nothing. Never a sensitive conversation.
     On your audit. Asking again renews it."""
     person = _the_person_themself(request)
     session = _session_for_review(request, session_id)
-    session_review_asks.ask(request, person, session)
+    session_review_asks.ask(request, person, session, agent)
     return {"offer": session_review_asks.state(request.user, session)}
 
 

@@ -25199,13 +25199,14 @@ export interface paths {
         /**
          * Whether a coach can be asked to review this session
          * @description The coach you could ask to review this one session, why you cannot if you
-         *     cannot, and your live ask if you made one. Only you see this.
+         *     cannot, and your live ask if you made one. It is a coach of the session's workspace: `agent` picks one of
+         *     several (`others` lists them), else it is the first designated that you can ask. Only you see this.
          */
         readonly get: operations["get_my_session_review"];
         readonly put?: never;
         /**
          * Ask a coach to review this one session
-         * @description Your act: for 7 days the coach may read this session, and only inside the chat
+         * @description Your act: for 7 days the coach (`agent`, one of the session's workspace, else the one offered) may read this session, and only inside the chat
          *     this opens, where it replies to you. It enrols you in nothing and reads nothing else
          *     of yours, and it can change, send or share nothing. Never a sensitive conversation.
          *     On your audit. Asking again renews it.
@@ -70800,14 +70801,14 @@ export interface components {
         readonly CoachOfferOut: {
             /**
              * Agent
-             * @description The coaching agent's slug (the COACHING_AGENT_SLUG setting).
+             * @description The coach's slug.
              */
             readonly agent: string;
             /** Name */
             readonly name: string;
             /**
              * Workspace
-             * @description The workspace the coach is in.
+             * @description The workspace it coaches (and those below it).
              */
             readonly workspace: string;
             /**
@@ -70880,8 +70881,13 @@ export interface components {
              * @description Deprecated: always empty.
              */
             readonly agents: readonly components["schemas"]["ViewerChoiceOut"][];
-            /** @description The agent canopy offers for one-session reviews, when there is one you can reach. */
+            /** @description The first of `offers`, for older pages. */
             readonly coach?: components["schemas"]["CoachOfferOut"] | null;
+            /**
+             * Offers
+             * @description The coaches of each workspace you are in or may ask to join. An offer grants nothing.
+             */
+            readonly offers?: readonly components["schemas"]["CoachOfferOut"][];
         };
         /** SessionReviewerIn */
         readonly SessionReviewerIn: {
@@ -71071,6 +71077,13 @@ export interface components {
              */
             readonly workspace: string;
         };
+        /** SessionReviewCoachOut */
+        readonly SessionReviewCoachOut: {
+            /** Agent */
+            readonly agent: string;
+            /** Name */
+            readonly name: string;
+        };
         /** SessionReviewOfferOut */
         readonly SessionReviewOfferOut: {
             /**
@@ -71097,6 +71110,11 @@ export interface components {
             readonly note: string;
             /** @description Your live ask about this session, if any. */
             readonly ask?: components["schemas"]["SessionReviewAskLiveOut"] | null;
+            /**
+             * Others
+             * @description Other coaches you can ask instead.
+             */
+            readonly others?: readonly components["schemas"]["SessionReviewCoachOut"][];
         };
         /** SessionReviewStateOut */
         readonly SessionReviewStateOut: {
@@ -109800,7 +109818,9 @@ export interface operations {
     };
     readonly get_my_session_review: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly agent?: string;
+            };
             readonly header?: never;
             readonly path: {
                 readonly session_id: string;
@@ -109822,7 +109842,9 @@ export interface operations {
     };
     readonly ask_my_session_review: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly agent?: string;
+            };
             readonly header?: never;
             readonly path: {
                 readonly session_id: string;
