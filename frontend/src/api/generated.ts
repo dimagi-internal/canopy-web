@@ -10409,11 +10409,14 @@ export interface paths {
         readonly put?: never;
         readonly post?: never;
         /**
-         * Revoke a grant, or withdraw a request still waiting
-         * @description An approved grant: revoked at once, so `aws-credentials` refuses the role from now (keys already
-         *     handed out last until their own expiry, at most an hour). By the person who approved it, an owner
-         *     of the agent's workspace, or a canopy superuser. A pending request: withdrawn, with its approval,
-         *     by those people or whoever asked. 409 for one already closed.
+         * End a grant, or withdraw a request still waiting
+         * @description An approved grant: ended at once, so `aws-credentials` refuses the role from now (keys already
+         *     handed out last until their own expiry, at most an hour). By whoever holds it (the conversation
+         *     that asked, with the agent's login there, or the person whose own token asked), so an agent that has
+         *     finished hands it back; by the person who approved it, an owner of the agent's workspace, or a
+         *     canopy superuser. Another conversation of the agent gets 403. `revoked_by` says who ended it.
+         *     A pending request: withdrawn, with its approval, by whoever asked, an owner or a superuser. 409 for
+         *     one already closed.
          */
         readonly delete: operations["revoke_aws_role_request"];
         readonly options?: never;
