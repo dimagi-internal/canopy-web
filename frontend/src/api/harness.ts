@@ -58,11 +58,23 @@ export async function getRunner(runnerId: string): Promise<RunnerOut> {
 
 // Retire a runner — permanent (re-pairing mints a fresh row). The supervisor's
 // in-place resolve for a decommissioned runner stuck on a non-main branch.
-export async function retireRunner(runnerId: string): Promise<void> {
+// Refused (409 `sole_holder`, its body a SoleHoldings) while this runner alone can
+// open some secrets, until `acceptLoss`.
+export async function retireRunner(runnerId: string, acceptLoss = false): Promise<void> {
   const res = await apiV2.POST('/api/harness/runners/{runner_id}/retire', {
-    params: { path: { runner_id: runnerId } },
+    params: { path: { runner_id: runnerId }, query: { accept_loss: acceptLoss } },
   })
   ensureOk(res, 'retireRunner')
+}
+
+export type SoleHoldings = components['schemas']['SoleHoldingsOut']
+
+/** The secrets nobody could open once this runner's whole machine is gone: names, never values. */
+export async function getSoleHoldings(runnerId: string): Promise<SoleHoldings> {
+  const res = await apiV2.GET('/api/harness/runners/{runner_id}/sole-holdings', {
+    params: { path: { runner_id: runnerId }, query: { machine: true } },
+  })
+  return unwrap(res, 'getSoleHoldings') as SoleHoldings
 }
 
 // Park a runner without decommissioning it — the remote half of the box's local

@@ -33,6 +33,8 @@ from .credentials import (  # noqa: F401
     GoogleMintWorkOut,
     OpenSignInRequestOut,
     RetireOut,
+    SoleHoldingOut,
+    SoleHoldingsOut,
     RunnerAdminIn,
     RunnerAdminOut,
     RunnerCascadeItem,

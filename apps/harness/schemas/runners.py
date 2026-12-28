@@ -18,6 +18,7 @@ from apps.common import log_every
 from .. import canopy_release, machine_names, runner_behind, runner_refresh, stored_agents
 from .. import clis as cli_vocab
 from ..runner_requirements import is_sensitive_data_box
+from .credentials import SoleHoldingsOut
 
 logger = logging.getLogger(__name__)
 
@@ -1088,6 +1089,8 @@ class RetireIntoFleetIn(Schema):
     # As for a leave: minutes running work gets before it is stopped and carried on.
     time_limit_minutes: int | None = Field(None, ge=0, le=7 * 24 * 60)
     note: str = ""
+    # Go ahead although the runner alone can open some secrets.
+    accept_loss: bool = False
 
 
 class RetireIntoFleetRouteOut(Schema):
@@ -1121,6 +1124,8 @@ class RetireIntoFleetOut(Schema):
     quiet_sessions: int = 0
     # The fleet's runners of the tree that can take sessions now.
     fleet_runners: list[str] = []
+    # On a dry run: the secrets nobody could open once the runner is gone.
+    sole_holdings: SoleHoldingsOut | None = None
     # The runner's leave, once started (not on a dry run).
     leave: RunnerLeaveOut | None = None
 

@@ -53,6 +53,8 @@ elif method == "POST" and path.endswith("/vault"):
 elif method == "POST" and path.startswith("/api/vaults/") and path.endswith("/attachments"):
     (S / "attached.json").write_text(json.dumps({{"vault": path.split("/")[3], **json.loads(body())}}))
     print("{{}}")
+elif "/sole-holdings" in path:
+    print(json.dumps({{"holdings": [], "hidden": 0}}))
 elif method == "GET" and path.startswith("/api/harness/runners/") and path.count("/") == 5:
     print(json.dumps({{"id": path.split("/")[-2], "workspace": "dimagi"}}))
 elif path.startswith("/api/agents/?"):

@@ -7,6 +7,7 @@ import type { MachineDetailOut, MachineOut, MachineTurnOut } from '@/api/machine
 import { MachinePage } from './MachinePage'
 import { MachinesPage } from './MachinesPage'
 import { chartPoints, lanes, machineState, memoryTop, rangeOf, recorded, size } from './machineWords'
+import type * as HarnessApi from '@/api/harness'
 import type * as MachinesApi from '@/api/machines'
 import type * as WorkspaceAppsApi from '@/api/workspaceApps'
 import { partial } from '@/testing/partial'
@@ -15,7 +16,12 @@ const api = vi.hoisted(() => ({ listMachines: vi.fn<typeof MachinesApi.listMachi
 vi.mock(import('@/api/machines'), () => api)
 const apps = vi.hoisted(() => ({ listInstalledApps: vi.fn<typeof WorkspaceAppsApi.listInstalledApps>() }))
 vi.mock(import('@/api/workspaceApps'), () => apps)
-beforeEach(() => { apps.listInstalledApps.mockResolvedValue([]) })
+const harness = vi.hoisted(() => ({ getSoleHoldings: vi.fn<typeof HarnessApi.getSoleHoldings>() }))
+vi.mock(import('@/api/harness'), () => harness)
+beforeEach(() => {
+  apps.listInstalledApps.mockResolvedValue([])
+  harness.getSoleHoldings.mockReset().mockResolvedValue({ holdings: [], hidden: 0 })
+})
 afterEach(() => cleanup())
 
 const T0 = Date.parse('2026-12-22T10:00:00Z')
@@ -174,5 +180,18 @@ describe('the pages', () => {
     fireEvent.click(screen.getByTestId('machine-turns').querySelector('tbody tr')!.lastElementChild!)
     expect(screen.getByTestId('turn-facts').textContent).toContain('ace-gdrive 171 MB')
     expect(screen.getByTestId('turn-facts').textContent).toContain('1 plugin server, 166 MB')
+  })
+
+  it('names what only this machine can open, asking as the first runner its reader administers', async () => {
+    api.getMachine.mockResolvedValue({
+      since: iso(0), until: iso(60), step_seconds: 60, turns_cut: false, turns: [], outside_turns: [],
+      machine: machine({ runners: ['gone', 'r1', 'r2'].map((id, i) => (
+        { ...machine().runners[0], id, name: id, status: i ? 'online' : 'retired' })) }),
+    })
+    harness.getSoleHoldings.mockRejectedValueOnce(new Error('404')).mockResolvedValueOnce({
+      holdings: [{ agents: ['echo'], vault: '', name: 'github-token', lent: true, lent_by: 'jj@dimagi.com' }], hidden: 0 })
+    show('/w/dimagi/machines/i-1')
+    expect((await screen.findByTestId('sole-holdings')).textContent).toBe('echo: github-token (lent by jj@dimagi.com)')
+    expect(harness.getSoleHoldings.mock.calls).toEqual([['r1'], ['r2']])
   })
 })

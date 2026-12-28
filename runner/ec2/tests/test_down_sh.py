@@ -57,15 +57,19 @@ url = next(x for x in a if x.startswith("http"))
 path = "/" + url.split("://", 1)[1].split("/", 1)[1]
 with (S / "calls").open("a") as fh:
     fh.write(method + " " + path + chr(10))
+path, _, query = path.partition("?")
 retired = set((S / "retired").read_text().split())
 if path == "/api/harness/runners/":
     print(json.dumps([r for r in json.loads((S / "runners.json").read_text()) if r["id"] not in retired]))
+elif path.endswith("/sole-holdings"):
+    lost = S / "lost.json"
+    print(lost.read_text() if lost.exists() else json.dumps({{"holdings": [], "hidden": 0}}))
 elif path.endswith("/retire"):
     rid = path.split("/")[-2]
     (S / "retired").write_text((S / "retired").read_text() + rid + chr(10))
     print(json.dumps({{"runner": "cloud-ec2-test", "dropped_routes": [
         {{"agent": "ada", "source": "", "actor": ""}}]}}))
-elif path.startswith("/api/agents/?"):
+elif path == "/api/agents/":
     print(json.dumps({{"items": [{{"slug": "ada"}}]}}))
 elif path.endswith("/runners"):
     print(json.dumps([r for r in json.loads((S / "rows.json").read_text()) if r["runner_id"] not in retired]))
@@ -121,7 +125,7 @@ def test_teardown_deletes_the_derived_stack_then_retires_the_silent_row(tmp_path
     assert res.returncode == 0, res.stdout + res.stderr
     calls = _calls(state)
     delete = next(i for i, c in enumerate(calls) if "delete-stack" in c)
-    retire = next(i for i, c in enumerate(calls) if c.endswith("/retire"))
+    retire = next(i for i, c in enumerate(calls) if "/retire" in c)
     assert "--stack-name canopy-cloud-runner-test" in calls[delete]
     assert delete < retire, "retire AFTER the box is gone, or it re-pairs as a new row"
     assert (state / "retired").read_text().split() == [GONE]
@@ -139,9 +143,9 @@ def test_a_same_name_row_still_heartbeating_is_left_alone(tmp_path):
 
 def test_keep_runner_leaves_the_row_for_a_recycle(tmp_path):
     state = _setup(tmp_path)
-    res = _down(tmp_path, "--name", "cloud-ec2-test", "--keep-runner", token=False)
+    res = _down(tmp_path, "--name", "cloud-ec2-test", "--keep-runner")
     assert res.returncode == 0, res.stdout + res.stderr
-    assert not any(c.endswith("/retire") for c in _calls(state))
+    assert not any("/retire" in c for c in _calls(state))
     assert any("delete-stack" in c for c in _calls(state))
 
 
@@ -240,8 +244,59 @@ def test_no_answer_from_canopy_web_is_not_no_such_runner(tmp_path):
 
 def test_no_args_still_means_the_live_stack(tmp_path):
     state = _setup(tmp_path)
-    _down(tmp_path, "--keep-runner", token=False)
+    _down(tmp_path, "--keep-runner")
     deletes = [c for c in _calls(state) if "describe-stacks" in c]
     # The runner stack and the two beside it (-ecdh, -observe-grant), nothing else.
     assert deletes and all(re.search(r"--stack-name canopy-cloud-runner(-ecdh|-observe-grant)?( |$)", c)
                            for c in deletes), deletes
+
+
+# ---- the secrets only this machine can open --------------------------------------------------
+
+LOST = {"holdings": [{"agents": ["echo"], "vault": "", "name": "github-token", "lent": True,
+                      "lent_by": "jj@dimagi.com"}], "hidden": 2}
+
+
+def test_what_only_this_machine_can_open_stops_it_before_anything_is_deleted(tmp_path):
+    """The machine used to be destroyed first and its keys with it; nobody was told."""
+    for i, extra in enumerate(([], ["--keep-runner"])):  # a recycled box has new keys too
+        (tmp := tmp_path / str(i)).mkdir()
+        state = _setup(tmp)
+        (state / "lost.json").write_text(json.dumps(LOST))
+        res = _down(tmp, "--name", "cloud-ec2-test", *extra)
+        assert res.returncode != 0 and "--accept-loss" in res.stderr, res.stdout + res.stderr
+        assert "echo: github-token (lent by jj@dimagi.com)" in res.stdout and "2 more" in res.stdout
+        assert not _deleted(state) and not (state / "retired").read_text()
+
+
+def test_accepting_the_loss_goes_on(tmp_path):
+    state = _setup(tmp_path)
+    (state / "lost.json").write_text(json.dumps(LOST))
+    res = _down(tmp_path, "--name", "cloud-ec2-test", "--accept-loss")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "echo: github-token" in res.stdout
+    assert (state / "retired").read_text().split() == [GONE]
+
+
+def test_every_runner_on_the_box_is_asked_about_together(tmp_path):
+    state = _setup(tmp_path)
+    _rows(state, {"id": GONE, "name": "cloud-ec2-test", "machine": "canopy-cloud-runner-test"},
+          {"id": FRESH, "name": "cloud-ec2-test-fam", "machine": "canopy-cloud-runner-test"},
+          {"id": OTHER, "name": "cloud-ec2-1", "machine": "canopy-cloud-runner"})
+    assert _down(tmp_path, "--name", "cloud-ec2-test").returncode == 0
+    asked = [c for c in _calls(state) if "sole-holdings" in c]
+    assert asked == [f"GET /api/harness/runners/{GONE}/sole-holdings?machine=true&also={FRESH}"]
+
+
+def test_not_being_able_to_ask_is_not_nothing_to_lose(tmp_path):
+    state = _setup(tmp_path)
+    (state / "lost.json").write_text('{"status": 404}')
+    res = _down(tmp_path, "--name", "cloud-ec2-test")
+    assert res.returncode != 0 and "did not say" in res.stderr, res.stdout + res.stderr
+    (tmp_path / "home" / ".claude" / "canopy" / "workbench-token").unlink()
+    res = _down(tmp_path, "--name", "cloud-ec2-test", "--keep-runner", token=False)
+    assert res.returncode != 0 and "no canopy-web token" in res.stderr, res.stdout + res.stderr
+    assert not _deleted(state)
+    # Without a token a recycle still works, once the person says so.
+    res = _down(tmp_path, "--name", "cloud-ec2-test", "--keep-runner", "--accept-loss", token=False)
+    assert res.returncode == 0 and _deleted(state), res.stdout + res.stderr

@@ -15591,6 +15591,27 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/trees/{tree_id}/sole-holdings": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The secrets nobody could open once a runner fleet stops serving a tree
+         * @description Ask before a tree leaves a fleet (`fleet.sh up --remove-tree`): every vault value and lent
+         *     token that only the tree's runners can open, by agent and name.
+         */
+        readonly get: operations["runner_fleet_tree_sole_holdings"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/trees/{tree_id}/retire": {
         readonly parameters: {
             readonly query?: never;
@@ -15605,7 +15626,9 @@ export interface paths {
          * @description The fleet's machines stop running this tree's work: every runner of it is
          *     retired now (what it was running is queued again) and none joins again until
          *     the tree is asked for and approved anew. The fleet's owner, the tree's owner, or
-         *     any admin of the tree's root workspace.
+         *     any admin of the tree's root workspace. 409 `sole_holder`, changing nothing, while the
+         *     tree's runners alone can open a vault value or a lent token; `accept_loss=true` retires
+         *     it anyway.
          */
         readonly post: operations["retire_runner_fleet_tree"];
         readonly delete?: never;
@@ -16128,6 +16151,9 @@ export interface paths {
          * @description No instance joins any more and canopy-web stops sizing its group. Members
          *     already running keep their work until their instances go (`fleet.sh down`
          *     sets the group to zero); each is retired then, and its chats move.
+         *
+         *     409 `sole_holder`, changing nothing, while the fleet's machines alone can open a vault
+         *     value or a lent token: `holdings` names them. `accept_loss=true` retires it anyway.
          */
         readonly post: operations["retire_runner_fleet"];
         readonly delete?: never;
@@ -16552,7 +16578,8 @@ export interface paths {
          * Retire one of your private runners
          * @description Its direct sessions stop opening, a runner app linked to it goes back to
          *     being shared, and the runner that held its keys when it has no runner app
-         *     retires with it.
+         *     retires with it. 409 `sole_holder`, changing nothing, while that runner alone can
+         *     open a vault value or a lent token; `accept_loss=true` retires it anyway.
          */
         readonly post: operations["retire_private_runner"];
         readonly delete?: never;
@@ -18863,6 +18890,29 @@ export interface paths {
         readonly patch: operations["update_runner_capabilities"];
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/sole-holdings": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The secrets nobody could open once this runner is gone
+         * @description Ask before a machine is retired or destroyed: every vault value and lent token that only
+         *     this runner can open, by agent and name. `machine=true` asks for the whole machine, every
+         *     runner on it going together; `also` names more runners that go with it. Values are never
+         *     returned; `hidden` counts those of agents and vaults you cannot see.
+         */
+        readonly get: operations["runner_sole_holdings"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/retire": {
         readonly parameters: {
             readonly query?: never;
@@ -18895,6 +18945,10 @@ export interface paths {
          *     matrix (PUT /agents/{slug}/runners). Restoring the runner's identity keeps
          *     its bindings/credentials; its routing membership is intentionally not
          *     resurrected, since the fleet may have moved on while it was retired.
+         *
+         *     409 `sole_holder`, changing nothing, while this runner alone can open a vault value or
+         *     a lent token: `holdings` names them (`GET …/sole-holdings`). `accept_loss=true` retires
+         *     it anyway; each has to be given again.
          */
         readonly post: operations["retire_runner"];
         readonly delete?: never;
@@ -19114,6 +19168,9 @@ export interface paths {
          *     `close_quiet_after_days`, a session nothing drives that has been quiet longer is
          *     closed instead (its history kept). The leave's clock does the moving;
          *     `GET …/leave` reports it and says `done` once the box can be terminated.
+         *
+         *     409 `sole_holder`, changing nothing, while the runner alone can open a vault value or a
+         *     lent token the fleet cannot (`sole_holdings` on a dry run); `accept_loss` goes ahead.
          *
          *     `dry_run` changes nothing and answers the same list. A reference in another
          *     organisation's tree is left in place and listed in `skipped`.
@@ -56134,6 +56191,47 @@ export interface components {
             readonly account_list?: string | null;
         };
         /**
+         * SoleHoldingOut
+         * @description One secret only a leaving machine can open: its name, never its value.
+         */
+        readonly SoleHoldingOut: {
+            /**
+             * Agents
+             * @default []
+             */
+            readonly agents: readonly string[];
+            /**
+             * Vault
+             * @default
+             */
+            readonly vault: string;
+            /** Name */
+            readonly name: string;
+            /**
+             * Lent
+             * @default false
+             */
+            readonly lent: boolean;
+            /**
+             * Lent By
+             * @default
+             */
+            readonly lent_by: string;
+        };
+        /** SoleHoldingsOut */
+        readonly SoleHoldingsOut: {
+            /**
+             * Holdings
+             * @default []
+             */
+            readonly holdings: readonly components["schemas"]["SoleHoldingOut"][];
+            /**
+             * Hidden
+             * @default 0
+             */
+            readonly hidden: number;
+        };
+        /**
          * RunnerFleetTreeNameIn
          * @description What the tree's people will call the fleet: a slug, no fleet's or other tree's name.
          */
@@ -60614,6 +60712,7 @@ export interface components {
              * @default []
              */
             readonly fleet_runners: readonly string[];
+            readonly sole_holdings?: components["schemas"]["SoleHoldingsOut"] | null;
             readonly leave?: components["schemas"]["RunnerLeaveOut"] | null;
         };
         /** RetireIntoFleetRouteOut */
@@ -60687,6 +60786,11 @@ export interface components {
              * @default
              */
             readonly note: string;
+            /**
+             * Accept Loss
+             * @default false
+             */
+            readonly accept_loss: boolean;
         };
         /** FleetHoldOut */
         readonly FleetHoldOut: {
@@ -98585,7 +98689,7 @@ export interface operations {
             };
         };
     };
-    readonly retire_runner_fleet_tree: {
+    readonly runner_fleet_tree_sole_holdings: {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
@@ -98602,7 +98706,40 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
+                    readonly "application/json": components["schemas"]["SoleHoldingsOut"];
+                };
+            };
+        };
+    };
+    readonly retire_runner_fleet_tree: {
+        readonly parameters: {
+            readonly query?: {
+                readonly accept_loss?: boolean;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly tree_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
                     readonly "application/json": components["schemas"]["RunnerFleetTreeOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -99188,7 +99325,9 @@ export interface operations {
     };
     readonly retire_runner_fleet: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly accept_loss?: boolean;
+            };
             readonly header?: never;
             readonly path: {
                 readonly fleet_id: string;
@@ -99204,6 +99343,15 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["RunnerFleetOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -99690,7 +99838,9 @@ export interface operations {
     };
     readonly retire_private_runner: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly accept_loss?: boolean;
+            };
             readonly header?: never;
             readonly path: {
                 readonly private_runner_id: string;
@@ -102351,9 +102501,36 @@ export interface operations {
             };
         };
     };
+    readonly runner_sole_holdings: {
+        readonly parameters: {
+            readonly query?: {
+                readonly machine?: boolean;
+                readonly also?: readonly string[];
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SoleHoldingsOut"];
+                };
+            };
+        };
+    };
     readonly retire_runner: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly accept_loss?: boolean;
+            };
             readonly header?: never;
             readonly path: {
                 readonly runner_id: string;
@@ -102369,6 +102546,15 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["RetireOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -102535,6 +102721,15 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["RetireIntoFleetOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

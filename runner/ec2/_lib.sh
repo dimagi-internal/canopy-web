@@ -39,3 +39,22 @@ stack_for_name() {
   fi
   printf '%s-%s\n' "$DEFAULT_STACK" "${name#cloud-ec2-}"
 }
+
+# lost_with_it < <canopy-web's `…/sole-holdings` answer> — one line per secret nobody could
+# open once the machine is gone: whose, its name, who lent it. Exit 0: none; 1: some, printed;
+# 2: that was not an answer. Never read 2 as "none".
+lost_with_it() {
+  python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+    rows, hidden = d["holdings"], d.get("hidden", 0)
+except Exception:
+    sys.exit(2)
+for h in rows:
+    whose = "vault " + h["vault"] if h.get("vault") else ", ".join(h["agents"])
+    print("     - " + whose + ": " + h["name"] + (" (lent by " + h["lent_by"] + ")" if h.get("lent_by") else ""))
+if hidden:
+    print("     - " + str(hidden) + " more, of agents or vaults you cannot see")
+sys.exit(1 if rows or hidden else 0)'
+}
