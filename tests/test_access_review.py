@@ -48,11 +48,56 @@ def _changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
      "class A:\n    @property\n    def x(self): return 2\n    @x.setter\n    def x(self, v): return 1\n", ["A.x"]),
     ("apps/things/access/__init__.py", OPEN, WIDER, ["may_read"]),
     ("apps/api/route_gates.py", "HAND_TOOL_GATES = {'t': ('member',)}\n",
-     "HAND_TOOL_GATES = {'t': ('anonymous',), 'new': ('member',)}\n", ["@gate of tool t"]),
+     "HAND_TOOL_GATES = {'t': ('anonymous',), 'new': ('own',)}\n", ["@gate of tool t"]),
+    # By the other names this code gives the question:
+    *(("apps/things/services.py", "", f"def {name}(user): ...\n", [name]) for name in (
+        "visible", "_visible", "visible_to", "_history_visible", "_visible_slugs", "_runner_visibility_q", "readable",
+        "_readable_or_404", "readable_q", "_editable", "_require_superuser", "_require_canopy_admin", "_require_manage",
+        "require_workspace_editor", "_manager", "_allowed", "allowed_domains", "is_allowed", "allows_tool",
+        "_is_member", "is_tree_admin", "_capability_admin", "creator_administers", "holds_role", "_check_creator_may",
+        "agent_may_use", "_own_view_or_404", "_get_owned_or_403", "_authority")),
+    *(("apps/things/services.py", "", f"def {name}(user): ...\n", []) for name in (
+        "refusal", "_refuse_too_long", "grants_url", "unanswered_q", "_run_or_404", "require_key", "_owner_name",
+        "invisible", "disallowed_words", "_reply_may_be_landing", "machine_scan")),
+    # A new route or tool with nothing narrower than being there:
+    *(("apps/things/api.py", "", f"@r.get('/')\n@gate({labels}, kind='x')\ndef v(request): ...\n", ["@gate of v"])
+      for labels in ("'member'", "'anonymous'", "'authenticated'", "'token-link'", "'signed-link'",
+                     "'member', 'app-guest'", "'anonymous', 'own'")),
+    *(("apps/things/api.py", "", f"@r.get('/')\n@gate({labels})\ndef v(request): ...\n", [])
+      for labels in ("'agent.work'", "'self'", "'member', 'session-acl'")),
+    ("apps/api/route_gates.py", "HAND_TOOL_GATES = {}\n",
+     "HAND_TOOL_GATES = {'a': (('member',), 'read'), 'b': (('caller-token',), 'read')}\n", ["@gate of tool a"]),
+    # A gate altered as its view is renamed, found by its route:
+    ("apps/things/api.py", "@r.get('/{a}/')\n@gate('own')\ndef v(request): ...\n",
+     "@r.get('/{b}/')\n@gate('agent.work')\ndef w(request): ...\n", ["@gate of w"]),
+    ("apps/things/api.py", "@r.api_operation(['GET', 'POST'], '/')\n@gate('own')\ndef v(request): ...\n",
+     "@r.post('/')\n@gate('agent.work')\ndef w(request): ...\n", ["@gate of w"]),
+    ("apps/things/api.py", "@r.get('/a')\n@gate('own')\ndef v(request): ...\n@r.get('/b')\n@gate('self')\ndef w(r): ...\n",
+     "@r.get('/a')\n@r.get('/b')\n@gate('self')\ndef w(r): ...\n", ["@gate of w"]),  # taken over by one already there
+    ("apps/things/api.py", "@r.get('/')\n@gate('member')\ndef v(request): ...\n",
+     "@r.get('/')\n@gate('member')\ndef w(request): ...\n", []),
+    ("apps/things/api.py", "@r.get('/')\n@gate('own')\ndef v(request): ...\n",
+     "@r.post('/')\n@gate('agent.work')\ndef w(request): ...\n", []),
+    # The settings that decide who gets in:
+    ("config/settings/base.py", "AUTH_ALLOWED_EMAIL_DOMAIN = env('A', default='a.org')\n",
+     "AUTH_ALLOWED_EMAIL_DOMAIN = env('A', default='a.org,b.org')\n", ["AUTH_ALLOWED_EMAIL_DOMAIN"]),
+    ("config/settings/production.py", "AGENT_LOGIN_DOMAINS = []\n", "", ["AGENT_LOGIN_DOMAINS"]),
+    ("config/settings/base.py", "", "if DEBUG:\n    REQUIRE_AUTH = False\n", ["REQUIRE_AUTH"]),
+    ("config/settings/base.py", "", "ALLOWED_HOSTS.append('x')\n", ["ALLOWED_HOSTS"]),
+    ("config/settings/base.py", "MIDDLEWARE = ['a.b.C', 'apps.common.middleware.LoginRequiredMiddleware']\n",
+     "MIDDLEWARE = ['a.b.C']\n", ["MIDDLEWARE"]),
+    ("config/settings/base.py", "MIDDLEWARE = ['apps.common.middleware.LoginRequiredMiddleware']\n",
+     "MIDDLEWARE = ['a.b.C', 'apps.common.middleware.LoginRequiredMiddleware']\n", []),
+    ("config/settings/base.py", "", "SESSION_SETTLE_TICK_S = 1\n", []),
+    ("config/settings/test.py", "", "REQUIRE_AUTH = False\n", []),
+    (ar.DEPLOYED, '  - { Name: AUTH_ALLOWED_EMAIL_DOMAIN, Value: "a.org" }\n  - { Name: PORT, Value: "1" }\n',
+     '  - { Name: AUTH_ALLOWED_EMAIL_DOMAIN, Value: "a.org,b.org" }\n  - { Name: PORT, Value: "2" }\n',
+     ["AUTH_ALLOWED_EMAIL_DOMAIN"]),
     # Not a rule changed:
     (RULE, "from a import b\n", "from a import b, c, d as e\n", []),
     (RULE, OPEN, "# why\ndef may_read(user, thing):\n    '''Words.'''\n    return thing.owner == user\n", []),
-    ("apps/things/api.py", "", "@gate('member')\ndef v(request): ...\n", []),  # a new route
+    ("apps/things/api.py", "", "@gate('own')\ndef v(request): ...\n", []),  # a new route
+    ("apps/things/api.py", "", "@gate('own')\ndef visible(request): ...\n", []),  # a view, judged by its gate
     ("apps/things/api.py", "@gate('own', kind='turn')\ndef v(request): ...\n",
      "@gate('own', kind='content')\ndef v(request):\n    return 2\n", []),
     ("apps/things/services.py", "def maybe_sweep(): ...\n", "def maybe_sweep(): return 1\n", []),
@@ -74,6 +119,41 @@ def test_a_gate_loosened_as_its_view_moves_is_a_change():
     a, b = "apps/things/api.py", "apps/things/api_two.py"
     assert _changed({a: old}, {a: "", b: new}) == [f"{b}: @gate of v"]
     assert _changed({a: old}, {a: "", b: old}) == []
+
+
+def test_a_route_that_moves_and_is_renamed_keeps_its_gate_or_is_a_change():
+    route = "@r.get('/{a}/x')\n@gate('own')\ndef v(request): ...\n"
+    renamed = route.replace("def v", "def w")
+    a, b, elsewhere = "apps/things/api.py", "apps/things/api_two.py", "apps/others/api.py"
+    assert _changed({a: route}, {a: "", b: renamed}) == []
+    assert _changed({a: route}, {a: "", b: renamed.replace("own", "agent.work")}) == [f"{b}: @gate of w"]
+    assert _changed({a: route}, {a: "", elsewhere: renamed.replace("own", "agent.work")}) == []
+
+
+@pytest.mark.parametrize("alter,found", [
+    (lambda t: re.sub(r"      - name: A changed access rule.*?access_review\.py\n", "", t, flags=re.S), ["pr-fast-checks", "test-backend-gate"]),
+    (lambda t: t.replace("run: uv run python scripts/access_review.py", "run: uv run python scripts/access_review.py || true"),
+     ["pr-fast-checks"]),
+    (lambda t: t.replace("test-e2e, pr-fast-checks,", "test-e2e,"), ["test-backend-gate"]),
+    (lambda t: t.replace("run: uv run python manage.py check\n", "run: uv run python manage.py check --deploy\n"), []),
+])
+def test_taking_the_check_out_of_ci_is_a_change(alter, found):
+    text = (ROOT / ar.WORKFLOW).read_text()
+    assert alter(text) != text
+    assert _changed({ar.WORKFLOW: text}, {ar.WORKFLOW: alter(text)}) == [f"{ar.WORKFLOW}: CI job {j}" for j in found]
+
+
+@pytest.mark.guard
+def test_what_the_check_looks_for_outside_the_apps_is_there():
+    """The names it knows are this repository's: a renamed setting or gate is renamed there too."""
+    from apps.api.route_gates import VOCABULARY
+
+    assert ar.WEAK_GATES <= VOCABULARY
+    here = {p: ar.rules_in(p, (ROOT / p).read_text()) for p in ("config/settings/base.py", ar.DEPLOYED, ar.WORKFLOW)}
+    assert {"AUTH_ALLOWED_EMAIL_DOMAIN", "AGENT_LOGIN_DOMAINS", "REQUIRE_AUTH", "MIDDLEWARE"} <= here["config/settings/base.py"].keys()
+    assert "LoginRequiredMiddleware" in here["config/settings/base.py"]["MIDDLEWARE"]
+    assert "AUTH_ALLOWED_EMAIL_DOMAIN" in here[ar.DEPLOYED]
+    assert here[ar.WORKFLOW].keys() == {"CI job pr-fast-checks", "CI job test-backend-gate"}
 
 
 def test_a_file_that_does_not_parse_is_named():
@@ -103,7 +183,7 @@ def _tests_there(monkeypatch):
 
 def _body(mark: str | None = None, items: tuple[str, ...] | None = None, who: str = "a fresh agent") -> str:
     items = items if items is not None else (
-        "Tried: reading it as a viewer over the list route → refused: 404 from the same rule",
+        "Tried: may_read as a viewer over the list route → refused: 404 from the same rule",
         "Tried: the socket with a null owner -> refused: the connection closes with 4403",
         "Tried: the MCP tool as another workspace's admin → gap: it answered; fixed: the tool asks the rule, "
         "test_x holds it")
@@ -117,6 +197,8 @@ def test_a_review_of_the_rules_as_they_are_holds():
 
 @pytest.mark.parametrize("body,said", [
     ("", "no `## Access rule review` section"),
+    (_body(items=tuple(f"Tried: may_write as a viewer by way {n} → refused: 404 from the rule" for n in "one two three".split())),
+     "no attempt names may_read"),
     ("I will have the access rule review done after release.", "no `## Access rule review` section"),
     (f"<!-- {_body()} -->", "no `## Access rule review` section"),
     (_body(mark="0123456789ab"), "earlier version"),
@@ -170,7 +252,7 @@ def test_the_same_review_written_another_way_holds(change):
         "gap (fixed): it answered; an empty role now grants nothing, test_x", "refused: expected 403, got 403 as before")),
 ])
 def test_what_came_back_is_a_result(came_back, ok):
-    more = tuple(f"Tried: reading it as a viewer by way {n} → refused: 404 from the rule" for n in "one two three".split())
+    more = tuple(f"Tried: may_read as a viewer by way {n} → refused: 404 from the rule" for n in "one two three".split())
     body = _body(items=(f"Tried: the tool as another workspace's admin → {came_back}", *more))
     assert (ar.problems(body, RULES) == []) is ok
 
@@ -185,6 +267,18 @@ def test_a_test_is_looked_for_in_the_repository(monkeypatch):
     monkeypatch.undo()
     assert ar._is_a_test("test_a_test_is_looked_for_in_the_repository")
     assert not ar._is_a_test("test_" + "nowhere_at_all")
+
+
+def test_every_changed_rule_is_named_in_an_attempt():
+    """So a review of other rules, given this one's fingerprint, is refused; it need not take a line each."""
+    more = {**RULES, "apps/things/api.py: @gate of list_things": "", f"{RULE}: class Reach": "", f"{RULE}: import ok": "",
+            f"{RULE}: A._may_close": "", ".github/workflows/ci.yml: CI job pr-fast-checks": ""}
+    (said,) = ar.problems(_body(ar.fingerprint(more)), more)
+    assert "no attempt names Reach, _may_close, access.py, list_things, pr-fast-checks" in said
+    line = "Tried: Reach, _may_close, list_things and access.py's import with no owner → refused: 404 each"
+    other = "Tried: a run with pr-fast-checks skipped by its own condition → refused: the required job fails"
+    items = ("Tried: may_read as a viewer over the list route → refused: 404 from the same rule", line, other)
+    assert ar.problems(_body(ar.fingerprint(more), items), more) == []
 
 
 def test_a_rule_changed_after_its_review_needs_another():

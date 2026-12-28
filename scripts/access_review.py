@@ -6,15 +6,25 @@
 CI runs it on every pull request (`PR fast checks`, which the required `Backend tests` waits for). In the
 merge queue, on a push and on a schedule it passes: the pull request had to pass to get there.
 
-What is an access rule is declared below: RULE_FILES, every `access.py` and `gates.py` under apps/, anything
-there named `may_…` or `can_…` (the names this code gives the question "may this person do that"), and the gate of
-a route or tool that already exists. Only code counts: a comment, a docstring or a moved line is no change. So a new
-rule in a new file is caught by its name: call it `may_…`, or list its file. What a rule calls elsewhere under
-another name is not seen, nor a gate altered as its view is renamed.
+What is an access rule is declared below:
+  - RULE_FILES, and every `access.py` and `gates.py` under apps/;
+  - anything under apps/ whose name asks who may (RULE_NAME: `may_…`, `visible_to`, `_require_superuser`, …);
+  - the gate of a route or tool that exists, followed by the view's name and by the route's path, so a renamed
+    view keeps it; and a new route or tool whose gate is only a weak one (WEAK_GATES);
+  - the settings that decide who gets in (SETTING), and the CI jobs that run this check and wait for it.
+Only code counts: a comment, a docstring or a moved line is no change. So a new rule in a new file is caught by its
+name: call it `may_…`, or list its file.
+
+Left alone, on purpose: a view's body and the queries in it, a filter under a name RULE_NAME does not know, a data
+migration that changes who holds what, a value set outside this repository, and how the required CI job weighs the
+jobs it waits for. Nor can this check guard itself in CI: a pull request that takes its step out of the workflow is
+not checked there, only by running this script on the branch and by tests/test_access_review.py, which holds the step
+in place.
 
 The review is a section of the pull request's text that carries a fingerprint of the changed rules as they are
 now. Change a rule again and the fingerprint moves, so a review of an earlier version does not count; a rebase
-or a change elsewhere leaves it alone. It cannot tell who did the review, or that the attempts were made again.
+or a change elsewhere leaves it alone. Its attempts name each changed rule, so a review of other rules does not
+count either. It cannot tell who did the review, or that the attempts were made again.
 """
 from __future__ import annotations
 
@@ -39,6 +49,9 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/workspaces/guests.py": EVERYTHING,
     "apps/workspaces/teams.py": EVERYTHING,
     "apps/workspaces/login_gate.py": EVERYTHING,
+    "apps/workspaces/access_requests.py": ("_domain_matches", "requestable_workspaces", "_approve"),
+    "apps/workspaces/invites.py": ("accept_invite",),
+    "apps/common/rolesets.py": EVERYTHING,
     "apps/workspaces/api.py": ("_require_may_manage",),
     "apps/workspaces/services.py": (
         "ensure_member", "_GUEST", "_better", "_read_pin", "_rows", "descendant_slugs", "descendant_map", "tree_roots",
@@ -61,6 +74,8 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/agents/turn_context.py": EVERYTHING,
     "apps/agents/published_profiles.py": EVERYTHING,
     "apps/agents/holding.py": EVERYTHING,
+    "apps/agents/standings.py": EVERYTHING,
+    "apps/agents/credentials/licenses.py": EVERYTHING,
     "apps/agents/vault_gates.py": EVERYTHING,
     "apps/agents/credentials/vault_members.py": EVERYTHING,
     "apps/agents/models/agent.py": ("is_admin", "is_own_login"),
@@ -78,6 +93,30 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/harness/acting_person.py": EVERYTHING,
     "apps/harness/fleet_admins.py": EVERYTHING,
     "apps/harness/runner_auth.py": EVERYTHING,
+    "apps/harness/caller_tokens.py": (
+        "is_caller_scoped", "canopy_tool_globs", "reading_run", "rest_refusal", "_judge", "_works_for_its_manager",
+        "_handed_to_session", "_session_works_on", "_sensitive_grant", "drives_the_page", "reads_its_chat_secrets"),
+    "apps/harness/sensitivity.py": (
+        "is_conversation_person", "people_in", "reads_content", "hears_live", "sealed_call_for", "sealed_key_for",
+        "request_is_chat_surface", "scope_is_chat_surface", "request_is_panel_browser"),
+    "apps/tokens/middleware.py": (
+        "_limit_caller_reach", "_act_as_mcp_refusal", "minting_refusal", "issued_for_a_turn_or_machine",
+        "_apply_acting_cap"),
+    "apps/mcp/act_as_scope.py": ("refusal",),
+    "apps/embedding/delegation.py": EVERYTHING,
+    "apps/slack/services.py": ("_reaches_through_a_workspace_line", "private_refusal"),
+    "apps/agents/agent_card.py": ("_contact_token_reaches",),
+    "apps/contacts/hcp_api.py": ("_principal", "_person_principal"),
+    "apps/contacts/hcp/grants.py": ("within_grant",),
+    "apps/mail/caller_thread.py": EVERYTHING,
+    # Who gets in at all.
+    "apps/api/auth.py": EVERYTHING,
+    "apps/common/auth_domains.py": EVERYTHING,
+    "apps/common/auth_adapter.py": EVERYTHING,
+    "apps/common/password_auth.py": EVERYTHING,
+    "apps/realtime/channels_auth.py": EVERYTHING,
+    "apps/realtime/origin.py": EVERYTHING,
+    "apps/system/operators.py": EVERYTHING,
     "apps/passkeys/stepup.py": EVERYTHING,
     "apps/common/mfa_enforcement.py": EVERYTHING,
     "apps/common/admin_access.py": EVERYTHING,
@@ -89,17 +128,46 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/brain/consent.py": EVERYTHING,
     "apps/brain/eligibility.py": EVERYTHING,
     "apps/brain/readers.py": EVERYTHING,
+    "apps/brain/learning_reads.py": EVERYTHING,
     "apps/contacts/viewers.py": EVERYTHING,
+    "apps/contacts/session_reviewers.py": EVERYTHING,
     # This check: what it covers, and what it asks for.
     "scripts/access_review.py": EVERYTHING,
 }
 #: A file (or a package) of this name anywhere under apps/ is access rules and nothing else.
 RULE_FILE_NAMES = ("access.py", "gates.py")
-MAY = re.compile(r"^_?(may|can)(_\w+)?$")
+#: The names this code gives the question "who may": a function so named is a rule wherever it is. A word that also
+#: names something else here (`refusal`, `grant`, `…_q`, `…_or_404`, `require_…`) counts only beside a person or a role.
+RULE_NAME = re.compile(r"_*(?:" + "|".join((
+    r"(?:may|can)(?:_\w+)?",
+    r"(?:\w+_)?(?:person|user|agent|actor|owner|creator|operator|caller|device|runner|role|site|check|still|require)"
+    r"_(?:may|can)(?:_\w+)?",
+    r"(?:\w+_)?visible(?:_\w+)?", r"(?:readable|editable)(?:_\w+)?", r"reachable(?:_\w+)?",
+    r"(?:\w+_)?(?:read|readable|visibility|owned|member|tenant|shared_with)_q",
+    r"(?:is_)?allowed(?:_\w+)?", r"allows(?:_\w+)?", r"permitted",
+    r"require_(?:\w+_)?(?:superuser|admin|person|publisher|manage|manager|maintain|edit|editor|writer|operator|control|"
+    r"holder|member|rights)(?:_\w+)?",
+    r"(?:is_)?manager", r"is_(?:\w+_)?(?:admin|member|owner|eligible)", r"\w+_administers", r"holds_role",
+    r"(?:agent|runner|project|capability|canopy|vault|workspace)_admin",
+    r"authority", r"authorize", r"\w+_or_403", r"own_\w+_or_404",
+)) + ")")
 #: Who may call each tool written by hand; each entry is a gate, like a route's.
 TOOL_GATES = ("apps/api/route_gates.py", "HAND_TOOL_GATES")
-#: Worth parsing: a file nobody listed holds no rule without one of these.
-MIGHT_HOLD_ONE = re.compile(r"\b_?(may|can)(_\w+)?\s*[\[(:=]|@gate\(")
+#: Gates (apps/api/route_gates.py) that let in anyone, anyone signed in, or anyone in the workspace at all. A new route
+#: or tool with nothing narrower leaves who may use it to its view, so it is reviewed. `self` is not one: it says the
+#: route touches the caller's own rows only.
+WEAK_GATES = frozenset({"anonymous", "token-link", "signed-link", "authenticated", "member", "app-guest"})
+#: The settings that decide who gets in, or whom a proof of identity is taken from.
+SETTING = (r"(?:AUTH|ACCOUNT|SOCIALACCOUNT|MFA|CORS|CSRF)_\w+|AUTHENTICATION_BACKENDS|REQUIRE_AUTH|MIDDLEWARE|"
+           r"ALLOWED_HOSTS|PASSKEY_(?:RP_ID|ORIGINS)|AGENT_LOGIN_DOMAINS|MAIL_RESERVED_DOMAINS|\w+_AUTHSERV_ID|CANOPY_FLEET_HOLDERS|"
+           r"CANOPY_BETA_REQUESTS_TO|CANOPY_TRUSTED_PROXY_HOPS|CANOPY_AWS_ROLE_AGENTS|HCP_PEOPLE|"
+           r"HCP_SERVICE_AUDIENCE|MCP_APPS_HOST_ORIGINS")
+SETTINGS_FILE = re.compile(r"config/settings/(?!(?:test|pgtest|e2e_sqlite|development)\.py)\w+\.py")
+#: Where the deployment gives those settings their values.
+DEPLOYED = "deploy/aws/canopy-web.cfn.yaml"
+WORKFLOW = ".github/workflows/ci.yml"
+#: The job in it that the merge queue requires.
+REQUIRED_CHECK = "Backend tests"
 HEADING = "Access rule review"
 #: How many ways round the rule a review tried, at least.
 ATTEMPTS = 3
@@ -125,8 +193,67 @@ def _gate(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
     return None
 
 
+def _gatekeepers(node: ast.Assign) -> str:
+    """Of MIDDLEWARE, the entries that decide who gets in, in their order: a rule file's own, and Django's."""
+    def decides(entry: ast.expr) -> bool:
+        name = getattr(entry, "value", None)
+        return not isinstance(name, str) or name.startswith(("django.contrib.auth", "django.middleware.csrf")) or (
+            is_rule_file(name.rpartition(".")[0].replace(".", "/") + ".py"))
+
+    return "\n".join(ast.unparse(e) for e in getattr(node.value, "elts", [node.value]) if decides(e))
+
+
+def _is_weak(gate: str) -> bool:
+    """Of a gate as `rules_in` writes it, a route's or a tool's (whose kind of write follows its labels)."""
+    labels = set(re.findall(r"'([\w.-]+)'", gate.partition(")")[0]))
+    return labels <= WEAK_GATES or "anonymous" in labels
+
+
+def routes_in(source: str) -> dict[str, tuple[str, str]]:
+    """`get /x/{}` -> (its view, the view's gate), for every route a file declares."""
+    found = {}
+    for node in ast.walk(_parsed(source)):
+        gate = _gate(node) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else None
+        for d in node.decorator_list if gate else ():
+            how = getattr(getattr(d, "func", None), "attr", "")
+            if not isinstance(d, ast.Call) or how not in ("get", "post", "put", "patch", "delete", "api_operation"):
+                continue
+            args = [*d.args, *(k.value for k in d.keywords if k.arg == "path")]
+            methods = [how]
+            if how == "api_operation":
+                methods = [str(getattr(m, "value", m)).lower() for m in getattr(args.pop(0) if args else None, "elts", ())]
+            for method in methods if args else ():
+                found[f"{method} {re.sub(r'{[^}]*}', '{}', ast.unparse(args[0]))}"] = (node.name, gate)
+    return found
+
+
+def _workflow_rules(source: str) -> dict[str, str]:
+    """The job that runs this check, and the required one that waits for it: what makes the check count."""
+    import yaml  # noqa: PLC0415 — only for a change to the workflow
+
+    jobs = (yaml.safe_load(source) or {}).get("jobs") or {}
+    runs = {name: steps for name, job in jobs.items()
+            if (steps := [s for s in job.get("steps", ()) if "scripts/access_review.py" in str(s.get("run", ""))])}
+    found = {f"CI job {name}": json.dumps([steps, *(jobs[name].get(k) for k in ("if", "needs", "continue-on-error"))])
+             for name, steps in runs.items()}
+    for name, job in jobs.items():
+        if job.get("name") == REQUIRED_CHECK:
+            found[f"CI job {name}"] = json.dumps(
+                [sorted(runs.keys() & set(job.get("needs", ()))), job.get("if"), job.get("continue-on-error")])
+    return found
+
+
+def _parsed(source: str) -> ast.Module:
+    return ast.parse(source.removeprefix("\ufeff"))
+
+
 def rules_in(path: str, source: str) -> dict[str, str]:
     """name -> code of every access rule in one file, a route's gate as `@gate of <view>`."""
+    if path == WORKFLOW:
+        return _workflow_rules(source)
+    if path == DEPLOYED:
+        return dict(re.findall(rf"^\s*-\s*{{\s*Name:\s*({SETTING}),\s*(.*?)\s*}}", source, re.M))
+    settings = bool(SETTINGS_FILE.fullmatch(path))
     listed = is_rule_file(path)
     names = RULE_FILES.get(path, EVERYTHING)
     whole = listed and names is EVERYTHING
@@ -136,7 +263,9 @@ def rules_in(path: str, source: str) -> dict[str, str]:
         found[name] = found.get(name, "") + code
 
     def is_rule(name: str) -> bool:
-        return bool(MAY.match(name)) or (listed and (whole or name in names))
+        if settings:
+            return bool(re.match(rf"(?:{SETTING})\b", name))
+        return bool(RULE_NAME.fullmatch(name)) or (listed and (whole or name in names))
 
     def visit(body: list[ast.stmt], prefix: str, top: bool) -> None:
         for node in body:
@@ -144,7 +273,8 @@ def rules_in(path: str, source: str) -> dict[str, str]:
                 gate = _gate(node)
                 if gate:
                     add(f"@gate of {prefix}{node.name}", gate)
-                if is_rule(node.name) and (top or MAY.match(node.name)):
+                # A view is judged by its gate, whatever it is called.
+                if is_rule(node.name) and (whole or not gate) and (top or RULE_NAME.fullmatch(node.name)):
                     add(prefix + node.name, ast.unparse(node))
                 else:
                     visit(node.body, f"{prefix}{node.name}.", False)
@@ -165,21 +295,22 @@ def rules_in(path: str, source: str) -> dict[str, str]:
                     for tool, gate in zip(node.value.keys, node.value.values, strict=True):
                         add(f"@gate of tool {getattr(tool, 'value', tool)}", ast.unparse(gate))
                 elif top and not prefix and is_rule(name):
-                    add(prefix + name, ast.unparse(node))
+                    add(name, _gatekeepers(node) if settings and name == "MIDDLEWARE" else ast.unparse(node))
+            elif settings and isinstance(node, ast.Expr) and is_rule(ast.unparse(node)):  # `MIDDLEWARE.insert(…)`
+                add(re.match(r"\w+", ast.unparse(node))[0], ast.unparse(node))
             elif whole and top and not prefix and not _is_words(node):
-                add(prefix + type(node).__name__.lower(), ast.unparse(node))
+                add(f"({type(node).__name__.lower()})", ast.unparse(node))
             else:  # under an `if`, a `try`, a `with`
                 for inner in ("body", "orelse", "finalbody"):
                     visit(getattr(node, inner, None) or [], prefix, top)
                 for handler in getattr(node, "handlers", ()):
                     visit(handler.body, prefix, top)
 
-    if listed or path == TOOL_GATES[0] or MIGHT_HOLD_ONE.search(source):
-        try:
-            tree = ast.parse(source.removeprefix("\ufeff"))
-        except (SyntaxError, ValueError) as exc:
-            raise SystemExit(f"{path} does not parse, so its access rules cannot be compared: {exc}") from None
-        visit(_without_words(tree).body, "", True)
+    try:
+        tree = _parsed(source)
+    except (SyntaxError, ValueError) as exc:
+        raise SystemExit(f"{path} does not parse, so its access rules cannot be compared: {exc}") from None
+    visit(_without_words(tree).body, "", True)
     return found
 
 
@@ -199,7 +330,7 @@ def is_rule_file(path: str) -> bool:
 
 
 def looked_at(path: str) -> bool:
-    return is_rule_file(path) or _app_code(path)
+    return is_rule_file(path) or _app_code(path) or path in (WORKFLOW, DEPLOYED) or bool(SETTINGS_FILE.fullmatch(path))
 
 
 def changed(files: list[str], before: Callable[[str], str], after: Callable[[str], str]) -> dict[str, str]:
@@ -208,15 +339,24 @@ def changed(files: list[str], before: Callable[[str], str], after: Callable[[str
     gone: dict[tuple[str, str], str] = {}  # its code before
     gates_gone: dict[str, set[str]] = {}
     gates_new: dict[tuple[str, str], str] = {}
+    #: app and route -> the gates it had, for a route whose view is now another one, here or elsewhere in its app
+    routes_were: dict[tuple[str, str], set[str]] = {}
+    routes_now: list[tuple[str, str, str, str]] = []
     new: set[tuple[str, str]] = set()
     for path in sorted({f for f in files if looked_at(f)}):
         old, here = rules_in(path, before(path)), rules_in(path, after(path))
+        if _app_code(path):
+            app, had, has = path.split("/")[1], routes_in(before(path)), routes_in(after(path))
+            for route, (view, gate) in had.items():
+                if has.get(route, ("",))[0] != view:
+                    routes_were.setdefault((app, route), set()).add(gate)
+            routes_now += [(path, route, *has[route]) for route in has if had.get(route, ("",))[0] != has[route][0]]
         for name in old.keys() | here.keys():
             if old.get(name) == here.get(name):
                 continue
             if name.startswith("@gate of ") and not (name in old and name in here):
                 # A new route's own gate moves no rule (tests/test_every_route_declares_its_gate.py), unless it is
-                # an old route's, altered as it moved.
+                # weak, or is an old route's, altered as it moved.
                 if name in old:
                     gates_gone.setdefault(name, set()).add(old[name])
                 else:
@@ -230,7 +370,18 @@ def changed(files: list[str], before: Callable[[str], str], after: Callable[[str
             now[path, name] = here[name]
             if name not in old:
                 new.add((path, name))
-    now |= {(p, n): code for (p, n), code in gates_new.items() if n in gates_gone and code not in gates_gone[n]}
+    #: a view -> the gates of the routes it now serves in place of another
+    took_over: dict[tuple[str, str], set[str]] = {}
+    for path, route, view, gate in routes_now:
+        were = routes_were.get((path.split("/")[1], route), set())
+        took_over.setdefault((path, view), set()).update(were)
+        if were and gate not in were:
+            now[path, f"@gate of {view}"] = gate
+    for (path, name), gate in gates_new.items():
+        was = gates_gone.get(name, set())
+        known = was or took_over.get((path, name.rpartition(".")[2].removeprefix("@gate of ")))
+        if (was and gate not in was) or (not known and _is_weak(gate)):
+            now[path, name] = gate
     # A rule that only moved to another file is no change to it.
     for (path, name), code in list(gone.items()):
         for to in sorted(new):
@@ -289,6 +440,14 @@ _BULLET = r"(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?"
 ITEM = re.compile(rf"^(?:[ ]{{0,3}}{_BULLET}(?=\W*Tried:)|{_BULLET}(?!\W*(?:Fingerprint|Reviewed by):))", re.M | re.I)
 
 
+def called(rule: str) -> str:
+    """What an attempt calls a changed rule: its own name, or its file's for an import or a bare statement."""
+    path, _, name = rule.partition(": ")
+    if name.startswith(("import ", "(")):
+        return path.rpartition("/")[2]
+    return re.match(r"[\w-]*", name.rpartition(" ")[2].rpartition(".")[2])[0]
+
+
 def _is_a_test(name: str) -> bool:
     return bool(_git("grep", "-lE", rf"def {name}\b", "--", "*.py", ok_missing=True))
 
@@ -311,7 +470,7 @@ def problems(body: str, rules: dict[str, str]) -> list[str]:
     who = re.search(r"^\W*Reviewed by:(.*)$", text, re.M | re.I)
     if who is None or len(who[1].strip()) < 3 or NOBODY.search(who[1]) or any(b in who[1] for b in BLANKS):
         out.append("`Reviewed by:` does not say who, other than the author, tried to get round the rule")
-    tried: set[str] = set()
+    tried: dict[str, str] = {}
     for item in ITEM.split(text)[1:]:
         line = " ".join(re.split(r"\n\n|\n#", item)[0].split())
         parts = re.match(r"Tried:(.+?)(?:→|->|=>)\W*(refused|gap)\b([^:]{0,40}):(.+)$", line, re.I)
@@ -326,10 +485,14 @@ def problems(body: str, rules: dict[str, str]) -> list[str]:
             out.append(f"a gap is still open: fix it, and name the test in this repo that holds it "
                        f"(`→ gap: …; fixed: …, test_…`): {said}")
         else:
-            tried.add(re.sub(r"\W+", " ", parts[1]).strip().lower())
+            tried[re.sub(r"\W+", " ", parts[1]).strip().lower()] = line
     if len(tried) < ATTEMPTS:
         out.append(f"it lists {len(tried)} way(s) tried to get round the rule; "
                    f"at least {ATTEMPTS} different ones are needed")
+    unnamed = sorted(n for n in {called(r) for r in rules}
+                     if not re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", "\n".join(tried.values())))
+    if unnamed:
+        out.append(f"no attempt names {', '.join(unnamed)}: say what was tried against each changed rule, by its name")
     return out
 
 
@@ -349,8 +512,9 @@ What to do, before this merges:
      value; a person with the next role down; an agent acting for someone who may not; a row in another
      workspace. It tries them against the code (a test or a local server), never production.
   2. Fix what it finds, with a test for each gap. That moves the fingerprint: run this script again.
-  3. Put this in the pull request's text, filled in, at least {ATTEMPTS} different attempts. This repo is public:
-     name the kind of gap, never a working exploit or a person.
+  3. Put this in the pull request's text, filled in, at least {ATTEMPTS} different attempts, which between them name
+     {', '.join(sorted({called(r) for r in rules}))}.
+     This repo is public: name the kind of gap, never a working exploit or a person.
 
 {template(rules)}
 
