@@ -96,9 +96,9 @@ def _audit(w, kind="session", **kw):
 def test_a_round_draws_the_week_and_the_weeks_before_it_once_and_mixes_them(w, monkeypatch):
     _readable(monkeypatch)
     monkeypatch.setattr(audits, "FINDINGS", 5)
-    for i in range(12):
-        _finding(w, i, IN_WEEK if i % 2 else IN_BEFORE)
     new, old, late = _session(w), _session(w, IN_BEFORE), _session(w, NOW)
+    for i in range(12):
+        _cites(late, _finding(w, i, IN_WEEK if i % 2 else IN_BEFORE))
     assert audits.draw(NOW) == 12
     rows = list(BrainAudit.objects.order_by("pk"))
     assert {(a.week, a.labeller_id) for a in rows} == {(WEEK, w["ada"].user_id)}
@@ -115,6 +115,17 @@ def test_a_round_draws_the_week_and_the_weeks_before_it_once_and_mixes_them(w, m
     audits.draw(NOW + dt.timedelta(weeks=1))
     later = BrainAudit.objects.filter(week=WEEK + dt.timedelta(weeks=1))
     assert later.exists() and not {(a.output_id, a.source_id) for a in later} & drawn   # nothing is judged twice
+
+
+def test_a_finding_is_drawn_only_when_the_labeller_may_open_a_session_behind_it(w, monkeypatch):
+    shut, open_ = _session(w, rows=0), _session(w, rows=0)
+    _readable(monkeypatch, lambda sid: sid != shut.session_id)
+    one, both, _nothing = (_finding(w, i) for i in range(3))
+    _cites(shut, one)
+    _cites(shut, both)
+    _cites(open_, both)
+    audits.draw(NOW)
+    assert list(BrainAudit.objects.filter(kind="finding").values_list("output_id", "frame")) == [(both.pk, 1)]
 
 
 def test_as_many_sessions_with_a_person_as_without_whatever_ran_most_and_never_a_near_empty_one(w, monkeypatch):
