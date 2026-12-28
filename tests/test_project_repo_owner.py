@@ -2,10 +2,7 @@
 default, and a cloud box fetches that repo or none. docs/architecture/runners.md § Opted-in projects."""
 from __future__ import annotations
 
-from importlib import import_module
-
 import pytest
-from django.apps import apps as live
 from django.utils import timezone
 
 from apps.agents.credentials import delegations
@@ -14,7 +11,7 @@ from apps.canopy_sessions import placement
 from apps.canopy_sessions.models import Session
 from apps.harness import claim, routing
 from apps.harness.claim_payload import claim_payload
-from apps.harness.models import ProjectOptIn, Runner, RunnerProjectRequest, Turn
+from apps.harness.models import ProjectOptIn, Runner, Turn
 from tests.fixtures.accounts import logged_in as _client
 from tests.fixtures.accounts import owned_workspace as _ws
 from tests.fixtures.accounts import user_named as _user
@@ -117,27 +114,3 @@ def test_another_organisations_repo_of_the_same_name_borrows_no_github_identity(
     assert delegations.turn_agent(_turn(acme, key="b")) is None
     chat = Session.objects.create(workspace=acme, project="tools", created_by=user)
     assert delegations.session_identity(chat)["agent"] is None
-
-
-# Deleted once its migration has deployed.
-def test_saved_projects_keep_the_repo_they_reach_and_none_is_guessed():
-    user = _user("jj")
-    ws = _ws("dimagi", user)
-    _box(user, ws, projects=["on-cloud"])
-    laptop = _box(user, ws, name="laptop", kind=Runner.EMDASH, new=False,
-                  projects=["on-cloud", "pushed", "forked", "both", "asked", "bot", "unknown", "own/said"])
-    ProjectOptIn.objects.create(user=user, everything=True, workspaces={"assigned": ["dimagi"]})
-    Agent.objects.create(slug="bot", name="Bot", workspace=ws, owner=user, repo_url="https://github.com/acme/bot.git")
-    RunnerProjectRequest.objects.create(runner=laptop, name="asked", repo_url="git@github.com:acme/asked-for.git")
-
-    def pushed(project, *remotes):
-        Session.objects.create(workspace=ws, project=project, created_by=user, activity={"remotes": list(remotes)})
-
-    pushed("on-cloud", "other/on-cloud")
-    pushed("pushed", "acme/pushed", "acme/elsewhere")
-    pushed("forked", "acme/forked", "me/forked")
-    pushed("both", "me/both", "dimagi-internal/both")
-    import_module("apps.harness.migrations.0194_project_repos_say_their_owner").say_whose(live, None)
-    assert ProjectOptIn.objects.get().repos == {
-        "on-cloud": "dimagi-internal/on-cloud", "pushed": "acme/pushed", "both": "dimagi-internal/both",
-        "asked": "acme/asked-for", "bot": "acme/bot"}
