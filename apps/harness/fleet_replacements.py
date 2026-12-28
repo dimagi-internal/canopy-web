@@ -2,8 +2,11 @@
 turn left on its disk outlives it (`RunnerFleetReplacement`, one row per machine going).
 
 Why a machine goes: it has been in service `RunnerFleet.rotate_after_hours` (AGE), a person
-asked (ASKED), or the fleet no longer needs it (IDLE, above `min_members`: nothing to do for
-`RUNNER_IDLE_STOP_S`, or for that long another machine could have run its work too, `spare`).
+asked (ASKED), the fleet no longer needs it (IDLE, above `min_members`: nothing to do for
+`RUNNER_IDLE_STOP_S`, or for that long another machine could have run its work too, `spare`), or
+it never finished starting (UNJOINED, `never_joined`). AWS calls a machine "in service" an hour
+after it started whether or not canopy ever heard from it, so AWS's word is never proof that one
+works. Such a machine has nothing on it, goes first, and is counted as no help to waiting work.
 
 `step` advances ONE machine of a fleet at a time, from the scaler's tick (`fleets.tick_fleet`):
 
@@ -59,6 +62,11 @@ Row = RunnerFleetReplacement
 #: A machine that is not ready this long after it was asked for is a problem. A spare takes
 #: minutes; one built from nothing up to about 40.
 READY_WITHIN = dt.timedelta(minutes=90)
+#: A machine no runner has joined from this long after the scaler first saw it never will: its
+#: first boot failed. Inside the hour AWS holds it for, so its console still has that boot's log.
+START_WITHIN = dt.timedelta(minutes=50)
+#: How long one that never joined is remembered after it is gone (the alert counts them).
+REMEMBER_LATE = dt.timedelta(hours=24)
 #: A machine in service whose runners are still behind the deployed code this long after it
 #: was asked for is a problem: a spare's updater runs within minutes of being asked (and its
 #: boot holds it out of service until it has, `cloud_runner.fleet_ready_main`).
@@ -192,11 +200,45 @@ def going(fleet: RunnerFleet) -> set[str]:
     return set(fleet.replacements.filter(status=Row.DELETING).values_list("instance_id", flat=True))
 
 
-def floor(fleet: RunnerFleet) -> int:
+def floor(fleet: RunnerFleet, lost: int = 0) -> int:
     """The fewest machines the group must be asked for: while one is being replaced, one more
-    than `min_members`, or AWS would refuse to go down to it when the old one is empty."""
-    extra = fleet.replacements.filter(status__in=[Row.STARTING, Row.DRAINING]).exclude(reason=Row.IDLE).exists()
-    return min(fleet.max_members, fleet.min_members + 1) if extra else fleet.min_members
+    than `min_members`, or AWS would refuse to go down to it when the old one is empty. The
+    `lost` ones that never joined are not among the machines the fleet has."""
+    extra = (fleet.replacements.filter(status__in=[Row.STARTING, Row.DRAINING])
+             .exclude(reason__in=[Row.IDLE, Row.UNJOINED]).exists())
+    return min(fleet.max_members, fleet.min_members + int(extra) + lost)
+
+
+def never_joined(fleet: RunnerFleet, group: dict) -> list[str]:
+    """The machines AWS counts as the fleet's own (in service, or on their way there) that
+    started too long ago for canopy still to hear from them."""
+    gone = going(fleet)
+    return [i["id"] for i in group["instances"]
+            if (fleet.unjoined.get(i["id"]) or {}).get("late") and i["id"] not in gone
+            and not i["lifecycle"].startswith(("Warmed:", "Terminat"))]
+
+
+def note_unjoined(fleet: RunnerFleet, group: dict, now: dt.datetime) -> list[str]:
+    """Keep `RunnerFleet.unjoined`. Returns the machines that became late on this tick."""
+    was = fleet.unjoined or {}
+    here = {i["id"] for i in group["instances"] if not i["lifecycle"].removeprefix("Warmed:").startswith("Terminat")}
+    # Any runner, retired ones too: a machine that did join may hold work, and is not this case.
+    joined = set(fleet.members.filter(instance_id__in=here | set(was)).values_list("instance_id", flat=True))
+    late, out_ = [], {}
+    for iid in sorted(here - joined):
+        entry = dict(was.get(iid) or {"since": now.isoformat()})
+        if "late" not in entry and now - dt.datetime.fromisoformat(entry["since"]) >= START_WITHIN:
+            entry["late"] = now.isoformat()
+            late.append(iid)
+        out_[iid] = entry
+    for iid, entry in was.items():
+        if iid not in here and iid not in joined and entry.get("late") \
+                and now - dt.datetime.fromisoformat(entry["late"]) < REMEMBER_LATE:
+            out_[iid] = entry
+    if out_ != was:
+        fleet.unjoined = out_
+        RunnerFleet.objects.filter(pk=fleet.pk).update(unjoined=out_)
+    return late
 
 
 def track(fleet: RunnerFleet, group: dict, members: list[Runner], now: dt.datetime) -> None:
@@ -226,6 +268,11 @@ def step(view: View) -> tuple[list[str], bool]:
         if row is not None:
             row.fleet = fleet
             return _ACTIVE[row.status](view, row, here)
+        if (lost := [i for i in never_joined(fleet, view.group) if i in view.in_service]) and not fleet.group_problem:
+            row = (fleet.replacements.filter(instance_id=lost[0], status=Row.WAITING).first()
+                   or Row(fleet=fleet, instance_id=lost[0]))
+            row.fleet, row.reason, row.status, row.started_at = fleet, Row.UNJOINED, Row.DRAINING, now
+            return _remove_unjoined(view, row)
         _note_due(view)
         waiting = list(fleet.replacements.filter(status=Row.WAITING).order_by("created_at"))
         # One the others can stand in for goes first: that frees a place for the next one's
@@ -305,6 +352,12 @@ def _starting(view: View, row: Row, here: set) -> tuple[list[str], bool]:
     new = [i for i in view.in_service if i != row.instance_id and i not in row.in_service_before]
     why = {i: not_ready(old, view.machines.get(i, [])) for i in new}
     ready = next((i for i in new if not why[i]), None)
+    if ready is None and (lost := next((i for i in never_joined(view.fleet, view.group) if i in new), None)):
+        # It never will be ready: it is removed (`_remove_unjoined`), then another is started.
+        row.status, row.started_at, row.in_service_before = Row.WAITING, None, []
+        _say(row, now, note=f"{lost}, its replacement, never finished starting: another is started")
+        row.save()
+        return [f"{lost}, started to replace {row.instance_id}, never joined"], False
     if ready is None:
         note = (f"{new[0]} is in service but not ready: {why[new[0]]}" if new else
                 "a clean machine is starting: AWS has not put it in service yet")
@@ -356,6 +409,24 @@ def _start_leaves(row: Row, *, again: bool = False) -> None:
             row.leaves = [*row.leaves, str(r.pk)]
 
 
+def _remove_unjoined(view: View, row: Row) -> tuple[list[str], bool]:
+    """Delete a machine that never finished starting: nothing ever ran on it."""
+    if view.machines.get(row.instance_id):
+        _end(row, Row.CANCELLED, view.now)
+        return [f"kept {row.instance_id}: it joined after all"], False
+    if not view.settled():
+        _say(row, view.now, note="it never finished starting: waiting for the group to settle before deleting it")
+        row.save()
+        return [], False
+    if view.group["desired"] <= view.fleet.min_members and view.group["desired"] >= view.fleet.max_members:
+        _say(row, view.now, note="it never finished starting", problem=(
+            "it never finished starting, and the fleet may run no other machine: raise the most it may run, "
+            "or terminate that instance by hand"))
+        row.save()
+        return [], False
+    return _take_out(view, row)
+
+
 def _draining(view: View, row: Row, here: set) -> tuple[list[str], bool]:
     from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
 
@@ -363,6 +434,8 @@ def _draining(view: View, row: Row, here: set) -> tuple[list[str], bool]:
     if row.instance_id not in here:
         _end(row, Row.GONE, now)
         return [f"{row.instance_id} left the group while it was being emptied"], False
+    if row.reason == Row.UNJOINED:
+        return _remove_unjoined(view, row)
     if row.reason == Row.IDLE and (view.starving or view.group["desired"] <= fleet.min_members):
         _cancel_leaves(row)
         _end(row, Row.CANCELLED, now)

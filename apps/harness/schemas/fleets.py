@@ -265,7 +265,8 @@ class RunnerFleetReplacementOut(Schema):
     instance_id: str
     #: The machine that takes, or took, its sessions; "" until one is ready.
     replacement_instance_id: str = ""
-    #: age (reached the fleet's age) / asked (a person) / idle (the fleet needs fewer).
+    #: age (reached the fleet's age) / asked (a person) / idle (the fleet needs fewer) /
+    #: unjoined (it never finished starting).
     reason: str
     asked_by_email: str = ""
     #: waiting / starting (the clean machine) / draining (moving sessions) / deleting /

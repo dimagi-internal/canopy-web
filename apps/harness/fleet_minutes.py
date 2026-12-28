@@ -42,7 +42,7 @@ def note(fleet: RunnerFleet, now: dt.datetime, *, view, desired: int, want: int,
     rooms = {i: view.rooms[i] for i in machines if i in view.rooms}
     row = fleet.replacements.filter(status__in=fleet_replacements.Row.ACTIVE).first()
     leaving = fleet_replacements.emptying(fleet)
-    idle = row is not None and row.reason == fleet_replacements.Row.IDLE
+    idle = row is not None and row.reason in (fleet_replacements.Row.IDLE, fleet_replacements.Row.UNJOINED)
     spare = fleet_replacements.spare(view) if not view.starving and row is None else ""
     if want > desired:
         decision = RunnerFleetMinute.GROW

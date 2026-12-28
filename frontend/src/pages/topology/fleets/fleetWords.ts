@@ -35,6 +35,7 @@ export function isOpen(r: RunnerFleetReplacementOut): boolean {
 export function whyReplaced(r: RunnerFleetReplacementOut): string {
   if (r.reason === 'age') return 'Reached its age limit'
   if (r.reason === 'idle') return 'No longer needed'
+  if (r.reason === 'unjoined') return 'Never finished starting'
   return r.asked_by_email ? `Asked by ${r.asked_by_email}` : 'Asked for'
 }
 
@@ -77,7 +78,7 @@ export function resultWords(r: RunnerFleetReplacementOut): string {
 export type Said = { label: string; tone: StatusTone; detail: string }
 
 export function machineSaid(m: RunnerFleetMachineOut, r: RunnerFleetReplacementOut | undefined): Said {
-  const removing = r?.reason === 'idle'
+  const removing = r?.reason === 'idle' || r?.reason === 'unjoined'
   if (r && m.state === 'draining') {
     return { label: removing ? 'Being removed' : 'Being replaced', tone: r.problem ? 'warning' : 'info', detail: sentence(r.note) }
   }
