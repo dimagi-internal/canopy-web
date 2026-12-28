@@ -306,7 +306,7 @@ export function TriggerEditor({
         )}
 
         {mailbox ? (
-          <MailboxFields agentName={who} addresses={choices?.addresses ?? null} address={address} setAddress={setAddress}
+          <MailboxFields agentName={who} addresses={choices?.addresses ?? null} address={address} setAddress={setAddress} fixed={Boolean(schedule)}
                          limit={limit} setLimit={setLimit} gather={gather} setGather={setGather} />
         ) : mail ? (
           <MailFields sender={sender} setSender={setSender} subjectPattern={subjectPattern}

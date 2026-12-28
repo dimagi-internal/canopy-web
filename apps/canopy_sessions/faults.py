@@ -45,7 +45,7 @@ from django.utils import timezone
 
 from apps.harness import initiator as who
 from apps.harness import sensitivity
-from apps.harness.models import FailureInvestigation, RunnerDrill, Turn
+from apps.harness.models import AgentSchedule, FailureInvestigation, RunnerDrill, Turn
 
 from . import feed, staleness
 from .models import Session
@@ -209,6 +209,8 @@ def retry_plan(session, turn: Turn | None, kind: str, now: dt.datetime) -> str:
     if turn is None or turn.job or turn.rides_turn_id or turn.finished_at is None:
         return ""
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    if ref.get("trigger_kind") == AgentSchedule.MAILBOX:
+        return ""   # its mail goes to that trigger's next turn (`mailbox_trigger.take_back`): run again too, it is done twice
     if ref.get(RETRIED) or now - turn.finished_at > RETRY_WITHIN:
         return ""
     if kind == feed.FAILED and turn.status == Turn.FAILED:

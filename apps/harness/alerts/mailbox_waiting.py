@@ -1,9 +1,9 @@
 """Alert source `mailbox_waiting`: mail to an agent's address that started no turn, or whose turns
 ended without dealing with it (`apps/harness/mailbox_trigger.py`).
 
-The mail is in the mailbox either way; what would be lost is anybody knowing. Two reasons: the
-trigger's daily limit is used up (the mail goes to the next turn, up to a day later), or the turns
-that had it failed, were cancelled or were refused. It counts, and never names a sender or a
+The mail is in the mailbox either way; what would be lost is anybody knowing. Three reasons: the
+trigger's daily limit is used up (the mail goes to the next turn, up to a day later), the turns
+that had it failed, were cancelled or were refused, or its turn was due long ago and never started. It counts, and never names a sender or a
 subject. It closes by itself when a turn takes the mail, the mail goes to Spam or Trash, or the
 trigger is switched off. A trigger that may not fire at all is `trigger_stopped`'s.
 """
@@ -31,19 +31,22 @@ def reconcile(now) -> list[Raise]:
         if triggers.refusal(trigger) is not None:
             continue
         stuck = trigger.arrivals.filter(turn__isnull=True, attempts__gte=mailbox_trigger.TRIES).exists()
-        if not stuck and mailbox_trigger.started_today(trigger, now) < trigger.daily_limit:
+        full = mailbox_trigger.started_today(trigger, now) >= trigger.daily_limit
+        if not stuck and not full and not mailbox_trigger.late(trigger, now):
             continue
         agent, address = trigger.agent, trigger.mailbox_address
         body = (f"{agent.name} was started for it and did not finish. Read the mail yourself, or look at why its last "
                 "run ended." if stuck else
                 f"{agent.name} has already been started {trigger.daily_limit} times in 24 hours for mail to this "
                 "address, which is its limit. The mail is kept, and goes to the next run. If it is real mail, raise "
-                "the limit; if it is junk, move it to Spam.")
+                "the limit; if it is junk, move it to Spam." if full else
+                f"{agent.name} should have been started for it by now, and was not. The mail is kept. Read it "
+                "yourself, and tell whoever looks after canopy.")
         out.append(Raise(
             subject_key=f"trigger:{trigger.pk}", workspace=agent.workspace_id,
             title=f"Mail to {address} is waiting", body=body, url=triggers_path(agent.workspace_id, agent.slug),
             scopes=(f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"),
-            fingerprint="undone" if stuck else "limit"))
+            fingerprint="undone" if stuck else "limit" if full else "late"))
     return out
 
 

@@ -9,16 +9,19 @@ import pytest
 from django.contrib.auth.models import User
 from django.utils import timezone
 
-from apps.agents.models import Agent
-from apps.harness import mailbox_trigger, sweeps
+from apps.agents.models import Agent, AgentAdmin
+from apps.canopy_sessions import faults
+from apps.harness import auto_debug, mailbox_trigger, sweeps, turn_mode
 from apps.harness.alerts import mailbox_waiting
-from apps.harness.models import AgentSchedule, FleetHold, MailboxArrival, Turn
+from apps.harness.models import AgentSchedule, FleetHold, MailboxArrival, Turn, TurnModeRule
 from apps.contacts.models import Contact
 from apps.mail import agent_mail, parse, ses
 from apps.mail.models import MailDomain, MailMessage, MailRoute, MailThread
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.accounts import logged_in as browser
+from tests.fixtures.stored_agents import _runner_client
+from tests.fixtures.turns import agent_login
 
 pytestmark = pytest.mark.django_db
 PLAIN = (Path(__file__).parent / "fixtures" / "mail" / "plain.eml").read_bytes()
@@ -182,6 +185,7 @@ def test_it_stops_with_whoever_set_it_up_and_the_mail_waits(w, trigger):
     {"Auto_Submitted": "auto-replied"},
     {"Precedence": "bulk"},
     {"Return_Path": "<>"},
+    {"Precedence": "auto_reply"},
     {"X_Autoreply": "yes"},
     {"X_Failed_Recipients": "a@example.org"},
 ])
@@ -299,3 +303,83 @@ def test_only_its_admin_is_offered_the_alerts_button(w, trigger):
     assert mailbox_waiting.actions(A, w.editor) == []
     assert mailbox_waiting.default_person(A) == w.owner
     assert User.objects.filter(email="stranger@example.org").count() == 0
+
+
+# ---- gaps the access review found --------------------------------------------------------------
+
+@pytest.mark.parametrize("asker, code", [("editor", 403), ("owner", 201)])
+def test_an_agent_that_is_an_admin_sets_one_up_only_for_a_person_who_may(w, asker, code):
+    w.box = _runner_client(w.owner, w.ws, w.agent)[1]
+    w.agent.user = a_member(workspace=w.ws, email="login@example.com", role=M.EDITOR)
+    w.agent.save()
+    AgentAdmin.objects.create(agent=w.agent, user=w.agent.user)
+    r = agent_login(w.agent, w.box, by=getattr(w, asker)).post(URL, BODY, content_type=J)
+    assert r.status_code == code, r.content
+    if code == 201:
+        assert AgentSchedule.objects.get().created_by == w.owner
+
+
+@pytest.mark.parametrize("standing, source", [("auto", Turn.ORIGIN_EMAIL), ("manual", Turn.ORIGIN_CANOPY_SCHEDULER)])
+def test_the_agents_rules_for_mail_hold_not_those_for_its_schedules(w, trigger, standing, source):
+    Agent.objects.filter(pk=w.agent.pk).update(turn_mode=standing)
+    TurnModeRule.objects.create(agent=w.agent, source=source, actor="",
+                                turn_mode="manual" if source == Turn.ORIGIN_EMAIL else "auto")
+    mail(w, 1)
+    mailbox_trigger.start_due(later())
+    assert turn_mode.for_turn(turns().get()).mode == "manual"
+    trigger.delete()
+    assert turn_mode.for_turn(turns().get()).mode == "manual"
+
+
+def test_a_failed_turn_is_not_also_run_again(w, trigger, monkeypatch):
+    monkeypatch.setattr(auto_debug, "landed", lambda turn: "no")
+    mail(w, 1)
+    mailbox_trigger.start_due(later())
+    now = timezone.now()
+    turns().update(status=Turn.FAILED, claimed_at=now, finished_at=now)
+    t = turns().get()
+    assert faults.retry_plan(None, t, faults.feed.FAILED, now) == ""
+    t.origin_ref = {**t.origin_ref, "trigger_kind": "cron"}
+    assert faults.retry_plan(None, t, faults.feed.FAILED, now) == "retried"
+
+
+def test_a_copy_through_a_team_address_does_not_hide_the_addresss_own(w, trigger):
+    parsed = parse.parse(PLAIN)
+    via = MailRoute(domain=w.route.domain, local_part="team", kind="team", workspace=w.ws)
+    agent_mail.deliver(w.route, parsed, "incoming/a", via=via)
+    assert agent_mail.deliver(w.route, parsed, "incoming/a") == "trigger"
+    assert agent_mail.deliver(w.route, parsed, "incoming/a") == "duplicate"
+    assert MailboxArrival.objects.count() == 1
+
+
+def test_mail_put_in_spam_while_its_turn_runs_is_not_tried_again(w, trigger):
+    mail(w, 1)
+    mailbox_trigger.start_due(later())
+    mailbox_trigger.withdraw([MailThread.objects.get().uuid])
+    end(Turn.FAILED)
+    assert mailbox_trigger.start_due(later()) == 0
+
+
+def test_only_an_address_whose_mail_is_the_agents_now(w):
+    MailRoute.objects.filter(pk=w.route.pk).update(local_part="*")
+    Agent.objects.filter(pk=w.agent.pk).update(email="help@example.com")
+    assert browser(w.owner).post(URL, BODY, content_type=J).status_code == 422
+
+
+def test_it_keeps_its_address(w, trigger):
+    one = f"{URL}{trigger.pk}"
+    assert browser(w.owner).patch(one, {"mailbox_address": "desk@example.com"}, content_type=J).status_code == 422
+    assert browser(w.owner).patch(one, {"mailbox_address": "help@example.com"}, content_type=J).status_code == 200
+
+
+def test_mail_whose_turn_never_starts_is_told(w, trigger, monkeypatch):
+    from apps.harness import services
+    mail(w, 1)
+
+    def broken(**kw):
+        raise RuntimeError("no")
+    monkeypatch.setattr(services, "enqueue_turn", broken)
+    assert mailbox_trigger.start_due(later()) == 0
+    assert mailbox_waiting.reconcile(later()) == []
+    alert, = mailbox_waiting.reconcile(later(120))
+    assert alert.fingerprint == "late"

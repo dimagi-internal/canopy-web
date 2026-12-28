@@ -37,12 +37,14 @@ export function MailFields({ sender, setSender, subjectPattern, setSubjectPatter
 }
 
 /** Mail to one of the agent's own addresses, from anybody. */
-export function MailboxFields({ agentName, addresses, address, setAddress, limit, setLimit, gather, setGather }: {
+export function MailboxFields({ agentName, addresses, address, setAddress, fixed, limit, setLimit, gather, setGather }: {
   agentName: string
   /** The addresses it can be; null while they load. */
   addresses: readonly string[] | null
   address: string
   setAddress: (v: string) => void
+  /** A trigger keeps its address: another address is another trigger. */
+  fixed: boolean
   limit: string
   setLimit: (v: string) => void
   gather: string
@@ -52,7 +54,7 @@ export function MailboxFields({ agentName, addresses, address, setAddress, limit
   return (
     <>
       <label htmlFor="trigger-mailbox" className="mb-1 block text-[11px] text-muted-foreground">Mail to</label>
-      <select id="trigger-mailbox" value={address} onChange={(e) => setAddress(e.target.value)} className="mb-3 w-full">
+      <select id="trigger-mailbox" value={address} disabled={fixed} onChange={(e) => setAddress(e.target.value)} className="mb-3 w-full">
         <option value="">Choose an address</option>
         {choices.map((a) => <option key={a} value={a}>{a}</option>)}
       </select>

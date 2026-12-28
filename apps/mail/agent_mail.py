@@ -244,7 +244,13 @@ def deliver(route, parsed, raw_key: str, *, verdicts: dict | None = None, raw_si
         return "duplicate"
     agent = route.agent
     key = _turn_key(agent, existing.thread, existing)
-    if Turn.keyed(key, Turn.scope_for(agent=agent)).exists() or mailbox_trigger.knows(agent, key):
+    if mailbox_trigger.knows(agent, key):
+        return "duplicate"
+    turn = Turn.keyed(key, Turn.scope_for(agent=agent)).first()
+    # One turn's worth, unless what started it was a copy through a team address and this is the
+    # address's own, whose trigger has not had it yet.
+    if turn is not None and not (via is None and (turn.origin_ref or {}).get("via")
+                                 and mailbox_trigger.for_address(agent, route.address)):
         return "duplicate"
     if _agent_chain(parsed, existing.thread):
         return "duplicate"

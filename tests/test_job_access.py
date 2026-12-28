@@ -6,7 +6,7 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 
-from apps.agents.models import Agent
+from apps.agents.models import Agent, AgentAdmin
 from apps.harness import job_access, schedule_turns
 from apps.harness.models import AgentSchedule, Turn
 from apps.mail.models import MailDomain, MailMessage, MailRoute, MailThread
@@ -14,6 +14,7 @@ from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.accounts import logged_in as browser
 from tests.fixtures.stored_agents import _runner_client
+from tests.fixtures.turns import agent_login
 from tests.token_helpers import pat_client
 
 pytestmark = pytest.mark.django_db
@@ -255,3 +256,46 @@ def test_a_job_put_under_the_named_schedule_is_not_started(w):
     AgentSchedule.objects.filter(pk=w.target.pk).update(prompt="", job="x", job_repo="acme/desk",
                                                        routing=Turn.CLOUD_ONLY)
     assert press(c, w.target).status_code == 404
+
+
+# ---- gaps the access review found --------------------------------------------------------------
+
+@pytest.mark.parametrize("asker, code", [("editor", 403), ("owner", 200)])
+def test_an_agent_that_is_an_admin_gives_it_only_for_a_person_who_may(w, asker, code):
+    w.agent.user = a_member(workspace=w.ws, email="login@example.com", role=M.EDITOR)
+    w.agent.save()
+    AgentAdmin.objects.create(agent=w.agent, user=w.agent.user)
+    r = agent_login(w.agent, w.box, by=getattr(w, asker)).patch(f"{URL}{w.job.pk}", {"job_access": {"run_now": [w.second.pk]}},
+                                                content_type=J)
+    assert r.status_code == code, r.content
+
+
+def test_nobody_answering_for_the_job_ends_it(w):
+    c = as_job(w, running(w))
+    AgentSchedule.objects.filter(pk=w.job.pk).update(created_by=None)
+    assert c.get(THREADS, {"address": "help@example.com"}).status_code == 404
+
+
+def test_the_token_is_one_machines_run_of_the_turn(w):
+    turn = running(w)
+    c = as_job(w, turn)
+    _, other = _runner_client(w.owner, w.ws, w.agent)
+    Turn.objects.filter(pk=turn.pk).update(claimed_by=other, claimed_at=timezone.now())
+    assert c.get(THREADS, {"address": "help@example.com"}).status_code == 404
+
+
+def test_taken_away_between_asking_and_starting(w):
+    turn = running(w)
+    h = job_access.running(turn.pk)
+    _taken(w)
+    with pytest.raises(LookupError):
+        job_access.run_now(h, w.target.pk)
+
+
+def test_what_is_no_longer_there_does_not_block_a_change(w):
+    gone, one = w.target.pk, f"{URL}{w.job.pk}"
+    w.target.delete()
+    ask = {"job_access": {"read_mail": ["help@example.com"], "run_now": [gone, w.second.pk]}}
+    got = browser(w.owner).patch(one, ask, content_type=J)
+    assert got.status_code == 200 and got.json()["job_access"]["run_now"] == [w.second.pk]
+    assert browser(w.owner).patch(one, ask, content_type=J).status_code == 422      # no longer held: a mistake

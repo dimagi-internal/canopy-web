@@ -533,6 +533,11 @@ class MailboxProvider:
     def addresses(self, agent) -> list[dict]:
         return agent_addresses(agent)
 
+    def hosted_addresses(self, agent) -> set[str]:
+        routes = (MailRoute.objects.filter(agent=agent, kind=MailRoute.AGENT, enabled=True, workspace=agent.workspace_id)
+                  .exclude(local_part=MailRoute.CATCH_ALL).select_related("domain", "workspace"))
+        return {r.address.lower() for r in routes if route_is_live(r)}
+
     def reply(self, agent, *, thread_id: str, to: str, subject: str = "", body: str) -> str:
         """Reply on one of `agent`'s canopy-hosted threads from the thread's own address
         (`agent_mail.send`). Returns the sent Message-ID; raises `mailbox.ReplyRefused`

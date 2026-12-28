@@ -754,6 +754,7 @@ IDS_ONLY = {  # ids, switches and timestamps; nothing anyone said
     "canopy_sessions.CoachingInclusion",  # a person's yes to coaching one direct turn: who, which turn, when
     "canopy_sessions.SessionSeen",  # who last opened a session, and when
     "harness.TurnAgentToken",
+    "harness.MailboxArrival",  # which mail thread waits for, or went to, a trigger's turn: ids and a count
     # who owns a child, and the dispatcher's one-line reason for a handoff; nothing said in it
     "canopy_sessions.SessionOwnershipEvent",
     # a repository, a pull request number, how it ended and canopy's own refusal; nothing said in it

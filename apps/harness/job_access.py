@@ -11,8 +11,8 @@ anonymous, and only the routes under `/api/job-access/` read it, each asking `ho
 permission. So everything else is refused because it never hears of it, not by a list.
 
 **It lives as long as the run.** The token names the job's turn, and is good only while that turn is
-executing, still that very job, and its schedule still gives the access; so taking it away, or the
-admin who gave it losing the right (`triggers.refusal`), ends it at once. The box holding the turn
+executing on the machine that collected it, still that very job, and its schedule still gives the access; so taking it away, or the
+person who set the job up losing the right to (`triggers.refusal`), ends it at once. The box holding the turn
 collects it (`api_job_access.turn_job_login`), scrubs it from the job's output, and hands it over as
 `$CANOPY_JOB_TOKENS/canopy-login.json`.
 
@@ -69,18 +69,23 @@ def startable(agent) -> list[dict]:
 
 
 def clean(asked, agent, *, own: AgentSchedule | None = None) -> dict:
-    """The access as it is stored. Raises `Invalid` for an address or schedule not this agent's."""
-    asked = asked or {}
+    """The access as it is stored. Raises `Invalid` for an address or schedule not this agent's. What
+    `own` already holds and is no longer there to give (a deleted schedule) is dropped instead: the
+    form cannot show it to be unticked."""
+    asked, held = asked or {}, shape(own) if own is not None else {READ_MAIL: [], RUN_NOW: []}
     if set(asked) - {READ_MAIL, RUN_NOW}:
         raise Invalid("a job can be given only read_mail and run_now")
     addresses = sorted({(a or "").strip().lower() for a in asked.get(READ_MAIL) or []})
-    if missing := [a for a in addresses if a not in mailbox.hosted_addresses(agent)]:
+    hosted = mailbox.hosted_addresses(agent)
+    if missing := [a for a in addresses if a not in hosted and a not in held[READ_MAIL]]:
         raise Invalid(f"{missing[0]!r} is not one of {agent.slug}'s addresses that canopy hosts")
+    addresses = [a for a in addresses if a in hosted]
     schedules = sorted(set(asked.get(RUN_NOW) or []))
+    there = [pk for pk in schedules if (own is None or pk != own.pk) and _target(agent.pk, pk) is not None]
     for pk in schedules:
-        if (own is not None and pk == own.pk) or _target(agent.pk, pk) is None:
+        if pk not in there and pk not in held[RUN_NOW]:
             raise Invalid(f"schedule {pk} is not one of {agent.slug}'s schedules that a job may start")
-    return {k: v for k, v in ((READ_MAIL, addresses), (RUN_NOW, schedules)) if v}
+    return {k: v for k, v in ((READ_MAIL, addresses), (RUN_NOW, there)) if v}
 
 
 def says(schedule: AgentSchedule) -> list[str]:
@@ -128,14 +133,20 @@ def running(turn_id, *, runner_id=None) -> Holder | None:
         return None
     schedule = (AgentSchedule.objects.select_related("agent", "created_by")
                 .filter(pk=ref["schedule_id"], agent_id=turn.agent_id).first())
-    if (schedule is None or (schedule.job, schedule.job_repo) != (turn.job, turn.job_repo)
+    # Nobody recorded as having set it up is nobody answering for it, though the job itself still runs.
+    if (schedule is None or schedule.created_by_id is None or (schedule.job, schedule.job_repo) != (turn.job, turn.job_repo)
             or not any(shape(schedule).values()) or triggers.refusal(schedule) is not None):
         return None
     return Holder(turn, schedule)
 
 
+def _claim(turn: Turn) -> str:
+    """Which machine's run of the turn: one queued again and taken by another is not this one."""
+    return f"{turn.claimed_by_id}@{turn.claimed_at.isoformat() if turn.claimed_at else ''}"
+
+
 def token(holder: Holder) -> str:
-    return signing.dumps({"t": str(holder.turn.pk)}, salt=_SALT)
+    return signing.dumps({"t": str(holder.turn.pk), "c": _claim(holder.turn)}, salt=_SALT)
 
 
 def holder(request) -> Holder | None:
@@ -144,7 +155,8 @@ def holder(request) -> Holder | None:
         said = signing.loads(request.META.get(_META, ""), salt=_SALT, max_age=_MAX_AGE)
     except signing.BadSignature:
         return None
-    return running(said.get("t"))
+    h = running(said.get("t"))
+    return h if h is not None and _claim(h.turn) == said.get("c") else None
 
 
 def run_now(h: Holder, pk: int) -> bool:
@@ -156,8 +168,8 @@ def run_now(h: Holder, pk: int) -> bool:
 
     with transaction.atomic():
         AgentSchedule.objects.select_for_update().filter(pk=pk).first()
-        target = _target(h.schedule.agent_id, pk)
-        if target is None:
+        target, now = _target(h.schedule.agent_id, pk), running(h.turn.pk)
+        if target is None or now is None or not now.may_run_now(pk):   # taken away since it was asked
             raise LookupError(pk)
         occurrences = Turn.objects.filter(agent_id=target.agent_id, origin_ref__schedule_id=target.pk)
         if occurrences.filter(status__in=list(Turn.NON_TERMINAL)).exists() or Turn.keyed(

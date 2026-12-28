@@ -18,6 +18,8 @@ class MailboxProvider(Protocol):
 
     def addresses(self, agent) -> list[dict]: ...
 
+    def hosted_addresses(self, agent) -> set[str]: ...
+
     def reply(self, agent, *, thread_id: str, to: str, subject: str = "", body: str) -> str: ...
 
 
@@ -58,8 +60,9 @@ def addresses(agent) -> list[dict]:
 
 
 def hosted_addresses(agent) -> set[str]:
-    """The agent's addresses whose mail canopy itself receives and keeps, lowercase."""
-    return {a["address"] for a in addresses(agent) if a["backend"] == "ses"}
+    """The addresses whose mail canopy itself receives, keeps and gives to this agent now, lowercase.
+    Not one it only writes from, or that a catch-all happens to serve."""
+    return _provider.hosted_addresses(agent) if _provider is not None else set()
 
 
 def reply(agent, *, thread_id: str, to: str, subject: str = "", body: str) -> str:

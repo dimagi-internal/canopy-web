@@ -260,7 +260,10 @@ def _apply_mailbox(fields: dict, agent, *, current: AgentSchedule | None) -> dic
                               "agent's own turn mode decides")
     if "mailbox_address" in fields or current is None:
         address = (fields.get("mailbox_address") or "").strip().lower()
-        if address not in mailbox.hosted_addresses(agent):
+        if current is not None and address != current.mailbox_address:
+            # Mail waiting at the old address would be told as the new one's.
+            raise InvalidSchedule("a mailbox trigger keeps its address; make another for another address")
+        if current is None and address not in mailbox.hosted_addresses(agent):
             raise InvalidSchedule(f"{address!r} is not one of {agent.slug}'s addresses that canopy hosts")
         others = agent.schedules.filter(kind=AgentSchedule.MAILBOX, mailbox_address=address)
         if others.exclude(pk=current.pk if current else None).exists():
@@ -317,6 +320,18 @@ def _check_may_set_up(user, agent, *, kind: str, turn_mode: str, job: bool = Fal
     needed = triggers.may_set_up(user, agent, kind=kind, turn_mode=turn_mode, job=job)
     if needed is not None:
         raise ScheduleForbidden(agent.slug, required=needed, job=job and needed == "agent admin")
+
+
+def _check_person_behind(user, agent, *, kind: str, gives_login: bool = False) -> None:
+    """Letting strangers' mail start turns, and giving a job a login, are a person's decision: an
+    agent's login that is itself an admin may do it only in a turn of a person who may too."""
+    if kind != AgentSchedule.MAILBOX and not gives_login:
+        return
+    if not Agent.objects.filter(user_id=getattr(user, "pk", None) or 0).exists():
+        return
+    asked = turn_asker.asked_by(user)
+    if asked is None or triggers.may_set_up(asked.user, agent, kind=kind, job=gives_login) is not None:
+        raise ScheduleForbidden(agent.slug, required="agent admin", job=gives_login)
 
 
 def _check_creator_may(schedule: AgentSchedule, fields: dict) -> None:
@@ -529,6 +544,7 @@ def create_schedule(
     fields = _apply_kind(fields, agent)
     _check_may_set_up(user, agent, kind=fields["kind"], turn_mode=fields.get("turn_mode") or "",
                       job=bool(fields.get("job")))
+    _check_person_behind(user, agent, kind=fields["kind"], gives_login=any((fields.get("job_access") or {}).values()))
     _check_cli(agent, fields)
     creator, asked = _creator(user, agent, fields)
     try:
@@ -584,6 +600,8 @@ def update_schedule(
     _check_may_set_up(user, schedule.agent, kind=schedule.kind,
                       turn_mode=fields.get("turn_mode", schedule.turn_mode) or "",
                       job=bool(fields.get("job", schedule.job)))
+    _check_person_behind(user, schedule.agent, kind=schedule.kind, gives_login=(
+        any((fields.get("job_access") or {}).values()) and fields["job_access"] != schedule.job_access))
     _check_creator_may(schedule, fields)
     _check_cli(schedule.agent, fields)
     new_times = any(key in fields and fields[key] != getattr(schedule, key) for key in ("cron", "timezone"))
