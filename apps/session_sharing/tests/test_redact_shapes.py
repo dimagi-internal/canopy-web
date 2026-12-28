@@ -57,6 +57,7 @@ HIDDEN = {
     # Shapes with no `=` or `:` between the name and the value, or with something else between them.
     "yaml env quoted": '- name: DB_PASSWORD\n  value: "{P}"',
     "yaml block": "DB_PASSWORD: |\n  {P}\n",
+    "a password by its short name": "DB_PASS={P}",
     "bracket on one line": "SECRET_KEY = ('{D}')",
     "list on one line": "SECRET_KEY_FALLBACKS = ['{D}']",
     "triple quotes": 'SECRET_KEY = """{D}"""',
