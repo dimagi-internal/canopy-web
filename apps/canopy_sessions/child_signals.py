@@ -320,6 +320,8 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
         return _close_if_done(child)
     if reports:
         return None  # it told its parent where it stands this turn
+    if not child.parent_session_id:
+        return None  # nobody to tell: an agent may start one from no conversation (`ownership.for_create`)
     if sensitivity.is_sensitive(child):
         # Its words cannot be read, so "idle" cannot be told from a laptop turn that has only just
         # started its session: it is left to the reaper, as before.

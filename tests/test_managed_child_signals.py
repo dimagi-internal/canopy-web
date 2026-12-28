@@ -162,6 +162,16 @@ def test_closing_the_child_withdraws_what_its_parent_has_not_started_on(w, djang
     assert str(other.pk) in left.prompt
 
 
+def test_a_managed_session_with_no_parent_going_quiet_tells_nobody(w):
+    child = _managed_child(w)
+    Session.objects.filter(pk=child.pk).update(parent_session=None)
+    _reply(child, "All done here.")
+    turn = _child_turn(child, Turn.DONE)
+    Turn.objects.filter(pk=turn.pk).update(finished_at=timezone.now(), result_note="All done here.")
+    child_signals._on_reply(child.pk)       # raised: there is no parent to look for unread notices in
+    assert not Turn.objects.filter(initiator_via=child_signals.VIA_IDLE).exists()
+
+
 def test_a_newer_quiet_turn_replaces_the_notice_its_parent_has_not_read(w, django_capture_on_commit_callbacks):
     child, other = _managed_child(w), _managed_child(w)
     for c, index, said in ((other, 1, "Other work."), (child, 1, "First answer."), (child, 3, "Second answer.")):
