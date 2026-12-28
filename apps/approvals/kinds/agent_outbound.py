@@ -21,7 +21,7 @@ from apps.harness import services as harness
 from apps.harness.dispatch_marker import stamp_dispatched
 from apps.harness.session_ownership import own
 
-from . import Described, Kind, KindError, register
+from . import Described, Kind, KindError, register, user_by_email
 from .agent_admin import agent_recipients
 from .workspace_members import _email
 
@@ -37,9 +37,10 @@ class Params(StrictModel):
     what: str = Field(min_length=1, max_length=500)
     #: Where it goes: a site, URL, address or channel ("https://games.example/space-cats").
     target: str = Field(default="", max_length=300)
-    #: The person who asked for it, when it is not the approver: they never approve their own, and the
-    #: agent tells them once it is done.
-    asked_by: str = ""
+    #: The agent tells them once it is done.
+    asked_by: str = Field(default="", description=(
+        "Email of the person who asked, only when they are not the approver: nobody approves their own "
+        "request, so leave it out when the agent's owner or admin who will approve is the one who asked."))
 
 
 def _agent(slug: str) -> Agent:
@@ -82,6 +83,13 @@ class AgentOutbound(Kind):
         if d.about_email and (user.email or "").lower() == d.about_email:
             return False
         return _agent(p.agent).is_admin(user)
+
+    def own_request(self, p: Params, d: Described) -> str:
+        user = user_by_email(d.about_email)
+        if user is None or not _agent(p.agent).is_admin(user):
+            return ""
+        return (f"{d.about_email} is named as asked_by, and nobody approves their own request; leave asked_by "
+                "out when the approver is the one who asked")
 
     def recipients(self, p: Params, d: Described) -> list:
         return agent_recipients(_agent(p.agent), self.approvers(p, d))

@@ -72,9 +72,13 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
     if for_email:
         for_user = next((u for u in approvers if (u.email or "").lower() == for_email.strip().lower()), None)
         if for_user is None:
-            raise ApprovalError(f"{for_email} cannot approve this kind of request ({k.needs})", 422)
+            about = for_email.strip().lower() == described.about_email.lower()
+            why = (about and k.own_request(p, described)) or k.needs
+            raise ApprovalError(f"{for_email.strip()} cannot approve this kind of request ({why})", 422)
     if not approvers:
-        raise ApprovalError(f"nobody can approve this: {k.label.lower()} needs {k.needs}", 422)
+        why = k.own_request(p, described) if described.about_email else ""
+        raise ApprovalError(f"nobody can approve this: {k.label.lower()} needs {k.needs}"
+                            + (f" ({why})" if why else ""), 422)
     session = session or caller_session()
     ttl = min(dt.timedelta(hours=expires_in_hours), MAX_TTL) if expires_in_hours else DEFAULT_TTL
     try:
