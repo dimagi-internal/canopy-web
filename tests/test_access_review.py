@@ -15,6 +15,7 @@ from scripts import access_review as ar
 from scripts.ci_local import workflow
 
 ROOT = Path(__file__).resolve().parents[1]
+TEMPLATE = "deploy/aws/canopy-web.cfn.yaml"
 RULE = "apps/things/access.py"
 OPEN = "def may_read(user, thing):\n    return thing.owner == user\n"
 WIDER = "def may_read(user, thing):\n    return thing.owner == user or user.is_staff\n"
@@ -48,11 +49,126 @@ def _changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
      "class A:\n    @property\n    def x(self): return 2\n    @x.setter\n    def x(self, v): return 1\n", ["A.x"]),
     ("apps/things/access/__init__.py", OPEN, WIDER, ["may_read"]),
     ("apps/api/route_gates.py", "HAND_TOOL_GATES = {'t': ('member',)}\n",
-     "HAND_TOOL_GATES = {'t': ('anonymous',), 'new': ('member',)}\n", ["@gate of tool t"]),
+     "HAND_TOOL_GATES = {'t': ('anonymous',), 'new': ('own',)}\n", ["@gate of tool t"]),
+    # By the other names this code gives the question:
+    *(("apps/things/services.py", "", f"def {name}(user): ...\n", [name]) for name in (
+        "visible", "_visible", "visible_to", "_history_visible", "_visible_slugs", "_runner_visibility_q", "readable",
+        "_readable_or_404", "readable_q", "_editable", "_require_superuser", "_require_canopy_admin", "_require_manage",
+        "require_workspace_editor", "_manager", "_allowed", "allowed_domains", "is_allowed", "allows_tool",
+        "_is_member", "is_tree_admin", "_capability_admin", "creator_administers", "holds_role", "_check_creator_may",
+        "agent_may_use", "_own_view_or_404", "_get_owned_or_403", "_authority", "_owner_or_superuser",
+        "refuse_auto_unless_admin", "tool_allowed", "_authenticate_caller_token", "_editor_slugs", "has_access", "_require_owner",
+        "is_authorized", "has_permission")),
+    *(("apps/things/services.py", "", f"def {name}(user): ...\n", []) for name in (
+        "refusal", "_refuse_too_long", "grants_url", "unanswered_q", "_run_or_404", "require_key", "_owner_name",
+        "invisible", "disallowed_words", "_reply_may_be_landing", "machine_scan")),
+    # A new route or tool with nothing narrower than being there:
+    *(("apps/things/api.py", "", f"@r.get('/')\n@gate({labels}, kind='x')\ndef v(request): ...\n", ["@gate of v"])
+      for labels in ("'member'", "'anonymous'", "'authenticated'", "'token-link'", "'signed-link'",
+                     "'member', 'app-guest'", "'anonymous', 'own'")),
+    *(("apps/things/api.py", "", f"@r.get('/')\n@gate({labels})\ndef v(request): ...\n", [])
+      for labels in ("'agent.work'", "'self'", "'member', 'session-acl'")),
+    ("apps/api/route_gates.py", "HAND_TOOL_GATES = {}\n",
+     "HAND_TOOL_GATES = {'a': (('member',), 'read'), 'b': (('caller-token',), 'read')}\n", ["@gate of tool a"]),
+    # A gate that is not a literal, and what its names are bound to:
+    *(("apps/things/api.py", before, f"{before}@r.get('/')\n{gate}def v(request): ...\n", ["@gate of v"])
+      for before, gate in (("own = gate('own')\n", "@own\n"), ("OWN = 'own'\n", "@gate(OWN)\n"), ("", "@gate(*OWN)\n"),
+                           ("", "@gate('own', **HOW)\n"), ("", ""))),
+    ("apps/things/api.py", "OWN = 'own'\n@r.get('/')\n@gate(OWN)\ndef v(request): ...\n",
+     "OWN = 'member'\n@r.get('/')\n@gate(OWN)\ndef v(request): ...\n", ["@gate of v"]),
+    ("apps/things/api.py", "from a import own as g\n@r.get('/')\n@g\ndef v(request): ...\n",
+     "from a import any as g\n@r.get('/')\n@g\ndef v(request): ...\n", ["@gate of v"]),
+    # The rest of who gets to a view: its route's `auth=`, its router's, its other guards:
+    ("apps/things/api.py", "@r.get('/')\n@gate('own')\ndef v(request): ...\n",
+     "@r.get('/', auth=None)\n@gate('own')\ndef v(request): ...\n", ["@gate of v"]),
+    ("apps/things/api.py", "", "@r.get('/', auth=None)\n@gate('host')\ndef v(request): ...\n", ["@gate of v"]),
+    ("apps/things/api.py", "r = Router(auth=session)\n", "r = Router(auth=None)\n", ["@gate of router r"]),
+    ("apps/things/api.py", "r = Router(auth=session)\n", "r = Router()\n", ["@gate of router r"]),
+    ("apps/things/api.py", "r = Router(auth=session)\n", "r = Router(auth=loose)\n", ["@gate of router r"]),
+    ("apps/things/api.py", "", "r = Router(auth=None)\n", ["@gate of router r"]),
+    ("apps/things/api.py", "r = Router(auth=session)\n", "r = Router(auth=session, tags=['a'])\n", []),
+    ("apps/things/api.py", "r = Router(auth=session)\n", "", []),
+    ("apps/api/api.py", "", "r.auth = loose\n", ["r.auth"]),
+    ("apps/api/api.py", "api.add_router('/a', r)\n", "api.add_router('/a', r, auth=loose)\n", ["auth of add_router"]),
+    ("apps/api/api.py", "", "api.add_router('/a', r)\n", []),
+    ("apps/things/api.py", "", "r = Router(auth=session)\n", []),
+    ("apps/things/views.py", "@login_required\ndef v(request): ...\n", "def v(request): ...\n", ["@gate of v"]),
+    ("apps/things/views.py", "@login_required\n@never_cache\ndef v(request): ...\n", "@login_required\ndef v(request): ...\n", []),
+    ("apps/things/views.py", "@login_required\ndef v(request): ...\n", "", []),
+    # A rule that declares a gate and is no route:
+    ("apps/things/api.py", "@gate('own')\ndef may_read(a): return a.ok\n", "@gate('own')\ndef may_read(a): return True\n",
+     ["may_read"]),
+    ("apps/things/api.py", "@r.get('/')\n@gate('own')\ndef may_read(a): return a.ok\n",
+     "@r.get('/')\n@gate('own')\ndef may_read(a): return True\n", ["may_read"]),
+    # Two routers in one file with the same path:
+    ("apps/things/api.py", "@r.get('/')\n@gate('own')\ndef v(request): ...\n@s.get('/')\n@gate('self')\ndef w(request): ...\n",
+     "@r.get('/')\n@gate('agent.work')\ndef x(request): ...\n@s.get('/')\n@gate('self')\ndef w(request): ...\n",
+     ["@gate of x"]),
+    # The constants of a file listed for some of its names:
+    ("apps/workspaces/access_requests.py", "AUTO_APPROVE_ROLES = (V,)\n", "AUTO_APPROVE_ROLES = (V, E)\n", ["AUTO_APPROVE_ROLES"]),
+    ("apps/tokens/middleware.py", "MINTING_CREDENTIALS = {'a'}\n", "MINTING_CREDENTIALS = {'a', 'b'}\n", ["MINTING_CREDENTIALS"]),
+    ("apps/tokens/middleware.py", "LIFETIME = 1\n", "LIFETIME = 2\n", []),
+    ("apps/canopy_sessions/consumers.py", "_EDIT_ROLES = {O}\n", "_EDIT_ROLES = {O, V}\n", ["_EDIT_ROLES"]),
+    ("apps/host_grants/self_host.py", "PAGE_SCOPES = {}\n", "PAGE_SCOPES = {'a': ('b',)}\n", ["PAGE_SCOPES"]),
+    ("config/urls.py", "urlpatterns = [a]\n", "urlpatterns = [a, b]\n", ["urlpatterns"]),
+    ("config/asgi.py", "ws = Checked(app)\n", "ws = app\n", ["ws"]),
+    # A file imported in place of a module the check uses:
+    ("scripts/json.py", "", "def loads(s): ...\n", ["(imported in place of another module)"]),
+    ("scripts/yaml/__init__.py", "", "def load(s): ...\n", ["(imported in place of another module)"]),
+    ("scripts/pre_push.py", "", "import json\n", []),
+    # A gate altered as its view is renamed, found by its route:
+    ("apps/things/api.py", "@r.get('/{a}/')\n@gate('own')\ndef v(request): ...\n",
+     "@r.get('/{b}/')\n@gate('agent.work')\ndef w(request): ...\n", ["@gate of w"]),
+    ("apps/things/api.py", "@r.api_operation(['GET', 'POST'], '/')\n@gate('own')\ndef v(request): ...\n",
+     "@r.post('/')\n@gate('agent.work')\ndef w(request): ...\n", ["@gate of w"]),
+    ("apps/things/api.py", "@r.get('/a')\n@gate('own')\ndef v(request): ...\n@r.get('/b')\n@gate('self')\ndef w(r): ...\n",
+     "@r.get('/a')\n@r.get('/b')\n@gate('self')\ndef w(r): ...\n", ["@gate of w"]),  # taken over by one already there
+    ("apps/things/api.py", "@r.get('/')\n@gate('member')\ndef v(request): ...\n",
+     "@r.get('/')\n@gate('member')\ndef w(request): ...\n", []),
+    ("apps/things/api.py", "@r.get('/')\n@gate('own')\ndef v(request): ...\n",
+     "@r.post('/')\n@gate('agent.work')\ndef w(request): ...\n", []),
+    # The settings that decide who gets in:
+    ("config/settings/base.py", "AUTH_ALLOWED_EMAIL_DOMAIN = env('A', default='a.org')\n",
+     "AUTH_ALLOWED_EMAIL_DOMAIN = env('A', default='a.org,b.org')\n", ["AUTH_ALLOWED_EMAIL_DOMAIN"]),
+    ("config/settings/production.py", "AGENT_LOGIN_DOMAINS = []\n", "", ["AGENT_LOGIN_DOMAINS"]),
+    ("config/settings/base.py", "", "if DEBUG:\n    REQUIRE_AUTH = False\n", ["REQUIRE_AUTH"]),
+    ("config/settings/base.py", "", "ALLOWED_HOSTS.append('x')\n", ["ALLOWED_HOSTS"]),
+    ("config/settings/base.py", "MIDDLEWARE = ['a.b.C', 'apps.common.middleware.LoginRequiredMiddleware']\n",
+     "MIDDLEWARE = ['a.b.C']\n", ["MIDDLEWARE"]),
+    ("config/settings/base.py", "MIDDLEWARE = ['apps.common.middleware.LoginRequiredMiddleware']\n",
+     "MIDDLEWARE = ['a.b.C', 'apps.common.middleware.LoginRequiredMiddleware']\n", []),
+    ("config/settings/base.py", "MIDDLEWARE = ['a.b.C']\n", "MIDDLEWARE = ['apps.things.open.LetIn', 'a.b.C']\n", ["MIDDLEWARE"]),
+    ("config/settings/base.py", "MIDDLEWARE = ['apps.a.B', 'apps.c.D']\n", "MIDDLEWARE = ['apps.c.D', 'apps.a.B']\n", []),
+    *(("config/settings/base.py", "", f"{name} = 1\n", [name]) for name in (
+        "CANOPY_AWS_ROLES", "_AWS_READ_NEVER", "CANOPY_AWS_SEALED_ONLY_ROLES", "CANOPY_APP_JOB_AWS_ROLES", "DEBUG",
+        "SESSION_COOKIE_SAMESITE", "_passkey_origins")),
+    ("config/settings/base.py", "", "SESSION_SETTLE_TICK_S = 1\n", []),
+    ("config/settings/test.py", "", "REQUIRE_AUTH = False\n", []),
+    (TEMPLATE, 'E:\n  - { Name: AUTH_ALLOWED_EMAIL_DOMAIN, Value: "a.org" }\n  - { Name: PORT, Value: "1" }\n',
+     'E:\n  - { Name: AUTH_ALLOWED_EMAIL_DOMAIN, Value: "a.org,b.org" }\n  - { Name: PORT, Value: "2" }\n',
+     ["AUTH_ALLOWED_EMAIL_DOMAIN"]),
+    *((TEMPLATE, "", f"E:\n{entry}", ["REQUIRE_AUTH"]) for entry in (
+        "  - Name: REQUIRE_AUTH\n    Value: 'false'\n", '  - { "Name": "REQUIRE_AUTH", "Value": "false" }\n',
+        "  - { Value: 'false', Name: REQUIRE_AUTH }\n", "  - !If [A, { Name: REQUIRE_AUTH, Value: !Ref B }, !Ref C]\n")),
+    (TEMPLATE, 'E:\n  - { Name: ALLOWED_HOSTS, Value: "{a},b" }\n', 'E:\n  - { Name: ALLOWED_HOSTS, Value: "{a},*" }\n', ["ALLOWED_HOSTS"]),
+    (TEMPLATE, "Parameters: { H: { Default: a } }\nE: [{ Name: ALLOWED_HOSTS, Value: !Ref H }]\n",
+     "Parameters: { H: { Default: b } }\nE: [{ Name: ALLOWED_HOSTS, Value: !Ref H }]\n", ["ALLOWED_HOSTS"]),
+    (TEMPLATE, "E: [{ Name: DJANGO_SETTINGS_MODULE, Value: a }]\n", "E: [{ Name: DJANGO_SETTINGS_MODULE, Value: b }]\n",
+     ["DJANGO_SETTINGS_MODULE"]),
+    ("Dockerfile", "ENV A=1 DJANGO_SETTINGS_MODULE=a\n", "ENV A=1 DJANGO_SETTINGS_MODULE=b\n", ["DJANGO_SETTINGS_MODULE"]),
+    ("Dockerfile", "ENV A=1\n", "# DJANGO_SETTINGS_MODULE=b\nENV A=2\n", []),
+    ("deploy/aws/canopy-web-task-role.cfn.yaml", "Resources: { R: { Type: 'AWS::IAM::Role', P: [a] }, L: { Type: 'AWS::Logs::X' } }\n",
+     "Resources: { R: { Type: 'AWS::IAM::Role', P: ['*'] }, L: { Type: 'AWS::Logs::Y' } }\n", ["R"]),
+    *((f"{folder}/x.cfn.yaml", "Resources: { K: { Type: 'AWS::KMS::Key', KeyPolicy: { Statement: [a] } } }\n",
+       "Resources: { K: { Type: 'AWS::KMS::Key', KeyPolicy: { Statement: [b] } } }\n", found)
+      for folder, found in (("deploy/ci-burst", ["K"]), ("runner/ec2", ["K"]), ("sdk/tests/a", []))),
+    ("runner/ec2/x.cfn.yaml", "", "Resources: { T: { Type: 'AWS::ECS::TaskDefinition', Env: 'Statement timeout' } }\n", []),
+    ("runner/ec2/x.cfn.yaml", "", "Resources: { P: { Type: 'AWS::Lambda::Permission', Principal: '*' } }\n", ["P"]),
     # Not a rule changed:
     (RULE, "from a import b\n", "from a import b, c, d as e\n", []),
     (RULE, OPEN, "# why\ndef may_read(user, thing):\n    '''Words.'''\n    return thing.owner == user\n", []),
-    ("apps/things/api.py", "", "@gate('member')\ndef v(request): ...\n", []),  # a new route
+    ("apps/things/api.py", "", "@gate('own')\ndef v(request): ...\n", []),  # a new route
+    ("apps/things/api.py", "", "@r.get('/')\n@gate('own')\ndef visible(request): ...\n", []),  # a view, judged by its gate
     ("apps/things/api.py", "@gate('own', kind='turn')\ndef v(request): ...\n",
      "@gate('own', kind='content')\ndef v(request):\n    return 2\n", []),
     ("apps/things/services.py", "def maybe_sweep(): ...\n", "def maybe_sweep(): return 1\n", []),
@@ -74,6 +190,52 @@ def test_a_gate_loosened_as_its_view_moves_is_a_change():
     a, b = "apps/things/api.py", "apps/things/api_two.py"
     assert _changed({a: old}, {a: "", b: new}) == [f"{b}: @gate of v"]
     assert _changed({a: old}, {a: "", b: old}) == []
+
+
+def test_a_route_that_moves_and_is_renamed_keeps_its_gate_or_is_a_change():
+    route = "@r.get('/{a}/x')\n@gate('own')\ndef v(request): ...\n"
+    renamed = route.replace("def v", "def w")
+    a, b, elsewhere = "apps/things/api.py", "apps/things/api_two.py", "apps/others/api.py"
+    assert _changed({a: route}, {a: "", b: renamed}) == []
+    assert _changed({a: route}, {a: "", b: renamed.replace("own", "agent.work")}) == [f"{b}: @gate of w"]
+    assert _changed({a: route}, {a: "", elsewhere: renamed.replace("own", "agent.work")}) == []
+
+
+@pytest.mark.parametrize("alter,found", [
+    (lambda t: re.sub(r"      - name: A changed access rule.*?python -P scripts/access_review\.py\n", "", t, flags=re.S), ["pr-fast-checks", "test-backend-gate"]),
+    (lambda t: t.replace("python -P scripts/access_review.py", "python -P scripts/access_review.py || true"), ["pr-fast-checks"]),
+    (lambda t: t.replace("\njobs:\n", "\ndefaults:\n  run:\n    shell: bash {0}\njobs:\n", 1), ["pr-fast-checks"]),
+    (lambda t: t.replace("\njobs:\n", "\nenv:\n  GITHUB_EVENT_NAME: push\njobs:\n", 1), ["pr-fast-checks"]),
+    (lambda t: t.replace("  pull_request:\n", "  pull_request:\n    paths-ignore: ['apps/**']\n", 1), ["pr-fast-checks"]),
+    (lambda t: t.replace("    name: PR fast checks\n", "    name: PR fast checks\n    defaults: { run: { shell: 'bash {0}' } }\n"),
+     ["pr-fast-checks"]),
+    (lambda t: re.sub(r"(    name: PR fast checks\n.*?        with:\n)", r"\1          ref: main\n", t, count=1, flags=re.S),
+     ["pr-fast-checks"]),
+    (lambda t: re.sub(r"(    name: PR fast checks\n.*?    steps:\n)", r"\1      - run: echo x > scripts/access_review.py\n", t, count=1,
+                      flags=re.S), ["pr-fast-checks"]),
+    (lambda t: t.replace("test-e2e, pr-fast-checks,", "test-e2e,"), ["test-backend-gate"]),
+    (lambda t: t.replace("run: uv run python manage.py check\n", "run: uv run python manage.py check --deploy\n"), []),
+])
+def test_taking_the_check_out_of_ci_is_a_change(alter, found):
+    text = (ROOT / ar.WORKFLOW).read_text()
+    assert alter(text) != text
+    assert _changed({ar.WORKFLOW: text}, {ar.WORKFLOW: alter(text)}) == [f"{ar.WORKFLOW}: CI job {j}" for j in found]
+
+
+@pytest.mark.guard
+def test_what_the_check_looks_for_outside_the_apps_is_there():
+    """The names it knows are this repository's: a renamed setting or gate is renamed there too."""
+    from apps.api.route_gates import VOCABULARY
+
+    assert ar.WEAK_GATES <= VOCABULARY
+    role = "deploy/aws/canopy-web-task-role.cfn.yaml"
+    here = {p: ar.rules_in(p, (ROOT / p).read_text()) for p in (
+        "config/settings/base.py", TEMPLATE, role, ar.IMAGE, ar.WORKFLOW)}
+    assert {"AUTH_ALLOWED_EMAIL_DOMAIN", "AGENT_LOGIN_DOMAINS", "REQUIRE_AUTH", "MIDDLEWARE"} <= here["config/settings/base.py"].keys()
+    assert "LoginRequiredMiddleware" in here["config/settings/base.py"]["MIDDLEWARE"]
+    assert {"AUTH_ALLOWED_EMAIL_DOMAIN", "DJANGO_SETTINGS_MODULE"} <= here[TEMPLATE].keys()
+    assert "TaskRole" in here[role] and "DJANGO_SETTINGS_MODULE" in here[ar.IMAGE]
+    assert here[ar.WORKFLOW].keys() == {"CI job pr-fast-checks", "CI job test-backend-gate"}
 
 
 def test_a_file_that_does_not_parse_is_named():
@@ -103,12 +265,17 @@ def _tests_there(monkeypatch):
 
 def _body(mark: str | None = None, items: tuple[str, ...] | None = None, who: str = "a fresh agent") -> str:
     items = items if items is not None else (
-        "Tried: reading it as a viewer over the list route → refused: 404 from the same rule",
+        "Tried: may_read as a viewer over the list route → refused: 404 from the same rule",
         "Tried: the socket with a null owner -> refused: the connection closes with 4403",
         "Tried: the MCP tool as another workspace's admin → gap: it answered; fixed: the tool asks the rule, "
         "test_x holds it")
     return (f"What this does.\r\n\r\n## {ar.HEADING}\nFingerprint: `{mark or ar.fingerprint(RULES)}`\nReviewed by: {who}\n"
             + "\n".join(f"- {i}" for i in items) + "\n\n## Tests\n- Tried: this belongs to another section\n")
+
+
+THREE = ("Tried: may_read as a viewer over the list route → refused: 404 from the rule",
+         "Tried: the socket with a null owner → refused: the connection closes with 4403",
+         "Tried: an agent acting for a person of another workspace → refused: 403 as before")
 
 
 def test_a_review_of_the_rules_as_they_are_holds():
@@ -117,6 +284,17 @@ def test_a_review_of_the_rules_as_they_are_holds():
 
 @pytest.mark.parametrize("body,said", [
     ("", "no `## Access rule review` section"),
+    (_body(items=tuple(i.replace("may_read", "may_write") for i in THREE)), "no attempt names may_read"),
+    (_body(items=tuple(f"{i} by may_read" for i in (x.replace("may_read", "it") for x in THREE))), "no attempt names may_read"),
+    (_body(items=tuple(f"Tried: may_read as a viewer by way {n} → refused: 404 from the rule" for n in "one two three".split())),
+     "1 way(s)"),
+    (_body(items=("Tried: the list route as a viewer → refused: 404 from the rule, though nobody ran it",)), "not done"),
+    (_body(items=("Tried: the list route as a viewer → refused: 404 by may_read; I did not run this",)), "not done"),
+    (_body().replace("\n\n## Tests", "\n```\n- Tried: the tool as another's admin → gap: it answered with all\n```\n\n## Tests"),
+     "still open, in a block of code"),
+    (_body().replace("\n\n## Tests", "\n~~~\n- Gap: the socket lets a guest in\n~~~\n\n## Tests"), "still open, in a block of code"),
+    ("```\n" + _body() + "\n```", "no `## Access rule review` section"),
+    (_body().replace("- Tried:", "~~~\n- Tried:", 1).replace("\n\n## Tests", "\n~~~\n\n## Tests"), "0 way(s)"),
     ("I will have the access rule review done after release.", "no `## Access rule review` section"),
     (f"<!-- {_body()} -->", "no `## Access rule review` section"),
     (_body(mark="0123456789ab"), "earlier version"),
@@ -149,6 +327,7 @@ def test_what_is_not_a_review(body, said):
     lambda b: b.replace("- Tried:", "### Attempts\n\n- Tried:", 1),
     lambda b: b.replace("refused: 404", "refused (404): not found"),
     lambda b: b.replace("test_x holds it", "test_x holds it\n  - and the socket the same"),
+    lambda b: b.replace("test_x holds it", "test_x holds it\n  ```\n  404\n  ```"),
 ])
 def test_the_same_review_written_another_way_holds(change):
     assert ar.problems(change(_body()), RULES) == []
@@ -163,15 +342,17 @@ def test_the_same_review_written_another_way_holds(change):
         "refused: probably 404 from the rule", "refused: n/a, the code reads fine", "refused (not tried): it would return 404",
         "refused: not attempted, the code reads fine", "refused: untested but should be 404",
         "refused: didn't run it, by reading only", "refused: skipped, same as the one above",
-        "refused: would be refused by may_read I think", "refused: ................")),
+        "refused: would be refused by may_read I think", "refused: ................",
+        "refused: 404, but it was never tested", "refused: 404 says the code, we didn't actually run it",
+        "refused: 404 by inspection", "refused: 404, in theory", "refused: 404, not executed", "refused: 404 (not verified)",
+        "refused: 404, though no test was run")),
     *((w, True) for w in (
-        "refused: 403, and the request stays pending", "refused: the write is not run and the row is as before",
+        "refused: 403, and the request stays pending", "refused: 403, I ran it twice", "refused: the write is not run and the row is as before",
         "gap: it answered; fixed in 1a2b3c4, test_x holds it", "gap: it answered. Fixed by asking the rule in the tool (test_x)",
         "gap (fixed): it answered; an empty role now grants nothing, test_x", "refused: expected 403, got 403 as before")),
 ])
 def test_what_came_back_is_a_result(came_back, ok):
-    more = tuple(f"Tried: reading it as a viewer by way {n} → refused: 404 from the rule" for n in "one two three".split())
-    body = _body(items=(f"Tried: the tool as another workspace's admin → {came_back}", *more))
+    body = _body(items=(f"Tried: the tool as another workspace's admin → {came_back}", *THREE))
     assert (ar.problems(body, RULES) == []) is ok
 
 
@@ -185,6 +366,33 @@ def test_a_test_is_looked_for_in_the_repository(monkeypatch):
     monkeypatch.undo()
     assert ar._is_a_test("test_a_test_is_looked_for_in_the_repository")
     assert not ar._is_a_test("test_" + "nowhere_at_all")
+
+
+def test_every_changed_rule_is_named_in_an_attempt():
+    """So a review of other rules, given this one's fingerprint, is refused; it need not take a line each."""
+    more = {**RULES, "apps/things/api.py: @gate of list_things": "", f"{RULE}: class Reach": "", f"{RULE}: import ok": "",
+            f"{RULE}: A._may_close": "", ".github/workflows/ci.yml: CI job pr-fast-checks": ""}
+    (said,) = ar.problems(_body(ar.fingerprint(more)), more)
+    assert "no attempt names Reach, _may_close, access.py, list_things, pr-fast-checks" in said
+    line = "Tried: Reach, _may_close, list_things and access.py's import with no owner → refused: 404 each"
+    other = "Tried: a run with pr-fast-checks skipped by its own condition → refused: the required job fails"
+    items = ("Tried: may_read as a viewer over the list route → refused: 404 from the same rule", line, other)
+    assert ar.problems(_body(ar.fingerprint(more), items), more) == []
+
+
+def test_a_name_changed_in_two_files_is_named_with_its_file():
+    rules = {"apps/a/api.py: may_read": "", "apps/b/api.py: may_read": "", "apps/a/x.py: @gate of v": ""}
+    assert ar.to_name(rules) == [("may_read", "a/api.py"), ("may_read", "b/api.py"), ("v",)]
+    items = (THREE[0].replace("may_read", "may_read of a/api.py and v"), *THREE[1:])
+    assert ["no attempt names may_read in b/api.py:" in p for p in ar.problems(_body(ar.fingerprint(rules), items), rules)] == [True]
+    items = (items[0], THREE[1].replace("null owner", "null owner (may_read, apps/b/api.py)"), THREE[2])
+    assert ar.problems(_body(ar.fingerprint(rules), items), rules) == []
+
+
+@pytest.mark.parametrize("rule,name", [("LEVELS['a b']", "LEVELS"), ("LEVELS['']", "LEVELS"), ("[a, b]", "access.py"),
+                                       ("(expr)", "access.py"), ("A.x", "x")])
+def test_what_an_attempt_calls_a_rule_is_never_empty(rule, name):
+    assert ar.called(f"{RULE}: {rule}") == name
 
 
 def test_a_rule_changed_after_its_review_needs_another():
@@ -274,6 +482,8 @@ def test_the_required_check_waits_for_it():
     (step,) = [s for s in jobs["pr-fast-checks"]["steps"] if "scripts/access_review.py" in str(s.get("run", ""))]
     assert step["if"] == "always()"  # said beside whatever else fails, not after it is fixed
     assert "GH_TOKEN" in step["env"]
+    assert "python -P scripts/" in step["run"]  # nothing beside the script is imported in place of a module it uses
+    assert step["run"].startswith("git diff --exit-code HEAD -- scripts/access_review.py\n")  # nor was it altered on the way
     assert "pr-fast-checks" in jobs["test-backend-gate"]["needs"]
     checkout = jobs["pr-fast-checks"]["steps"][0]
     assert checkout["with"]["fetch-depth"] == 0  # it compares with where the branch left main
