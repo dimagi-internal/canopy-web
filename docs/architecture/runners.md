@@ -363,6 +363,10 @@ Canopy is opt-in per repo, and the choice is part of the person's account
   enrolling a box in a second tree carries no repo there. `Runner.offers_project_in(repo, workspace)` is the
   question for repo work (held, opted in, assigned); a chosen box asks `project_assigned_to`
   (`canopy_sessions.placement`). It does not touch mirroring, usage, or an agent's repo.
+- **Each repo is one GitHub `owner/name`** (`ProjectOptIn.repos`), said by the person there; no organisation is a
+  default. A laptop works in its own checkout. A cloud box fetches that address, sent with the claim
+  (`ClaimedTurnOut.project_repo`), as the turn's own GitHub identity, and takes no work in a repo without one
+  (`Runner.project_repo_refusal`). `RepoIdentity` lends an identity only inside its agent's organisation.
 - **What a person sees of a box's repos** is `runner_repos.annotate_for_caller`: to someone who does not
   administer the box, `capabilities["projects"]` and `GET /runners/{id}/projects` show only repos it offers in
   their workspaces, so `capabilities["projects"]` is never a list of what someone can start.

@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import socket
+import sys
 import time
 
 import pytest
@@ -301,9 +302,13 @@ def _runner_owners_use_canopy_everywhere():
 
 
 @pytest.fixture(autouse=True)
-def _explicit_opt_in(request):
+def _explicit_opt_in(request, monkeypatch):
+    """Without the mark a cloud box can also fetch any repo it is given; whose repo each one is
+    (`Runner.project_repo_refusal`) is part of the opt-in, and tested with it."""
     global _runner_owners_opt_in
     _runner_owners_opt_in = not request.node.get_closest_marker("explicit_opt_in")
+    if _runner_owners_opt_in and (models := sys.modules.get("apps.harness.models")) is not None:
+        monkeypatch.setattr(models.Runner, "project_repo_refusal", lambda self, project: None)
     yield
     _runner_owners_opt_in = True
 

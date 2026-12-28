@@ -20,6 +20,7 @@ export function CanopyProjectsPanel() {
   const [everything, setEverything] = useState(false)
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [assigned, setAssigned] = useState<Record<string, string[]>>({})
+  const [addresses, setAddresses] = useState<Record<string, string>>({})
   const [extra, setExtra] = useState('')
   const [saving, setSaving] = useState(false)
   const [justSaved, setJustSaved] = useState(false)
@@ -30,6 +31,7 @@ export function CanopyProjectsPanel() {
     setEverything(p.everything)
     setChosen(new Set(p.projects))
     setAssigned(p.repo_workspaces)
+    setAddresses(p.repo_addresses)
   }
 
   useEffect(() => {
@@ -49,7 +51,8 @@ export function CanopyProjectsPanel() {
     everything !== saved.everything ||
     chosen.size !== saved.projects.length ||
     saved.projects.some((p) => !chosen.has(p)) ||
-    JSON.stringify(sortedEntries(assigned)) !== JSON.stringify(sortedEntries(saved.repo_workspaces))
+    JSON.stringify(sortedEntries(assigned)) !== JSON.stringify(sortedEntries(saved.repo_workspaces)) ||
+    repos.some((r) => (addresses[r] ?? '').trim() !== (saved.repo_addresses[r] ?? ''))
 
   const toggle = (repo: string) => {
     const next = new Set(chosen)
@@ -59,8 +62,10 @@ export function CanopyProjectsPanel() {
   }
 
   const add = () => {
-    const name = extra.trim()
+    const typed = extra.trim()
+    const name = typed.slice(typed.lastIndexOf('/') + 1)
     if (!name) return
+    if (typed !== name) setAddresses({ ...addresses, [name]: typed })
     setChosen(new Set([...chosen, name]))
     setExtra('')
   }
@@ -70,7 +75,7 @@ export function CanopyProjectsPanel() {
     setError(null)
     setJustSaved(false)
     try {
-      load(await setCanopyProjects(everything, [...chosen], assigned))
+      load(await setCanopyProjects(everything, [...chosen], assigned, addresses))
       setJustSaved(true)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'could not save')
@@ -94,6 +99,10 @@ export function CanopyProjectsPanel() {
           A repo chat runs only in the workspaces you pick for its repo, and the ones below them.
           People in a workspace can run chats in a repo assigned there on your machine if the
           workspace&apos;s runner order lists it.
+        </p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Say which GitHub repo each one is, as owner/name, so a cloud machine can fetch it. One with
+          none works only on your own computers.
         </p>
       </div>
       <fieldset className="space-y-1 text-[13px] text-foreground" disabled={saving}>
@@ -137,11 +146,19 @@ export function CanopyProjectsPanel() {
                       data-testid={`canopy-project-${repo}`}
                     />
                   )}
-                  <span className="truncate font-mono">{repo}</span>
+                  <span className="truncate font-mono" title={repo}>{repo}</span>
                   {!saved.available.includes(repo) && (
                     <span className="text-[11px] text-muted-foreground">not on your runners yet</span>
                   )}
                 </label>
+                <input
+                  value={addresses[repo] ?? ''}
+                  onChange={(e) => setAddresses({ ...addresses, [repo]: e.target.value })}
+                  disabled={saving || (!everything && !chosen.has(repo))}
+                  placeholder="owner/name"
+                  aria-label={`GitHub repo of ${repo}`}
+                  className="w-52 shrink font-mono text-[12px]"
+                />
                 <RepoWorkspaces
                   repo={repo}
                   options={saved.workspaces}
@@ -161,7 +178,7 @@ export function CanopyProjectsPanel() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') add()
               }}
-              placeholder="Add a repo by name"
+              placeholder="Add a repo: name or owner/name"
               data-testid="canopy-projects-add"
               className="max-w-xs flex-1"
             />

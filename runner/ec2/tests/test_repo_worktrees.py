@@ -45,7 +45,7 @@ def runner(cloud_runner, monkeypatch, tmp_path, origins):
 
 
 def _project_turn(sid=""):
-    return {"project": "canopy-web", "origin_ref": {"chat_session_id": sid} if sid else {}}
+    return {"project": "canopy-web", "project_repo": "dimagi-internal/canopy-web", "origin_ref": {"chat_session_id": sid} if sid else {}}
 
 
 # ── project turns run in their own worktree of the project ──────────────────
@@ -71,6 +71,31 @@ def test_a_project_session_keeps_one_worktree_across_turns(runner):
     assert a == b
     assert (a / "README.md").exists()
     assert "sessions" in a.parts
+
+
+def test_a_project_turn_works_in_the_repo_it_was_sent_with_never_one_of_that_name(runner, origins, monkeypatch):
+    for org in ("acme", "umbrella"):
+        repo = origins / org / "tools"
+        repo.parent.mkdir()
+        _git("clone", "-q", str(origins / "canopy-web"), str(repo), cwd=origins)
+        (repo / "README.md").write_text(f"{org}'s\n")
+        _commit(repo, org)
+    monkeypatch.setattr(runner, "REPO_URL_TEMPLATE", str(origins / "{owner}" / "{repo}"))
+    for n, org in enumerate(("acme", "umbrella", "acme")):
+        cwd = runner._turn_cwd({"project": "tools", "project_repo": f"{org}/tools"}, f"{n}{n}{n}{n}{n}{n}{n}{n}")
+        assert (cwd / "README.md").read_text() == f"{org}'s\n"
+    # With no owner sent, nothing is looked for: not by name, not in any organisation.
+    asked = []
+    monkeypatch.setattr(runner, "_git_quiet", lambda *a, **k: asked.append(a) or True)
+    assert not (runner._turn_cwd({"project": "tools"}, "bbbbbbbb") / "README.md").exists()
+    assert asked == []
+
+
+def test_a_project_turn_that_cannot_read_the_repo_never_gets_an_earlier_turns_clone(runner, origins):
+    kept = runner._turn_cwd(_project_turn("sess-1"), "t1")
+    (origins / "canopy-web").rename(origins / "now-private")
+    assert not (runner._turn_cwd(_project_turn(), "cccccccc-1") / "README.md").exists()
+    assert (runner._turn_cwd(_project_turn("sess-1"), "t2") / "README.md").exists() and kept.exists()
 
 
 # ── canopy-repo-worktree: an agent's own checkout of another repo ────────────

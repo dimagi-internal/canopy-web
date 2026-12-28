@@ -38,6 +38,8 @@ def annotate_for_caller(user, runners, administered) -> None:
         starts: dict[str, list[str]] = {}
         offered: set[str] = set()
         for repo, slugs in assigned[r.pk].items():
+            if r.project_repo_refusal(repo) is not None:
+                continue  # a cloud box that cannot fetch it offers it to nobody
             reach = (set(slugs).union(*(below[s] for s in slugs)) if slugs else set()) & mine
             if reach:
                 offered.add(repo)

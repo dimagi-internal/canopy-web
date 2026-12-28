@@ -65,6 +65,7 @@ from .routing_orders import (  # noqa: F401
     is_job_gated,
     is_repo_turn,
     job_refusal,
+    project_repo_refusal,
     kind_allows,
     labelled_assignment_rows,
     load_assignment_rows,

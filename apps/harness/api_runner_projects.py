@@ -48,6 +48,7 @@ def _out(request: HttpRequest, runner: Runner) -> dict:
                and harness_runners.can_administer_runner(request.user, runner))
     return {
         "projects": sorted(runner.observed_projects()),
+        "repo_addresses": {p: said for p in runner.observed_projects() if (said := runner.project_repo(p))},
         "requests": list(rows),
         "can_add": can_add,
         # Only those who can act on it see which agents it serves and the owner's folders.
