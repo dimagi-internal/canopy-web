@@ -299,6 +299,37 @@ def test_an_outbound_act_waits_for_the_agents_owner_and_approving_starts_one_tur
     assert "deploy the game space-cats" in turn.prompt and "tell kid@dimagi.com" in turn.prompt
 
 
+def test_a_refusal_says_the_approver_is_named_as_the_asker(world):
+    """An agent filed a send to its owner and named the owner as asker too: it was told the owner "cannot
+    approve this (the agent's owner or one of its admins)", which the owner is."""
+    params = {"agent": "hal", "action": "send", "what": "the weekly note", "target": "team@example.org"}
+    both = {"kind": "agent.outbound", "for_email": "Alice@dimagi.com ",
+            "params": {**params, "asked_by": " alice@Dimagi.com"}}
+    said = file(world, both, expect=422)["detail"]
+    assert "asked_by" in said and "leave" in said and "alice@dimagi.com" in said.lower()
+    # Somebody who could not approve it anyway still gets the rule, whoever asked.
+    for who in ("vic@dimagi.com", "nobody@example.org"):
+        said = file(world, {**both, "for_email": who, "params": {**params, "asked_by": who}}, expect=422)["detail"]
+        assert "owner or one of its admins" in said and "asked_by" not in said
+    card = file(world, {**both, "params": params})          # what the refusal says to do works
+    assert card["status"] == "pending"
+
+
+def test_a_refusal_names_the_asker_when_they_are_the_only_one_who_could_approve(world, monkeypatch):
+    from apps.agents.models import Agent as A
+    monkeypatch.setattr(A, "is_admin", lambda self, user: user.pk == world["alice"].pk)
+    said = file(world, {"kind": "agent.outbound", "params": {
+        "agent": "hal", "action": "send", "what": "the weekly note", "asked_by": "alice@dimagi.com"}}, expect=422)
+    assert "asked_by" in said["detail"] and "leave" in said["detail"]
+
+
+def test_a_refusal_about_another_kinds_subject_says_nobody_approves_their_own(world):
+    said = file(world, {"kind": "workspace.member.set_role", "for_email": "ada.admin@dimagi.com",
+                        "params": {"workspace": "connect", "email": "ada.admin@dimagi.com", "role": "viewer"}},
+                expect=422)["detail"]
+    assert "about them" in said and "asked_by" not in said
+
+
 # ---- delivery ------------------------------------------------------------------------------------
 
 def test_it_reaches_only_people_who_could_approve_by_push_and_slack_then_email_if_neither(

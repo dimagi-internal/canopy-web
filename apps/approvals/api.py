@@ -104,7 +104,8 @@ def list_approvals(request: HttpRequest, status: str = "pending", scope: str = "
 @gate("agent.work", kind="request")
 def file_approval(request: HttpRequest, payload: ApprovalFileIn):
     """File a request of one kind. 422 says what is wrong with the kind or params, or that nobody can
-    approve it. Replaying `idempotency_key` returns the original (200). The preview people read is
+    approve it (nobody approves their own: for `agent.outbound`, leave `asked_by` out when the approver is
+    the one who asked). Replaying `idempotency_key` returns the original (200). The preview people read is
     rendered from `params`; your `reason` and `evidence` are shown as yours."""
     agent = Agent.objects.filter(user=request.user).first()
     try:
