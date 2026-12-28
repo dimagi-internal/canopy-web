@@ -127,6 +127,7 @@ def test_with_no_route_table_registered_nothing_qualifies(client, w, monkeypatch
     assert client.get("/api/me/", **bearer_headers(raw)).status_code == 403
 
 
+@pytest.mark.guard
 def test_the_route_table_is_the_mcp_tool_list(w):
     spec = api_tools.tool_spec(api_tools.api_schema())
     for path, item in spec["paths"].items():

@@ -254,6 +254,7 @@ IN_FULL = {
 }
 
 
+@pytest.mark.guard
 def test_every_page_is_shortened_or_says_why_not():
     """A route that pages under a name `shorten` does not know would answer past the client's limit."""
     from apps.mcp import api_tools
