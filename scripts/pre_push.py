@@ -7,8 +7,8 @@ in its `.git/hooks` (`install`, called by conftest.py and scripts/ci_local.py), 
 pre-push hook already or `core.hooksPath` is set. `git push --no-verify` goes past it.
 
 It runs the lint, the guards that take seconds and the docs' own checks, all as CI does. The slow guards are
-left to scripts/guards.py and CI. A push never waits longer than `LIMIT`: on a busy machine what has not
-finished by then is named and the push goes on.
+left to scripts/guards.py and CI. A push never waits longer than `TURN` and `LIMIT`: on a busy machine what has
+not finished by then is named and the push goes on.
 """
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ from scripts import ci_scope, guards  # noqa: E402 — the path above finds them
 
 #: An agent's command is cut off after two minutes unless it asked for more, and a push is one.
 LIMIT = 80
+#: What it first waits for another test run on the machine to end; with LIMIT still inside those two minutes.
+TURN = 30
 #: A guard file that takes longer than this in CI (tests/fixtures/shard_weights.json) is not a quick one.
 QUICK = 20
 MARKER = "canopy-web: scripts/pre_push.py"
@@ -130,8 +132,9 @@ def main() -> int:
     if not changed:
         return 0
     print("canopy-web: the quick rules, before the push (git push --no-verify goes past them)", file=sys.stderr, flush=True)
-    started = time.monotonic()
-    failed, unfinished = run(checks(base, changed, os.cpu_count() or 1))
+    with guards.machine_turn("the push's check", most=TURN):
+        started = time.monotonic()
+        failed, unfinished = run(checks(base, changed, os.cpu_count() or 1))
     took = f"{time.monotonic() - started:.0f}s"
     if unfinished:
         print(f"Not finished in {took}: {', '.join(unfinished)}. Run scripts/guards.py, or wait for CI.",

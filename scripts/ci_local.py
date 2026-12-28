@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from scripts import pre_push  # noqa: E402
-from scripts.guards import lock_path, one_at_a_time  # noqa: E402 — the path above finds it
+from scripts.guards import lock_path, machine_turn, one_at_a_time  # noqa: E402 — the path above finds it
 
 #: The check the ruleset requires; what it needs is what decides a merge.
 GATE = "test-backend-gate"
@@ -259,7 +259,8 @@ def main(argv: list[str]) -> int:
         sys.exit(f"There is no part {args.part}: 1 to {len(parts)}.")
     title, steps = parts[args.part - 1]
     failed = []
-    with one_at_a_time(lock_path(), f"ci_local.py {args.part} ({title})"), _locks_kept(ROOT):
+    what = f"ci_local.py {args.part} ({title})"
+    with one_at_a_time(lock_path(), what), machine_turn(what), _locks_kept(ROOT):
         started = time.monotonic()
         _prepare(steps, ROOT)
         for step in steps:
