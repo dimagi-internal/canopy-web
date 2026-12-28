@@ -8,7 +8,7 @@
 #                   [--account-list "jj credentials"] [--volume-size 60]
 #                   [--runners tree:dimagi,tree:marshellis [--remove-tree <ws>]]
 #   ./fleet.sh keys --name dimagi
-#   ./fleet.sh down --name dimagi
+#   ./fleet.sh down --name dimagi [--accept-loss]
 #
 # `keys` gives an approved fleet whose -ecdh stack predates RSA keys its RSA-4096 keys
 # (docs/runbooks/runner-rsa-keys.md), and touches nothing else: not the fleet's own
@@ -39,6 +39,10 @@
 # `down` retires the fleet in canopy-web (nothing joins, the scaler lets go), empties
 # the group (each member's chats move as it goes), then deletes both stacks. The KMS
 # key is retained by its stack's policy.
+#
+# `down` and --remove-tree stop before anything changes while the machines that go are the
+# only ones that can open a vault value or a token somebody lent an agent, and list them.
+# --accept-loss goes on: each has to be given again.
 set -euo pipefail
 cd "$(dirname "$0")"
 # shellcheck source=_lib.sh
@@ -51,10 +55,10 @@ BASE_URL="${CANOPY_BASE_URL:-https://canopy.dimagi.com}"
 TOKEN_FILE="$HOME/.claude/canopy/workbench-token"
 CMD="${1:-}"; shift || true
 NAME="" WORKSPACE="" INSTANCE_TYPE="" MIN=1 MAX=4 WARM=1 AGENTS="" PROJECTS="" APPROVE_MINUTES=30 ACCOUNT_LIST=""
-RUNNERS="" REMOVE_TREES="" VOLUME_SIZE=""
+RUNNERS="" REMOVE_TREES="" VOLUME_SIZE="" ACCEPT_LOSS=false
 
 usage() {
-  sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-2}"
 }
 die() { echo "!! $*" >&2; exit 1; }
@@ -74,6 +78,7 @@ while [[ $# -gt 0 ]]; do
     --runners) RUNNERS="$2"; shift 2 ;;
     --volume-size) VOLUME_SIZE="$2"; shift 2 ;;
     --remove-tree) REMOVE_TREES="${REMOVE_TREES:+$REMOVE_TREES,}$2"; shift 2 ;;
+    --accept-loss) ACCEPT_LOSS=true; shift ;;
     -h|--help) usage 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
@@ -143,7 +148,12 @@ print(next((f["id"] for f in json.load(open(sys.argv[1])) if f["name"] == os.env
 # ── down ─────────────────────────────────────────────────────────────────────────
 if [[ "$CMD" == "down" ]]; then
   if [[ -n "$FLEET_ID" ]]; then
-    canopy POST "/api/harness/runner-fleets/${FLEET_ID}/retire" > /dev/null
+    canopy POST "/api/harness/runner-fleets/${FLEET_ID}/retire?accept_loss=${ACCEPT_LOSS}" > "$TMPC/retire.json"
+    if [[ "$(cat "$TMPC/code")" == "409" ]]; then
+      echo "   only this fleet's machines can open these, and they are lost when it goes:" >&2
+      lost_with_it < "$TMPC/retire.json" >&2 || true
+      die "nothing was changed. Have another machine get a copy first, or pass --accept-loss"
+    fi
     [[ "$(cat "$TMPC/code")" == "200" ]] || die "canopy-web could not retire fleet $NAME (HTTP $(cat "$TMPC/code"))"
     echo ">> fleet $NAME retired in canopy-web: nothing joins, the scaler has let go"
   fi
@@ -217,6 +227,25 @@ if [[ -n "$RUNNERS" ]]; then
       || die "tree '$ws': you hold root on every member, so you must be able to run work there (HTTP $(cat "$TMPC/code")): $(cat "$TMPC/check.json")"
   done
   echo ">> runners per member: $RUNNERS (other trees: ${EXTRA_TREES:-none})"
+fi
+tree_id_of() {  # <workspace> — the id of the fleet's tree for it, from $TMPC/fleet.json
+  WS="$1" python3 -c 'import json,os,sys
+print(next((t["id"] for t in json.load(open(sys.argv[1])).get("trees", [])
+            if t["workspace"] == os.environ["WS"]), ""))' "$TMPC/fleet.json" 2>/dev/null || true
+}
+# A tree that leaves takes its key with it (the slot goes blank below), so what only its
+# runners can open is asked before any stack is touched.
+if [[ -n "$REMOVE_TREES" && -n "$FLEET_ID" && "$ACCEPT_LOSS" != "true" ]]; then
+  canopy GET "/api/harness/runner-fleets/${FLEET_ID}" > "$TMPC/fleet.json"
+  for ws in ${REMOVE_TREES//,/ }; do
+    tree_id=$(tree_id_of "$ws")
+    [[ -n "$tree_id" ]] || continue
+    RC=0; LOST=$(canopy GET "/api/harness/runner-fleets/trees/${tree_id}/sole-holdings" | lost_with_it) || RC=$?
+    [[ "$RC" == "0" ]] && continue
+    [[ "$RC" == "1" ]] && printf '   only the runners of tree %s can open these, and they are lost with it:\n%s\n' "$ws" "$LOST" >&2
+    [[ "$RC" == "1" ]] || echo "   canopy-web did not say which secrets only the runners of tree $ws can open" >&2
+    die "nothing was changed. Have another machine get a copy first, or pass --accept-loss"
+  done
 fi
 # The fleet's own stack, its seed and its members: `up` only. `keys` leaves them as they are.
 if [[ "$CMD" == "up" ]]; then
@@ -374,10 +403,11 @@ fi
 offer_trees() {  # every other tree: offered to canopy-web, its approve link printed
   local ws der body tree_id rsa
   for ws in ${REMOVE_TREES//,/ }; do
-    tree_id=$(WS="$ws" python3 -c 'import json,os,sys
-print(next((t["id"] for t in json.load(open(sys.argv[1])).get("trees", []) if t["workspace"] == os.environ["WS"]), ""))' "$TMPC/fleet.json" 2>/dev/null || true)
+    tree_id=$(tree_id_of "$ws")
     if [[ -n "$tree_id" ]]; then
-      canopy POST "/api/harness/runner-fleets/trees/${tree_id}/retire" > /dev/null
+      canopy POST "/api/harness/runner-fleets/trees/${tree_id}/retire?accept_loss=${ACCEPT_LOSS}" > "$TMPC/retire.json"
+      [[ "$(cat "$TMPC/code")" == "200" ]] \
+        || die "canopy-web did not retire tree $ws (HTTP $(cat "$TMPC/code")): $(cat "$TMPC/retire.json")"
       echo ">> tree $ws retired in canopy-web (HTTP $(cat "$TMPC/code")): its runners are retired"
     fi
   done

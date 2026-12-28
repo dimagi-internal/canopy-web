@@ -116,6 +116,13 @@ rules still name it. Secrets stay (they are shared by every runner stack), and s
 box's KMS keys: it prints the command that schedules each. It does not back up the disk —
 the runner's `scratch` health check lists git work that exists nowhere else.
 
+**Before it deletes anything** it asks canopy-web which vault values and lent tokens only
+this machine can open (`GET /api/harness/runners/{id}/sole-holdings`), lists them by agent and
+name, and stops. A new box has new keys, so they are gone with this one, with `--keep-runner`
+too. First let another running machine get a copy (route the agents to it as well and wait a few
+minutes), or pass `--accept-loss` and have each one given again. `wire.sh`, when it retires the
+box it replaces, and `fleet.sh down` / `up --remove-tree` stop the same way.
+
 **Which Claude credentials a new box gets: none, until its owner signs it in.** A
 box's tokens and API keys live only in a vault its own device key opens (see
 `docs/architecture/vault.md`); canopy-web keeps their names and order, never a value.
@@ -418,6 +425,7 @@ per assigned agent and prints pass/fail.
 ./down.sh [--name X] --keep-runner   # recycle: leave the row for wire.sh to swap from
 ./down.sh [--name X] --purge-secrets # also delete the shared secrets — refused while any
                                      # other canopy-cloud-runner* stack still reads them
+./down.sh [--name X] --accept-loss   # go on although only this machine can open some secrets
 ```
 Retiring the row deletes its assignment rows, source rules and workspace-order
 entries server-side (`POST /api/harness/runners/{id}/retire`); `down.sh` then reads

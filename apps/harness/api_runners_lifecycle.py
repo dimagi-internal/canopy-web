@@ -7,8 +7,10 @@ import uuid
 
 from django.http import HttpRequest
 from django.utils import timezone
+from ninja import Query
 from ninja.errors import HttpError
 
+from apps.api.errors import refusals
 from apps.api.route_gates import gate
 from apps.workspaces import teams
 
@@ -17,9 +19,11 @@ from . import (
     fleets,
     retirement,
     services,
+    sole_holdings,
 )
 from .api import (  # noqa: E402
     router,
+    runner_admin_or_404,
     runner_or_404,
 )
 from .api_runners import _with_roots
@@ -40,12 +44,28 @@ from .schemas import (
     RunnerLeaveIn,
     RunnerLeaveOut,
     RunnerOut,
+    SoleHoldingsOut,
 )
 
 
-@router.post("/runners/{runner_id}/retire", response=RetireOut)
+@router.get("/runners/{runner_id}/sole-holdings", response=SoleHoldingsOut,
+            summary="The secrets nobody could open once this runner is gone")
+@gate("runner-admin")  # names, never a value; what the caller may not see is only counted
+def runner_sole_holdings(request: HttpRequest, runner_id: uuid.UUID, machine: bool = False,
+                         also: list[uuid.UUID] = Query([], max_length=50)):
+    """Ask before a machine is retired or destroyed: every vault value and lent token that only
+    this runner can open, by agent and name. `machine=true` asks for the whole machine, every
+    runner on it going together; `also` names more runners that go with it. Values are never
+    returned; `hidden` counts those of agents and vaults you cannot see."""
+    going = [runner_admin_or_404(request, pk) for pk in dict.fromkeys([runner_id, *also])]
+    if machine:
+        going = [r for one in going for r in sole_holdings.on_its_machine(one)]
+    return sole_holdings.shown_to(request.user, sole_holdings.of(going))
+
+
+@router.post("/runners/{runner_id}/retire", response={200: RetireOut, **refusals(409)})
 @gate("runner", setting=True)
-def retire_runner(request: HttpRequest, runner_id: uuid.UUID):
+def retire_runner(request: HttpRequest, runner_id: uuid.UUID, accept_loss: bool = False):
     """Retire a runner — a decommission, not a liveness state (see
     Runner.live_status). Retiring an already-retired runner is a 404 at lookup
     (_runner_or_404 excludes retired runners), not a no-op. Reversible via
@@ -66,8 +86,13 @@ def retire_runner(request: HttpRequest, runner_id: uuid.UUID):
     assignments — re-add it to the agents that should route to it via the
     matrix (PUT /agents/{slug}/runners). Restoring the runner's identity keeps
     its bindings/credentials; its routing membership is intentionally not
-    resurrected, since the fleet may have moved on while it was retired."""
+    resurrected, since the fleet may have moved on while it was retired.
+
+    409 `sole_holder`, changing nothing, while this runner alone can open a vault value or
+    a lent token: `holdings` names them (`GET …/sole-holdings`). `accept_loss=true` retires
+    it anyway; each has to be given again."""
     runner = runner_or_404(request, runner_id)
+    lost = sole_holdings.refuse_loss(request.user, runner.name, [runner], accept_loss=accept_loss)
     # What it is dropped from, read first to say so below; then the one retirement
     # (`retirement.retire`): its routing, vault copies and attachments, tokens and pinned turns.
     rows = list(RunnerAssignment.objects.filter(runner=runner).select_related("agent__workspace")
@@ -75,6 +100,7 @@ def retire_runner(request: HttpRequest, runner_id: uuid.UUID):
     orders = [row.workspace for row in WorkspaceRunnerOrder.objects.filter(runner=runner)
               .select_related("workspace")]
     retirement.retire(runner)
+    sole_holdings.record(lost, runner.name, by=request.user.email)
     hidden = teams.hidden_from(request.user)
     dropped = [{"agent": r.agent.slug, "source": r.source, "actor": r.actor} for r in rows
                if r.agent.workspace_id not in hidden]
@@ -287,7 +313,7 @@ def cancel_runner_leave(request: HttpRequest, runner_id: uuid.UUID):
     return {"runner": runner.name, "leaving": False}
 
 
-@router.post("/runners/{runner_id}/retire-into-fleet", response=RetireIntoFleetOut)
+@router.post("/runners/{runner_id}/retire-into-fleet", response={200: RetireIntoFleetOut, **refusals(409)})
 @gate("runner", setting=True)
 def retire_runner_into_fleet(request: HttpRequest, runner_id: uuid.UUID, payload: RetireIntoFleetIn):
     """Move everything that routes to this runner onto a runner fleet, so its machine
@@ -303,6 +329,9 @@ def retire_runner_into_fleet(request: HttpRequest, runner_id: uuid.UUID, payload
     `close_quiet_after_days`, a session nothing drives that has been quiet longer is
     closed instead (its history kept). The leave's clock does the moving;
     `GET …/leave` reports it and says `done` once the box can be terminated.
+
+    409 `sole_holder`, changing nothing, while the runner alone can open a vault value or a
+    lent token the fleet cannot (`sole_holdings` on a dry run); `accept_loss` goes ahead.
 
     `dry_run` changes nothing and answers the same list. A reference in another
     organisation's tree is left in place and listed in `skipped`.
@@ -352,10 +381,13 @@ def retire_runner_into_fleet(request: HttpRequest, runner_id: uuid.UUID, payload
         "open_sessions": opened.count(), "quiet_sessions": quiet, "fleet_runners": sorted(members),
     }
     if payload.dry_run:
+        out["sole_holdings"] = sole_holdings.shown_to(request.user, sole_holdings.of([runner]))
         from apps.events import audit  # noqa: PLC0415 — events imports harness
 
         audit.note_change(scope=f"runner:{runner.name} retire into fleet", before=None, after=None)
         return out
+    # Nothing is lost yet: the runner keeps its keys until it is retired, which asks again.
+    sole_holdings.refuse_loss(request.user, runner.name, [runner], accept_loss=payload.accept_loss)
     fleet_retire.apply(plan)
     try:
         leave = runner_leave.start(

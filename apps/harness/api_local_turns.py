@@ -25,7 +25,7 @@ from apps.api.route_gates import gate
 from apps.workspaces import links as wslinks
 from apps.workspaces import services as wsvc
 
-from . import local_turns
+from . import local_turns, sole_holdings
 from .models import PrivateRunner, Runner, Turn
 from .schemas import (
     LocalTurnIn,
@@ -112,10 +112,11 @@ def list_workspace_private_runners(request: HttpRequest, workspace: str):
 @private_runners_router.post("/{private_runner_id}/retire", response=PrivateRunnerOut,
                           summary="Retire one of your private runners")
 @gate("self", setting=True)  # your own machines (direct use)
-def retire_private_runner(request: HttpRequest, private_runner_id: uuid.UUID):
+def retire_private_runner(request: HttpRequest, private_runner_id: uuid.UUID, accept_loss: bool = False):
     """Its direct sessions stop opening, a runner app linked to it goes back to
     being shared, and the runner that held its keys when it has no runner app
-    retires with it."""
+    retires with it. 409 `sole_holder`, changing nothing, while that runner alone can
+    open a vault value or a lent token; `accept_loss=true` retires it anyway."""
     # Unlinked and shared rather than left private: a private runner with no live
     # registration still takes no fleet work, and its token opens nothing.
     from apps.events import audit
@@ -123,6 +124,8 @@ def retire_private_runner(request: HttpRequest, private_runner_id: uuid.UUID):
     ws = local_turns.private_runner_of(request.user, private_runner_id)
     if ws is None:
         raise HttpError(404, "private runner not found")
+    going = ws.runner if ws.runner is not None and ws.runner.kind == Runner.COMPUTER else None
+    lost = sole_holdings.refuse_loss(request.user, going.name, [going], accept_loss=accept_loss) if going else []
     with transaction.atomic():
         ws.retired_at = timezone.now()
         box, ws.runner = ws.runner, None
@@ -135,6 +138,8 @@ def retire_private_runner(request: HttpRequest, private_runner_id: uuid.UUID):
             box.save(update_fields=["private"])
             audit.note_change(scope=f"runner-private:{box.name}", before={"private": True},
                               after={"private": False}, workspace=box.workspace)
+    if lost:
+        sole_holdings.record(lost, going.name, by=request.user.email)
     return ws
 
 

@@ -14,6 +14,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 
 import type { RunnerOut } from '@/api/harness'
 import type { AgentOut } from '@/api/agents'
+import { ApiError } from '@/api/problem'
 import { makeAgent, makeRunner } from '@/testing/factories'
 import type * as HarnessApi from '@/api/harness'
 import type * as WorkspacesApi from '@/api/workspaces'
@@ -300,6 +301,24 @@ describe('Settings — retire', () => {
     fireEvent.click(screen.getByTestId('runner-retire-confirm'))
     await waitFor(() => expect(onRetired).toHaveBeenCalled())
     expect(retireRunner).toHaveBeenCalledWith('r1')
+  })
+
+  it('lists the secrets only this box can open, and retires it once that is accepted', async () => {
+    retireRunner.mockReset().mockRejectedValueOnce(new ApiError(409, 'Nothing was changed.', {
+      error: 'sole_holder', hidden: 1,
+      holdings: [{ agents: ['echo'], vault: '', name: 'github-token', lent: true, lent_by: 'jj@dimagi.com' }],
+    })).mockResolvedValueOnce(undefined)
+    const onRetired = vi.fn()
+    render(<RunnerSettingsTab {...ctx(runner(), { onRetired })} />)
+    fireEvent.click(screen.getByTestId('runner-retire-toggle'))
+    fireEvent.click(screen.getByTestId('runner-retire-confirm'))
+    const list = await screen.findByTestId('sole-holdings')
+    expect(list.textContent).toContain('echo: github-token (lent by jj@dimagi.com)')
+    expect(list.textContent).toContain('1 more')
+    expect(onRetired).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Retire anyway'))
+    await waitFor(() => expect(onRetired).toHaveBeenCalled())
+    expect(retireRunner).toHaveBeenLastCalledWith('r1', true)
   })
 
   it('offers no Retire on a box the caller may not manage', () => {

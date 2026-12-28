@@ -47,6 +47,9 @@ More workspace trees (`RunnerFleetTree`, a multi-tree fleet; `fleets.request_tre
   tree's, or any admin of its root: its runners are retired at once.
 * `PUT /api/harness/runner-fleets/trees/{tree_id}/name` — the fleet's owner: what the
   tree's people call the fleet (`fleets.rename_tree`). Display only.
+* `GET /api/harness/runner-fleets/trees/{tree_id}/sole-holdings` — the secrets nobody could
+  open once the fleet stops serving the tree. Retiring a tree or a fleet is refused for them
+  until the caller accepts the loss (`sole_holdings`).
 * `PUT /api/harness/runner-fleets/trees/{tree_id}/box-features` — the tree's owner or an
   admin of its root: the shared toolchain and turn users for its runners.
 """
@@ -62,6 +65,7 @@ from ninja import Query, Router, Status
 from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
+from apps.api.errors import refusals
 from apps.api.route_gates import gate
 from apps.events import activity
 from apps.events import audit as events_audit
@@ -80,9 +84,10 @@ from . import (
     fleet_replacements,
     fleet_rsa,
     fleets,
+    sole_holdings,
 )
 from .api_runner_invitations import _may_invite_into, approve_url, fleet_out, fleet_tree_out, invitation_out
-from .models import RunnerAccountList, RunnerFleet, RunnerFleetReplacement, RunnerFleetTree
+from .models import Runner, RunnerAccountList, RunnerFleet, RunnerFleetReplacement, RunnerFleetTree
 from .schemas import (
     FleetCharterIn,
     FleetCharterOfferOut,
@@ -107,6 +112,7 @@ from .schemas import (
     RunnerFleetTreeNameIn,
     RunnerFleetTreeOut,
     RunnerInvitationOut,
+    SoleHoldingsOut,
 )
 
 router = Router(auth=session_auth, tags=["harness"])
@@ -264,21 +270,46 @@ def approve_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID, payload:
     return fleet_tree_out(_tree_or_404(request, tree_id))
 
 
-@router.post("/trees/{tree_id}/retire", response=RunnerFleetTreeOut,
+def _tree_to_retire(request: HttpRequest, tree_id: uuid.UUID) -> RunnerFleetTree:
+    tree = _tree_or_404(request, tree_id)
+    if request.user.pk not in (tree.fleet.owner_id, tree.owner_id) and not fleets.is_tree_admin(request.user, tree):
+        raise HttpError(403, "only the fleet's owner, the tree's owner or an admin of the tree's root retires it")
+    return tree
+
+
+def _live_members(holder) -> list[Runner]:
+    return list(holder.members.exclude(status=Runner.RETIRED))
+
+
+@router.get("/trees/{tree_id}/sole-holdings", response=SoleHoldingsOut,
+            summary="The secrets nobody could open once a runner fleet stops serving a tree")
+# who may retire the tree; names, never a value
+@gate("self", "runners.route")
+def runner_fleet_tree_sole_holdings(request: HttpRequest, tree_id: uuid.UUID):
+    """Ask before a tree leaves a fleet (`fleet.sh up --remove-tree`): every vault value and lent
+    token that only the tree's runners can open, by agent and name."""
+    tree = _tree_to_retire(request, tree_id)
+    return sole_holdings.shown_to(request.user, sole_holdings.of(_live_members(tree), [tree]))
+
+
+@router.post("/trees/{tree_id}/retire", response={200: RunnerFleetTreeOut, **refusals(409)},
              summary="Stop a runner fleet serving a workspace tree")
 # the fleet's owner, the tree's owner, or an admin (runners.route) of the tree's root
 # (else 404/403); ends the tree's place in the fleet and retires its runners — a
 # lifecycle act (runner.fleet.tree_retired in the tree's workspace), not a setting
 @gate("self", "runners.route", kind="action")
-def retire_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID):
+def retire_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID, accept_loss: bool = False):
     """The fleet's machines stop running this tree's work: every runner of it is
     retired now (what it was running is queued again) and none joins again until
     the tree is asked for and approved anew. The fleet's owner, the tree's owner, or
-    any admin of the tree's root workspace."""
-    tree = _tree_or_404(request, tree_id)
-    if request.user.pk not in (tree.fleet.owner_id, tree.owner_id) and not fleets.is_tree_admin(request.user, tree):
-        raise HttpError(403, "only the fleet's owner, the tree's owner or an admin of the tree's root retires it")
+    any admin of the tree's root workspace. 409 `sole_holder`, changing nothing, while the
+    tree's runners alone can open a vault value or a lent token; `accept_loss=true` retires
+    it anyway."""
+    tree = _tree_to_retire(request, tree_id)
+    what = f"{tree.fleet.name}'s machines for {tree.workspace_id}"
+    lost = sole_holdings.refuse_loss(request.user, what, _live_members(tree), [tree], accept_loss=accept_loss)
     fleets.retire_tree(tree, by=request.user)
+    sole_holdings.record(lost, what, by=request.user.email)
     return fleet_tree_out(_tree_or_404(request, tree_id))
 
 
@@ -721,15 +752,23 @@ def cancel_runner_fleet_replacement(request: HttpRequest, fleet_id: uuid.UUID, r
         raise HttpError(409, str(exc)) from exc
 
 
-@router.post("/{fleet_id}/retire", response=RunnerFleetOut, summary="Retire a runner fleet")
+@router.post("/{fleet_id}/retire", response={200: RunnerFleetOut, **refusals(409)}, summary="Retire a runner fleet")
 # its owner only; ends the fleet (no more joins, no more scaling) — a lifecycle act,
 # not a setting a person tunes
 @gate("self", kind="action")
-def retire_runner_fleet(request: HttpRequest, fleet_id: uuid.UUID):
+def retire_runner_fleet(request: HttpRequest, fleet_id: uuid.UUID, accept_loss: bool = False):
     """No instance joins any more and canopy-web stops sizing its group. Members
     already running keep their work until their instances go (`fleet.sh down`
-    sets the group to zero); each is retired then, and its chats move."""
+    sets the group to zero); each is retired then, and its chats move.
+
+    409 `sole_holder`, changing nothing, while the fleet's machines alone can open a vault
+    value or a lent token: `holdings` names them. `accept_loss=true` retires it anyway."""
     fleet = _own_fleet_or_404(request, fleet_id)
+    # `members` is every tree's; a tree goes with its fleet.
+    holders = [fleet, *fleet.trees.filter(status=RunnerFleetTree.ACTIVE)]
+    lost = sole_holdings.refuse_loss(request.user, f"fleet {fleet.name}", _live_members(fleet), holders,
+                                     accept_loss=accept_loss)
     fleets.retire(fleet)
+    sole_holdings.record(lost, f"fleet {fleet.name}", by=request.user.email)
     fleet.refresh_from_db()
     return fleet_out(fleet)

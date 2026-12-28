@@ -614,7 +614,7 @@ def retire_tree(tree: RunnerFleetTree, now: dt.datetime | None = None, *, by=Non
     fleet_charters.withdraw_all(tree=tree, by=by, why="the fleet stopped serving the tree")
     gone = list(tree.members.exclude(status=Runner.RETIRED))
     for m in gone:
-        _retire_gone(m, now, note="retired: its workspace tree left the fleet")
+        _retire_gone(m, now, note="retired: its workspace tree left the fleet", said=by is not None)
     activity.emit(activity.RUNNER_FLEET_TREE_RETIRED, workspace=tree.workspace_id, actor=by, surface="runner",
                   ref=str(tree.pk), meta={"fleet": tree.fleet.name, "tree": tree.workspace_id,
                                           "retired": len(gone), **({"why": why} if why else {})})
@@ -1679,14 +1679,19 @@ def _placed(live: list[Runner], now: dt.datetime) -> tuple[set, set]:
     return set(by), {pk for pk, runner in by.items() if runner in full}
 
 
-def _retire_gone(m: Runner, now: dt.datetime, *, note: str = "retired: its instance left the fleet's group") -> None:
+def _retire_gone(m: Runner, now: dt.datetime, *, note: str = "retired: its instance left the fleet's group",
+                 said: bool = False) -> None:
     """Its instance is no longer in the group (terminated, or detached by hand), or its
     tree left the fleet: the runner is retired through the one retirement
     (`retirement.retire`: its routing rows, vault copies and attachments, tokens), and what
     it was running is queued again (`requeue_lost`). The fleet keeps its routing (`routing`)
-    and its tree its own copy of each vault key (`refresh_wraps`)."""
-    from . import retirement  # noqa: PLC0415 — retirement imports this module
+    and its tree its own copy of each vault key (`refresh_wraps`). The machine is gone, so
+    what only it could open is recorded, never a reason to stop; `said`: a person already
+    accepted that loss."""
+    from . import retirement, sole_holdings  # noqa: PLC0415 — both import this module's stack
 
+    if not said:
+        sole_holdings.record_gone(m)
     retirement.retire(m, now=now, note=note, power=Runner.POWER_STOPPED, requeue_executing=True)
 
 

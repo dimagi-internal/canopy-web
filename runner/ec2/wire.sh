@@ -11,6 +11,8 @@
 #      (AgentDelegation) — and no per-agent key (the canopy CLI on the box opens each agent's vault).
 #   3. retire every OTHER non-retired cloud runner with the same name (the
 #      predecessor this box replaces)
+#      Refused, before anything changes, while a predecessor alone can open a vault value
+#      or a token somebody lent an agent: --accept-loss goes on
 #   4. for every agent that already has an assignment list: replace the
 #      predecessor's row with the new runner id (preserving rank + enabled),
 #      or append the new runner at the tail if the predecessor wasn't in it
@@ -49,6 +51,7 @@ RUNNER_ID=""
 RUNNER_NAME="$DEFAULT_RUNNER_NAME"
 AGENTS=""     # comma-separated slug allowlist; empty = every agent with assignments
 DRILL=0
+ACCEPT_LOSS=0
 STANDBY=0
 TEST=0
 VAULT_ID=""   # a vault to share (one isolation boundary); default: the box's own (see step 2)
@@ -79,6 +82,8 @@ usage: ./wire.sh [options]
                          at it.
   --drill                wait for the box's first bootstrap, fire a readiness drill, poll to
                          completion, print the grid; exits non-zero unless every drill passes
+  --accept-loss          retire the predecessor although it alone can open some secrets (they are
+                         listed; each has to be given again)
   --instance <id>        one runner of the machine --name names (up.sh --runners): wires the
                          runner <name>-<id>, found through the box's invitation, with its own vault
   --vault <id>           share this vault's Claude credentials instead of giving the box its own
@@ -110,6 +115,7 @@ while [[ $# -gt 0 ]]; do
     --agents) AGENTS="$2"; shift 2 ;;
     --shared-vault) echo "   (--shared-vault is ignored: wire.sh no longer reads a shared GitHub token)"; shift 2 ;;
     --drill) DRILL=1; shift ;;
+    --accept-loss) ACCEPT_LOSS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown arg: $1" >&2; usage; exit 1 ;;
   esac
@@ -609,10 +615,32 @@ for r in rows:
         print(r['id'])
 " > "$TMP/predecessors.txt"
 
+# They are asked about together, before the first is retired: two that go do not save each
+# other's secrets, and a refusal leaves the routing as it was.
+LOSES=0
+if [[ -s "$TMP/predecessors.txt" ]]; then
+  ASK="$(awk 'NR == 1 {printf "%s/sole-holdings", $1; next} {printf "%salso=%s", (NR == 2 ? "?" : "&"), $1}' "$TMP/predecessors.txt")"
+  RC=0; LOST="$(api GET "/api/harness/runners/${ASK}" | lost_with_it)" || RC=$?
+  if [[ "$RC" == "1" ]]; then
+    LOSES=1
+    echo "   only what this replaces can open these, and they are lost when it is retired:"
+    echo "$LOST"
+  elif [[ "$RC" != "0" ]]; then
+    LOSES=1
+    echo "   canopy-web did not say which secrets only what this replaces can open"
+  fi
+fi
+if [[ "$LOSES" == "1" && "$ACCEPT_LOSS" != "1" ]]; then
+  echo "!! nothing was retired and no routing was changed. First let the new box get a copy" >&2
+  echo "   (add it below the old one in each agent's runners and wait a few minutes), then run" >&2
+  echo "   this again. Or pass --accept-loss, and have each one given again." >&2
+  exit 1
+fi
+
 if [[ -s "$TMP/predecessors.txt" ]]; then
   while IFS= read -r pid; do
     echo "   retiring $pid"
-    api POST "/api/harness/runners/${pid}/retire" >/dev/null
+    api POST "/api/harness/runners/${pid}/retire?accept_loss=true" >/dev/null
   done < "$TMP/predecessors.txt"
 else
   echo "   none found"
