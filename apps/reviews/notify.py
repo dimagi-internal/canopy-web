@@ -3,8 +3,9 @@
 POST /suggest/ appends to ``suggestions_json`` and also emails, because the guest
 sees "✓ Thanks — your suggestions were sent" and someone has to be told.
 
-Who hears about it: ``settings.REVIEW_SUGGESTION_NOTIFY_TO`` — ACE, for now,
-because ACE runs the DDD loops that post these reviews — with the person who
+Who hears about it: whichever of ``settings.REVIEW_SUGGESTION_NOTIFY_TO`` (ACE, for
+now, because ACE runs the DDD loops that post these reviews) work in the review's own
+organisation, else the review's owner (``_recipients``) — with the person who
 sent the suggestions cc'd, so they have a record and ACE's reply reaches them
 (they are also the Reply-To). A workspace event-log line records the outcome.
 
@@ -16,7 +17,9 @@ import logging
 from html import escape
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.mail import EmailMultiAlternatives
+from django.db.models.functions import Lower
 
 from apps.reviews.models import ReviewRequest
 from apps.reviews.titles import narrative_title
@@ -42,13 +45,29 @@ def _one_line(name: str | None) -> str:
     return flat if len(flat) <= NAME_MAX else flat[: NAME_MAX - 1].rstrip() + "…"
 
 
+def _recipients(review: ReviewRequest) -> list[str]:
+    """The watchers with a login somewhere in the review's organisation; with none there, its owner.
+    Another organisation's reviews are not a watcher's to read, and its owner is who can act on them."""
+    from apps.workspaces import services as wsvc
+
+    named = {a.strip().lower(): a for a in (getattr(settings, "REVIEW_SUGGESTION_NOTIFY_TO", None) or []) if a.strip()}
+    if review.workspace_id:
+        root = wsvc.tree_roots({review.workspace_id})[review.workspace_id]
+        mates = {u.email.lower() for u in get_user_model().objects.annotate(at=Lower("email")).filter(at__in=named)
+                 if root in wsvc.tree_roots(wsvc.user_workspace_slugs(u)).values()}
+        if to := [a for low, a in named.items() if low in mates]:
+            return to
+    return [review.owner.email] if review.owner and review.owner.email else []
+
+
 def notify_suggestion(
     review: ReviewRequest, name: str | None, count: int, *, submitter_email: str | None = None
 ) -> dict:
-    to = [a for a in (getattr(settings, "REVIEW_SUGGESTION_NOTIFY_TO", None) or []) if a]
-    cc = [submitter_email] if submitter_email and submitter_email.lower() not in {a.lower() for a in to} else []
-    result: dict = {"to": to, "cc": cc, "emailed": None}
+    result: dict = {"to": [], "cc": [], "emailed": None}
     try:
+        result["to"] = to = _recipients(review)
+        cc = [submitter_email] if submitter_email and submitter_email.lower() not in {a.lower() for a in to} else []
+        result["cc"] = cc
         if not to:
             result["emailed"] = "no_recipient"
         else:
