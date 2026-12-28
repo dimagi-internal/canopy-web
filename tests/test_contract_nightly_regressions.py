@@ -379,7 +379,8 @@ def test_an_app_member_put_with_no_role_is_a_refusal_the_route_declares(client):
     owner = User.objects.get(username="fuzz")
     ws = Workspace.objects.create(slug="fuzz", display_name="Fuzz", created_by=owner)
     WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
-    r = client.put(f"/api/workspaces/fuzz/members/{owner.pk}/apps/0", data=json.dumps({"app_role": "", "app_roles": []}),
+    body = {"app_role": "", "app_roles": []}
+    r = client.put(f"/api/workspaces/fuzz/members/{owner.pk}/apps/0", data=json.dumps(body),
                    content_type="application/json")
     assert r.status_code == 422, r.content
     declared = api.get_openapi_schema()["paths"]["/api/workspaces/{slug}/members/{user_id}/apps/{app_key}"]["put"]
