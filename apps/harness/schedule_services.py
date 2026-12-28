@@ -423,6 +423,7 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
                           and latest.result_note == schedule_turns.JOB_NOT_TAKEN_NOTE else ""),
         "created_by_email": schedule.created_by.email if schedule.created_by_id else None,
         "created_via_agent": schedule.created_via_agent.slug if schedule.created_via_agent_id else None,
+        "notice": getattr(schedule, "notice", ""),
         "created_at": schedule.created_at,
         "updated_at": schedule.updated_at,
     }
@@ -453,6 +454,14 @@ def list_schedules(user, agent_slug: str, *, workspace_slug: str | None = None,
     return list(qs.filter(kind=kind) if kind else qs.all())
 
 
+#: What an agent is told when the trigger it just made has no person behind it.
+NOBODY_ANSWERS = (
+    "No person answers for this trigger: no person asked for the turn that made it, so it is the agent's own. "
+    "Its turns are refused whatever needs a person behind them, such as managing Canopy Brain or reading its state, "
+    "and coaching. If it needs those, delete it and make it again in a turn a person who may do them asked for: "
+    "who set a trigger up never changes.")
+
+
 def create_schedule(
     user, agent_slug: str, fields: dict, *, workspace_slug: str | None = None
 ) -> AgentSchedule:
@@ -479,6 +488,8 @@ def create_schedule(
         raise DuplicateScheduleName(fields["name"]) from None
     if asked is not None:
         turn_asker.note(asked, f"set up {agent.slug}'s trigger {schedule.name!r}, which fires for them")
+    elif not turn_asker.is_person(creator):
+        schedule.notice = NOBODY_ANSWERS
     return schedule
 
 

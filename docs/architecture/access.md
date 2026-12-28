@@ -298,7 +298,8 @@ its first kind's name), `apps/harness/triggers.py::KINDS`; routes in `api-turns-
   **agent admin**, because it admits an outside sender to make the agent work.
 * **Whose authority it fires with:** its creator's (`created_by`; editing does not move it). One an agent sets up in a
   person's turn is that person's, shown as set up by the agent for them (`created_via_agent`,
-  `schedule_services._creator`), when they could have set it up themselves; one it sets up on its own is its own. Its turn is a SYSTEM turn
+  `schedule_services._creator`), when they could have set it up themselves; one it sets up on its own is its own,
+  as in a turn canopy itself starts in a person's chat, and the answer to creating it says so (`notice`). Its turn is a SYSTEM turn
   accountable to the creator, so `resolve_turn_context` gives it the whole agent and the turn mode is bounded by the
   creator (`turn_mode._accountable_cap`: manual unless they are an agent admin). A trigger's own `turn_mode` is a rung
   above the routing rules (`turn_mode.trigger_posture`): `manual` always holds; `auto` only while the creator is an

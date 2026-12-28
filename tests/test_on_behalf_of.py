@@ -275,6 +275,7 @@ def test_a_schedule_asked_for_in_a_persons_turn_is_theirs_and_says_the_agent_set
     r = _schedule(_login(world, _turn(world)))
     assert r.status_code == 201, r.content
     assert (r.json()["created_by_email"], r.json()["created_via_agent"]) == (JJ, "hal")
+    assert r.json()["notice"] == ""
     made = AgentSchedule.objects.get(pk=r.json()["id"])
     assert (made.created_by, made.updated_by) == (world["jj"], world["hal"].user)
     # Its runs answer to the person, but the person did not ask for each run.
@@ -291,9 +292,15 @@ def test_a_schedule_an_agent_sets_up_on_its_own_stays_its_own(world):
     scheduled = _turn(world)
     Turn.objects.filter(pk=scheduled.pk).update(initiator_kind=who.SYSTEM, initiator_via="schedule:1")
     unverified = _turn(world, assurance="none")
-    for i, bearer in enumerate([stored, _login(world, scheduled), _login(world, unverified)]):
+    # Canopy waking a person's chat by itself (a wait that ended) is not that person asking.
+    woken = _turn(world)
+    Turn.objects.filter(pk=woken.pk).update(initiator_kind=who.SYSTEM, initiator_via="pr_watch",
+                                            initiator_user=world["jj"])
+    logins = [stored, *(_login(world, t) for t in (scheduled, unverified, woken))]
+    for i, bearer in enumerate(logins):
         r = _schedule(bearer, name=f"own {i}")
         assert r.status_code == 201, r.content
+        assert "No person answers for this trigger" in r.json()["notice"]     # told while it can still ask
         assert r.json()["created_via_agent"] is None
         assert AgentSchedule.objects.get(pk=r.json()["id"]).created_by == own
 
