@@ -143,6 +143,7 @@ class AgentAwsRole(Kind):
                f"to {name}'s machines: canopy-web never holds a usable key"
                if sealed else "canopy-web makes the keys with its own AWS role")
         held = already_held(row)
+        never = aws_grants.never(row.role)
         return Described(
             workspace=agent.workspace_id,
             title=f"Let {name} take the AWS role {row.role} for {lasts}",
@@ -151,6 +152,8 @@ class AgentAwsRole(Kind):
                   + (f" ({arn})" if arn else ""),
                   asked_by(row),
                   f"What {row.role} can do: {what}",
+                  *([f"What {row.role} can never do, so approving it for one of these gives nothing: "
+                     + "; ".join(never)] if never else []),
                   "AWS allows everything the role can do, not only what the reason describes: the reason is a "
                   "promise, and nothing enforces it",
                   *([held] if held else []),
