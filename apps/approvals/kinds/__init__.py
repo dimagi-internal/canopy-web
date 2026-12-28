@@ -225,6 +225,16 @@ def user_by_email(email: str):
     return get_user_model().objects.filter(email__iexact=(email or "").strip(), is_active=True).first()
 
 
+def account_email(email: str) -> str:
+    """The main address of the account `email` is a confirmed address of, lowercased; else `email` itself.
+    Approvals compare people by it, so a person named by another of their addresses is still that person."""
+    from apps.contacts.services import user_for_verified_email
+
+    email = (email or "").strip().lower()
+    user = user_by_email(email) or (user_for_verified_email(email) if email else None)
+    return (user.email or email).lower() if user is not None else email
+
+
 def user_by_pk(pk):
     return get_user_model().objects.filter(pk=pk, is_active=True).first()
 

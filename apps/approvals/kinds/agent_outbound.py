@@ -21,7 +21,7 @@ from apps.harness import services as harness
 from apps.harness.dispatch_marker import stamp_dispatched
 from apps.harness.session_ownership import own
 
-from . import Described, Kind, KindError, register, user_by_email
+from . import Described, Kind, KindError, account_email, register, user_by_email
 from .agent_admin import agent_recipients
 from .workspace_members import _email
 
@@ -77,7 +77,7 @@ class AgentOutbound(Kind):
             title=f"Let {name} {act}"[:300],
             summary=(f"{name} would {act}" + (f", as {asked_by} asked" if asked_by else "") + "."),
             plan=plan, scopes=[f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"],
-            about_email=asked_by)
+            about_email=account_email(asked_by))
 
     def may_approve(self, user, p: Params, d: Described) -> bool:
         if d.about_email and (user.email or "").lower() == d.about_email:
