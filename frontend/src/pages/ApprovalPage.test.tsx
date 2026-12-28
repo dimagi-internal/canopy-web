@@ -189,6 +189,14 @@ describe('ApprovalPage', () => {
     expect((screen.getByTestId('approval-approve') as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('someone named as the asker is told that is why, not that it needs the role they have', async () => {
+    get.mockResolvedValue({ ...CARD, can_decide: false, why_not: 'it names you as the person who asked' })
+    open()
+    const said = (await screen.findByTestId('approval-cannot')).textContent
+    expect(said).toContain('it names you as the person who asked')
+    expect(said).not.toContain('an admin or owner')
+  })
+
   it('an email link only pre-selects: it asks for one more tap and decides nothing', async () => {
     get.mockResolvedValue(CARD)
     open('/w/connect/approvals/7?do=decline')

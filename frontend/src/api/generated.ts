@@ -65834,6 +65834,12 @@ export interface components {
             readonly error: string;
             /** Can Decide */
             readonly can_decide: boolean;
+            /**
+             * Why Not
+             * @description Why you can't decide it, when it is waiting and you can't.
+             * @default
+             */
+            readonly why_not: string;
             /** History */
             readonly history: readonly components["schemas"]["ApprovalHistoryOut"][];
         };

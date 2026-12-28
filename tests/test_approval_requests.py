@@ -323,6 +323,31 @@ def test_a_refusal_names_the_asker_when_they_are_the_only_one_who_could_approve(
     assert "asked_by" in said["detail"] and "leave" in said["detail"]
 
 
+def test_the_asker_who_opens_the_request_is_told_why_they_cannot_decide(world):
+    """Filed to nobody in particular: the owner opened it, pressed Approve, and was told it needs the owner."""
+    boss = a_user("second.admin@dimagi.com")
+    wsvc.ensure_member(world["ws"], boss, WorkspaceMembership.OWNER)
+    card = file(world, {"kind": "agent.outbound", "params": {
+        "agent": "hal", "action": "send", "what": "the weekly note", "asked_by": "alice@dimagi.com"}})
+    alice = _client(world["alice"])
+    seen = alice.get(f"/api/approvals/{card['id']}").json()
+    assert seen["can_decide"] is False and "names you as the person who asked" in seen["why_not"]
+    for decision in ("approve", "decline"):
+        r = _post(alice, f"/api/approvals/{card['id']}/decide", {"decision": decision})
+        assert r.status_code == 403 and "names you as the person who asked" in r.json()["detail"]
+    vic = _client(world["admin"]).get(f"/api/approvals/{card['id']}").json()
+    assert vic["can_decide"] or "owner or one of its admins" in vic["why_not"]
+    assert _client(boss).get(f"/api/approvals/{card['id']}").json()["why_not"] == ""
+
+
+def test_a_refusal_never_tells_an_agents_login_to_try_again_without_the_asker(world):
+    hal = "hal@dimagi-ai.com"
+    for params in ({"asked_by": hal}, {}):
+        said = file(world, {"kind": "agent.outbound", "for_email": hal, "params": {
+            "agent": "hal", "action": "send", "what": "the weekly note", **params}}, expect=422)["detail"]
+        assert "only a person approves" in said and "asked_by" not in said
+
+
 def test_a_refusal_about_another_kinds_subject_says_nobody_approves_their_own(world):
     said = file(world, {"kind": "workspace.member.set_role", "for_email": "ada.admin@dimagi.com",
                         "params": {"workspace": "connect", "email": "ada.admin@dimagi.com", "role": "viewer"}},

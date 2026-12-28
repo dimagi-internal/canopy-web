@@ -17,7 +17,7 @@ from django.utils import timezone
 from apps.canopy_sessions.child_signals import caller_session
 
 from . import asker, cards, delivery, kinds
-from .authority import approvers_of, may_approve  # noqa: F401 — re-exported: the one place callers ask
+from .authority import approvers_of, may_approve, why_not_them, why_not_you  # noqa: F401 — re-exported: the one place callers ask
 from .models import ApprovalEvent, ApprovalRequest
 
 logger = logging.getLogger(__name__)
@@ -72,8 +72,7 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
     if for_email:
         for_user = next((u for u in approvers if (u.email or "").lower() == for_email.strip().lower()), None)
         if for_user is None:
-            about = for_email.strip().lower() == described.about_email.lower()
-            why = (about and k.own_request(p, described)) or k.needs
+            why = why_not_them(k, p, described, for_email)
             raise ApprovalError(f"{for_email.strip()} cannot approve this kind of request ({why})", 422)
     if not approvers:
         why = k.own_request(p, described) if described.about_email else ""
@@ -133,7 +132,7 @@ def decide(request_id: int, user, decision: str, *, comment: str = "", via: str 
         except kinds.KindError as exc:
             raise ApprovalError(f"This request is no longer valid: {exc}", 409) from exc
         if not k.may_approve(user, p, described):
-            raise ApprovalError(f"You can't approve this: {k.label.lower()} needs {k.needs}.", 403)
+            raise ApprovalError(f"You can't approve this: {why_not_you(req, user)}.", 403)
         if decision == "approve" and k.step_up and not (stepped_up or in_conversation):
             raise ApprovalError(f"{k.label} needs your passkey: approve it on its page in canopy, "
                                 f"{cards.page_url(req)}", 403)

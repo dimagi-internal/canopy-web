@@ -244,7 +244,7 @@ export function ApprovalPage(): JSX.Element | null {
           )}
           {!card.can_decide && (
             <p className="mb-2 text-[13px] text-muted-foreground" data-testid="approval-cannot">
-              You can look, but this needs {card.needs}.
+              You can look, but not decide: {card.why_not || `this needs ${card.needs}`}.
             </p>
           )}
           <textarea

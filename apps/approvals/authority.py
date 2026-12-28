@@ -1,6 +1,8 @@
 """Who holds the authority a request needs — asked of the kind, never of the requester."""
 from __future__ import annotations
 
+from apps.agents.models import Agent
+
 from . import kinds
 from .models import ApprovalRequest
 
@@ -14,6 +16,28 @@ def may_approve(req: ApprovalRequest, user) -> bool:
         return bool(k.may_approve(user, p, k.describe(p)))
     except kinds.KindError:
         return False
+
+
+def why_not_them(k, p, d, email: str) -> str:
+    """For whoever files a request to `email`: why that person can't approve it."""
+    user = kinds.user_by_email(email)
+    if user is not None and Agent.objects.filter(user=user).exists():
+        return "it is an agent's login, and only a person approves"
+    about = d.about_email and email.strip().lower() == d.about_email.lower()
+    return (about and k.own_request(p, d)) or k.needs
+
+
+def why_not_you(req: ApprovalRequest, user) -> str:
+    """For the person looking at a request they can't decide: why, as a clause. "" when they can."""
+    if may_approve(req, user):
+        return ""
+    try:
+        k, p = kinds.parse(req.kind, req.params)
+        d = k.describe(p)
+    except kinds.KindError:
+        return "it is no longer valid"
+    about = d.about_email and (getattr(user, "email", "") or "").lower() == d.about_email.lower()
+    return (about and k.own_request(p, d, to_them=True)) or f"{k.label.lower()} needs {k.needs}"
 
 
 def approvers_of(req: ApprovalRequest) -> list:

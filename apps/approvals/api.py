@@ -192,9 +192,8 @@ def _passkey_kind_i_may_approve(request: HttpRequest, approval_id: int) -> Appro
     if not req.is_pending:
         raise ProblemError(409, "Conflict", type_=TYPE_CONFLICT, detail=services.already_decided(req))
     if not authority.may_approve(req, request.user):
-        k = kinds.get(req.kind)
         raise ProblemError(403, "Not allowed", type_=TYPE_FORBIDDEN,
-                           detail=f"You can't approve this: {k.label.lower()} needs {k.needs}.")
+                           detail=f"You can't approve this: {authority.why_not_you(req, request.user)}.")
     return req
 
 
