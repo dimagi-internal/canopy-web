@@ -92,6 +92,7 @@ describe('TriggerEditor plain job', () => {
     expect(screen.getByText(
       'Jobs can reach the public internet, but not private addresses inside our network.',
     )).toBeTruthy()
+    expect(screen.getByText("A name alone is a repo of Hal's own GitHub organisation. For any other, write owner/name.")).toBeTruthy()
     fill()
     fireEvent.change(screen.getByLabelText('Which repo'), { target: { value: 'hal-jobs' } })
     fireEvent.change(screen.getByLabelText('Which job'), { target: { value: 'sync-leads' } })

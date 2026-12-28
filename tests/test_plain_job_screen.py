@@ -44,7 +44,7 @@ def w():
     return {"ws": ws, "agent": agent, "boss": boss, "ed": ed}
 
 
-JOB = {"name": "Nightly", "job": "nightly-sync", "job_repo": "hal-jobs", "cron": "0 9 * * *"}
+JOB = {"name": "Nightly", "job": "nightly-sync", "job_repo": "acme/hal-jobs", "cron": "0 9 * * *"}
 
 
 def test_a_non_admin_setting_a_job_is_told_so_in_a_sentence(w):
@@ -55,7 +55,7 @@ def test_a_non_admin_setting_a_job_is_told_so_in_a_sentence(w):
 
 def test_a_non_admin_changing_a_job_schedule_is_told_so_in_a_sentence(w):
     sched = AgentSchedule.objects.create(agent=w["agent"], name="n", prompt="", cron="0 9 * * *",
-                                         job="nightly-sync", job_repo="hal-jobs",
+                                         job="nightly-sync", job_repo="acme/hal-jobs",
                                          routing=Turn.CLOUD_ONLY, grace_minutes=125,
                                          created_by=w["boss"])
     for verb, url, body in (("patch", f"/api/agents/hal/triggers/{sched.pk}", {"enabled": False}),
@@ -70,7 +70,7 @@ def test_an_admin_sets_a_job_and_the_listing_carries_it(w):
     r = _c(w["boss"]).post("/api/agents/hal/triggers/", JOB, content_type="application/json")
     assert r.status_code == 201, r.content
     row = _c(w["boss"]).get("/api/agents/hal/triggers/").json()["items"][0]
-    assert (row["job"], row["job_repo"]) == ("nightly-sync", "hal-jobs")
+    assert (row["job"], row["job_repo"]) == ("nightly-sync", "acme/hal-jobs")
 
 
 def test_an_ordinary_schedule_forbidden_sentence_is_unchanged(w):
@@ -87,10 +87,10 @@ def _failed_job_nag(w):
     runner = Runner.objects.create(
         name="box", kind=Runner.CLOUD, host="box", owner=w["boss"], workspace_id=w["ws"].pk,
         status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
-        capabilities={"sessions": True, "jobs": True})
+        capabilities={"sessions": True, "jobs": True, "job_repo_owner": True})
     RunnerAssignment.objects.create(agent=w["agent"], runner=runner, rank=0)
     sched = AgentSchedule.objects.create(agent=w["agent"], name="nightly", prompt="", cron="0 9 * * *",
-                                         job="nightly-sync", job_repo="hal-jobs",
+                                         job="nightly-sync", job_repo="acme/hal-jobs",
                                          routing=Turn.CLOUD_ONLY, grace_minutes=125,
                                          created_by=w["boss"])
     schedule_turns.fire_schedule(sched, SLOT)
@@ -103,10 +103,10 @@ def _failed_job_nag(w):
 def test_the_turn_listing_names_the_job(w):
     sched, _ = _failed_job_nag(w)
     rows = _c(w["boss"]).get("/api/harness/turns/?agent=hal").json()
-    assert (rows[0]["job"], rows[0]["job_repo"]) == ("nightly-sync", "hal-jobs")
+    assert (rows[0]["job"], rows[0]["job_repo"]) == ("nightly-sync", "acme/hal-jobs")
     mine = _c(w["boss"]).get("/api/agents/hal/turns/").json()
     items = mine["items"] if isinstance(mine, dict) else mine
-    assert (items[0]["job"], items[0]["job_repo"]) == ("nightly-sync", "hal-jobs")
+    assert (items[0]["job"], items[0]["job_repo"]) == ("nightly-sync", "acme/hal-jobs")
 
 
 def test_the_failed_jobs_review_says_which_schedule_runs_it_again(w):
@@ -205,10 +205,10 @@ def test_an_admin_can_run_a_job_now_and_an_editor_an_ordinary_schedule(w):
 def test_run_now_while_the_job_runs_is_refused_in_a_sentence(w, route):
     runner = Runner.objects.create(
         name="c1", kind=Runner.CLOUD, host="c1", owner=w["boss"], workspace_id=w["ws"].pk,
-        status=Runner.ONLINE, last_heartbeat_at=timezone.now(), capabilities={"sessions": True, "jobs": True})
+        status=Runner.ONLINE, last_heartbeat_at=timezone.now(), capabilities={"sessions": True, "jobs": True, "job_repo_owner": True})
     RunnerAssignment.objects.create(agent=w["agent"], runner=runner, rank=0)
     sched = AgentSchedule.objects.create(agent=w["agent"], name="N", prompt="", cron="0 9 * * *",
-                                         job="sync", job_repo="hal-jobs", routing=Turn.CLOUD_ONLY,
+                                         job="sync", job_repo="acme/hal-jobs", routing=Turn.CLOUD_ONLY,
                                          grace_minutes=125, created_by=w["boss"])
     schedule_turns.fire_schedule(sched, SLOT)
     Turn.objects.update(created_at=timezone.now() - dt.timedelta(minutes=5))

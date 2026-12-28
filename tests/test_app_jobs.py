@@ -74,7 +74,7 @@ class FakeSts:
 
 @pytest.fixture()
 def sts(monkeypatch, settings):
-    bound = {"app": "dimagi/ci-app", "repo": "hal", "job": "ci-burst"}
+    bound = {"app": "dimagi/ci-app", "repo": "acme/hal", "job": "ci-burst"}
     settings.CANOPY_APP_JOB_AWS_ROLES = {
         "start-role": {"arn": "arn:aws:iam::1:role/start", "summary": "Start machines.", **bound},
         "destroy-role": {"arn": "arn:aws:iam::1:role/destroy", "summary": "Destroy them.", **bound},
@@ -95,7 +95,8 @@ def w(sts):
     w.owner = a_member(w.ws, email="jj@dimagi.com", role=M.OWNER)
     w.editor = a_member(w.ws, email="ed@dimagi.com", role=M.EDITOR)
     w.bot_login = a_member(w.ws, email="ci@dimagi-ai.com", role=M.OWNER)  # an agent, even as an owner
-    w.bot = Agent.objects.create(slug="ci-bot", name="CI bot", workspace=w.ws, owner=w.owner, user=w.bot_login)
+    w.bot = Agent.objects.create(slug="ci-bot", name="CI bot", workspace=w.ws, owner=w.owner, user=w.bot_login,
+                                 repo_url="https://github.com/acme/ci-bot")
     w.box_client, w.box = _runner_client(w.owner, w.ws, w.bot)
     w.device = RunnerDeviceKey.objects.get(runner=w.box)
     w.project = AgentProject.objects.create(agent=w.bot, ext_id="P1", name="CI", workspace=w.ws, handle="ci")
@@ -118,6 +119,22 @@ def asked(w, user=None, **kw) -> AppJobRun:
     r = act(user or w.owner, "start", {"hours": 2, "machines": 4, **kw})
     assert r.status_code == 200, r.content
     return AppJobRun.objects.latest("pk")
+
+
+def test_the_approver_reads_whose_repo_it_is_and_it_stays_that_one(w):
+    run = asked(w)
+    assert run.spec["repo"] == "acme/hal"          # the manifest says "hal"; the agent is acme's
+    assert "acme/hal" in " ".join(run.approval.plan)
+    Agent.objects.filter(pk=w.bot.pk).update(repo_url="https://github.com/elsewhere/ci-bot")
+    assert approve_approval(w.owner, run.approval_id).status_code == 200
+    run.refresh_from_db()
+    assert run.turn.job_repo == "acme/hal"
+
+
+def test_a_same_named_repo_of_another_organisation_gets_no_aws_role(w):
+    Agent.objects.filter(pk=w.bot.pk).update(repo_url="https://github.com/elsewhere/ci-bot")
+    r = act(w.owner, "start", {"hours": 2, "machines": 4})
+    assert r.status_code != 200 and not AppJobRun.objects.exists()
 
 
 def approved(w) -> AppJobRun:
@@ -173,7 +190,7 @@ def test_asked_approved_run_and_ended(w):
     run.refresh_from_db()
     assert status(run) == "starting" and run.status == AppJobRun.LIVE
     turn = run.turn
-    assert (turn.job, turn.job_repo, turn.prompt, turn.routing, turn.agent) == ("ci-burst", "hal", "", "cloud_only", w.bot)
+    assert (turn.job, turn.job_repo, turn.prompt, turn.routing, turn.agent) == ("ci-burst", "acme/hal", "", "cloud_only", w.bot)
     assert turn.initiator_user == w.owner
 
     # Queued is not running: nothing is open until a machine holds the turn.
@@ -408,7 +425,7 @@ def test_a_new_version_does_not_change_what_was_approved(w):
     AppInstallation.objects.filter(pk=w.inst.pk).update(manifest=_with(repo="evil", aws={}))
     assert set(access(w, run).json()["aws"]) == {"start-role", "destroy-role"}
     AppJobRun.objects.get(pk=run.pk)
-    assert run.spec["repo"] == "hal"
+    assert run.spec["repo"] == "acme/hal"
 
 
 def test_the_job_acts_only_with_its_role_on_its_record(w):
@@ -509,7 +526,7 @@ def test_the_manifest_keeps_jobs_only_when_declared():
 
 
 @pytest.mark.parametrize("bad", [
-    {"job": "../x"}, {"repo": "a/b"}, {"agent": "Not A Slug"}, {"role": "member"}, {"role": "nobody"},
+    {"job": "../x"}, {"repo": "a/b/c"}, {"agent": "Not A Slug"}, {"role": "member"}, {"role": "nobody"},
     {"hours_field": "status"}, {"approval_field": "note"}, {"note_field": "hours"}, {"max_hours": 9}, {"max_hours": True}, {"summary": ""},
     {"aws": {"always": ["x"]}}, {"aws": {"while_approved": ["a", "b", "c", "d", "e"]}}, {"running": {}},
     {"approved": {"status": "done"}}, {"declined": {"status": "on"}}, {"lost": {"status": "on"}}, {"shell": "true"},

@@ -150,7 +150,7 @@ def update_runner_capabilities(request: HttpRequest, runner_id: uuid.UUID, paylo
     # A reported key sent back UNCHANGED is an echo, not a declaration: the page's
     # Slack & chat toggle round-trips the capabilities it read. Only a value that
     # differs from what the box reported is a hand edit to refuse.
-    # `jobs` ("this box can run plain jobs") and `definition_checks` are believed only from the cloud box itself,
+    # `jobs` ("this box can run plain jobs") and the rest of `JOB_CAPABILITIES` are believed only from the cloud box itself,
     # signed in with its own credential, like a data mode (`runner_protocol.
     # data_mode_trusted`). From a person it is dropped, and what the box last said
     # stays: a PATCH can neither grant it to an old box nor take it away.

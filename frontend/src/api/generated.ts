@@ -10597,7 +10597,8 @@ export interface paths {
          * Create a recurring schedule
          * @description 422 unless: `cron` is a valid cron expression and `timezone` an IANA zone;
          *     exactly one of `cron` and `run_once_at`; a non-blank `name`; and a `prompt`,
-         *     or a `job` with its `job_repo`.
+         *     or a `job` with its `job_repo` (`owner/name`, or a bare name for a repo of the agent's
+         *     own GitHub organisation).
          */
         readonly post: operations["create_schedule"];
         readonly delete?: never;

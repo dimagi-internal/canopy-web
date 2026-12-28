@@ -231,11 +231,11 @@ auto-updater's, which only `git show`s from it; its hooks refuse commits there (
 from it (`post-checkout`), naming the right command.
 
 **Where turns work on a repo.** Every checkout a turn works in is its own
-worktree of one shared bare clone per repo (`$WORK_DIR/repos/.clones/<repo>.git`),
+worktree of one shared bare clone per repo (`$WORK_DIR/repos/.clones/<owner>.<repo>.git`),
 keyed by the conversation, or by the turn when there is none:
 
 - a project turn (a repo, no agent) starts IN its worktree of that repo;
-- any other turn runs `cd "$(canopy-repo-worktree <repo>)"`, the helper
+- any other turn runs `cd "$(canopy-repo-worktree <repo>)"` (`owner/name`, or a bare name for its agent's own organisation), the helper
   bootstrap installs in `~/.local/bin`, to get its own checkout of a repo that
   is not its agent's.
 
@@ -474,7 +474,7 @@ A box fills with plugin versions, package caches and checkouts, so it cleans up 
   re-makes the worktree at the same path, so `--resume` still finds the conversation).
   Under the same 7-day rule it also sweeps the checkouts and scratch agents leave in
   WORK_DIR itself: `WORK_DIR/<name>`, `WORK_DIR/scratch/<name>` and
-  `WORK_DIR/repos/<repo>/<key>` (never `repos/.clones`, `agents`, `attachments`,
+  `WORK_DIR/repos/<owner>.<repo>/<key>` (never `repos/.clones`, `agents`, `attachments`,
   `retired-clones`). Any of these that stays — kept for its git work, or idle less than
   a week — loses its **dependency dirs** once idle 48 h (`DEPS_MAX_AGE_HOURS`, idle
   measured outside them): a `node_modules` beside a `package.json`, a `.venv` beside a

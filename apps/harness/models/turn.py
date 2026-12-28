@@ -151,12 +151,12 @@ class Turn(models.Model):
     origin_ref = models.JSONField(default=dict, blank=True)
     prompt = models.TextField(blank=True, default="")
     # A PLAIN JOB (Part 3 of the connections spec): the name of a command in
-    # `.canopy/jobs.yaml` of the repo named by `job_repo`. Both blank on every ordinary
+    # `.canopy/jobs.yaml` of the repo `job_repo` (`owner/name`, `job_repos`). Both blank on every ordinary
     # turn. canopy-web says only these two names; the command is read from the repo
     # by the box that runs it, and no payload carries one. Set by the schedule's fire
     # and "Run now", nowhere else.
     job = models.CharField(max_length=64, blank=True, default="", db_default="")
-    job_repo = models.CharField(max_length=100, blank=True, default="", db_default="")
+    job_repo = models.CharField(max_length=140, blank=True, default="", db_default="")
     routing = models.CharField(max_length=15, choices=ROUTING_CHOICES, default=PREFER_LOCAL)
     # Unique per WORKSPACE, never globally (`uniq_turn_idempotency_key_per_scope`):
     # the keys canopy mints are guessable (`sched:<id>:<slot>`, `task-<pk>-<i>`),

@@ -392,6 +392,12 @@ def runs_definition_checks(runner: Runner) -> bool:
     return runs_jobs(runner) and (runner.capabilities or {}).get("definition_checks") is True
 
 
+def reads_job_owners(runner: Runner) -> bool:
+    """Whether this box reads a job's repo as `owner/name` (`capabilities.job_repo_owner`). An
+    older box takes only a bare name, and looks for it in one fixed organisation."""
+    return runs_jobs(runner) and (runner.capabilities or {}).get("job_repo_owner") is True
+
+
 def is_job_gated(turn: Turn) -> bool:
     """Whether only a box that runs jobs may take this turn: a job, or any `cloud_only`
     turn (whose box must read the new fields to be trusted with it)."""
@@ -414,6 +420,8 @@ def job_refusal(runner: Runner, turn: Turn) -> str | None:
         return "only a cloud machine set up to run jobs takes a job"
     if turn.job_repo.startswith(DEFINITION_JOB_PREFIX) and not runs_definition_checks(runner):
         return "this machine's runner is too old to test a stored agent's definition"
+    if "/" in turn.job_repo and not reads_job_owners(runner):
+        return "this machine's runner is too old to fetch a job's repo by its owner and name"
     return None
 
 

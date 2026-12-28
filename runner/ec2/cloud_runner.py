@@ -1886,7 +1886,7 @@ def _scratch_candidates(now: float) -> list[tuple[pathlib.Path, float]]:
 def _subagent_worktree_parents() -> list[pathlib.Path]:
     """Where Claude Code puts a subagent's `isolation: "worktree"` checkout:
     <repo>/.claude/worktrees/agent-<id>, <repo> being the shared clone a session
-    worktree came from (WORK_DIR/repos/.clones/<repo>.git) or an agent's clone
+    worktree came from (WORK_DIR/repos/.clones/<owner>.<repo>.git) or an agent's clone
     (AGENT_ROOT/<slug>). It removes one only if the subagent changed nothing, and
     each carries its own install (0.4-0.9 GB) — on cloud-ec2-1, 35 of them held
     11 GB under .clones, which no sweep looked inside."""
@@ -1901,7 +1901,7 @@ def _subagent_worktree_parents() -> list[pathlib.Path]:
 
 def _work_dir_parents() -> list[pathlib.Path]:
     """The dirs whose children are WORK_DIR candidates: WORK_DIR itself (less its
-    own layout), WORK_DIR/scratch, and each WORK_DIR/repos/<repo> (never .clones)."""
+    own layout), WORK_DIR/scratch, and each WORK_DIR/repos/<owner>.<repo> (never .clones)."""
     work = pathlib.Path(WORK_DIR)
     parents = [work, work / "scratch"]
     with contextlib.suppress(OSError):
@@ -10458,37 +10458,65 @@ def _ensure_session_worktree(clone: pathlib.Path, path: pathlib.Path,
 # `find /`. Every such checkout is a worktree of ONE shared clone per repo,
 # keyed by the conversation (or the turn), like the emdash worktree a laptop gives.
 
-#: Where a repo name is fetched from. `{repo}` is the bare name (canopy-web).
-REPO_URL_TEMPLATE = os.environ.get("REPO_URL_TEMPLATE",
-                                   "https://github.com/dimagi-internal/{repo}.git")
+#: Where a repo is fetched from: plain github.com, so its `owner/name` is the whole address.
+REPO_URL_TEMPLATE = "https://github.com/{owner}/{repo}.git"
+#: canopy's own source, the one thing a bare name means whoever's turn it is.
+CANOPY_OWNER = "dimagi-internal"
+CANOPY_REPOS = ("canopy", "canopy-web")
+#: Whose repo a PROJECT turn's name is. canopy-web knows a project only by its repo's bare name, so
+#: a cloud box can work on this one organisation's projects and no other's.
+PROJECT_REPO_OWNER = "dimagi-internal"
+
+# Both by fullmatch: `$` would pass "repo\n". canopy-web applies the same two (`harness/job_repos.py`).
+_REPO_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}")
+_REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 
-def _repo_owner() -> str:
-    """The GitHub organisation REPO_URL_TEMPLATE names, "" when it is another kind of address."""
-    m = re.fullmatch(r"https://github\.com/([A-Za-z0-9-]+)/\{repo\}(\.git)?", REPO_URL_TEMPLATE)
-    return m.group(1) if m else ""
+def _repo_parts(repo: str) -> tuple[str, str]:
+    """`owner/name` as its two parts. ValueError for anything else: a bare name says no
+    organisation, and there is none to assume; nor a URL, a login, a path or a `..`."""
+    owner, _, name = (repo or "").partition("/")
+    if not _REPO_OWNER.fullmatch(owner) or not _REPO_NAME.fullmatch(name) \
+            or name.lower().endswith(".git") or ".." in name:
+        raise ValueError(f"not a repo's owner/name: {repo!r}")
+    return owner, name
 
 
-_REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")  # fullmatch: `$` would pass "repo\n"
+def _repo_key(repo: str) -> str:
+    """The folder name of `owner/name`: `owner.name`. An owner has no dot, so two repos never share
+    one, and GitHub reads names without case, so two spellings of one repo do."""
+    return ".".join(_repo_parts(repo)).lower()
 
 
 def _repos_root() -> pathlib.Path:
     return pathlib.Path(WORK_DIR) / "repos"
 
 
+def _move_clone_under_its_owner(clones: pathlib.Path, name: str, url: str, clone: pathlib.Path) -> None:
+    """Clones used to be named by the bare name alone. One that is `url`'s becomes `clone`, with the
+    worktrees that hang off it (conversations' unfinished work); any other repo's is left."""
+    old = clones / f"{name}.git"
+    if clone.exists() or not old.is_dir() \
+            or (_git_out("-C", str(old), "config", "--get", "remote.origin.url", timeout=10) or "").strip() != url:
+        return
+    old.rename(clone)
+    if not _git_quiet("-C", str(clone), "worktree", "repair"):
+        _log(f"warn: could not point every worktree of {name} at its moved clone")
+
+
 def _repo_clone(repo: str, env: dict | None = None) -> pathlib.Path:
-    """The shared bare clone every worktree of `repo` hangs off, created on first
+    """The shared bare clone every worktree of `repo` (`owner/name`) hangs off, created on first
     use and fetched on every call. Locked with flock, not a thread lock: the
     `canopy-repo-worktree` helper runs in a turn's own process."""
-    if not _REPO_NAME.fullmatch(repo) or repo.endswith(".git") or ".." in repo:
-        raise ValueError(f"not a repo name: {repo!r}")
+    owner, name = _repo_parts(repo)
     clones = _repos_root() / ".clones"
     clones.mkdir(parents=True, exist_ok=True)
-    clone = clones / f"{repo}.git"
-    with open(clones / f"{repo}.lock", "w") as lock:
+    clone = clones / f"{_repo_key(repo)}.git"
+    with open(clones / f"{_repo_key(repo)}.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        url = REPO_URL_TEMPLATE.format(owner=owner, repo=name)
+        _move_clone_under_its_owner(clones, name, url, clone)
         if not clone.exists():
-            url = REPO_URL_TEMPLATE.format(repo=repo)
             if not _git_quiet("clone", "--quiet", "--bare", url, str(clone), timeout=600, env=env):
                 shutil.rmtree(clone, ignore_errors=True)
                 raise RuntimeError(f"could not clone {url}")
@@ -10500,12 +10528,29 @@ def _repo_clone(repo: str, env: dict | None = None) -> pathlib.Path:
 
 
 def repo_worktree(repo: str, key: str, env: dict | None = None) -> pathlib.Path:
-    """`repo`'s worktree for one conversation or turn: WORK_DIR/repos/<repo>/<key>.
+    """`owner/name`'s worktree for one conversation or turn: WORK_DIR/repos/<owner>.<name>/<key>.
     Same refresh rules as a session's worktree (see `_ensure_session_worktree`):
     created at origin/main, brought forward only when clean and detached."""
-    path = _repos_root() / repo / _safe_session_dirname(key)
-    _ensure_session_worktree(_repo_clone(repo, env=env), path, env=env)
+    clone = _repo_clone(repo, env=env)
+    path = _repos_root() / _repo_key(repo) / _safe_session_dirname(key)
+    # A conversation from before folders said the owner keeps the checkout it has.
+    before = _repos_root() / _repo_parts(repo)[1] / path.name
+    if not path.exists() and (_git_out("-C", str(before), "rev-parse", "--git-common-dir", timeout=10)
+                              or "").strip() == str(clone.resolve()):
+        path = before
+    _ensure_session_worktree(clone, path, env=env)
     return path
+
+
+def _full_repo_name(repo: str, owner: str) -> str:
+    """What a turn means by `repo`: `owner/name` as it is, canopy's own two by name alone, and any
+    other bare name in `owner`, its agent's organisation."""
+    if "/" in repo:
+        return repo
+    owner = CANOPY_OWNER if repo in CANOPY_REPOS else owner
+    if not owner:
+        raise ValueError(f"say whose repo {repo!r} is: owner/{repo}")
+    return f"{owner}/{repo}"
 
 
 def _repo_worktree_key(turn: dict, turn_id: str) -> str:
@@ -10515,12 +10560,13 @@ def _repo_worktree_key(turn: dict, turn_id: str) -> str:
 
 def _repo_worktree_env(turn: dict, turn_id: str) -> dict:
     """What `canopy-repo-worktree` reads to know whose checkout to hand out."""
-    return {"CANOPY_REPO_WORKTREE_KEY": _repo_worktree_key(turn, turn_id)}
+    return {"CANOPY_REPO_WORKTREE_KEY": _repo_worktree_key(turn, turn_id),
+            "CANOPY_REPO_OWNER": _turn_agent_repo(turn).partition("/")[0]}
 
 
 # ── plain jobs: read a job's definition, export its repo (Part 3, Tasks 2-3) ──
 # A job is a command named in a repo's own `.canopy/jobs.yaml`. canopy-web says only the
-# job's name and the repo's name; everything below happens on this box. It reads a job's
+# job's name and the repo's `owner/name`; everything below happens on this box. It reads a job's
 # definition, fetches the repo's `main`, says whether the box can run a job at all, and
 # runs one (`_run_job`). This process can't become another user (the runner's unit has
 # NoNewPrivileges): the root broker, `job_broker.py`, unpacks and starts it as `canopy-job`
@@ -10800,8 +10846,9 @@ _JOB_CAP_REPORTED: bool | None = None
 
 def _set_job_cap(can: bool) -> None:
     """`definition_checks`: this box's code also knows how to test a stored agent's draft
-    (`_is_definition_check`), which it can exactly while it can run a job."""
-    RUNNER_CAPS["jobs"] = RUNNER_CAPS["definition_checks"] = can
+    (`_is_definition_check`), which it can exactly while it can run a job. `job_repo_owner`: it
+    reads a job's repo as `owner/name`; an older one looked for a bare name in one organisation."""
+    RUNNER_CAPS["jobs"] = RUNNER_CAPS["definition_checks"] = RUNNER_CAPS["job_repo_owner"] = can
 
 
 def _apply_job_cap() -> None:
@@ -10815,6 +10862,7 @@ def _apply_job_cap() -> None:
     else:
         RUNNER_CAPS.pop("jobs", None)
         RUNNER_CAPS.pop("definition_checks", None)
+        RUNNER_CAPS.pop("job_repo_owner", None)
     _JOB_CAP_TICK_AT = time.monotonic()
 
 
@@ -10901,20 +10949,18 @@ def _job_fetch_archive(repo: str, turn_id: str, env) -> bytes:
     archived: the bare clone's HEAD or `origin/main` may be stale or point at another
     branch. A fetch that fails fails the job; stale code never runs. A `repo` that fails
     the name rule raises before any git call or path is built."""
-    if not _REPO_NAME.fullmatch(repo or "") or repo.endswith(".git") or ".." in repo:
-        raise JobRefused(f"{repo!r} isn't a repo name the box will fetch.")
+    try:
+        _repo_parts(repo)
+    except ValueError:
+        raise JobRefused(f"{repo!r} isn't a repo the box will fetch: it needs owner/name.") from None
     if not _JOB_TURN_ID.fullmatch(turn_id or ""):
         raise JobRefused("This job's id isn't one the box will use as a folder name.")
     try:
         clone = _repo_clone(repo, env=env)
     except Exception:  # noqa: BLE001
-        why = "" if (env or {}).get("GH_TOKEN") else " Its agent has no GitHub login here, so it can only get a public repo."
-        # The likeliest reason when it never worked: canopy-web keeps the repo's bare name only, so
-        # nothing said, when the job was set, that a repo of another organisation can't be reached.
-        owner = _repo_owner()
-        where = (f" It looked for {owner}/{repo}: a job's repo must be one of {owner}'s, "
-                 "and one of another organisation can't run here.") if owner else ""
-        raise JobRefused(f"Couldn't get the {repo} repo onto the box, so the job didn't run.{where}{why}") from None
+        why = (" The agent's GitHub login may not include it." if (env or {}).get("GH_TOKEN") else
+               " Its agent has no GitHub login here, so it can only get a public repo.")
+        raise JobRefused(f"Couldn't get {repo} from GitHub, so the job didn't run. Check that it exists.{why}") from None
     ref = f"refs/jobs/{turn_id}"
     sha = ""
     try:
@@ -11431,9 +11477,10 @@ def _run_job(runner_id: str, turn: dict, emit) -> tuple[bool, str]:
 
 
 def _repo_worktree_cli(argv: list[str]) -> int:
-    """`canopy-repo-worktree <repo>` — print this turn's own worktree of <repo>."""
+    """`canopy-repo-worktree <repo>` — print this turn's own worktree of <repo>: `owner/name`, or a
+    bare name for one of the agent's own organisation (`_full_repo_name`)."""
     if len(argv) != 1:
-        print("usage: canopy-repo-worktree <repo>   (e.g. canopy-web)", file=sys.stderr)
+        print("usage: canopy-repo-worktree <repo>   (e.g. canopy-web, or owner/name)", file=sys.stderr)
         return 2
     key = os.environ.get("CANOPY_REPO_WORKTREE_KEY", "")
     if not key:
@@ -11443,7 +11490,8 @@ def _repo_worktree_cli(argv: list[str]) -> int:
     try:
         # stdout is the answer (`cd "$(canopy-repo-worktree x)"`): logs go to stderr.
         with contextlib.redirect_stdout(sys.stderr):
-            path = repo_worktree(argv[0], key, env=dict(os.environ))
+            repo = _full_repo_name(argv[0], os.environ.get("CANOPY_REPO_OWNER", ""))
+            path = repo_worktree(repo, key, env=dict(os.environ))
         print(path)
     except (ValueError, RuntimeError) as exc:
         print(f"canopy-repo-worktree: {exc}", file=sys.stderr)
@@ -12181,7 +12229,7 @@ def _project_worktree(project: str, path: pathlib.Path, env: dict | None) -> Non
     """Best-effort, like the agent clone's pull: a repo that cannot be fetched
     leaves the plain directory every project turn got before."""
     try:
-        _ensure_session_worktree(_repo_clone(project, env=env), path, env=env)
+        _ensure_session_worktree(_repo_clone(_full_repo_name(project, PROJECT_REPO_OWNER), env=env), path, env=env)
     except (ValueError, RuntimeError, OSError) as exc:
         _log(f"warn: no worktree of {project!r} at {path} ({exc}); using a plain directory")
 
