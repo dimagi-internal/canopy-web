@@ -19,6 +19,7 @@ from ninja import Router, Status
 from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
+from apps.api.errors import refusals
 from apps.api.route_gates import gate
 from apps.workspaces import permissions as perms
 
@@ -650,14 +651,15 @@ _APP_MEMBER_APP_ERROR_MESSAGES = {
 }
 
 
-@router.put("/{slug}/members/{user_id}/apps/{app_key}", response=MemberOut,
+@router.put("/{slug}/members/{user_id}/apps/{app_key}", response={200: MemberOut, **refusals(422)},
             summary="Put an app member in one app at one or more app roles (admin or owner)")
 @gate("members.manage", setting=True)  # + the right to maintain the app (guests.validate_scope)
 def set_app_member_app(request: HttpRequest, slug: str, user_id: int, app_key: str,
                        payload: AppMemberAppIn) -> MemberOut:
     """Adds the app to an app member's apps, or sets the roles they hold in it (`app_roles`, the whole set:
     one left out is gone at once; `app_role` for a single one); their other apps are untouched. Like inviting one, it needs the right to maintain the app beside
-    managing members. 422 for a full member: their workspace role already reaches every app."""
+    managing members. 422 for a full member (their workspace role already reaches every app), and unless exactly
+    one of `app_roles` and `app_role` is given."""
     m = _require(request.user, slug, perms.MEMBERS_MANAGE)
     _require_may_manage(m, _target_role(slug, user_id))
     try:
