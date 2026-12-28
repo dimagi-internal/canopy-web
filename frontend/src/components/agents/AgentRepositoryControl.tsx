@@ -47,7 +47,7 @@ export function AgentRepositoryControl({ slug, initialUrl, initialRef, canEdit }
   return (
     <form onSubmit={save} className="flex flex-wrap items-center gap-2" data-testid="agent-repository">
       <input value={url} onChange={(e) => { setUrl(e.target.value); setDone(false) }} aria-label="Repository URL"
-             placeholder="https://github.com/dimagi/muse"
+             placeholder="https://github.com/your-org/your-agent"
              className="min-w-0 flex-1 font-mono" />
       <input value={ref} onChange={(e) => { setRef(e.target.value); setDone(false) }} aria-label="Branch"
              placeholder="main" className="w-28 font-mono" />

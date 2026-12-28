@@ -187,7 +187,7 @@ export function AddPersonForm({
   onAdd,
   submitLabel = 'Add',
   busyLabel = 'Adding…',
-  placeholder = 'teammate@dimagi.com',
+  placeholder = 'teammate@example.org',
   submitTestId,
   errorTestId,
   autoFocus = false,

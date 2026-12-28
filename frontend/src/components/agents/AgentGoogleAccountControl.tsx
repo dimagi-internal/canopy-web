@@ -50,7 +50,7 @@ export function AgentGoogleAccountControl({ agent, canEdit }: {
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <Input value={draft} onChange={(e) => setDraft(e.target.value)} className="w-full sm:w-72"
-                 placeholder={`${agent.slug}@dimagi-ai.com`} aria-label="Google account"
+                 placeholder={`${agent.slug}@example.org`} aria-label="Google account"
                  data-testid="agent-google-account-input" />
           <Button size="sm" disabled={busy} onClick={() => void save()} data-testid="agent-google-account-save">
             {busy ? 'Saving…' : 'Save'}
