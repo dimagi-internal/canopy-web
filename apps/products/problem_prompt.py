@@ -108,7 +108,7 @@ def render(product: Product, rows: list[ProductProblem], agent: Agent) -> str:
         f"Without a `pr`, the next time it happens counts as coming back. {auto_debug.STILL_BROKEN_WORDS}",
         f"- NEEDS A PERSON: POST {base}/api/harness/failure-investigations/<id>/hand-off (MCP "
         "`hand_off_failure_investigation`) with `ask`, `found` and `to`, their email (default: "
-        f"your own owner). It is the one time a person is told. {auto_debug.HAND_OFF_WORDS}",
+        f"your own owner). It is the one time a person is told. {auto_debug.HAND_OFF_WORDS} {auto_debug.ONLY_A_YES}",
         "An error that is expected and harmless is best fixed in the product: do not log it as an error, or leave its class "
         "out of what it reports.",
         *_last_look(rows),

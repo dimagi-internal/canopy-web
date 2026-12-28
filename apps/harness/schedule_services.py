@@ -459,7 +459,8 @@ NOBODY_ANSWERS = (
     "No person answers for this trigger: no person asked for the turn that made it, so it is the agent's own. "
     "Its turns are refused whatever needs a person behind them, such as managing Canopy Brain or reading its state, "
     "and coaching. If it needs those, delete it and make it again in a turn a person who may do them asked for: "
-    "who set a trigger up never changes.")
+    "who set a trigger up never changes. To get such a turn, file an approval request (`file_approval`, kind "
+    "`agent.run_turns`, `for_email` them) whose prompt says what you will set up; never ask them to send you a message.")
 
 
 def create_schedule(

@@ -77,6 +77,7 @@ def test_one_batched_turn_starts_for_everything_waiting_and_no_second_one(w):
     assert alert_work.start_waiting(t0 + H) == []  # it may still clear by itself
     [turn] = alert_work.start_waiting(t0 + 3 * H)
     assert turn.agent == w.agent and "Thing 1 broke" in turn.prompt and "Thing 2 broke" in turn.prompt
+    assert "file_approval" in turn.prompt   # a yes is a button, never a message to pass on
     assert set(Alert.objects.values_list("work_started_at", flat=True)) == {turn.created_at}
     _tick([_raise(3)], t0)
     assert alert_work.start_waiting(t0 + 6 * H) == []  # one per EVERY
