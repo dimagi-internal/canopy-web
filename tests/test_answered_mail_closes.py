@@ -14,7 +14,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.canopy_sessions import control, housekeeping, ownership
+from apps.canopy_sessions import close_policy, control, housekeeping, ownership
 from apps.canopy_sessions.models import Message, Session
 from apps.harness import mail_anchor, session_sync
 from apps.harness.models import Runner, Turn
@@ -226,6 +226,30 @@ def test_what_keeps_an_emailed_session_open(mail, django_capture_on_commit_callb
     assert _status(work) == Session.ACTIVE
     [row] = housekeeping.settle(dry_run=False, session_ids=[work.pk])
     assert row.action in (housekeeping.SKIPPED, housekeeping.LEFT_OPEN) and _status(work) == Session.ACTIVE
+
+
+def test_mail_with_no_thread_id_closes_whatever_else_is_running(mail, django_capture_on_commit_callbacks):
+    turn = _turn(mail)
+    work = _record(mail, turn)
+    _say(mail, turn)
+    _reply(work)
+    Turn.objects.filter(pk=turn.pk).update(chat_session=None, agent=mail.agent)
+    Turn.objects.create(agent=mail.other, origin=Turn.ORIGIN_API, idempotency_key="unrelated", status=Turn.RUNNING)
+    turn = Turn.objects.get(pk=turn.pk)
+    _end(django_capture_on_commit_callbacks, turn)
+    assert _status(work) == Session.ARCHIVED
+
+
+@pytest.mark.parametrize("line,prompt,same", [
+    (AS_LOGGED, PROMPT, True),
+    ("<command-name>/ada:turn</command-name>", "/ada:turn", True),
+    ("<command-name>/ada:turn</command-name>\n<command-args>Read the mail</command-args>",
+     "/ada:turn\n\nRead the  mail", True),
+    (AS_LOGGED + " and look at the other box", PROMPT, False),
+    ("look at the other box", PROMPT, False),
+])
+def test_a_logged_command_is_known_as_the_prompt_that_was_sent(line, prompt, same):
+    assert (close_policy._prompt_of(line) == close_policy._prompt_of(prompt)) is same
 
 
 def test_a_mail_turn_names_and_links_the_session_it_ran_in(mail):

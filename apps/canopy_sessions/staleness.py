@@ -218,6 +218,13 @@ def person_mail_q() -> Q:
     return Q(Exact(origin, Turn.ORIGIN_EMAIL)) & Q(Exact(kind, "user")) & ~Q(Exact(by_agent, True))
 
 
+def worked_in_since_decided_q() -> Q:
+    """Under a Session queryset: no sweep ever closed it, or a turn was created in it since one did. A session
+    somebody reopened by hand is theirs to read until then, so no sweep closes it again."""
+    since = driving_turns().filter(created_at__gt=OuterRef("reaped_at"))
+    return Q(reaped_at__isnull=True) | Q(Exists(since))
+
+
 def answered_mail_q() -> Q:
     """Under a Session queryset: mail a member sent (`person_mail_q`), worked in auto mode, whose
     agent said it finished, and which no person has written in here. Their answer is in their

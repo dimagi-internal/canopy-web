@@ -169,11 +169,12 @@ def judge_answered_mail(session: Session) -> tuple[str, str]:
         return judging.UNSURE, busy
     if last.origin != Turn.ORIGIN_EMAIL or last.turn_mode != "auto" or last.handback != FINISHED:
         return judging.UNSURE, "its agent has not said it finished answering the newest email"
-    if Turn.objects.filter(chat_session=last.chat_session_id, status__in=list(Turn.NON_TERMINAL)).exists():
+    if last.chat_session_id and Turn.objects.filter(     # mail with no thread id has no anchor
+            chat_session=last.chat_session_id, status__in=list(Turn.NON_TERMINAL)).exists():
         return judging.UNSURE, "a newer email on its thread is waiting"
     if _child_at_work(session):
         return judging.UNSURE, "a session it started is still open"
-    prompts = {transcript_read._normalized_prompt(t.prompt) for t in staleness.driving_turns_of(session).only("prompt")}
+    prompts = {_prompt_of(t.prompt) for t in staleness.driving_turns_of(session).only("prompt")}
     if _typed_here(session, prompts):
         return judging.UNSURE, "a person typed in it"
     text, agent_last = judging.last_words(session)
@@ -216,7 +217,7 @@ def _person_wrote(session: Session) -> bool:
         person = t.initiator_contact_id or (t.initiator_kind == "user"
                                             and getattr(t.initiator_user, "agent_identity", None) is None)
         if i == 0 or not person or t.initiator_via in CANOPYS_OWN_VIAS or t.initiator_via.startswith(_CHILD_NEWS):
-            canopys.append(transcript_read._normalized_prompt(t.prompt))
+            canopys.append(_prompt_of(t.prompt))
         elif t.created_at >= since:
             theirs = True
     if theirs:
@@ -233,13 +234,15 @@ def _typed_here(session: Session, prompts, *, since=None) -> bool:
     return any(_prompt_of(m.plaintext) not in prompts for m in typed.only("plaintext"))
 
 
-_COMMAND_LINE = re.compile(r"<command-name>([^<]*)</command-name>\s*(?:<command-args>(.*?)</command-args>)?", re.DOTALL)
+_COMMAND_LINE = re.compile(r"\s*(?:<command-message>[^<]*</command-message>\s*)?<command-name>([^<]*)</command-name>\s*"
+                           r"(?:<command-message>[^<]*</command-message>\s*)?"
+                           r"(?:<command-args>((?:(?!</command-args>).)*)</command-args>\s*)?", re.DOTALL)
 
 
 def _prompt_of(line: str) -> str:
-    """A transcript's user line as the prompt that was sent, normalized. Claude Code logs a slash command
-    ("/ada:turn --thread x") as tags around its name and arguments."""
-    command = _COMMAND_LINE.search(line) if (line or "").lstrip().startswith("<command-") else None
+    """A transcript's user line as the prompt that was sent, normalized, spacing aside. Claude Code logs a slash
+    command ("/ada:turn --thread x") as tags around its name and arguments, without the space between them."""
+    command = _COMMAND_LINE.fullmatch(line or "")
     if command is not None:
         line = f"{command[1].strip()} {(command[2] or '').strip()}"
-    return transcript_read._normalized_prompt(line)
+    return " ".join(transcript_read._normalized_prompt(line).split())
