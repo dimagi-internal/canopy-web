@@ -762,6 +762,9 @@ class CanopyAPITool(OpenAPITool):
             _current_call.reset(token)
         await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,
                           args_summary=summary, ok=True, **logged)
+        if self.name == list_answers.RAW_TOOL and result.content:
+            raw = list_answers.shorten_raw("".join(getattr(part, "text", "") for part in result.content))
+            return result if raw is None else ToolResult(content=raw, meta=result.meta)
         if isinstance(result.structured_content, dict):
             short = None
             if self.name in list_answers.ONE_THING:

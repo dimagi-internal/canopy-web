@@ -8,7 +8,7 @@ and how to read the rest. An answer that fits is untouched.
 
 A session's transcript (`SESSION_TOOL`, its default tail and every whole-session `view`) is shortened too
 (`shorten_session`): it starts later, says so and names the cursor for the rest. So are a
-page of its messages (`shorten_messages`), a turn's events (`shorten_events`, which stops earlier)
+page of its messages (`shorten_messages`), a turn's events and messages (`shorten_events`, `shorten_turn_messages`, which stop earlier), its raw transcript (`shorten_raw`)
 and a session's info (`shorten_info`).
 Machines (`shorten_machines`) keep their whole time range, in longer steps. A project's page
 (`shorten_parts`) holds several lists, each shortened as a list is.
@@ -41,6 +41,8 @@ TOOL_ROW_CHARS = 1000
 MESSAGES_TOOL = "list_messages"
 #: A turn's ledger, read forward from `after`; and everything stored about a session.
 EVENTS_TOOL, INFO_TOOL = "read_turn_events", "get_session_info"
+#: What was said in a turn, read forward from `after`; and the raw lines it is made from.
+TURN_MESSAGES_TOOL, RAW_TOOL = "read_turn_messages", "read_turn_transcript"
 #: The cloud machines with their history, one of them, and a project's page.
 MACHINES_TOOL, MACHINE_TOOL, PROJECT_TOOL = "list_machines", "get_machine", "get_workspace_project"
 #: What learning may fix with nobody asked: a few numbers beside up to 200 whole findings.
@@ -196,6 +198,39 @@ def shorten_events(answer: dict) -> dict | None:
     return {**answer, "events": kept, "shortened": note}
 
 
+def shorten_turn_messages(answer: dict) -> dict | None:
+    """What was said in a turn made to fit, or None when it already does: tool calls and results are clipped, then
+    the page stops early and says which `after` reads on."""
+    rows = answer.get("messages")
+    if not isinstance(rows, list) or not rows or _size(answer) <= MAX_LIST_CHARS:
+        return None
+    room = MAX_LIST_CHARS - _size({**answer, "messages": []}) - 500  # the note
+    kept = _leading([_clip(r, TOOL_ROW_CHARS) if r.get("role") in _TOOL_ROLES else r for r in rows], room)
+    if _size(kept) > room:
+        kept = [_clip(kept[0], room // 3)]     # one row longer than an answer; its text is there twice at most
+    cut = len(rows) - len(kept)
+    note = (f"These messages were too long for one answer: tool calls and results over {TOOL_ROW_CHARS} characters are clipped"
+            f"{f', and {cut} later messages are left out: read on with `after` ' + str(kept[-1]['turn_index']) if cut else ''}.")
+    return {**answer, "messages": kept, "truncated": bool(cut) or bool(answer.get("truncated")), "shortened": note}
+
+
+def shorten_raw(text: str) -> str | None:
+    """A turn's raw transcript made to fit, or None when it already does: its first whole lines, after one that says so."""
+    if len(text) <= MAX_LIST_CHARS:
+        return None
+    lines = text.splitlines()
+    kept, used = [], 0
+    for line in lines:
+        used += len(line) + 1
+        if used > MAX_LIST_CHARS - 500:  # the note
+            break
+        kept.append(line)
+    note = {"type": "shortened", "note": (
+        f"This transcript is {len(text):,} characters in {len(lines)} lines, too long for one answer: here are its first "
+        f"{len(kept)} lines. What was said and done in the turn, in pages: `{TURN_MESSAGES_TOOL}`.")}
+    return "\n".join([json.dumps(note), *kept])
+
+
 def shorten_info(answer: dict) -> dict | None:
     """A session's info made to fit, or None when it already does: empty fields of its turns go,
     long text is clipped, then the oldest turns are left out (they come newest first)."""
@@ -287,6 +322,6 @@ def shorten_machines(answer: dict) -> dict | None:
 
 
 #: What is not one list and is still shortened, by tool.
-ONE_THING = {EVENTS_TOOL: shorten_events, INFO_TOOL: shorten_info, MESSAGES_TOOL: shorten_messages,
+ONE_THING = {EVENTS_TOOL: shorten_events, TURN_MESSAGES_TOOL: shorten_turn_messages, INFO_TOOL: shorten_info, MESSAGES_TOOL: shorten_messages,
              MACHINES_TOOL: shorten_machines, MACHINE_TOOL: shorten_machines, PROJECT_TOOL: shorten_parts,
              **dict.fromkeys(AUTONOMY_TOOLS, shorten_parts)}

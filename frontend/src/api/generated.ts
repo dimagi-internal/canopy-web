@@ -20626,7 +20626,7 @@ export interface paths {
          * A turn's transcript as readable messages
          * @description The turn's retained transcript parsed into messages (user, assistant,
          *     tool use, tool result), with secrets scrubbed. Bounded: `truncated` is true
-         *     when the view stopped early. Empty for a turn that kept no transcript:
+         *     when the view stopped early; read on with `after`, the last `turn_index` you have. Empty for a turn that kept no transcript:
          *     `note` then says so, and names the session to read instead if you may open it.
          */
         readonly get: operations["read_turn_messages"];
@@ -105043,7 +105043,9 @@ export interface operations {
     };
     readonly read_turn_messages: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly after?: number;
+            };
             readonly header?: never;
             readonly path: {
                 readonly turn_id: string;

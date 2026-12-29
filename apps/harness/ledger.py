@@ -343,7 +343,7 @@ def no_messages_note(turn: Turn, user) -> str:
 
 
 def transcript_messages(
-    turn: Turn, *, max_messages: int = TRANSCRIPT_VIEW_MAX_MESSAGES
+    turn: Turn, *, max_messages: int = TRANSCRIPT_VIEW_MAX_MESSAGES, after: int = -1
 ) -> tuple[list[dict], bool]:
     """A turn's retained transcript as readable messages — the same shape, parser
     and secret scrub as a shared session page — plus whether it was cut short.
@@ -351,14 +351,15 @@ def transcript_messages(
     This is how you see what a CLOUD-runner agent turn did: it runs one-shot
     `claude -p` with no canopy Session to stream into, so the transcript on the
     turn is the only record of its work. The raw route stays the byte-exact
-    source; this is a bounded reading view over it."""
+    source; this is a bounded reading view over it, of up to `max_messages` from the one after `after`."""
     from apps.session_sharing import parser, redact
 
-    parsed = parser.parse_lines(iter_transcript_lines(turn), max_turns=max_messages)
+    until = after + 1 + max_messages
+    parsed = parser.parse_lines(iter_transcript_lines(turn), max_turns=until)
     messages = []
-    for index, t in enumerate(parsed.turns):
+    for index, t in enumerate(parsed.turns[after + 1:], after + 1):
         plaintext, content, _ = redact.redact_turn(t.plaintext, t.content)
         messages.append(
             {"turn_index": index, "role": t.role, "content": content, "plaintext": plaintext}
         )
-    return messages, len(parsed.turns) >= max_messages
+    return messages, len(parsed.turns) >= until
