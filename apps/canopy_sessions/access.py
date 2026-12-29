@@ -1243,6 +1243,20 @@ def own_turn_session(user, turn_id):
     return session
 
 
+def own_closing_session(user, turn_id):
+    """The session an agent's own live turn runs in when only `Turn.canopy_session` says so (a dispatched, scheduled or
+    board turn has no `chat_session`) AND its starter set it to close when finished (`close_policy`). For saying how
+    that work ended (`set_handback`) and nothing else: the agent's `finished` is what lets such a session close, and any
+    other session is not the agent's to mark. Same limits as `own_turn_session`, and the session must be that same
+    agent's."""
+    turn = _own_live_turn(user, turn_id)
+    session = turn.canopy_session if turn is not None and not turn.chat_session_id else None
+    if (session is None or not session.close_when_finished or session.agent_id != turn.agent_id
+            or session.workspace_id not in _tenant_slugs(user)):
+        return None
+    return session
+
+
 def own_turn_awaits_session(user, turn_id) -> bool:
     """`turn_id` is a live turn this agent's login is running, and canopy has not been told
     yet which session it runs in. False for anyone else's turn, which says nothing of it."""

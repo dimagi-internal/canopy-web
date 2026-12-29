@@ -100,3 +100,54 @@ def test_nobody_else_learns_that_a_turn_has_no_session_yet(w, route, who):
     _, turn = _work(w, canopy_session=None)
     r = _post(w[who], route, turn_id=str(turn.pk))
     assert (r.status_code, r.json()["detail"]) == (404, "no session you can open matches that")
+
+
+# --- a session started to close when finished: its agent says how it ended ---------------------
+
+
+def _closing_work(w, **turn):
+    child, turn = _work(w, **turn)
+    Session.objects.filter(pk=child.pk).update(close_when_finished=True, close_when_finished_at=turn.created_at)
+    return child, turn
+
+
+@pytest.mark.parametrize("kind", ["finished", "asks"])
+def test_the_agent_says_how_work_set_to_close_when_finished_ended(w, kind):
+    child, turn = _closing_work(w)
+    r = _post(w["hal"].user, "handback", turn_id=str(turn.pk), kind=kind)
+    assert r.status_code == 200, r.content
+    child.refresh_from_db()
+    turn.refresh_from_db()
+    assert (child.handback, turn.handback) == (kind, kind)
+
+
+@pytest.mark.parametrize("setting", [None, False])
+def test_a_session_not_started_in_that_mode_is_not_the_agents_to_mark(w, setting):
+    child, turn = _work(w)
+    Session.objects.filter(pk=child.pk).update(close_when_finished=setting)
+    assert _post(w["hal"].user, "handback", turn_id=str(turn.pk)).status_code == 404
+    _untouched(w, child)
+
+
+def test_that_mode_opens_nothing_else(w):
+    child, turn = _closing_work(w)
+    hal = pat_client(w["hal"].user)
+    assert _post(w["hal"].user, "report-back", turn_id=str(turn.pk)).status_code == 404
+    assert _post(w["ada_login"], "handback", turn_id=str(turn.pk)).status_code == 404
+    assert _post(w["hal"].user, "handback", session_id=str(child.pk)).status_code == 404
+    assert hal.post(f"/api/canopy-sessions/{child.pk}/close").status_code == 404
+    _untouched(w, child)
+
+
+@pytest.mark.parametrize("status", [Turn.QUEUED, Turn.DONE])
+def test_that_mode_counts_only_while_the_turn_runs(w, status):
+    child, turn = _closing_work(w, status=status)
+    assert _post(w["hal"].user, "handback", turn_id=str(turn.pk)).status_code == 404
+    _untouched(w, child)
+
+
+def test_that_mode_never_reaches_another_agents_session(w):
+    child, turn = _closing_work(w)
+    Session.objects.filter(pk=child.pk).update(agent=w["ada"])
+    assert _post(w["hal"].user, "handback", turn_id=str(turn.pk)).status_code == 404
+    _untouched(w, child)
