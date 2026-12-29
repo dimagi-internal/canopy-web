@@ -12755,26 +12755,9 @@ def _acp_register(turn_id: str, agent) -> None:
 
 #: Reported on the heartbeat as `midturn` (`midturn_version`).
 MIDTURN_VERSION = 1
-#: How long the adapter gets to take a steer. It answers once the message is queued
-#: for the model, not when the model has read it.
-RIDER_STEER_TIMEOUT_SECONDS = 30
-#: How long a rider waits for a turn that is still starting, and how often it looks. A
-#: moved chat's first turn takes a minute to set up; past this it waits for the turn's end.
-RIDER_START_WAIT_SECONDS = 300
-RIDER_START_POLL_SECONDS = 0.5
-#: The session is announced just before the prompt goes in. A rider that waited for it can
-#: get there first, and is offered again for this long.
-RIDER_PROMPT_GRACE_SECONDS = 10
 #: Whether this box's adapter takes `steer`, as the last one that started said in its
 #: `initialize`. None until an adapter has started here.
 _ACP_STEERING: bool | None = None
-
-
-#: claude-agent-acp's steering request (`canopy_acp.client.STEER_METHOD`). Named here
-#: too because the canopy_acp this daemon imported can be a start older than this file:
-#: a new daemon imports it for the turns it adopts BEFORE its bootstrap moves the clone
-#: to the deployed sha (`_forget_turn_packages`), and those turns keep that copy.
-STEER_METHOD = "_session/steering"
 
 
 def _keeping_initialize(agent):
@@ -12804,18 +12787,6 @@ def _note_acp_steering(agent) -> None:
     init = getattr(agent, "init_result", None)
     if init:
         _ACP_STEERING = _advertises_steering(init)
-
-
-def _acp_steer(agent, text: str):
-    """Send `text` into `agent`'s running turn: `AcpAgent.steer` where the imported
-    canopy_acp has it, else the same request over its connection."""
-    if hasattr(agent, "steer"):
-        return agent.steer(text)
-    return agent.conn.request(STEER_METHOD, {
-        "sessionId": agent.session_id,
-        "prompt": [{"type": "text", "text": text}],
-        "_meta": {"steering": {"idleBehavior": "promptRequired"}},
-    })
 
 
 def midturn_version() -> int:
@@ -12864,52 +12835,6 @@ def _rider_refusal(turn: dict, agent) -> str:
     return ""
 
 
-def _await_host_start(host: str) -> bool:
-    """Wait while turn `host` is on this box and has no session yet (its files, its CLI and
-    its MCP servers are being set up). True if there was anything to wait for. One stopped
-    meanwhile is waited out: canopy-web ends its riders with it, and one handed back first
-    would run after the person said stop."""
-    deadline, waited = time.monotonic() + RIDER_START_WAIT_SECONDS, False
-    while time.monotonic() < deadline:
-        with _STOP_LOCK:
-            starting = host not in _TURN_SESSIONS
-        if not starting or host not in _in_flight_ids():
-            break
-        waited = True
-        time.sleep(RIDER_START_POLL_SECONDS)
-    return waited
-
-
-def _steer_rider(turn: dict, host: str, *, waited: bool) -> str:
-    """Put `turn` into `host`'s running turn. "" once it is in, else why it is not."""
-    offer_until = time.monotonic() + (RIDER_PROMPT_GRACE_SECONDS if waited else 0)
-    while True:
-        agent = _acp_agent_for(host)
-        if reason := _rider_refusal(turn, agent):
-            return reason
-        try:
-            outcome = (_acp_steer(agent, _rider_prompt(turn))
-                       .result(timeout=RIDER_STEER_TIMEOUT_SECONDS) or {}).get("outcome")
-        except Exception as exc:  # noqa: BLE001 — any failure leaves the message for later
-            return f"the adapter did not take it ({str(exc)[:160]})"
-        if outcome == "injected":
-            return ""
-        # `promptRequired`: no prompt is running, and nothing was delivered.
-        if outcome != "promptRequired" or time.monotonic() >= offer_until:
-            return "the running turn had just ended"
-        time.sleep(RIDER_START_POLL_SECONDS)
-
-
-def _report_rider_started(turn_id: str, session: str) -> None:
-    """Tell canopy-web the agent has the message. Asked again on a failure: a rider never
-    started is one canopy-web runs again when its turn ends."""
-    for attempt in range(3):
-        status, _data = _api("POST", f"/turns/{turn_id}/start", {"session_id": session})
-        if not _finish_retryable(status):
-            return
-        time.sleep(attempt + 1)
-
-
 def deliver_rider(turn: dict) -> bool:
     """Deliver a claimed rider into its running turn. True if it was delivered. One whose
     turn is still starting waits for it: refused, it would wait for that turn's END.
@@ -12919,9 +12844,23 @@ def deliver_rider(turn: dict) -> bool:
     turn_id = str(turn["id"])
     _holds_claim(turn)
     host = str(turn.get("rides_turn_id") or "")
-    # One that carries files never rides, however long it waits.
-    waited = not _carries_files(turn) and _await_host_start(host)
-    reason = _steer_rider(turn, host, waited=waited)
+
+    def starting() -> bool:
+        # Set up here, no session yet. One stopped meanwhile is waited out: canopy-web ends its
+        # riders with it, and one handed back first would run after the person said stop.
+        with _STOP_LOCK:
+            known = host in _TURN_SESSIONS
+        return not known and not _carries_files(turn) and host in _in_flight_ids()
+
+    try:
+        _acp_core()
+        from canopy_acp import rider  # noqa: PLC0415 — off the clone, whose copy can be a start older
+    except ImportError:
+        rider, reason = None, "this box is being updated"
+    else:
+        reason = rider.put_in(starting=starting, agent_of=lambda: _acp_agent_for(host),
+                              refusal=lambda agent: _rider_refusal(turn, agent),
+                              steer=lambda agent: rider.steer(agent, _rider_prompt(turn)))
     if reason:
         _log(f"rider {turn_id[:8]} not delivered into turn {host[:8]}: {reason}")
         _post_finish(turn_id, {"status": "failed",
@@ -12931,7 +12870,8 @@ def deliver_rider(turn: dict) -> bool:
     _log(f"rider {turn_id[:8]} delivered into turn {host[:8]} {_provenance_brief(turn)}")
     with _STOP_LOCK:
         session = _TURN_SESSIONS.get(host, "")
-    _report_rider_started(turn_id, session)
+    rider.report(lambda: _api("POST", f"/turns/{turn_id}/start", {"session_id": session})[0],
+                 retry=_finish_retryable)
     _api("POST", f"/turns/{turn_id}/events", {"events": [{"kind": "status", "payload": {
         "status": "delivered_midturn", "rides_turn": host}}]})
     return True
