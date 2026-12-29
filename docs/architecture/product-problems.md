@@ -56,6 +56,13 @@ waited for, and the problem is open again.
 fixed longest ago; when none is fixed it is not kept, and the answer to the report (`not_kept`) and the page (`full`) say
 so.
 
+## After a deploy
+
+`GET /api/products/{slug}/problems?since_release=<commit>` answers "what is wrong since this release": every problem that
+happened since it was first heard from, of any status, with `new_since_release` for those it or a later release brought
+(`problems.is_new_since`): an error of the release before that arrives late is not new. A release canopy has not heard from is 409 `release_not_heard`, never an empty list, and
+`since.running` says whether it is what the site runs now. Same readers and same fields as the list without it.
+
 ## Who works on it
 
 `Product.responder`, else the agent its organisation named for failures (`harness.RepairAgent`); only an agent of the product's organisation, else nobody, and the
