@@ -103,6 +103,20 @@ def test_links_and_runs_name_only_sessions_the_viewer_reads(w):
     assert all(s["session_id"] == str(w["session"].pk) for s in runs[0]["sessions"])
 
 
+def test_a_run_says_which_canopy_plugin_its_turn_loaded(w):
+    """The instructions a run followed ship with the plugin. The conversation's later turns do not change them."""
+    row = lambda: client(w["owner"]).get(RUNS).json()["runs"][0]["canopy_version"]
+    assert row() == ""                                          # no conversation
+    chat = Session.objects.create(workspace=w["ws"], created_by=w["alice"], origin=Session.ORIGIN_WEB, title="run")
+    BrainRun.objects.filter(pk=w["run"].pk).update(session=chat)
+    Turn.objects.create(chat_session=chat, prompt="x", idempotency_key="r0", status=Turn.DONE)
+    assert row() == ""                                          # not recorded: never guessed
+    for n, version in enumerate(("0.2.1193", "0.2.1200"), 1):
+        Turn.objects.create(chat_session=chat, prompt="x", idempotency_key=f"r{n}", status=Turn.DONE,
+                            loaded_plugins={"canopy@canopy": {"version": version, "sha": "abc"}})
+    assert row() == "0.2.1193"
+
+
 def test_a_leg_7_only_reader_sees_no_row_of_the_session(w):
     reader = client(w["reader"])
     assert reader.get(f"/api/canopy-sessions/{w['session'].pk}").status_code == 200   # leg 7 is open to them
