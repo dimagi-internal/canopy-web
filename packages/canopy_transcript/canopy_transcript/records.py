@@ -8,14 +8,19 @@ from .files import open_plain
 
 
 def read_records(path) -> list[dict]:
-    """Every JSONL record in the transcript, best-effort (never raises)."""
+    """Every JSONL record in the transcript, best-effort (never raises).
+
+    A record ends at a newline and nowhere else, as `TailReader` counts them.
+    `str.splitlines` also breaks at U+2028, U+2029 and U+0085, which JSON leaves
+    bare inside a string: the record holding one would be lost, every later record
+    counted one too low, and its rows stored a second time beside the tailer's."""
     try:
         with open_plain(path) as f:
             text = f.read().decode("utf-8", errors="replace")
     except OSError:
         return []
     out: list[dict] = []
-    for line in text.splitlines():
+    for line in text.split("\n"):
         line = line.strip()
         if not line:
             continue
@@ -49,7 +54,7 @@ def read_tail_records(path, *, max_bytes: int = TAIL_BYTES) -> list[dict]:
     except OSError:
         return []
     text = blob.decode("utf-8", errors="replace")
-    lines = text.splitlines()
+    lines = text.split("\n")
     if size > max_bytes and lines:
         lines = lines[1:]
     out: list[dict] = []

@@ -224,7 +224,7 @@ def read_recent_messages(path: Path, limit: int = 8) -> list[dict]:
             raw = f.read()
     except OSError:
         return []
-    lines = raw.decode("utf-8", errors="replace").splitlines()
+    lines = raw.decode("utf-8", errors="replace").split("\n")
     msgs: list[dict] = []
     for line in lines:
         line = line.strip()
@@ -303,7 +303,7 @@ def newest_record_time(path: Path) -> str | None:
     except OSError:
         return None
     newest: datetime.datetime | None = None
-    for line in raw.decode("utf-8", errors="replace").splitlines():
+    for line in raw.decode("utf-8", errors="replace").split("\n"):
         line = line.strip()
         if not line:
             continue
@@ -470,7 +470,7 @@ def _tail_records(path: Path, nbytes: int) -> list[dict]:
     except OSError:
         return []
     out: list[dict] = []
-    for line in raw.decode("utf-8", errors="replace").splitlines():
+    for line in raw.decode("utf-8", errors="replace").split("\n"):
         line = line.strip()
         if not line:
             continue
