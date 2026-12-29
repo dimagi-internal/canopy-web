@@ -78,7 +78,8 @@ class Kind:
     own_route: bool = False
     #: Its page is for its one person's own browser alone, with `personal`: to any token (their own, an agent's, one that
     #: reads as them) the request is not there, it raises no alert, and a Slack message, push or email about it says that
-    #: something waits, never the words (`delivery.outside`). For one that must not reach an agent before the yes.
+    #: something waits, never the words (`delivery.outside`); the settings log keeps its key alone (`kept_out`). For one whose
+    #: words canopy must not hand an agent before the yes. It hides nothing the agent can read elsewhere.
     browser_only: bool = False
     #: The conversation it was filed from is told how it ended (`asker.tell`). False for a kind that says
     #: it its own way, and only for a yes (`act_as_news`).
@@ -217,6 +218,13 @@ def is_browser_only(key: str) -> bool:
         return get(key).browser_only
     except KindError:
         return False
+
+
+def key_reserved_for(idempotency_key: str) -> str:
+    """The start of `idempotency_key` when it names requests only a kind's own route files (`<slug>:`), else "". Such a
+    key can be guessed (it ends in a row's id), so nobody else may file a request under it first."""
+    return next((f"{k.slug}:" for k in all_kinds() if (k.personal or k.own_route)
+                 and idempotency_key.startswith(f"{k.slug}:")), "")
 
 
 def needs_step_up(key: str) -> bool:

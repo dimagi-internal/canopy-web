@@ -62,7 +62,12 @@ def outside(req: ApprovalRequest, card: dict) -> dict:
     not be taken back when they are deleted, and an agent may read the person's mail."""
     if not kinds.is_browser_only(req.kind):
         return card
-    return {**card, "plan": [ON_ITS_PAGE], "evidence": [], "reason": ""}
+    outcome = card["outcome"]
+    if req.status == ApprovalRequest.FAILED or cards.lapsed_why(req):   # why may tell of what only the page shows
+        outcome = "It could not be done, and nothing was changed. Its page in canopy says why."
+    decided = {**card["decided"], "comment": ""} if card["decided"] else None
+    return {**card, "plan": [ON_ITS_PAGE], "evidence": [], "reason": "", "outcome": outcome, "error": "", "result": {},
+            "decided": decided}
 
 
 def deliver(request_id: int) -> dict[str, int]:

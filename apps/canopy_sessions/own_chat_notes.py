@@ -1,16 +1,19 @@
 """Two chats of one agent, working for one person, leave each other notes, each passed on by that person.
 
 A note is data an agent's running turn leaves for that agent's other chat: "the server is free", "the person chose B".
-The person reads every one and says yes to it before the other chat's agent is given it, or can tell that it exists.
-canopy-web enforces all of it; nothing rests on what the agent says:
+The person reads every one and says yes to it before canopy hands the other chat's agent its words. canopy-web enforces
+that; what else that agent can read is unchanged: the token of a chat reads the person's other chats as they do, so it
+may find the note, and its words, in the transcript of the chat it was written in.
+Nothing below rests on what the agent says:
 
 * **The person's yes, one note at a time** (`approve`, called by the approval kind `agent.own_chat_note` alone,
   `apps/approvals/kinds/agent_own_chat_note.py`). `leave` files that approval, to that person only. What they are
   shown is what is delivered: the stored text is compared with the words on the request when they approve
   (`approve`), and with that yes when it is delivered (`_as_signed`). A no, an expiry or a withdrawal closes the note
   and drops its text here (`close`).
-* **An unsigned note is told to nobody but the person, in their own browser** (`waiting_for`): not in the envelope, and
-  not on any route a token reaches, because a chat's agent may read as the person with the chat's own token.
+* **Canopy shows an unsigned note to nobody but the person, in their own browser** (`waiting_for`): it is not in the
+  envelope, the approvals API, the alerts, or the settings log (`approvals/kept_out.py`), which a chat's agent may read as
+  the person with the chat's own token. An email, push or Slack message says one waits, without its words.
 
 * **Who leaves it**: the agent's own login canopy-web issued for a turn that is running now (`turn_asker.serving_turn`),
   from that turn's own conversation. Never a stored token, a person, or a finished turn.
@@ -37,6 +40,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import logging
+import re
 import unicodedata
 import uuid
 
@@ -68,6 +72,8 @@ WAIT_HOURS = 72
 FRESH_FOR = dt.timedelta(days=7)
 #: How many the chat's page lists, newest first.
 LISTED = 50
+#: How much of a chat's title is quoted beside a note.
+TITLE_MAX = 80
 
 NO_SUCH_CHAT = (
     "no chat you can leave a note in matches that id. It must be another open chat of yours, in the same workspace, "
@@ -216,11 +222,30 @@ def _pair_refusal(source: Session, target: Session, person) -> str:
 
 # -- leaving one -------------------------------------------------------------------
 
+#: What a page draws as nothing, beyond category C (control, format, private and unassigned): the rest of Unicode's
+#: Default_Ignorable_Code_Point (DerivedCoreProperties.txt), then the characters it does not list that are blank by design:
+#: the empty braille cell, the null notehead, two hieroglyph blanks and the Khitan filler.
+_BLANK_RANGES = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x3164, 0x3164),
+                 (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0xE0000, 0xE0FFF),
+                 (0x2800, 0x2800), (0x1D159, 0x1D159), (0x13441, 0x13442), (0x16FE4, 0x16FE4))
+_LINE_ENDS = re.compile("\r\n|[\r\x85\u2028\u2029]")
+
+
+def _drawn(c: str) -> bool:
+    return unicodedata.category(c)[0] != "C" and not any(lo <= ord(c) <= hi for lo, hi in _BLANK_RANGES)
+
+
 def _plain(text: str) -> str:
-    """`text` without what a page does not show: control, zero-width, direction and unassigned characters, and variation
-    selectors. The person must be able to see every character the agent will be given."""
-    return "".join(c for c in (text or "").replace("\r\n", "\n") if c in "\n\t" or not (
-        unicodedata.category(c)[0] == "C" or 0xFE00 <= ord(c) <= 0xFE0F or 0xE0100 <= ord(c) <= 0xE01EF)).strip()
+    """`text` without what a page does not show: the person must be able to see every character the agent will be given.
+    Every kind of line end becomes a newline. Letters, accents and emoji of any script stay."""
+    return "".join(c for c in _LINE_ENDS.sub("\n", text or "") if c in "\n\t" or _drawn(c)).strip()
+
+
+def title_of(session: Session) -> str:
+    """`session`'s title to quote beside a note: an agent may have written it. One short line, nothing a page does not
+    show, no quote mark that would end the quotation, and no address a page would make a link of."""
+    title = " ".join(re.sub("[“”\"]", "'", _plain(session.title)).replace("://", " ").split())
+    return title if len(title) <= TITLE_MAX else title[:TITLE_MAX - 1].rstrip() + "…"
 
 
 def _digest(text: str) -> str:
@@ -410,7 +435,7 @@ def listed(session: Session, user) -> list[dict]:
 
 def waiting_for(session: Session, user) -> list[dict]:
     """The notes for `session` that wait for `user`'s yes: when, and where they answer, never the words. For their own
-    browser alone (`own_chat_notes_api`), since that chat's agent must not learn of them."""
+    browser alone (`own_chat_notes_api`): canopy does not hand that chat's agent one that waits."""
     since = timezone.now() - dt.timedelta(hours=WAIT_HOURS)
     return [{"id": n.pk, "written_at": n.created_at, "approval_id": n.approval_id} for n in OwnChatNote.objects.filter(
         session=session, person_id=user.pk, approved_at__isnull=True, closed_at__isnull=True,

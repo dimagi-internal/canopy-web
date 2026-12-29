@@ -60,7 +60,12 @@ _SECRET_FIELD = re.compile(r"(_enc$|hash|digest|salt|cipher)", re.IGNORECASE)
 _NOT_SETTINGS = frozenset({
     "events.settingchange", "events.activity", "events.event", "events.sessionusage",
     "mcp.mcpauditlog", "agents.agentcredentialread", "sessions.session",
+    # A person's decision on a note, not a setting: its row holds the words of a chat, which outlive neither a no nor
+    # that chat's deletion (`canopy_sessions.own_chat_notes`).
+    "canopy_sessions.ownchatnote",
 })
+#: Model label -> `fn(keys of captured rows)` -> the keys whose contents may be recorded (`register_recordable`).
+_recordable: dict[str, object] = {}
 #: At most this many captured rows per request; the rest are counted.
 _MAX_CAPTURED = 100
 
@@ -92,6 +97,18 @@ def note_acting(request, acting: dict) -> None:
     request.audit_acting = dict(acting)
 
 
+def withhold(request, *keys: str) -> None:
+    """Keep the values of these body keys of `request` out of its audit row, as a secret's are."""
+    request.audit_withheld = {*getattr(request, "audit_withheld", ()), *keys}
+
+
+def register_recordable(label: str, fn) -> None:
+    """For a model some of whose rows hold what no log may keep: `fn(keys)`, given the keys (strings) of the rows a
+    route wrote, returns those whose contents may be recorded. Any other is recorded by its key alone, one that is
+    gone included. The app that owns the model registers it from ready()."""
+    _recordable[label] = fn
+
+
 # ---- what a route wrote, when it reports nothing ----
 
 def _plain(field, value):
@@ -112,7 +129,14 @@ def _plain(field, value):
 
 
 def _captured(capture: change_capture.Capture) -> list[dict]:
-    return [{**n, "changed": True, "workspace": None, "summary": ""} for n in capture.result()]
+    notes = [{**n, "changed": True, "workspace": None, "summary": ""} for n in capture.result()]
+    for label, fn in _recordable.items():
+        mine = [(n, n["scope"].partition(":")[2]) for n in notes if n["scope"].startswith(f"{label}:")]
+        shown = fn({key for _n, key in mine}) if mine else set()
+        for n, key in mine:
+            if key not in shown:
+                n["before"] = n["after"] = None
+    return notes
 
 
 # ---- the wrapper ----
@@ -208,6 +232,9 @@ def _record(request, op: str, kwargs: dict, notes: list) -> None:
     )
     workspace = next((n["workspace"] for n in changed if n["workspace"] is not None), None) \
         or _workspace_for(request, path_args)
+    withheld = getattr(request, "audit_withheld", ())
+    if withheld and isinstance(body, dict):
+        body = {k: REDACTED if k in withheld and v else v for k, v in body.items()}
     path, shown, changes = request.path, redact(body), [
         {"scope": n["scope"], "before": n["before"], "after": n["after"],
          **({"also_deleted": n["also_deleted"]} if n.get("also_deleted") else {})} for n in changed]

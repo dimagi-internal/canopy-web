@@ -1132,7 +1132,7 @@ class OwnChatNoteToAnswerOut(Schema):
 class OwnChatNotesOut(Schema):
     #: The ones you passed on, newest first.
     notes: list[OwnChatNoteOut]
-    #: The ones that wait for you. Only ever filled for you in your own browser: a token is told nothing of them.
+    #: The ones that wait for you. Only ever filled for you in your own browser: a token gets an empty list.
     waiting_for_you: list[OwnChatNoteToAnswerOut] = []
 
 

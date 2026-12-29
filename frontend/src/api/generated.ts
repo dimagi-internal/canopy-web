@@ -22048,7 +22048,7 @@ export interface paths {
          * File a request
          * @description File a request of one kind. 422 says what is wrong with the kind or params, or that nobody can
          *     approve it (nobody approves their own: for `agent.outbound`, leave `asked_by` out when the approver is
-         *     the one who asked). Replaying `idempotency_key` returns the original (200). The preview people read is
+         *     the one who asked). Replaying `idempotency_key` returns the original (200), and with another kind is a 409. The preview people read is
          *     rendered from `params`; your `reason` and `evidence` are shown as yours.
          *
          *     This is how work an agent handed you gets the person's yes: file `agent.outbound` for the one act, from your own

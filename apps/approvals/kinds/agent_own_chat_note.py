@@ -5,8 +5,9 @@ note first. The rules between the two chats, and the note itself, are `apps/cano
 kind is only how the person says yes or no. Filed by that module alone (`file`, registered at start-up), never by
 `POST /api/approvals/`.
 
-* PERSONAL and `browser_only`: that one person sees it, in their own browser. No token is told it is there, since the
-  chat it is for has one that reads as them.
+* PERSONAL and `browser_only`: that one person sees it, in their own browser. No token is shown it, since the chat it is
+  for has one that reads as them; nor does the settings log keep its words (`kept_out`). That agent may still know of
+  the note some other way: it may be able to read the chat it was written in.
 * `step_up`: approved only with a passkey touch made for this request, in a browser, by a person. So no agent's login,
   no token (the person's own, a chat's, an act-as-you one) and no Slack button or alert can.
 * The words are the agent's, so they are shown apart from canopy's (`evidence`), whole and as plain text. `execute` hands
@@ -45,7 +46,7 @@ def _note(pk: int) -> OwnChatNote:
 
 
 def _chat(session: Session) -> str:
-    title = " ".join(session.title.split())
+    title = own_chat_notes.title_of(session)
     return f"{f'“{title}”' if title else 'a chat with no title'} {scoped_url(session.workspace_id, f'/sessions/{session.pk}')}"
 
 
@@ -113,13 +114,16 @@ def file(note: OwnChatNote) -> tuple[int, str]:
 
     name = note.session.agent.display_name
     try:
-        req, _created = services.create(
+        req, created = services.create(
             kind=SLUG, params={"note": note.pk}, requested_by_agent=note.session.agent,
             evidence=[{"quote": note.text, "who": f"{name}, in the chat it comes from"}], for_email=note.person.email,
             expires_in_hours=own_chat_notes.WAIT_HOURS, idempotency_key=idempotency_key(note.pk),
             session=note.from_session)
     except services.ApprovalError as exc:
         raise own_chat_notes.FilingRefused(str(exc)) from exc
+    # A request made now, for this note: never one somebody filed under its key before.
+    if not created or req.kind != SLUG or req.params != {"note": note.pk}:
+        raise own_chat_notes.FilingRefused("another request already holds this note's key")
     # The person must be the one asked, and shown every character of it.
     if req.for_user_id != note.person_id or [e["quote"] for e in req.evidence] != [note.text]:
         raise own_chat_notes.FilingRefused("the request does not show its person the whole note")

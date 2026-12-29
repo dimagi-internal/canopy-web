@@ -56,7 +56,7 @@ def list_own_chat_notes(request: HttpRequest, session_id: uuid.UUID):
     """Newest first. Only the person who passed them on is shown any: the list is empty for everybody else who may read
     the session."""
     session = _session_or_404(request, session_id)
-    # An unsigned note is never told to a token: this chat's own agent reads as the person with one.
+    # Canopy hands no token an unsigned note, by any route of its own: this chat's agent reads as the person with one.
     mine = stepup.is_browser(request)
     return {"notes": own_chat_notes.listed(session, request.user),
             "waiting_for_you": own_chat_notes.waiting_for(session, request.user) if mine else []}

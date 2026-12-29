@@ -25,7 +25,8 @@ def _forget_note(sender, instance, **kwargs) -> None:
     """A note between an agent's own chats is going, with the words of either chat, by retention, or with its person: the
     request it was put to them in loses its words, whatever was decided, and closes if it still waited. Before the row
     goes, so a request being decided now is waited for, in the one order `services.decide` takes the two locks."""
-    asked = ApprovalRequest.objects.filter(idempotency_key=agent_own_chat_note.idempotency_key(instance.pk))
+    asked = ApprovalRequest.objects.filter(kind=agent_own_chat_note.SLUG,
+                                           idempotency_key=agent_own_chat_note.idempotency_key(instance.pk))
     if asked.update(evidence=[], plan=[agent_own_chat_note.WORDS_GONE], comment=""):
         # After the commit, on its own: `Kind.lapsed` finds the note gone. Lost, the clock does it (`expire_due`).
         for pk in asked.values_list("pk", flat=True):

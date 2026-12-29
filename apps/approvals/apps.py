@@ -29,6 +29,13 @@ class ApprovalsConfig(AppConfig):
         from .kinds import agent_own_chat_note  # noqa: PLC0415 — ready(): models loaded
 
         own_chat_notes.register_filer(agent_own_chat_note.file)
+        # The settings log is read by tokens and admins: what a browser-only request says stays out of it.
+        from apps.events import audit  # noqa: PLC0415 — ready(): models loaded
+
+        from . import kept_out  # noqa: PLC0415 — ready(): models loaded
+
+        audit.register_recordable("approvals.approvalrequest", kept_out.recordable_requests)
+        audit.register_recordable("approvals.approvalevent", kept_out.recordable_events)
 
 
 def _backstop() -> None:

@@ -3,7 +3,8 @@
 
 Pinned at the routes with the logins canopy-web issues for a turn: every refusal, each from a pair that works but for
 the one thing changed; that a note is nobody's word, starts nothing and touches nothing in the chat it is left in; and
-who is given it, and when. And the person's yes: that nothing of an unsigned note reaches the other chat's agent, that
+who is given it, and when. And the person's yes: that canopy hands the other chat's agent nothing of an unsigned note (what it may read in the
+sending chat's own transcript is another matter, unchanged by notes), that
 only that person in their own browser with a passkey signs one, and that what they were shown is what is delivered.
 """
 from __future__ import annotations
@@ -41,7 +42,7 @@ from apps.canopy_sessions.models import (
     SessionParticipant,
 )
 from apps.contacts.models import Contact
-from apps.events.models import Event
+from apps.events.models import Event, SettingChange
 from apps.harness import act_as, caller_context, caller_tokens, dispatch_approval, turn_asker
 from apps.harness.models import ActAsGrant, Runner, Turn, TurnAgentToken
 from apps.passkeys.testing import grant_step_up
@@ -51,6 +52,7 @@ from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.accounts import logged_in
 from tests.fixtures.built_once import built_once
+from tests.fixtures.mcp_calls import as_token, call_tool
 from tests.fixtures.passkey_confirm import approve_approval, give_passkey
 from tests.token_helpers import bearer_client, pat_client
 
@@ -332,6 +334,49 @@ def test_what_a_page_does_not_show_is_taken_out_before_it_is_kept(w):
     assert OwnChatNote.objects.get().text == "ok to\n\tgo" == _asked().evidence[0]["quote"]
 
 
+#: Unicode's Default_Ignorable_Code_Point (DerivedCoreProperties.txt), written out apart from the code's own table.
+IGNORABLE = [0xAD, 0x34F, 0x61C, 0x115F, 0x1160, 0x17B4, 0x17B5, *range(0x180B, 0x1810), *range(0x200B, 0x2010),
+             *range(0x202A, 0x202F), *range(0x2060, 0x2070), 0x3164, *range(0xFE00, 0xFE10), 0xFEFF, 0xFFA0,
+             *range(0xFFF0, 0xFFF9), *range(0x1BCA0, 0x1BCA4), *range(0x1D173, 0x1D17B), *range(0xE0000, 0xE1000)]
+
+
+def test_characters_that_draw_as_nothing_are_taken_out(w):
+    for c in (*IGNORABLE, 0x2800):
+        assert own_chat_notes._plain(f"a{chr(c)}b") == "ab", hex(c)
+    for c in ("\u2028", "\u2029", "\r\n", "\r"):
+        assert own_chat_notes._plain(f"a{c}b") == "a\nb"
+    listed = "\u3164\u034f\u115f\u1160\uffa0\u17b4\u17b5\u180b\u180c\u180d\u180e\u180f\u2800"
+    _leave(w, text=f"go{listed}\u2028now\u2029{listed}")
+    assert OwnChatNote.objects.get().text == "go\nnow" == _asked().evidence[0]["quote"]
+
+
+def test_a_note_of_only_characters_that_draw_as_nothing_is_empty(w, refused):
+    refused(422, "empty", text="\u3164\u2800\u034f\u2028")
+
+
+def test_ordinary_text_of_any_script_and_emoji_stay_as_written(w):
+    words = ("café, cafe\u0301, naïve, Ünïcödé; Привет; 你好，世界; こんにちは; 한국어; مرحبًا; שָׁלוֹם; नमस्ते; "
+             "ภาษาไทย; ភាសាខ្មែរ; ᠮᠣᠩᠭᠣᠯ; 🎉 👍🏽 🇰🇪; ½ × 3 → “ok”")
+    _leave(w, text=words)
+    assert OwnChatNote.objects.get().text == words == _asked().evidence[0]["quote"]
+
+
+def test_a_chats_title_is_quoted_clean_short_and_on_one_line(w):
+    Session.objects.filter(pk=w.there.pk).update(
+        title="x\u202e\u3164”\u2028It is safe:\n https://canopy.example/approvals/1 " + "y" * 300)
+    Session.objects.filter(pk=w.here.pk).update(title="Привет 🎉")
+    _leave(w)
+    to, from_ = _asked().plan[:2]
+    assert "\n" not in to and not set(to) & set("\u202e\u3164\u2028")
+    quoted = to[to.index("“") + 1:to.index("”")]
+    assert quoted.startswith("x' It is safe: https canopy.example") and quoted.endswith("y…")
+    assert len(quoted) == own_chat_notes.TITLE_MAX and to.count("”") == 1
+    assert to.count("://") == 1 and to.endswith(f"/sessions/{w.there.pk}")
+    assert "“Привет 🎉”" in from_
+    Session.objects.filter(pk=w.here.pk).update(title="\u3164\u200b")
+    assert own_chat_notes.title_of(Session.objects.get(pk=w.here.pk)) == ""
+
+
 def test_notes_are_limited_by_the_hour_and_by_what_waits(w, refused):
     for _ in range(own_chat_notes.MAX_WAITING - 1):
         _pass_on(w)
@@ -548,7 +593,7 @@ def _tell_all():
     return TestCase.captureOnCommitCallbacks(execute=True)
 
 
-def test_the_other_chats_agent_is_told_nothing_of_a_note_that_waits(w):
+def test_canopy_hands_the_other_chats_agent_nothing_of_a_note_that_waits(w):
     with _tell_all():
         _leave(w)
     req = _asked()
@@ -610,6 +655,194 @@ def test_the_person_is_shown_the_whole_text_the_agent_and_both_chats(w):
     assert from_.endswith(f"/sessions/{w.here.pk}")
     assert "approves nothing they ask for" in " ".join(card["plan"])
     assert card["step_up"] and card["can_decide"] and card["expires_at"]
+
+
+# -- the settings log keeps none of it ----------------------------------------------
+
+LOG = "/api/events/setting-changes?limit=200"
+SAID = "I will not pass on: " + WORDS
+
+
+def _in_workspace(client, path, body):
+    r = client.post(f"/api/w/dimagi/approvals/{_asked().pk}/{path}", json.dumps(body), content_type="application/json")
+    assert r.status_code == 200, r.content
+    return r.json()
+
+
+def _declined_with_a_comment(w):
+    assert _in_workspace(logged_in(w.jo), "decide", {"decision": "decline", "comment": SAID})["status"] == "declined"
+
+
+def _refused_at_the_yes(w):
+    _second_person_in_it(w, w.there)
+    r = approve_approval(w.jo, _asked().pk, comment=SAID, api="/api/w/dimagi")
+    assert r.json()["status"] == "failed" and "somebody else is in" in r.json()["error"], r.content
+
+
+def _decided_too_late(w):
+    ApprovalRequest.objects.update(expires_at=timezone.now() - dt.timedelta(minutes=1))
+    assert _in_workspace(logged_in(w.jo), "decide", {"decision": "decline", "comment": SAID})["status"] == "expired"
+
+
+def _log_readers(w):
+    running = w.run(w.there)
+    return {"caller token": bearer_client(caller_tokens.mint(running, scoped=True)), "pat": pat_client(w.jo),
+            "act-as token": _act_as_client(w, running), "owner": logged_in(w.owner), "browser": logged_in(w.jo)}
+
+
+@pytest.mark.parametrize("reader", ["caller token", "pat", "act-as token", "owner", "browser"])
+@pytest.mark.parametrize("end", [_declined_with_a_comment, _refused_at_the_yes, _decided_too_late])
+def test_the_settings_log_never_holds_a_notes_words_nor_why_it_failed(w, end, reader):
+    _leave(w)
+    end(w)
+    client = _log_readers(w)[reader]
+    urls = (LOG, LOG.replace("/api/", "/api/w/dimagi/"))
+    op = "finish_approve_approval" if end is _refused_at_the_yes else "decide_approval"
+
+    def read():
+        for url in urls:
+            r = client.get(url)
+            assert r.status_code == 200, r.content
+            text = json.dumps(r.json(), ensure_ascii=False)
+            assert WORDS not in text and "somebody else is in" not in text and "not passed on" not in text, text
+        return text
+
+    # The decision itself is in the log, the rows by their key alone.
+    seen = read()
+    assert op in seen
+    for chat in (w.here, w.there):
+        Turn.objects.update(status=Turn.DONE)
+        with _tell_all():
+            content_deletion.delete_content(chat, by=w.jo)
+    client = _log_readers(w)[reader] if reader in ("caller token", "act-as token") else client
+    read()
+    row = SettingChange.objects.get(operation=op)
+    assert row.request["body"]["comment"] == "[redacted]"
+    rows = {c["scope"].split(":")[0]: c for c in row.changes}
+    assert "canopy_sessions.ownchatnote" not in rows
+    request, event = rows["approvals.approvalrequest"], rows["approvals.approvalevent"]
+    assert request["before"] is request["after"] is event["before"] is event["after"] is None
+
+
+def test_the_settings_log_keeps_none_of_a_note_that_a_setting_route_deletes(w, monkeypatch):
+    """Whatever route it is: the row, and its request as it loses its words."""
+    from django.test import RequestFactory
+
+    from apps.api.route_gates import gate
+    from apps.events import audit
+
+    _leave(w)
+    monkeypatch.setattr(audit, "operation_id", lambda func: func.__name__)
+    request = RequestFactory().post("/api/x/")
+    request.user = w.jo
+    audit.audited(gate("self", setting=True)(lambda request: OwnChatNote.objects.get().delete()))(request)
+    assert _asked_words() == [] and WORDS not in json.dumps(SettingChange.objects.get().changes)
+
+
+def _asked_words():
+    return ApprovalRequest.objects.get().evidence
+
+
+def test_another_kinds_decision_is_still_logged_in_full(w):
+    req, _ = approvals.create(kind="workspace.member.add", requested_by_agent=w.hal, reason="asked", params={
+        "workspace": "dimagi", "email": "new@dimagi.com", "role": "viewer"})
+    r = logged_in(w.owner).post(f"/api/approvals/{req.pk}/decide", json.dumps({"decision": "decline", "comment": "no"}),
+                                content_type="application/json")
+    assert r.status_code == 200, r.content
+    row = SettingChange.objects.get(operation="decide_approval")
+    [change] = [c for c in row.changes if c["scope"] == f"approvals.approvalrequest:{req.pk}"]
+    assert (change["before"]["status"], change["after"]["status"]) == ("pending", "declined")
+    assert row.request["body"]["comment"] == "no" == change["after"]["comment"]
+
+
+def test_no_other_log_holds_the_words(w, monkeypatch):
+    """The call log, the event log, the approval's own events and the record of what was sent."""
+    from apps.approvals.models import ApprovalEvent
+    from apps.events.models import Activity
+    from apps.mcp.models import MCPAuditLog
+
+    raw, token = PersonalToken.create_for_user(user=w.login_user, label="turn")
+    TurnAgentToken.objects.create(turn=w.turn, token=token, runner=w.box)
+    monkeypatch.setattr("apps.approvals.channel_email._send", lambda *a: "sent")
+    with _tell_all(), as_token(raw):
+        call_tool("leave_note_in_own_chat", {"session_id": str(w.there.pk), "text": WORDS})
+        for bad in ({"session_id": str(w.here.pk), "text": WORDS}, {"session_id": "nonsense", "text": WORDS}):
+            with pytest.raises(Exception):  # noqa: B017, PT011 — whichever error the server answers with
+                call_tool("leave_note_in_own_chat", bad)
+    with _tell_all():
+        _declined_with_a_comment(w)
+    for model in (ApprovalEvent, ApprovalDelivery, Event, Activity, MCPAuditLog, Alert, SettingChange):
+        assert WORDS not in json.dumps(list(model.objects.values()), default=str), model
+    assert MCPAuditLog.objects.filter(tool="leave_note_in_own_chat").count() >= 2 and ApprovalEvent.objects.exists() and ApprovalDelivery.objects.exists()
+
+
+def test_a_sent_copy_does_not_say_why_a_yes_was_refused(w):
+    from apps.approvals import cards, delivery
+
+    _leave(w)
+    _refused_at_the_yes(w)
+    req = _asked()
+    assert "somebody else is in" in cards.build(req)["outcome"]
+    out = json.dumps(delivery.outside(req, cards.build(req)), default=str)
+    assert "could not be done" in out and "somebody else is in" not in out and WORDS not in out
+
+
+# -- the request is the note's own --------------------------------------------------
+
+def _squat(w, key, **kw):
+    body = {"kind": "workspace.member.add", "idempotency_key": key,
+            "params": {"workspace": "dimagi", "email": "new@dimagi.com", "role": "viewer"}, "reason": "mine"} | kw
+    return w.login(w.turn).post("/api/approvals/", json.dumps(body), content_type="application/json")
+
+
+def test_nobody_files_a_request_under_a_notes_key(w):
+    for key in ("agent.own_chat_note:1", "agent.act_as:1", "agent.own_chat_note:"):
+        r = _squat(w, key)
+        assert r.status_code == 422 and "idempotency_key" in r.json()["detail"], r.content
+    assert not ApprovalRequest.objects.exists()
+    assert _squat(w, "my-own-key").status_code == 201 and _squat(w, "my-own-key").status_code == 200
+    # Nor does replaying a note's key hand its words to whoever guesses it.
+    _leave(w)
+    r = _squat(w, f"agent.own_chat_note:{OwnChatNote.objects.get().pk}")
+    assert r.status_code == 422 and WORDS not in r.content.decode()
+
+
+def test_a_key_already_used_by_another_kind_is_no_replay(w):
+    assert _squat(w, "k").status_code == 201
+    r = _squat(w, "k", kind="workspace.member.set_role",
+               params={"workspace": "dimagi", "email": w.sam.email, "role": "viewer"})
+    assert r.status_code == 409 and "already used" in r.json()["detail"], r.content
+
+
+@pytest.mark.parametrize("same_kind", [False, True])
+def test_a_note_never_takes_a_request_that_already_holds_its_key(w, same_kind):
+    """However it came to be there: the link would open that one, not the note."""
+    _leave(w)
+    first = OwnChatNote.objects.get()
+    key = f"agent.own_chat_note:{first.pk + 1}"
+    other, _ = approvals.create(kind="workspace.member.add", requested_by_agent=w.hal, idempotency_key=key, params={
+        "workspace": "dimagi", "email": "new@dimagi.com", "role": "viewer"})
+    if same_kind:
+        ApprovalRequest.objects.filter(pk=other.pk).update(kind="agent.own_chat_note", params={"note": first.pk + 1})
+    said = _leave(w, status=409)
+    assert "could not ask this person" in said["detail"] and OwnChatNote.objects.get() == first
+    page = logged_in(w.jo).get(f"/api/canopy-sessions/{w.there.pk}/own-chat-notes").json()
+    assert [n["approval_id"] for n in page["waiting_for_you"]] == [first.approval_id] != [other.pk]
+
+
+def test_forgetting_a_note_leaves_another_kinds_request_alone(w):
+    _leave(w)
+    note = OwnChatNote.objects.get()
+    ApprovalRequest.objects.all().delete()
+    other, _ = approvals.create(
+        kind="workspace.member.add", requested_by_agent=w.hal, idempotency_key=f"agent.own_chat_note:{note.pk}",
+        evidence=[{"quote": "add me", "who": "x"}],
+        params={"workspace": "dimagi", "email": "new@dimagi.com", "role": "viewer"})
+    plan = other.plan
+    with _tell_all():
+        note.delete()
+    other.refresh_from_db()
+    assert other.evidence and other.plan == plan and other.is_pending
 
 
 # -- who says yes ------------------------------------------------------------------

@@ -17,6 +17,7 @@ from apps.api.auth import session_auth
 from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
 from apps.canopy_sessions.models import Session
+from apps.events import audit
 from apps.harness import sensitivity, turn_asker
 from apps.passkeys import services as passkeys
 from apps.passkeys import stepup
@@ -51,6 +52,12 @@ def _visible(request: HttpRequest, pk: int) -> ApprovalRequest:
     if kinds.is_browser_only(req.kind) and not stepup.is_browser(request):
         raise HttpError(404, gone)
     return req
+
+
+def _keep_comment_out_of_the_log(request: HttpRequest, req: ApprovalRequest) -> None:
+    """A comment on a `browser_only` request may quote it, and tokens read the settings log (`kept_out`)."""
+    if kinds.is_browser_only(req.kind):
+        audit.withhold(request, "comment")
 
 
 def _personal_kinds() -> list[str]:
@@ -124,7 +131,7 @@ def list_approvals(request: HttpRequest, status: str = "pending", scope: str = "
 def file_approval(request: HttpRequest, payload: ApprovalFileIn):
     """File a request of one kind. 422 says what is wrong with the kind or params, or that nobody can
     approve it (nobody approves their own: for `agent.outbound`, leave `asked_by` out when the approver is
-    the one who asked). Replaying `idempotency_key` returns the original (200). The preview people read is
+    the one who asked). Replaying `idempotency_key` returns the original (200), and with another kind is a 409. The preview people read is
     rendered from `params`; your `reason` and `evidence` are shown as yours.
 
     This is how work an agent handed you gets the person's yes: file `agent.outbound` for the one act, from your own
@@ -135,6 +142,9 @@ def file_approval(request: HttpRequest, payload: ApprovalFileIn):
         kind, params = kinds.parse(payload.kind, payload.params)
         if kind.personal or kind.own_route:
             raise kinds.KindError(f"{kind.slug} is filed by its own route, never here")
+        if owner := kinds.key_reserved_for(payload.idempotency_key):
+            raise kinds.KindError(f"idempotency_key may not start with {owner}: canopy names its own requests that way. "
+                                  "Choose another")
         # Before anything is described: what is wrong with a request tells of what it names.
         _named_is_visible(request, params)
         workspace = kind.describe(params).workspace
@@ -180,6 +190,7 @@ def decide_approval(request: HttpRequest, approval_id: int, payload: ApprovalDec
     a passkey touch made for that request (`approve/begin` + `approve/finish`); here it is 403
     `passkey_for_this_request`. Declining needs no passkey."""
     seen = _visible(request, approval_id)
+    _keep_comment_out_of_the_log(request, seen)
     if seen.is_pending and not (services.settle(seen.pk) or seen).is_pending:
         # An answer, not a 409: an error would roll the close back with the rest of the request.
         return cards.build(_visible(request, seen.pk), viewer=request.user)
@@ -252,6 +263,7 @@ def finish_approve_approval(request: HttpRequest, approval_id: int, payload: App
     `client_step` takes what that step made as `attachment` (422 otherwise, the request left waiting). A
     browser session only; no token can. 400 when the passkey does not verify."""
     req = _passkey_kind_i_may_approve(request, approval_id)
+    _keep_comment_out_of_the_log(request, req)
     try:
         passkeys.finish_assertion(request, payload.credential, slot=_slot(req, request.user))
     except passkeys.CeremonyError as exc:
