@@ -22071,7 +22071,7 @@ export interface paths {
          * @description Approve (runs the kind's handler as you, once) or decline (nothing happens). A request is
          *     decided once: a second decision is a 409 naming who got there first. 403 when you do not hold
          *     the authority the kind needs. An approval whose handler refuses comes back `failed` with the reason, and a
-         *     request past its time, or about something that is gone, comes back `expired` with why (`outcome`).
+         *     request past its time, or whose kind says it lapsed, comes back `expired` with why (`outcome`).
          *     A request whose card says `step_up` is approved only from its page (`page_url`) in a browser, with
          *     a passkey touch made for that request (`approve/begin` + `approve/finish`); here it is 403
          *     `passkey_for_this_request`. Declining needs no passkey.
