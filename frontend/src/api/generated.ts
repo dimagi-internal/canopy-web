@@ -26696,6 +26696,12 @@ export interface paths {
          *     product at all: `never`, `reporting`, or `stopped`, which is not healthy however short the list; `parts` says it for
          *     its website and its background worker apart. canopy holds no
          *     error's message. The latest 200, most recent first.
+         *
+         *     After a deploy, `since_release` (the commit deployed, or its first 7 characters or more) answers what is wrong since
+         *     it: every error that happened since that release was first heard from, whatever its status, those canopy had never
+         *     seen first (`new_since_release`), and `since` counts them. canopy's own errors are product `canopy`: everything
+         *     canopy-web logs at ERROR or above. 409 `release_not_heard` while canopy has not heard from that release, so an empty
+         *     list with `since.running` is a clean one; a product reports every five minutes, errors or not.
          */
         readonly get: operations["list_product_problems"];
         readonly put?: never;
@@ -75382,6 +75388,8 @@ export interface components {
             readonly with_person: boolean;
             /** Asked For */
             readonly asked_for: string;
+            /** New Since Release */
+            readonly new_since_release?: boolean | null;
         };
         /** ProductProblemsOut */
         readonly ProductProblemsOut: {
@@ -75421,8 +75429,25 @@ export interface components {
             readonly full: boolean;
             /** Quiet Days */
             readonly quiet_days: readonly string[];
+            readonly since?: components["schemas"]["SinceReleaseOut"] | null;
             /** Problems */
             readonly problems: readonly components["schemas"]["ProductProblemOut"][];
+        };
+        /** SinceReleaseOut */
+        readonly SinceReleaseOut: {
+            /** Release */
+            readonly release: string;
+            /**
+             * First Heard At
+             * Format: date-time
+             */
+            readonly first_heard_at: string;
+            /** Running */
+            readonly running: boolean;
+            /** Seen */
+            readonly seen: number;
+            /** New */
+            readonly new: number;
         };
         /** ProblemDecideIn */
         readonly ProblemDecideIn: {
@@ -113239,6 +113264,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly status?: "open" | "fixed" | "ignored";
+                readonly since_release?: string;
             };
             readonly header?: never;
             readonly path: {
@@ -113259,6 +113285,15 @@ export interface operations {
             };
             /** @description Not Found */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

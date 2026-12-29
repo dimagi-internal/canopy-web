@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { AlertTriangle, ArrowRightLeft, Bot, ChevronRight, OctagonX } from "lucide-react";
 
 import type { Message, MessageAuthor } from "./protocol";
@@ -10,7 +10,7 @@ import { AppView } from "./mcpApps/AppView";
 import { useAppHost } from "./mcpApps/context";
 import { useSecretRequestHost } from "./secretRequest";
 import { useAttachmentHost } from "./attachmentHost";
-import { MessageActions } from "./messageActions";
+import { MessageActions, MessageActionsContext } from "./messageActions";
 import { isCompactionSummary } from "./contextUsage";
 
 /** How to render assistant/system markdown. Injected by the app so the kit
@@ -118,6 +118,8 @@ export function MessageItem({
   const appHost = useAppHost();
   const secretHost = useSecretRequestHost();
   const attachmentHost = useAttachmentHost();
+  const { onTakeBack } = useContext(MessageActionsContext);
+  const clientId = message.content?.client_id;
   const text = message.plaintext;
   const isStreaming = message.status === "streaming";
   const isPending = message.status === "pending";
@@ -284,7 +286,15 @@ export function MessageItem({
         </div>
       )}
       {message.role === "user" && isPending && (
-        <div className="mt-1 text-[11px] opacity-70" role="status">Sending…</div>
+        <div className="mt-1 text-[11px]">
+          <span className="opacity-70" role="status">{message.error_detail || "Sending…"}</span>
+          {message.error_detail && onTakeBack && typeof clientId === "string" && (
+            <button type="button" data-testid="take-back" title="It will not be sent."
+                    className="ml-2 font-medium underline" onClick={() => onTakeBack(clientId)}>
+              Remove
+            </button>
+          )}
+        </div>
       )}
       {message.role === "user" && isError && (
         <div className="mt-1 flex items-start gap-1 text-[11px] font-medium" role="alert">

@@ -6,7 +6,8 @@ Git takes no hooks from a repository, so a fresh clone has none. The first test 
 in its `.git/hooks` (`install`, called by conftest.py and scripts/ci_local.py), unless there is a
 pre-push hook already or `core.hooksPath` is set. `git push --no-verify` goes past it.
 
-It runs the lint, the guards that take seconds and the docs' own checks, all as CI does. The slow guards are
+It runs the lint, the guards that take seconds, the docs' own checks, the version of a published package and the
+changed frontend tests with late answers, all as CI does. The slow guards are
 left to scripts/guards.py and CI. A push never waits longer than `TURN` and `LIMIT`: on a busy machine what has
 not finished by then is named and the push goes on.
 """
@@ -33,6 +34,10 @@ TURN = 30
 #: A guard file that takes longer than this in CI (tests/fixtures/shard_weights.json) is not a quick one.
 QUICK = 3
 MARKER = "canopy-web: scripts/pre_push.py"
+#: Published to npm: a change to their source needs a new version (ci.yml, "Published packages need a version bump").
+PUBLISHED = ("canopy-ui", "canopy-client")
+#: More changed frontend test files than this would not finish within LIMIT: CI runs them.
+LATE = 10
 #: What it ends with to stop the push. Any other end lets it go: a rule broke, not uv or the network.
 REFUSED = 9
 #: A branch from before this script has nothing to run. `</dev/null`: git gives the hook the pushed refs.
@@ -82,6 +87,32 @@ def quick_guards(root: Path = ROOT) -> list[str]:
     return sorted((f for f in guards.guard_files(root) if weights.get(f, 0) <= QUICK), key=lambda f: -weights.get(f, QUICK))
 
 
+def unbumped(base: str, changed: list[str], root: Path = ROOT) -> list[str]:
+    """The published packages whose source changed while their version did not."""
+    def version(at: str, path: str) -> str:
+        text = _git("show", f"{at}:{path}", cwd=root)
+        return json.loads(text)["version"] if text else ""
+
+    out = []
+    for package in PUBLISHED:
+        folder = f"frontend/packages/{package}"
+        if any(f.startswith(f"{folder}/src/") for f in changed):
+            now = version("HEAD", f"{folder}/package.json")
+            if now and now == version(base, f"{folder}/package.json"):
+                out.append(f"{folder}/package.json: src changed but the version is still {now}. Raise it.")
+    return out
+
+
+def late_answers(changed: list[str], root: Path = ROOT) -> dict[str, list[str]]:
+    """The changed frontend test files with every mock answering 300 ms late, where the frontend is installed."""
+    files = [f.removeprefix("frontend/") for f in changed
+             if re.fullmatch(r"frontend/.+\.test\.tsx?", f) and (root / f).exists()]
+    if not 0 < len(files) <= LATE or not (root / "frontend/node_modules/.bin/vitest").exists():
+        return {}
+    script = 'cd frontend && VITEST_SLOW_MOCKS_MS=300 exec node_modules/.bin/vitest run --passWithNoTests "$@"'
+    return {"The changed frontend tests, with answers 300 ms late": ["sh", "-c", script, "sh", *files]}
+
+
 def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
     """What to run for these files: a name and its command."""
     python, new = [sys.executable, "-m"], [sys.executable, "scripts/ci_new_failures.py", base]
@@ -95,6 +126,7 @@ def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
         "The docs' own checks": [*new, "--only-new-fail", "-q", "--no-header", *ci_scope.DOC_CHECKS],
         "The quick guards": [*new, "-v", "--no-header", "-n", str(max(1, min(4, cores) - 1)), "--dist", "loadfile",
                              "--no-loadscope-reorder", "-m", "guard and not slow_guard and not needs_migrations", *files],
+        **late_answers(changed),
     }
 
 
@@ -136,6 +168,9 @@ def main() -> int:
     with guards.machine_turn("the push's check", most=TURN):
         started = time.monotonic()
         failed, unfinished = run(checks(base, changed, os.cpu_count() or 1))
+    if same := unbumped(base, changed):
+        failed.append("Published packages need a new version")
+        print("\n== Published packages need a new version", *same, sep="\n  ", file=sys.stderr)
     took = f"{time.monotonic() - started:.0f}s"
     if unfinished:
         print(f"Not finished in {took}: {', '.join(unfinished)}. Run scripts/guards.py, or wait for CI.",

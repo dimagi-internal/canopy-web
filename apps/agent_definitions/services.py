@@ -656,10 +656,11 @@ def publish(agent: Agent, number: int, *, by, expect_root: str = "", act_as=None
                         return checks.start(agent, rev, content=content, commit=rev.commit, by=by, act_as=act_as,
                                             admin_agent=admin_agent, by_approval=by_approval, own_turn=own_turn)
                 except Refused as exc:
-                    if exc.code != "no_checker" or not (ran or by_approval):
+                    if exc.code != "no_checker" or not ran:
                         raise
             if skip_checks or not checks.passed(rev, content):
-                rev.publish_check = checks.untested(by, admin_agent, ran=ran and not skip_checks, asked=skip_checks)
+                checks.stop(rev)
+                rev.publish_check = checks.untested(by, admin_agent, ran=ran and not skip_checks)
         rev.tree, rev.root_sha256 = tree, root
         return _publish_now(agent, rev, by, act_as, admin_agent, by_approval=by_approval)
 
@@ -680,6 +681,7 @@ def discard(agent: Agent, number: int, *, by) -> AgentDefinitionRevision:
 def _discard(rev: AgentDefinitionRevision, by) -> None:
     """The draft is kept, marked discarded; its approval is withdrawn and its ref goes."""
     _withdraw(rev, by)
+    checks.stop(rev)
     rev.status = DISCARDED
     rev.save(update_fields=["status"])
     git.delete_ref(rev.agent_id, git.BRANCH_PREFIX + rev.branch)
