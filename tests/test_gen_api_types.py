@@ -39,11 +39,11 @@ def test_the_check_says_the_types_are_stale_and_leaves_the_file_alone(tmp_path, 
 
     def run(cmd, **kwargs):
         if cmd[0] == "npx":
-            types.write_text("new")
+            (tmp_path / cmd[cmd.index("--output") + 1]).write_text("new")
         return subprocess.CompletedProcess(cmd, 0)
     monkeypatch.setattr(gen_api_types.subprocess, "run", run)
 
     types.write_text("old")
-    assert gen_api_types.main(["--check"]) == 1 and types.read_text() == "old"
+    assert gen_api_types.main(["--check"]) == gen_api_types.STALE and types.read_text() == "old"
     assert gen_api_types.main([]) == 0 and types.read_text() == "new"
     assert gen_api_types.main(["--check"]) == 0

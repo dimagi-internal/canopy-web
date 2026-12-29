@@ -14,6 +14,7 @@ import pytest
 
 from scripts import access_review as ar
 from scripts.ci_local import workflow
+from tests._speed import limit
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = "deploy/aws/canopy-web.cfn.yaml"
@@ -771,11 +772,11 @@ def test_a_long_text_is_read_quickly(filler):
     began = time.monotonic()
     ar._widening(text)
     ar._widening(text.replace("no: a viewer loses", "yes: editors gain"))
-    assert time.monotonic() - began < 2
+    assert time.monotonic() - began < limit(2)
 
 
 @pytest.mark.parametrize("filler", [" –", " - ", " →", "→ refused, ", ", ", "Tried ", "refused "])
 def test_a_long_attempt_is_read_quickly(filler):
     began = time.monotonic()
     ar._told("Tried: " + filler * (4_000 // len(filler)))
-    assert time.monotonic() - began < 2
+    assert time.monotonic() - began < limit(2)

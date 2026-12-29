@@ -6,8 +6,8 @@ Git takes no hooks from a repository, so a fresh clone has none. The first test 
 in its `.git/hooks` (`install`, called by conftest.py and scripts/ci_local.py), unless there is a
 pre-push hook already or `core.hooksPath` is set. `git push --no-verify` goes past it.
 
-It runs the lint, the guards that take seconds, the docs' own checks, the version of a published package and the
-changed frontend tests with late answers, all as CI does. The slow guards are
+It runs the lint, the guards that take seconds, the docs' own checks, the version of a published package, the
+frontend's API types after a backend change and the changed frontend tests with late answers, all as CI does. The slow guards are
 left to scripts/guards.py and CI. A push never waits longer than `TURN` and `LIMIT`: on a busy machine what has
 not finished by then is named and the push goes on.
 """
@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -25,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts import ci_scope, guards  # noqa: E402 — the path above finds them
+from scripts import ci_scope, gen_api_types, guards  # noqa: E402 — the path above finds them
 
 #: An agent's command is cut off after two minutes unless it asked for more, and a push is one.
 LIMIT = 80
@@ -113,6 +114,17 @@ def late_answers(changed: list[str], root: Path = ROOT) -> dict[str, list[str]]:
     return {"The changed frontend tests, with answers 300 ms late": ["sh", "-c", script, "sh", *files]}
 
 
+def api_types(changed: list[str]) -> dict[str, list[str]]:
+    """The committed API types against the schema, when backend code or the types changed and node is here.
+
+    Only stale types stop a push: not npx without a network."""
+    may_move = re.compile(r"(?:apps|config)/(?!.*\btests/).+\.py|" + re.escape(gen_api_types.TYPES))
+    if not any(may_move.fullmatch(f) for f in changed) or not shutil.which("npx"):
+        return {}
+    script = f'"$@"; [ $? -ne {gen_api_types.STALE} ]'
+    return {"The frontend's API types": ["sh", "-c", script, "sh", sys.executable, "scripts/gen_api_types.py", "--check"]}
+
+
 def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
     """What to run for these files: a name and its command."""
     python, new = [sys.executable, "-m"], [sys.executable, "scripts/ci_new_failures.py", base]
@@ -126,6 +138,7 @@ def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
         "The docs' own checks": [*new, "--only-new-fail", "-q", "--no-header", *ci_scope.DOC_CHECKS],
         "The quick guards": [*new, "-v", "--no-header", "-n", str(max(1, min(4, cores) - 1)), "--dist", "loadfile",
                              "--no-loadscope-reorder", "-m", "guard and not slow_guard and not needs_migrations", *files],
+        **api_types(changed),
         **late_answers(changed),
     }
 

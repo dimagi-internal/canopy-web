@@ -12,11 +12,14 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = "frontend/openapi.json"  # gitignored
 TYPES = "frontend/src/api/generated.ts"
+#: How --check ends on stale types. Any other failure is node, the network or the schema itself.
+STALE = 9
 
 
 def write_schema() -> None:
@@ -38,24 +41,20 @@ def generator() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--check", action="store_true", help="exit 1 when the committed types are out of date")
+    parser.add_argument("--check", action="store_true", help=f"exit {STALE} when the committed types are out of date")
     args = parser.parse_args(argv)
     write_schema()
-    before = (ROOT / TYPES).read_bytes() if args.check else b""
-    try:
-        subprocess.run(["npx", "--yes", generator(), SCHEMA, "--output", TYPES, "--immutable"], cwd=ROOT, check=True)
-        stale = args.check and (ROOT / TYPES).read_bytes() != before
-        if stale:
-            subprocess.run(["git", "--no-pager", "diff", "--", TYPES], cwd=ROOT, check=False)
-    finally:
-        if args.check:
-            (ROOT / TYPES).write_bytes(before)
-    if stale:
-        print(f"::error file={TYPES}::{TYPES} is out of date with the OpenAPI schema.\n"
-              "A route, a schema or a route's docstring changed. Write it, and commit the result:\n"
-              "    uv run --extra dev python scripts/gen_api_types.py")
-        return 1
-    return 0
+    # Beside the committed file, never over it: a check cut short must not leave its result in somebody's tree.
+    with tempfile.TemporaryDirectory(dir=ROOT / "frontend") as folder:
+        out = f"{Path(folder).relative_to(ROOT).as_posix()}/generated.ts" if args.check else TYPES
+        subprocess.run(["npx", "--yes", generator(), SCHEMA, "--output", out, "--immutable"], cwd=ROOT, check=True)
+        if not args.check or (ROOT / out).read_bytes() == (ROOT / TYPES).read_bytes():
+            return 0
+        subprocess.run(["git", "--no-pager", "diff", "--no-index", "--", TYPES, out], cwd=ROOT, check=False)
+    print(f"::error file={TYPES}::{TYPES} is out of date with the OpenAPI schema.\n"
+          "A route, a schema or a route's docstring changed. Write it, and commit the result:\n"
+          "    uv run --extra dev python scripts/gen_api_types.py")
+    return STALE
 
 
 if __name__ == "__main__":

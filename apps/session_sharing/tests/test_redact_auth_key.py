@@ -5,6 +5,7 @@ import time
 import pytest
 
 from apps.common.redact import _redact_value, redact_text
+from tests._speed import limit
 
 MARK = "‹redacted:secret›"
 
@@ -80,7 +81,7 @@ def test_a_records_own_field():
 def test_a_long_text_is_quick(text):
     start = time.process_time()
     redact_text(text)
-    assert time.process_time() - start < 10     # about 1 s here, 3 on a busy CI runner; time that grows with the square goes far past it
+    assert time.process_time() - start < limit(3)     # about 1 s here, 3 on a busy CI runner; time that grows with the square goes far past it
 
 
 def test_a_scrubbed_record_is_still_json():

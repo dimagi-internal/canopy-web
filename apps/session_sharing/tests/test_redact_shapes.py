@@ -10,6 +10,7 @@ import time
 import pytest
 
 from apps.common import redact
+from tests._speed import limit
 
 S = "k3v9x0q7" + "m2w8z5r1t6y4u0p9a7b3"                      # a session id: lower-case letters and digits
 C = "Qw7Er2Ty" + "9Ui4Op1As6Df3Gh8Jk5"                       # a csrf token
@@ -244,4 +245,4 @@ def test_a_long_string_with_no_break_is_scrubbed_quickly(piece, size):
     text = piece * (size // len(piece))
     started = time.process_time()
     redact.redact_text(text)
-    assert time.process_time() - started < size / 40_000
+    assert time.process_time() - started < limit(size / 40_000)
