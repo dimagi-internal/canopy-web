@@ -15,6 +15,7 @@ from tests.token_helpers import pat_client
 from .fixtures.session_ownership import _managed_child, w  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
+_WORLD = w  # the shared fixture (tests/fixtures/session_ownership.py)
 
 
 def _chat(w, *, status=Turn.DONE, ago=timedelta(minutes=20), by=None):
