@@ -23,13 +23,6 @@ OPEN = "def may_read(user, thing):\n    return thing.owner == user\n"
 WIDER = "def may_read(user, thing):\n    return thing.owner == user or user.is_staff\n"
 
 
-def _git_in(folder: Path):
-    def git(*args):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=folder,
-                              check=True, capture_output=True, text=True).stdout.strip()
-    return git
-
-
 def _changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
     return list(ar.changed([*before, *after], lambda p: before.get(p, ""), lambda p: after.get(p, "")))
 
@@ -228,96 +221,6 @@ def test_a_route_that_moves_and_is_renamed_keeps_its_gate_or_is_a_change():
 def test_a_route_whose_method_and_view_both_change_keeps_its_gate_or_is_a_change(before, after, found):
     path = "apps/things/api.py"
     assert _changed({path: before}, {path: after}) == [f"{path}: @gate of {v}" for v in found]
-
-
-LABELS = "apps/things/labels.py"
-
-
-@pytest.mark.parametrize("head,gate,labels", [
-    ("from .labels import OWN\n", "@gate(OWN)", "OWN = {}\n"),
-    ("from apps.things.labels import OWN as MINE\n", "@gate(MINE, kind='x')", "OWN = {}\n"),
-    ("from . import labels\n", "@gate(labels.OWN)", "OWN = {}\n"),
-    ("import apps.things.labels\n", "@gate(apps.things.labels.OWN)", "OWN = {}\n"),
-    ("import apps.things.labels as la\n", "@gate('self', *la.OWN)", "OWN = [{}]\n"),
-    ("from .labels import OWN\nMINE = OWN\n", "@gate(MINE)", "OWN = {}\n"),
-    ("from .labels import own\n", "@own", "own = gate({})\n"),
-    ("from .labels import own\n", "@own", "def own(view):\n    return gate({})(view)\n"),
-    ("from .labels import OWN\n", "@gate(OWN)", "BASE = {}\nOWN = BASE\n"),
-    ("from .labels import OWN\n", "@gate(OWN)", "if A:\n    OWN = {}\nelse:\n    OWN = 'self'\n"),
-    ("from .labels import OWN\n", "@gate(OWN)", "OWN, OTHER = {}, 'self'\n"),
-    ("from . import labels\nla = labels\n", "@gate(la.OWN)", "OWN = {}\n"),
-    ("from .labels import own\n", "@gate(own())", "OWN = {}\ndef own():\n    return OWN\n"),
-    ("from .labels import own\n", "@own", "OWN = {}\ndef own(v, label=OWN):\n    return gate(label)(v)\n"),
-    ("from .labels import STEP\n", "@gate('own', step_up=STEP)", "STEP = {}\n"),
-    ("from .labels import OWN\n", "@gate(OWN)", "for OWN in ({},):\n    pass\n"),
-    ("from .labels import OWN\n", "@gate(OWN)", "match A:\n    case 1:\n        OWN = {}\n"),
-    ("from .labels import *\n", "@gate(OWN)", "OWN = {}\n"),
-    ("def own(view):\n    from .labels import OWN\n    return gate(OWN)(view)\n", "@own", "OWN = {}\n"),
-    ("from .labels import Labels\nclass Mine(Labels):\n    pass\n", "@gate(Mine.OWN)", "class Labels:\n    OWN = {}\n"),
-    ("from .labels import Labels\n", "@gate(Labels.OWN)", "class Labels:\n    OWN = {}\n"),
-])
-def test_a_gate_named_in_another_file_changes_with_it(head, gate, labels):
-    """The view's own file is the same: only what its gate's name stands for moved."""
-    view = f"{head}@r.get('/')\n{gate}\ndef v(request): ...\n"
-    there = {"apps/things/api.py": view, LABELS: labels.format("'own'")}
-    assert _changed(there, {**there, LABELS: labels.format("'agent.work'")}) == ["apps/things/api.py: @gate of v"]
-    assert _changed(there, {**there, LABELS: labels.format("'own'") + "OTHERS = 1\n"}) == []
-
-
-@pytest.mark.parametrize("before,after", [
-    ("if A:\n    OWN = 'own'\nelse:\n    OWN = 'self'\n", "if not A:\n    OWN = 'own'\nelse:\n    OWN = 'self'\n"),
-    ("if A:\n    OWN = 'own'\nelse:\n    OWN = 'self'\n", "if A:\n    OWN = 'self'\nelse:\n    OWN = 'own'\n"),
-    ("OWN = 'own'\nOWN = 'self'\n", "OWN = 'self'\nOWN = 'own'\n"),
-    ("from .a import gate\nOWN = 1\n", "from .b import gate\nOWN = 1\n"),
-    ("def f():\n    OWN = 'own'\n", "def f():\n    OWN = 'self'\n"),
-    ("OWN = 1\ndef f():\n    OWN = 'own'\n", "OWN = 1\ndef f():\n    OWN = 'self'\n"),
-    ("with a() as OWN:\n    pass\n", "with b() as OWN:\n    pass\n"),
-])
-def test_when_and_in_what_order_a_gates_name_is_bound_counts(before, after):
-    path, view = "apps/things/api.py", "@r.get('/')\n@gate(OWN)\ndef v(request): ...\n"
-    assert _changed({path: before + view}, {path: after + view}) == [f"{path}: @gate of v"]
-
-
-@pytest.mark.parametrize("text", [
-    "def own(v):\n    qs = v\n    qs = qs.filter(a=1)\n    return qs.exists()\n", "own = own.x\nown = own.y.z\n",
-    "a = b.c\nb = a.d\nown = a.x\n",
-    "".join(f"own = own.x{n}\n" for n in range(12)),
-    "from apps.agents.agent_state import may_read as own\n",
-    "from apps.harness.topology import _usage as own\n",
-    "if A:\n    own = 0\n" + "".join(f"elif A == {n}:\n    own = {n}\n" for n in range(150)),
-])
-def test_what_a_gates_name_stands_for_is_read_quickly(text):
-    began = time.monotonic()
-    path = "apps/things/api.py"
-    view = f"{text}@r.get('/')\n@own.a.b\n@own\ndef v(request): ...\n"
-
-    def there(name: str) -> str:
-        return view if name == path else (ROOT / name).read_text() if (ROOT / name).is_file() else ""
-
-    assert list(ar.changed([path], lambda p: "", there)) == [f"{path}: @gate of v"]
-    assert time.monotonic() - began < limit(2)
-
-
-def test_a_gate_named_in_a_file_that_is_not_the_only_one_to_change_is_looked_for(tmp_path, monkeypatch):
-    """git names only the changed file: the views whose gate it decides are found from there."""
-    view = "from .names import OWN\n@r.get('/')\n@gate(\n    OWN,\n)\ndef v(request): ...\n"
-    git = _git_in(tmp_path)
-    git("init", "-qb", "main")
-    for path, text in {"apps/things/api.py": view, "apps/things/names.py": "from .labels import OWN\n", LABELS: "OWN = 'own'\n",
-                       "apps/things/b.py": "from .labels import OWN\n@api.r.get('/b')\n@gate('self', kind='x', *OWN)\ndef x(request): ...\n",
-                       "apps/things/c.py": "from .labels import OWN\n@r.get('/c')\n@gate('self', step_up=OWN)\ndef y(request): ...\n",
-                       "apps/api/route_gates.py": "from apps.things.labels import OWN\nHAND_TOOL_GATES = {'t': ((OWN,), 'read')}\n",
-                       "apps/things/plain.py": "@r.get('/a')\n@gate('own')\ndef w(request): ...\n"}.items():
-        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / path).write_text(text)
-    git("add", "-A")
-    git("commit", "-qm", "before")
-    (tmp_path / LABELS).write_text("OWN = 'agent.work'\n")
-    git("commit", "-qam", "after")
-    monkeypatch.setattr(ar, "ROOT", tmp_path)
-    assert list(ar.between("HEAD^", "HEAD")) == [
-        "apps/api/route_gates.py: @gate of tool t", "apps/things/api.py: @gate of v", "apps/things/b.py: @gate of x",
-        "apps/things/c.py: @gate of y"]
 
 
 @pytest.mark.parametrize("before,after,found", [
@@ -696,7 +599,9 @@ def test_a_rule_changed_after_its_review_needs_another():
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     """A repository as `actions/checkout` leaves a pull request: HEAD is its merge onto main, which has moved."""
-    git = _git_in(tmp_path)
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=tmp_path,
+                              check=True, capture_output=True, text=True).stdout.strip()
 
     def write(path, text):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)

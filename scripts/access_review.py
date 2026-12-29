@@ -13,7 +13,7 @@ What is an access rule is declared below:
   - the gate of a route or tool that exists (its `@gate`, `auth=` and guards such as `@login_required`), followed by
     the view's name and by the route's path, so a renamed view keeps it, by another HTTP method too; and a new route or
     tool whose gate is only a weak one (WEAK_GATES), has `auth=None`, or cannot be read here because it is not a literal
-    `@gate("…")`. What the names in such a gate stand for counts as part of it, in whatever file under apps/ they are;
+    `@gate("…")` (tests/test_every_route_declares_its_gate.py refuses such a gate, so no other file can change one);
   - the `auth=` of a router that exists, and a new router with `auth=None`;
   - the settings that decide who gets in (SETTING), where the deployment sets them, and in every CloudFormation template
     the roles, the policies, the security groups and which of them a machine wears;
@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import functools
 import hashlib
 import json
 import os
@@ -54,8 +53,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EVERYTHING = None
-#: Gives a file's text by its path, "" when there is none.
-Read = Callable[[str], str]
 #: Path -> the names in it that are access rules, or EVERYTHING: the file is nothing else.
 RULE_FILES: dict[str, tuple[str, ...] | None] = {
     # Workspaces: who is a member, what a role may do, what a request reaches.
@@ -225,8 +222,6 @@ GUARD = re.compile(rf"\w+_required|user_passes_test|csrf_exempt|{RULE_NAME.patte
 #: How the gate of a route starts when it is not a literal `@gate("…")`.
 UNREAD = "not a literal:"
 ROUTE_DECORATORS = ("get", "post", "put", "patch", "delete", "api_operation")
-#: How many names what a gate stands for is followed through, at most: a change behind more of them is not seen.
-STEPS = 400
 #: Who may call each tool written by hand; each entry is a gate, like a route's.
 TOOL_GATES = ("apps/api/route_gates.py", "HAND_TOOL_GATES")
 #: Gates (apps/api/route_gates.py) that let in anyone, anyone signed in, or anyone in the workspace at all. A new route
@@ -299,139 +294,27 @@ def _assigned(node: ast.Assign | ast.AnnAssign | ast.AugAssign) -> list[tuple[st
         (ast.unparse(node.target), node)]
 
 
-def _bound(tree: ast.Module) -> dict[str, list[ast.stmt]]:
-    """name -> the statements at the top of a file that bind it or add to it, under an `if` or a `try` there with all of
-    that, and inside a function or a class."""
-    def visit(body: list[ast.stmt]) -> tuple[dict[str, list[ast.stmt]], dict[str, list[ast.stmt]]]:
-        found: dict[str, list[ast.stmt]] = {}
-        within: dict[str, list[ast.stmt]] = {}
-
-        def add(to: dict[str, list[ast.stmt]], more: dict[str, list[ast.stmt]]) -> None:
-            for name, nodes in more.items():
-                to.setdefault(name, []).extend(nodes)
-
-        for n in body:
-            if isinstance(n, (ast.Import, ast.ImportFrom)):
-                names = [((a.asname or a.name).partition(".")[0], n) for a in n.names]
-            elif isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
-                names = [(re.match(r"\w*", name)[0], one) for name, one in _assigned(n)]
-            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                names = [(n.name, n)]
-                for inside in visit(n.body):
-                    add(within, inside)
-            elif isinstance(n, ast.Expr):  # `OWN.append(…)`
-                names = [(re.match(r"\w*", ast.unparse(n))[0], n)]
-            else:
-                parts = [getattr(n, part, None) or [] for part in ("body", "orelse", "finalbody")]
-                parts += [part.body for part in (*getattr(n, "handlers", ()), *getattr(n, "cases", ()))]
-                sets = [getattr(n, "target", None), *(i.optional_vars for i in getattr(n, "items", ()))]
-                names = [(t.id, n) for to in sets if to for t in ast.walk(to) if isinstance(t, ast.Name)]
-                for there, inside in map(visit, parts):
-                    add(found, {name: [one for one in nodes if not hasattr(one, "body") or hasattr(one, "name")]
-                                for name, nodes in there.items()})  # an inner `if` is in this one
-                    add(within, inside)
-                    names += [(name, n) for name in there]  # when, too
-            for name, one in names:
-                add(found, {name: [one]})
-        return found, within
-
-    found, within = visit(_without_words(tree).body)
-    return {name: [*found.get(name, ()), *within.get(name, ())] for name in found | within}
+def _bound(tree: ast.Module) -> dict[str, str]:
+    """name -> the statement that binds it, for a file's imports and constants."""
+    return {name: ast.unparse(n) for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign, ast.ImportFrom))
+            for name in ([a.asname or a.name for a in n.names] if isinstance(n, ast.ImportFrom) else
+                         [ast.unparse(t) for t in getattr(n, "targets", None) or [n.target]])}
 
 
-@functools.lru_cache(maxsize=256)
-def _bound_in(source: str) -> dict[str, list[ast.stmt]]:
-    try:
-        return _bound(_parsed(source))
-    except (SyntaxError, ValueError):
-        return {}  # said where the file itself is compared
-
-
-def _dotted(node: ast.AST) -> tuple[str, ...]:
-    """`labels.OWN` -> `("labels", "OWN")`; () for what is no name."""
-    if isinstance(node, ast.Attribute):
-        return (*of, node.attr) if (of := _dotted(node.value)) else ()
-    return (node.id,) if isinstance(node, ast.Name) else ()
-
-
-def _asked(*nodes: ast.AST | None) -> list[tuple[str, ...]]:
-    """The names in some code, each with the attributes read off it, in an order that is the same in every run."""
-    return sorted({name for node in nodes if node for n in ast.walk(node) if (name := _dotted(n))})
-
-
-def _leads_to(n: ast.stmt) -> list[tuple[str, ...]]:
-    """The names that decide what a statement gives the name it binds. Of a function, what it hands to `gate`, its
-    defaults and a name it returns: the rest of what it calls would lead through half the repository."""
-    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        returned = (r.value for r in ast.walk(n) if isinstance(r, ast.Return) and r.value and _dotted(r.value))
-        return _asked(*n.args.defaults, *n.args.kw_defaults, *returned, *(a for c in ast.walk(n) if isinstance(c, ast.Call) and _name(c) == "gate"
-                        for a in (*c.args, *(k.value for k in c.keywords))))
-    if isinstance(n, ast.ClassDef):
-        return _asked(*n.bases, *(one for one in n.body if isinstance(one, (ast.Assign, ast.AnnAssign))))
-    if hasattr(n, "body") or hasattr(n, "cases"):  # its statements are followed on their own
-        return _asked(*(getattr(n, part, None) for part in ("test", "iter", "subject")),
-                      *(i.context_expr for i in getattr(n, "items", ())))
-    return _asked(n)
-
-
-def _means(nodes: list[ast.expr], path: str, source: str, read: Read) -> list[str]:
-    """What the names in a gate are bound to, and what decides that, through the imports of the files under apps/; as
-    far as STEPS."""
-    out, seen = [], set()
-    todo: list[tuple[str, tuple[str, ...]]] = [(path, name) for n in nodes for name in _asked(n)]
-
-    def module(parts: list[str]) -> str:
-        there = ["/".join(parts) + end for end in (".py", "/__init__.py")] if parts[:1] == ["apps"] else []
-        return next((f for f in there if read(f)), "")
-
-    while todo and len(seen) < STEPS:
-        where, name = todo.pop(0)
-        if (where, name) in seen:
-            continue
-        seen.add((where, name))
-        bound = _bound_in(source if where == path else read(where))
-        nodes = bound.get(name[0]) or bound.get("*", [])
-        out.append("\n".join(map(ast.unparse, nodes)))  # in their order: the last one holds
-        for n in nodes:
-            if name == ("gate",):  # what the marker itself does is no gate's
-                continue
-            if isinstance(n, ast.Import):
-                for a in n.names:
-                    parts = a.name.split(".")
-                    known = [a.asname] if a.asname else parts
-                    if list(name[:len(known)]) == known and name[len(known):] and (there := module(parts)):
-                        todo.append((there, name[len(known):]))
-            elif isinstance(n, ast.ImportFrom):
-                parts = [*(where.split("/")[:-n.level] if n.level else ()), *(n.module.split(".") if n.module else ())]
-                for a in n.names:
-                    if (a.asname or a.name) not in (name[0], "*"):
-                        continue
-                    if there := module(parts):
-                        todo.append((there, name if a.name == "*" else (a.name, *name[1:])))
-                    if name[1:] and (there := module([*parts, a.name])):
-                        todo.append((there, name[1:]))
-            else:
-                todo += [(where, inner) for inner in _leads_to(n)]
-                also = _dotted(n.value) if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value else ()
-                if also and name[1:] and len(also) + len(name) < 8:  # `l = labels`, for `l.OWN`; `l = l.x` would not end
-                    todo.append((where, (*also, *name[1:])))
-    return sorted(set(out))
-
-
-def _gate(node: ast.FunctionDef | ast.AsyncFunctionDef, means: Callable[[list[ast.expr]], list[str]]) -> str:
+def _gate(node: ast.FunctionDef | ast.AsyncFunctionDef, bound: dict[str, str]) -> str:
     """Who may call a view: its `@gate`'s labels and whether a browser steps up, its route's `auth=`, its guards; ""
     when it has none. What kind of write it is says nothing about who. A route's gate that is not a literal is all its
-    other decorators, with what the names in them stand for (`_means`)."""
+    other decorators, with what the names in them are bound to."""
     routes, said = _routes(node), []
     gates = [d for d in node.decorator_list if isinstance(d, ast.Call) and _name(d) == "gate"]
     for d in gates:
         steps = any(k.arg == "step_up" and getattr(k.value, "value", None) is True for k in d.keywords)
         said.append(f"{sorted(ast.unparse(a) for a in d.args)} step_up={steps}")
     if routes and not (gates and all(isinstance(a, ast.Constant) for d in gates for a in d.args)
-                       and all(k.arg and (k.arg != "step_up" or isinstance(k.value, ast.Constant))
-                               for d in gates for k in d.keywords)):
+                       and all(k.arg for d in gates for k in d.keywords)):
         others = [d for d in node.decorator_list if d not in routes]
-        said = [UNREAD, *map(ast.unparse, others), *means(others)]
+        names = sorted({n.id for d in others for n in ast.walk(d) if isinstance(n, ast.Name)} & bound.keys())
+        said = [UNREAD, *map(ast.unparse, others), *(bound[n] for n in names)]
     said += sorted({f"auth={ast.unparse(k.value)}" for d in routes for k in d.keywords if k.arg == "auth"})
     return " ".join(said + [ast.unparse(d) for d in node.decorator_list if GUARD.fullmatch(_name(d))])
 
@@ -460,9 +343,10 @@ def _is_weak(gate: str) -> bool:
     return labels <= WEAK_GATES or "anonymous" in labels
 
 
-def routes_in(source: str, path: str = "", read: Read = lambda _: "") -> dict[str, dict[str, str]]:
+def routes_in(source: str) -> dict[str, dict[str, str]]:
     """`get /x/{}` -> its views and their gates, for every route a file declares: two routers may share a path."""
     tree, found = _parsed(source), {}
+    bound = _bound(tree)
     for node in ast.walk(tree):
         for d in _routes(node) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else ():
             how = d.func.attr
@@ -472,8 +356,7 @@ def routes_in(source: str, path: str = "", read: Read = lambda _: "") -> dict[st
                 methods = [str(getattr(m, "value", m)).lower() for m in getattr(args.pop(0) if args else None, "elts", ())]
             for method in methods if args else ():
                 route = f"{method} {re.sub(r'{[^}]*}', '{}', ast.unparse(args[0]))}"
-                found.setdefault(route, {})[node.name] = _gate(
-                    node, lambda nodes: _means(nodes, path, source, read))
+                found.setdefault(route, {})[node.name] = _gate(node, bound)
     return found
 
 
@@ -571,9 +454,8 @@ def _parsed(source: str) -> ast.Module:
     return ast.parse(source.removeprefix("\ufeff"))
 
 
-def rules_in(path: str, source: str, read: Read = lambda _: "") -> dict[str, str]:
-    """name -> code of every access rule in one file, a route's gate as `@gate of <view>`; `read` gives the files it
-    imports from."""
+def rules_in(path: str, source: str) -> dict[str, str]:
+    """name -> code of every access rule in one file, a route's gate as `@gate of <view>`."""
     if path == WORKFLOW:
         return _workflow_rules(source)
     if DEPLOYED.fullmatch(path):
@@ -600,8 +482,7 @@ def rules_in(path: str, source: str, read: Read = lambda _: "") -> dict[str, str
     def assigned(name: str, node: ast.Assign | ast.AnnAssign | ast.AugAssign, prefix: str, top: bool) -> None:
         if (path, name) == TOOL_GATES and isinstance(node.value, ast.Dict):
             for tool, gate in zip(node.value.keys, node.value.values, strict=True):
-                add(f"@gate of tool {getattr(tool, 'value', tool)}", " ".join(
-                    [ast.unparse(gate), *_means([gate], path, source, read)]))
+                add(f"@gate of tool {getattr(tool, 'value', tool)}", ast.unparse(gate))
         elif top and not prefix and (is_rule(name) or name.endswith(".auth")):
             add(name, _gatekeepers(node) if settings and name == "MIDDLEWARE" else ast.unparse(node))
         elif isinstance(node.value, ast.Call) and _name(node.value).endswith(("Router", "NinjaAPI")):
@@ -611,8 +492,7 @@ def rules_in(path: str, source: str, read: Read = lambda _: "") -> dict[str, str
     def visit(body: list[ast.stmt], prefix: str, top: bool) -> None:
         for node in body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                add(f"@gate of {prefix}{node.name}", _gate(
-                    node, lambda nodes: _means(nodes, path, source, read)))
+                add(f"@gate of {prefix}{node.name}", _gate(node, bound))
                 # A route's view is judged by its gate, unless its name says that its body decides.
                 judged = whole or not _routes(node) or re.match(r"_*(?:may|can)_", node.name)
                 if is_rule(node.name) and judged and (top or RULE_NAME.fullmatch(node.name)):
@@ -652,6 +532,7 @@ def rules_in(path: str, source: str, read: Read = lambda _: "") -> dict[str, str
         tree = _parsed(source)
     except (SyntaxError, ValueError) as exc:
         raise SystemExit(f"{path} does not parse, so its access rules cannot be compared: {exc}") from None
+    bound = _bound(tree)
     visit(_without_words(tree).body, "", True)
     return found
 
@@ -687,10 +568,9 @@ def changed(files: list[str], before: Callable[[str], str], after: Callable[[str
     routes_now: list[tuple[str, str, str, str]] = []
     new: set[tuple[str, str]] = set()
     for path in sorted({f for f in files if looked_at(f)}):
-        old, here = rules_in(path, before(path), before), rules_in(path, after(path), after)
+        old, here = rules_in(path, before(path)), rules_in(path, after(path))
         if _app_code(path):
-            app = path.split("/")[1]
-            had, has = routes_in(before(path), path, before), routes_in(after(path), path, after)
+            app, had, has = path.split("/")[1], routes_in(before(path)), routes_in(after(path))
             for route in had:
                 for view in had[route].keys() - has.get(route, {}).keys():
                     routes_were.setdefault((app, route), set()).add(had[route][view])
@@ -757,35 +637,10 @@ def _git(*args: str, ok_missing: bool = False) -> str:
     return out.stdout if not out.returncode else ""
 
 
-def _named_gates(ref: str) -> list[str]:
-    """The files with a gate that is not a literal, which another file can change. Looked for where a route is followed
-    by something else than `@gate("…")` said whole on its line."""
-    whole = re.compile(r"""(?!.*(?:\*|step_up=(?!True[,)]|["'])))@(?:\w+\.)?gate\((?:(?:"[^"]*"|'[^']*')(?:, )?)+(?:\)|\w+=.*\)\s*(?:#.*)?$)""")
-    found, file, route = set(), "", False
-    for line in _git("grep", "-E", r"^\s*@", ref, "--", "apps/*.py", ok_missing=True).splitlines():
-        path, _, decorator = line.removeprefix(f"{ref}:").partition(":")
-        decorator, was = decorator.strip(), route and path == file
-        file, route = path, bool(re.match(rf"@[\w.]+\.(?:{'|'.join(ROUTE_DECORATORS)})\(", decorator))
-        gate = re.match(r"@(?:\w+\.)?gate\b", decorator)
-        if (gate and not whole.match(decorator)) or (was and not gate and not route):
-            found.add(path)
-    return [p for p in sorted(filter(_app_code, found)) if _has_unread(_git("show", f"{ref}:{p}"))]
-
-
-@functools.lru_cache(maxsize=1024)
-def _has_unread(source: str) -> bool:
-    return any(gate.startswith(UNREAD) for views in routes_in(source).values() for gate in views.values())
-
-
 def between(base: str, head: str) -> dict[str, str]:
     files = _git("-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base, head).splitlines()
-    if any(map(_app_code, files)):
-        files += [*_named_gates(head), TOOL_GATES[0]]
-
-    def at(ref: str) -> Read:
-        return functools.cache(lambda p: _git("show", f"{ref}:{p}", ok_missing=True))
-
-    return changed(files, at(base), at(head))
+    return changed(files, lambda p: _git("show", f"{base}:{p}", ok_missing=True),
+                   lambda p: _git("show", f"{head}:{p}", ok_missing=True))
 
 
 def compare(base: str, head: str) -> dict[str, str]:
