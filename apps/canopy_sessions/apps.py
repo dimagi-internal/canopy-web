@@ -12,6 +12,11 @@ class CanopySessionsConfig(AppConfig):
         from . import departure  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
 
         departure.register()
+        from apps.harness import schedule_hooks  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        from .coaching import nobody_enrolled  # noqa: PLC0415 — ready(): as above
+
+        schedule_hooks.register_idle_check("coaching_pass", nobody_enrolled)
         from . import signals  # noqa: F401  (Message projection receiver)
         from . import autotitle  # noqa: F401  (auto-title receiver)
         from . import child_failed  # noqa: F401, PLC0415 — ready(): a failed managed child tells its parent

@@ -25,7 +25,7 @@ def why_not_them(k, p, d, email: str) -> str:
     if user is not None and Agent.objects.filter(user=user).exists():
         return "it is an agent's login, and only a person approves"
     about = d.about_email and email == d.about_email.lower()
-    return (about and k.own_request(p, d)) or k.needs
+    return (about and k.own_request(p, d)) or (user is not None and k.lacks(user, p, d)) or k.needs
 
 
 def why_not_you(req: ApprovalRequest, user) -> str:
@@ -37,8 +37,11 @@ def why_not_you(req: ApprovalRequest, user) -> str:
         d = k.describe(p)
     except kinds.KindError:
         return "it is no longer valid"
+    if user.is_authenticated and Agent.objects.filter(user=user).exists():
+        return "you are signed in as an agent, and only a person approves"
     about = d.about_email and (getattr(user, "email", "") or "").lower() == d.about_email.lower()
-    return (about and k.own_request(p, d, to_them=True)) or f"{k.label.lower()} needs {k.needs}"
+    return ((about and k.own_request(p, d, to_them=True)) or k.lacks(user, p, d, to_them=True)
+            or f"{k.label.lower()} needs {k.needs}")
 
 
 def approvers_of(req: ApprovalRequest) -> list:

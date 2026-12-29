@@ -11871,7 +11871,8 @@ def _clone_agent_repo(slug: str, env: dict | None) -> None:
     dest = pathlib.Path(AGENT_ROOT) / slug
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(["git", "clone", "--depth", "1", f"https://github.com/{repo}.git", str(dest)],
+        # Whole, not --depth 1: agents compare with older versions of their repo.
+        r = subprocess.run(["git", "clone", f"https://github.com/{repo}.git", str(dest)],
                            capture_output=True, text=True, timeout=300,
                            env={**_child_safe_env(), **env})
         if r.returncode != 0:

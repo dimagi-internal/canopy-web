@@ -217,7 +217,9 @@ QUERY_ALLOWLIST = {
     ("apps/workspace_apps/jobs.py", "_vaults"): "resolves the handle an app's job names to its locked vaults; the approver sees the vaults' secret names, and nothing of the project is shown",
     ("apps/brain/knowledge/project.py", "_origins"): "projects every project's record into the graph; each fact rests on the project and is read only by project_read_q (knowledge.visibility), and its name only through read.names",
     ("apps/brain/knowledge/project.py", "check_stated"): "a learner may state only a workspace project of its run's workspaces, never a personal one",
-    ("apps/harness/same_work.py", "_subject"): "asks which keys the caller's own prompt names are real tasks; the answer repeats a key only from a turn turn_access lets them read",
+    ("apps/harness/same_work.py", "_held"): "asks which keys the caller's own prompt names are real tasks; the answer repeats a key only from a turn turn_access lets them read",
+    ("apps/harness/same_work.py", "_keys_of"):
+        "the key of a task a turn already names by its number; never its words",
     ("apps/agents/project_files.py", "_locked"): "re-reads, locked, the project the route already resolved through project_ws_or_404 (may_read_project)",
     # The brain: a link is metadata that confers no read; what a person or agent is shown is decided by the row.
     ("apps/brain/attention.py", "asked"): "reads only who leads the project a question is about, to compare with the reader; the question itself is shown only from outputs.visible_to and findings.acts_for",

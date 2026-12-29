@@ -147,6 +147,16 @@ class Kind:
             return "it is about you, and nobody approves a request about themselves"
         return f"the request is about them ({d.about_email}), and nobody approves a request about themselves"
 
+    def lacks(self, user, p, d: Described, *, to_them: bool = False) -> str:
+        """What `user`, who meets the rule in `needs`, still lacks to approve this one, for a kind that asks more of
+        some requests; "" when the rule itself is the reason. `to_them`: said to that person instead."""
+        return ""
+
+    def cannot_work(self, p) -> str:
+        """Why `execute` would refuse this one however it is approved, "" when it would not: asked only when a request
+        is filed, so one already waiting can still be declined."""
+        return ""
+
     def approvers(self, p, d: Described) -> list:
         """The people who could approve it, strongest authority first."""
         ws = Workspace.objects.filter(slug=d.workspace).first()

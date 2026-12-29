@@ -122,3 +122,17 @@ def test_it_answers_in_one_line_and_says_what_git_said(box):
     code, out = run("prepare", box.source / "nowhere", box.clone, box.folder)
     assert code == 1 and "nowhere" in json.loads(out)["error"]
     assert run("clone", "x")[0] == 2
+
+
+def test_an_agents_clone_made_from_a_cut_off_one_gets_the_history_once_the_runners_has_it(box):
+    first = git("-C", box.origin, "rev-parse", "HEAD")
+    second = box.commit("two")
+    git("-C", box.source, "fetch", "-q", "--depth", "1")
+    git("-C", box.source, "reset", "-q", "--hard", "origin/main")
+    box.prepare()
+    assert git("-C", box.folder, "rev-list", "--count", "HEAD") == "1"
+    git("-C", box.source, "fetch", "-q", "--unshallow")
+    assert box.prepare() == {"folder": "moved", "commit": second}
+    assert git("-C", box.folder, "rev-list", "HEAD").split() == [second, first]
+    assert git("-C", box.folder, "show", f"{second}^:f") == "one"
+    assert box.prepare()["commit"] == second

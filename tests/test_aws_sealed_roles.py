@@ -214,9 +214,19 @@ def test_a_sealed_request_needs_the_roles_key_and_only_a_holder_may_approve_it(w
     assert card["delivery"] == "sealed"
     approval = AgentAwsRoleRequest.objects.get(pk=card["id"]).approval
     assert approve_approval(w.other_owner, approval.pk).status_code == 403     # an owner, but holds no key
+    refused = approve_approval(w.other_owner, approval.pk).json()["detail"]
+    assert "sealed approver key" in refused and "you hold no copy" in refused and "needs an owner" not in refused
+    assert "sealed approver key" in _browser(w.other_owner).get(f"/api/approvals/{approval.pk}").json()["why_not"]
     page = _browser(w.owner).get(f"/api/approvals/{approval.pk}").json()
     assert page["client_step"] == {"name": "aws.sealed_session", "agent": "ace", "request": card["id"]}
     assert any("sealed key" in line for line in page["plan"])
+
+
+def test_when_no_member_holds_the_key_the_refusal_names_it(w):
+    _register(_browser(w.owner), "labs-readwrite", _seal_to_jj(w))
+    M.objects.filter(user=w.owner).delete()
+    r = _ask(w)
+    assert r.status_code == 422 and "sealed approver key" in r.json()["detail"], r.content
 
 
 def _session(expires: dt.datetime) -> str:

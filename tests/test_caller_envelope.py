@@ -134,6 +134,10 @@ def test_a_schedule_is_system(ctx):
     env = caller_context.build(t)
     assert env["relationship"] == caller_context.SYSTEM
     assert env["verified"] is True
+    assert env["unattended"] is False                       # it answers to who set it up
+    t, _ = services.enqueue_turn(agent=agent, origin=Turn.ORIGIN_CANOPY_SCHEDULER, idempotency_key="s2",
+                                 initiator=who.system(via="schedule:2"))
+    assert caller_context.build(t)["unattended"] is True
 
 
 def test_an_email_thread_names_its_session(ctx):

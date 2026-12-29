@@ -365,6 +365,20 @@ def test_a_person_named_by_another_of_their_addresses_is_still_that_person(world
     assert "owner or one of its admins" in said          # an address nobody confirmed names nobody
 
 
+def test_a_member_named_by_another_of_their_addresses_is_not_called_a_stranger(world):
+    from allauth.account.models import EmailAddress
+    wsvc.ensure_member(world["connect"], world["wouter"], WorkspaceMembership.VIEWER)
+    for address, verified in (("wout@home.example.org", True), ("unproven@home.example.org", False)):
+        EmailAddress.objects.create(user=world["wouter"], email=address, verified=verified, primary=False)
+
+    def said(email, workspace="connect"):
+        return file(world, {"kind": "workspace.member.set_role", "params": {
+            "workspace": workspace, "email": email, "role": "editor"}}, expect=422)["detail"]
+    named = said("Wout@home.example.org")
+    assert "another address of a member" in named and "wouter@dimagi.com" not in named
+    assert "is not a member" in said("unproven@home.example.org")
+
+
 def test_a_refusal_about_another_kinds_subject_says_nobody_approves_their_own(world):
     said = file(world, {"kind": "workspace.member.set_role", "for_email": "ada.admin@dimagi.com",
                         "params": {"workspace": "connect", "email": "ada.admin@dimagi.com", "role": "viewer"}},
@@ -617,3 +631,61 @@ def test_the_passkey_ceremony_is_only_for_who_may_approve_a_passkey_kind_in_a_br
     no_key = _client(world["admin"]).post(f"/api/approvals/{card['id']}/approve/begin")
     assert no_key.status_code == 409 and no_key.json()["error"] == "no_passkey"
     assert ApprovalRequest.objects.get(pk=card["id"]).status == "pending"
+
+
+def test_other_kinds_name_another_address_and_an_inherited_role_for_what_they_are(world):
+    from allauth.account.models import EmailAddress
+    EmailAddress.objects.create(user=world["wouter"], email="wout@home.example.org", verified=True, primary=False)
+    admin = file(world, {"kind": "agent.admin.add", "params": {"agent": "hal", "email": "wout@home.example.org"}},
+                 expect=422)["detail"]
+    assert "another address of a member" in admin and "wouter@dimagi.com" not in admin
+    boss = a_user("above@dimagi.com")
+    wsvc.ensure_member(world["ws"], boss, WorkspaceMembership.ADMIN)
+    above = file(world, {"kind": "workspace.member.set_role", "params": {
+        "workspace": "connect", "email": "above@dimagi.com", "role": "viewer"}}, expect=422)["detail"]
+    assert "through a workspace above it" in above
+
+
+def test_nobody_can_approve_does_not_blame_somebody_who_could_not_anyway(world):
+    WorkspaceMembership.objects.filter(role=WorkspaceMembership.OWNER).update(role=WorkspaceMembership.EDITOR)
+    WorkspaceMembership.objects.filter(role=WorkspaceMembership.ADMIN).update(role=WorkspaceMembership.EDITOR)
+    said = file(world, ADD, expect=422)["detail"]
+    assert "nobody can approve this" in said and "about them" not in said
+
+
+def test_an_agents_login_is_told_that_only_a_person_approves(world):
+    from apps.approvals import authority
+    req = ApprovalRequest.objects.get(pk=file(world, ADD)["id"])
+    assert "only a person approves" in authority.why_not_you(req, world["hal_login"])
+
+
+def test_a_role_that_moved_to_the_workspace_above_can_still_be_declined(world):
+    boss = a_user("above@dimagi.com")
+    wsvc.ensure_member(world["ws"], boss, WorkspaceMembership.ADMIN)
+    wsvc.ensure_member(world["connect"], boss, WorkspaceMembership.VIEWER)
+    card = file(world, {"kind": "workspace.member.set_role", "params": {
+        "workspace": "connect", "email": "above@dimagi.com", "role": "editor"}})
+    WorkspaceMembership.objects.filter(user=boss, workspace=world["connect"]).delete()
+    r = _post(_client(world["alice"]), f"/api/approvals/{card['id']}/decide", {"decision": "decline"})
+    assert r.status_code == 200, r.content
+
+
+def test_nobody_can_approve_does_not_blame_a_viewer(world):
+    WorkspaceMembership.objects.filter(role=WorkspaceMembership.OWNER).update(role=WorkspaceMembership.EDITOR)
+    said = file(world, {"kind": "workspace.member.set_role", "params": {
+        "workspace": "connect", "email": "vic@dimagi.com", "role": "owner"}}, expect=422)["detail"]
+    assert "nobody can approve this" in said and "about them" not in said
+
+
+def test_an_agents_owner_who_is_no_workspace_admin_is_still_told_they_are_named(world):
+    boss = a_user("sole.owner@dimagi.com")
+    wsvc.ensure_member(world["ws"], boss, WorkspaceMembership.OWNER)
+    WorkspaceMembership.objects.filter(user=world["alice"], workspace=world["ws"]).update(role=WorkspaceMembership.EDITOR)
+    owners = WorkspaceMembership.objects.filter(workspace=world["ws"], role=WorkspaceMembership.OWNER)
+    get_user_model().objects.filter(pk__in=owners.values("user_id")).update(is_active=False)
+    outbound = {"agent": "hal", "action": "send", "what": "the weekly note"}
+    said = file(world, {"kind": "agent.outbound", "params": {**outbound, "asked_by": "alice@dimagi.com"}}, expect=422)
+    assert "asked_by" in said["detail"] and "leave" in said["detail"]
+    assert file(world, {"kind": "agent.outbound", "params": outbound})["status"] == "pending"
+    said = file(world, {"kind": "agent.admin.add", "params": {"agent": "hal", "email": "alice@dimagi.com"}}, expect=422)
+    assert "about them" in said["detail"]

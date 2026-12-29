@@ -6,16 +6,17 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from canopy_cron import next_slots
 from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
-from apps.brain import alerts_run_health, health, reading, runs, sources
+from apps.brain import alerts_run_health, health, reading, runs, sources, targets
 from apps.brain.models import BrainRun, BrainTarget, LearningConsent
 from apps.canopy_sessions.models import Message, Session
-from apps.harness import auto_debug
+from apps.harness import auto_debug, schedule_turns
 from apps.harness import services as harness
 from apps.harness.models import AgentSchedule, FailureInvestigation, Turn
 from tests.fixtures.brain_world import aim, brain_world, member, user
@@ -303,6 +304,7 @@ def test_the_line_a_debugger_gets_puts_the_budget_note_last():
 
 def _aimed_ago(w, **ago):
     BrainTarget.objects.filter(pk=w["target"].pk).update(created_at=timezone.now() - timedelta(**ago))
+    AgentSchedule.objects.filter(pk=w["target"].schedule_id).update(created_at=timezone.now() - timedelta(**ago))
 
 
 def test_a_target_that_never_ran_is_told_to_its_operator_agent_with_why(w):
@@ -324,6 +326,46 @@ def test_a_target_that_never_ran_is_told_to_its_operator_agent_with_why(w):
     assert _raised() == []
 
 
+def _fired(w, slot, *, sessions_due):
+    """The target's schedule fired at `slot`, with or without something to read then."""
+    if not sessions_due:
+        held = list(LearningConsent.objects.values_list("pk", flat=True))
+        LearningConsent.objects.filter(pk__in=held).update(revoked_at=timezone.now())
+    with pytest.MonkeyPatch.context() as mp:
+        if sessions_due:            # the slot was used and the start was lost
+            mp.setattr(targets, "start", lambda *a, **k: (None, "the start was lost"))
+        schedule_turns.fire_schedule(AgentSchedule.objects.get(pk=w["target"].schedule_id), slot)
+    if not sessions_due:
+        LearningConsent.objects.filter(pk__in=held).update(revoked_at=None)
+    assert not BrainRun.objects.filter(target=w["target"]).exists()
+
+
+def _latest_slot(w, back=0):
+    s = AgentSchedule.objects.get(pk=w["target"].schedule_id)
+    slots = next_slots(s.cron, s.timezone, now=timezone.now() - timedelta(days=5), count=9)
+    return [x for x in slots if x <= timezone.now()][-1 - back]
+
+
+def test_sessions_that_came_after_the_latest_slot_wait_for_the_next_one_with_no_alert(w):
+    _aimed_ago(w, days=16)
+    _fired(w, _latest_slot(w), sessions_due=False)
+    assert targets.has_new(w["target"]) and _raised() == []
+
+
+def test_sessions_that_were_due_at_the_latest_slot_with_no_run_are_told(w):
+    _aimed_ago(w, days=16)
+    _fired(w, _latest_slot(w), sessions_due=True)
+    (a,) = _raised()
+    assert "none was started" in a.details and a.work_started_at is None
+
+
+def test_a_slot_that_passed_unfired_since_the_empty_one_is_told(w):
+    _aimed_ago(w, days=16)
+    _fired(w, _latest_slot(w, back=2), sessions_due=False)
+    (a,) = _raised()
+    assert "none was started" in a.details
+
+
 def test_a_target_with_nothing_to_read_is_shown_and_owes_no_work(w):
     LearningConsent.objects.all().delete()
     _aimed_ago(w, days=16)
@@ -335,3 +377,80 @@ def test_a_target_switched_off_is_left_alone(w):
     _aimed_ago(w, days=16)
     AgentSchedule.objects.filter(pk=w["target"].schedule_id).update(enabled=False)
     assert _raised() == []
+
+
+def _patch_schedule(w, **fields):
+    from apps.harness import schedule_services
+    s = AgentSchedule.objects.get(pk=w["target"].schedule_id)
+    schedule_services.update_schedule(w["owner"], s.agent.slug, s.pk, fields, workspace_slug=s.agent.workspace_id)
+
+
+@pytest.mark.parametrize("change", ["paused", "resumed", "retimed", "off_and_on", "run_now", "old_slot", "another_zone"])
+def test_an_empty_slot_still_counts_after_the_schedule_is_touched(w, change):
+    _aimed_ago(w, days=16)
+    slot = _latest_slot(w)
+    if change == "another_zone":
+        from zoneinfo import ZoneInfo
+        slot = slot.astimezone(ZoneInfo("Asia/Kolkata"))
+    _fired(w, slot, sessions_due=False)
+    s = AgentSchedule.objects.get(pk=w["target"].schedule_id)
+    if change in ("paused", "resumed"):
+        _patch_schedule(w, paused_until=timezone.now() + timedelta(days=3))
+    if change == "resumed":
+        _patch_schedule(w, paused_until=None)
+    if change == "retimed":
+        _patch_schedule(w, cron=f"{(timezone.now() - timedelta(hours=2)).minute} {(timezone.now() - timedelta(hours=2)).hour} * * *")
+    if change == "off_and_on":
+        _patch_schedule(w, enabled=False)
+        _patch_schedule(w, enabled=True)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(targets, "start", lambda *a, **k: (None, "it was refused"))
+        if change == "run_now":
+            targets.announce(s, None, manual=True)
+        if change == "old_slot":
+            targets.announce(s, _latest_slot(w, back=1))
+    assert targets.has_new(w["target"]) and _raised() == []
+
+
+def test_a_lost_start_is_still_told_after_an_empty_run_now(w):
+    _aimed_ago(w, days=16)
+    _fired(w, _latest_slot(w), sessions_due=True)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(targets, "start", lambda *a, **k: (None, targets.NOTHING_NEW))
+        targets.announce(AgentSchedule.objects.get(pk=w["target"].schedule_id), None, manual=True)
+    assert len(_raised()) == 1
+
+
+def test_an_empty_slot_that_was_also_refused_is_still_an_empty_slot(w):
+    _aimed_ago(w, days=16)
+    w["sys"].enabled = False
+    w["sys"].save()
+    _fired(w, _latest_slot(w), sessions_due=False)
+    w["sys"].enabled = True
+    w["sys"].save()
+    assert targets.has_new(w["target"]) and _raised() == []
+
+
+def test_a_slot_refused_with_sessions_due_is_told_until_the_refusal_is_gone(w):
+    _aimed_ago(w, days=16)
+    w["sys"].enabled = False
+    w["sys"].save()
+    schedule_turns.fire_schedule(AgentSchedule.objects.get(pk=w["target"].schedule_id), _latest_slot(w))
+    (a,) = _raised()
+    assert "Why no run starts: " in a.details
+    w["sys"].enabled = True
+    w["sys"].save()
+    assert _raised() == []                                  # the next slot reads them
+
+
+def test_a_start_that_broke_after_an_empty_slot_is_told(w):
+    _aimed_ago(w, days=16)
+    _fired(w, _latest_slot(w, back=1), sessions_due=False)
+
+    def broken(*_a, **_k):
+        raise RuntimeError("no")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(targets, "start", broken)
+        with pytest.raises(RuntimeError):
+            targets.announce(AgentSchedule.objects.get(pk=w["target"].schedule_id), _latest_slot(w))
+    assert len(_raised()) == 1

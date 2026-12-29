@@ -12,7 +12,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
 from . import Described, ExecError, Kind, KindError, register, user_by_email
-from .workspace_members import _email
+from .workspace_members import _email, other_address_of_member
 
 
 class Params(StrictModel):
@@ -55,6 +55,9 @@ class AgentAdminAdd(Kind):
                   "They must already be a member of that workspace"],
             scopes=[f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"], about_email=email)
 
+    def cannot_work(self, p: Params) -> str:
+        return "" if user_by_email(p.email) else other_address_of_member(_email(p.email), _agent(p.agent).workspace_id)
+
     def recipients(self, p: Params, d: Described) -> list:
         return agent_recipients(_agent(p.agent), self.approvers(p, d))
 
@@ -68,8 +71,8 @@ class AgentAdminAdd(Kind):
         agent = _agent(p.agent)
         target = user_by_email(_email(p.email))
         if target is None or not wsvc.is_member(target, agent.workspace_id):
-            raise ExecError(f"{p.email} must be a member of {agent.workspace_id} first — ask to add them "
-                            "to the workspace")
+            raise ExecError(self.cannot_work(p) or f"{p.email} must be a member of {agent.workspace_id} first — ask to "
+                            "add them to the workspace")
         _row, created = AgentAdmin.objects.get_or_create(agent=agent, user=target,
                                                          defaults={"granted_by": user})
         return {"agent": agent.slug, "email": p.email, "already_admin": not created}
