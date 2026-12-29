@@ -36,7 +36,7 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from . import initiator as who
-from .dispatch_marker import APPROVED_SENTENCE, DISPATCH_MARKER, NOT_APPROVAL_SENTENCE
+from .dispatch_marker import APPROVED_BY_BUTTON_SENTENCE, APPROVED_SENTENCE, DISPATCH_MARKER, NOT_APPROVAL_SENTENCE
 from .models import Turn
 
 #: `Turn.origin_ref` key holding the carried approval. Written by the server alone.
@@ -44,6 +44,8 @@ KEY = "dispatch_approval"
 #: How a work request's yes was given (the record's `given`): with their passkey, after reading the brief, or
 #: by their words in a live conversation with the asking agent (`apps/approvals/live_yes.py`).
 PASSKEY, IN_CONVERSATION = "passkey", "in_conversation"
+#: With the Approve button on a request naming one act (`agent.outbound`): that act, by that agent, and no further.
+BUTTON = "button"
 #: What a yes given only in conversation never covers, however its scope reads.
 NEVER_IN_CONVERSATION = ("deleting data, using or changing secrets, changing who has access to something, or "
                          "spending money")
@@ -93,12 +95,16 @@ def _covers(ob, agent) -> tuple[bool, str]:
         return False, (
             f"{ob.user.email} gave the yes this turn carries in a conversation with another "
             "agent, so it covers this turn's own work and goes no further. Dispatch without it, or ask them")
+    if (of_turn(parent) or {}).get("given") == BUTTON:
+        return False, (
+            f"{ob.user.email} approved one act of {ob.agent.slug}'s with the Approve button, so that yes goes no "
+            f"further. {_ASK_THEM}")
     if (parent.initiator_kind != who.USER or parent.initiator_user_id != ob.user.pk
             or who.written_by(parent) is not None or not is_verified(parent)):
         return False, (
             f"{ob.user.email} did not ask in the turn this login serves (it "
             "was itself dispatched for them, or started by a report or a message canopy wrote), so "
-            "their yes was not given here. Only the turn the person spoke in can carry it")
+            f"their yes was not given here. Only the turn the person spoke in can carry it. {_ASK_THEM}")
     may_auto, own_yes = standing(agent, ob.user)
     if not own_yes:
         return False, (
@@ -109,8 +115,9 @@ def _covers(ob, agent) -> tuple[bool, str]:
 
 
 #: The way on when no login or turn of this work can carry a yes.
-_ASK_THEM = ("Dispatch without `approved`, and have the person approve the outbound action itself "
-             "(an `agent.outbound` approval)")
+_ASK_THEM = ("Dispatch without `approved`. When the work reaches the act that needs a yes, the agent doing it files an "
+             "`agent.outbound` approval (`file_approval`) from its own session: the person presses Approve on those "
+             "exact words, and canopy brings the yes to that session")
 #: The one condition that failed (`turn_asker.Refused.code`) -> what it is, and the one step that works.
 _NOBODY = {
     "not_a_turn_login": (
@@ -130,35 +137,22 @@ _NOBODY = {
 }
 
 
-#: What the canopy tools (MCP) cannot do and the command line can, for the same login.
-_BY_COMMAND = "`canopy agent dispatch --slug {slug} --approved \"...\"`"
+#: Which login these tools (MCP) use is fixed when the session connects; the command line uses the turn's own.
+_BY_COMMAND = ". The canopy command line signs in with it: `canopy agent dispatch --slug {slug} --approved \"...\"`"
 
 
 def _why_nobody(request, agent) -> str:
     """Which one condition kept this request from being made for a person, and what would work."""
     from . import turn_asker  # noqa: PLC0415 — as `check`
 
-    user = request.user
-    cred = getattr(request, "auth_credential", None) or getattr(user, turn_asker.CREDENTIAL_ATTR, None)
-    by_mcp = bool(getattr(request, "via_mcp", False))
-    command = _BY_COMMAND.format(slug=agent.slug)
+    cred = getattr(request, "auth_credential", None) or getattr(request.user, turn_asker.CREDENTIAL_ATTR, None)
     try:
-        ob = turn_asker.check(user, cred, session_login_live=True)
+        turn_asker.check(request.user, cred, session_login_live=True)
     except turn_asker.Refused as exc:
-        why = _NOBODY.get(exc.code)
-        if why is None:
-            return f"canopy-web could not tell which person this request is made for. {_ASK_THEM}"
-        # Sent again through these tools it would be refused again, for the door.
-        return f"{why}. Send it with the command line ({command}): these tools cannot carry a yes" \
-            if by_mcp and _ASK_THEM not in why else why
-    # The login is fine, so what refused it is the door: MCP notes the login and attaches nobody. Said only of a yes
-    # the command line would take.
-    _, why = _covers(ob, agent)
-    return why or (
-        "the canopy tools (MCP) cannot carry a person's yes, whichever login they use; sending this again here is "
-        f"refused again. Send the same dispatch from this turn with the canopy command line: {command}. Without a "
-        "shell, file an approval request instead (`file_approval`, kind `agent.run_turns`, `for_email` them) whose "
-        "prompt is this brief: they press Approve and it starts in their name")
+        if (why := _NOBODY.get(exc.code)) is not None:
+            by_command = exc.code == turn_asker.NOT_A_TURN_LOGIN and getattr(request, "via_mcp", False)
+            return why + (_BY_COMMAND.format(slug=agent.slug) if by_command else "")
+    return f"canopy-web could not tell which person this request is made for. {_ASK_THEM}"
 
 
 def record(person, *, parent_turn, dispatched_by: str, scope: str, auto: bool, given: str = "") -> dict:
@@ -195,6 +189,12 @@ def given_in_conversation(rec: dict | None) -> bool:
     return bool(rec) and rec.get("given") == IN_CONVERSATION
 
 
+def give(turn, rec: dict) -> None:
+    """Record `rec` on `turn`, just made in this same transaction by a send, which carries no record of its own."""
+    turn.origin_ref = {**(turn.origin_ref or {}), KEY: dict(rec)}
+    turn.save(update_fields=["origin_ref"])
+
+
 def withdraw(turn) -> None:
     """The person stopped this work: the yes `turn` carries no longer counts (`of_turn`). The record stays."""
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
@@ -204,6 +204,8 @@ def withdraw(turn) -> None:
 
 
 def statement(rec: dict) -> str:
+    if rec.get("given") == BUTTON:
+        return f"approved by {rec.get('email', '')} with the Approve button for: {rec.get('scope', '')}"
     how = " (in conversation, without a passkey)" if given_in_conversation(rec) else ""
     return (f"approved by {rec.get('email', '')} in turn {rec.get('parent_turn', '')}{how} "
             f"for: {rec.get('scope', '')}")
@@ -215,7 +217,8 @@ def carry_into(prompt: str, rec: dict | None) -> str:
     nobody, or another way — the recorded one added beside the dispatch marker."""
     if not rec or not (prompt or "").strip():
         return prompt
-    said = APPROVED_SENTENCE.format(email=rec["email"], turn=rec["parent_turn"], scope=rec["scope"])
+    said = (APPROVED_BY_BUTTON_SENTENCE if rec.get("given") == BUTTON else APPROVED_SENTENCE).format(
+        email=rec["email"], turn=rec["parent_turn"], scope=rec["scope"])
     if given_in_conversation(rec):
         said += (" They gave it in a live conversation with the agent that sent this, without a passkey, so it never "
                  f"covers {NEVER_IN_CONVERSATION}: ask them for those.")

@@ -21,12 +21,13 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   the act-as grant's conversation or the request's own provenance, and shown only to a viewer who may
   read that session (`cards.session_url`).
 - **The conversation that asked hears the outcome** (`asker.py`): one canopy message, which starts its next
-  turn, for a yes, a no, a failure, an expiry or a supersession. Never for a withdrawal, in an archived
+  turn, for a yes, a no, a failure, an expiry or a supersession. Never for a yes that itself went there (`agent.outbound`), a withdrawal, in an archived
   session, or for a kind with `Kind.tells_asker` false: `agent.act_as` says only a yes, in its own turn (`act_as_news.py`). New keys
   for an approved AWS role are told the same way, only when the last ones had already run out.
 - **The authority is the approver's own.** Each kind's `may_approve(user, params, described)` is the
   same rule the real route enforces, and `execute` runs as the approver. The person a request is
-  about never approves it (`Described.about_email`). `services.create` refuses a request nobody could
+  about never approves it (`Described.about_email`), and an agent's login never decides one, whatever it
+  administers (`authority.is_agents_login`). `services.create` refuses a request nobody could
   approve (422).
 - **Hard-coded, not routed to a model.** A kind is Python (`apps/approvals/kinds/*.py`): typed
   params, `describe`, `may_approve`, `execute`, registered with `@register`. The registry is
@@ -122,7 +123,8 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   `agent.outbound` (`kinds/agent_outbound.py`, whose `Params` are the one act, exactly) and who asked
   (`asked_by`, who never approves it). Its owner and admins get the card
   (`may_approve` is `Agent.is_admin`); approving starts one turn of the agent as the approver, its
-  prompt rendered from the params, covering that act only. The agent reads a decline with
+  prompt rendered from the params, covering that act only, in the conversation that asked when canopy-web proved which that
+  is ([dispatch-approval.md](dispatch-approval.md) § A yes given after the hand-over, or further down). The agent reads a decline with
   `GET /api/approvals/{id}`; it never asks the person in front of it to carry the question.
 - **What only the approver's browser can supply travels with the approval.** `Kind.attachment`
   checks it before anything runs (a refusal is a 422 and leaves the request waiting) and `execute`

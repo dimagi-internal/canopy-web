@@ -19,8 +19,8 @@ from apps.canopy_sessions.child_signals import caller_session
 from apps.workspaces import services as wsvc
 
 from . import asker, cards, delivery, kinds
-from .authority import approvers_of, as_if_open, may_approve, why_not_them, why_not_you  # noqa: F401 — re-exported: the one place callers ask
-from .models import ApprovalEvent, ApprovalRequest
+from .authority import approvers_of, as_if_open, is_agents_login, may_approve, why_not_them, why_not_you  # noqa: F401 — re-exported: the one place callers ask
+from .models import ASKED_IN, ApprovalEvent, ApprovalRequest
 
 logger = logging.getLogger(__name__)
 
@@ -72,10 +72,11 @@ def _why_nobody(k, p, d) -> str:
 
 def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_user=None, reason: str = "",
            evidence=None, source_url: str = "", for_email: str = "", expires_in_hours: int | None = None,
-           idempotency_key: str | None = None, session=None) -> tuple[ApprovalRequest, bool]:
+           idempotency_key: str | None = None, session=None, asked_in=None) -> tuple[ApprovalRequest, bool]:
     """File a request. `session` is the conversation it is asked from; left out, the one the request in
-    flight says it was made from (`caller_session`). The kind validates the params and renders the preview; nothing is filed that
-    nobody could approve. Returns (request, created) — a replayed idempotency key returns the original."""
+    flight says it was made from (`caller_session`). `asked_in` is that conversation when canopy-web proved it from the
+    turn's own login (`api._asked_in`): only there may a kind bring the yes back, and only then is its parent told.
+    The kind validates the params and renders the preview; nothing is filed that nobody could approve. Returns (request, created) — a replayed idempotency key returns the original."""
     if idempotency_key:
         existing = ApprovalRequest.objects.filter(idempotency_key=idempotency_key).first()
         if existing is not None:
@@ -98,7 +99,7 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
         why = _why_nobody(k, p, described)
         raise ApprovalError(f"nobody can approve this: {k.label.lower()} needs {k.needs}"
                             + (f" ({why})" if why else ""), 422)
-    session = session or caller_session()
+    session = asked_in or session or caller_session()
     ttl = min(dt.timedelta(hours=expires_in_hours), MAX_TTL) if expires_in_hours else DEFAULT_TTL
     try:
         with transaction.atomic():
@@ -110,7 +111,8 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
                 requested_by_user=requested_by_user, for_user=for_user, session=session, expires_at=timezone.now() + ttl,
                 idempotency_key=idempotency_key or None)
             _event(req, ApprovalEvent.CREATED, requested_by_user,
-                   request_kind=k.slug, by_agent=getattr(requested_by_agent, "slug", None))
+                   request_kind=k.slug, by_agent=getattr(requested_by_agent, "slug", None),
+                   **({ASKED_IN: str(asked_in.pk)} if asked_in is not None else {}))
             pk = req.pk
             transaction.on_commit(lambda: _after_create(pk))
     except IntegrityError:
@@ -125,6 +127,7 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
 def _after_create(pk: int) -> None:
     delivery.deliver_safely(pk)
     delivery.raise_alert_safely(pk)
+    asker.tell_parent_safely(pk)
 
 
 def decide(request_id: int, user, decision: str, *, comment: str = "", via: str = "web",
@@ -138,6 +141,8 @@ def decide(request_id: int, user, decision: str, *, comment: str = "", via: str 
         raise ApprovalError("sign in to decide this", 401)
     if not user.is_active:  # a button in a message sent before the account was closed still names it
         raise ApprovalError("Your canopy account is closed, so you can't decide this.", 403)
+    if is_agents_login(user):  # an agent may administer another agent; it is still nobody's yes
+        raise ApprovalError("You can't decide this: you are signed in as an agent, and only a person approves.", 403)
     settle(request_id)  # one past its time, or that lapsed, closes here, whoever presses what
     with transaction.atomic():
         req = ApprovalRequest.objects.select_for_update(of=("self",)).select_related("workspace").filter(

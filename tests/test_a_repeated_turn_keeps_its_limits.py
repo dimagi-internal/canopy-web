@@ -231,6 +231,7 @@ WRITES_REF = {
     "apps/harness/agent_report.py::upsert_turn": "the agent's keys, less NOT_THE_REPORTS",
     "apps/harness/channels/email.py::refused_email_turn": "a refused message, never run",
     "apps/harness/claim.py::claim_next_turn": "lowers the role",
+    "apps/harness/dispatch_approval.py::give": "adds a key to a turn just made",
     "apps/harness/dispatch_approval.py::withdraw": "stops the yes it carries",
     "apps/harness/local_turns.py::open_turn": "the person's own local turn",
     "apps/harness/mail_coalesce.py::_fold_into": "adds a later message, which `person_wrote` then tells apart",

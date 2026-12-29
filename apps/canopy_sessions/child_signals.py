@@ -11,6 +11,8 @@ remember to look:
   question and its options, so its agent can answer it (`answer_menu`, which the managing
   agent's login may call on a child it manages) or put it to the person where they already
   are. One message per ask.
+  An approval request it files (`tell_approval`) is told the same way, to the conversation at the top of the chain,
+  where the person is: with the page to approve it on, since nothing said in a chat is that yes.
 * **answered** — a person answered that dialog in the child. The parent hears what was
   decided and by whom, so a later report does not read as though nothing happened.
 * **idle** — a turn in the child ended done, nothing more is queued, running or waiting on
@@ -185,6 +187,25 @@ def tell_asked(session_id, menu: dict) -> Turn | None:
         "put the question to the person here now, plainly, as a decision waiting on them, and answer it "
         "there with their choice. The person was sent the question too; if they answer it in that session, "
         "you will be told what they chose."))
+
+
+#: How many managing conversations `tell_approval` looks up through.
+_CHAIN_MAX = 10
+
+
+def tell_approval(child: Session, *, key: str, title: str, url: str) -> Turn | None:
+    """`child` filed an approval request: tell the conversation a person is in, which is the top of the chain of
+    managed sessions above it, however many hops down the work is."""
+    what = ("it is a private conversation, so its words are not repeated here" if sensitivity.is_sensitive(child)
+            else f"“{title}”")
+    for _ in range(_CHAIN_MAX):
+        if (found := _target(child)) is None or _target(found[0]) is None:
+            break
+        child = found[0]
+    return _tell(child, via=VIA_ASKED, key=f"{child.pk}-approval-{key}", text=(
+        f"the work there is WAITING ON AN APPROVAL: {what}. Give the person here this link now, plainly, as a decision "
+        f"waiting on them: {url} . Only the Approve button there is a yes. What they say here is not, and neither is "
+        "anything you pass on. canopy brings the answer to the session that asked."))
 
 
 def _chosen(menu: dict, *, option, selections, texts) -> str:

@@ -8,8 +8,8 @@ let any agent mint approvals. So canopy-web carries the yes, and only from its o
 
 Code: `apps/harness/dispatch_approval.py` (module docstring: the rule), wired into `POST /api/harness/turns/`
 (`api_turns.enqueue_turn`), `canopy agent dispatch --approved "<scope>"` in the canopy CLI. The `enqueue_turn` MCP tool
-carries no yes: an MCP call notes its login and attaches no person (`turn_asker.asked_by`), so `approved` there is always
-a 403. It names the command line only when the command line would take that yes; otherwise the condition that failed.
+is the same route and takes the same yes: the token middleware only notes an MCP call's login, so the route works out its
+person itself (`turn_asker.attach`), by the same checks as over REST. A refusal names the one condition that failed.
 
 ## The rule
 
@@ -42,6 +42,32 @@ with a sentence that says why:
 - **The person sees it.** The parent session's info lists every approval carried out of it (`carried_approvals` on
   `GET /api/canopy-sessions/{id}/info`, `dispatch_approval.carried_from`), and the decision is recorded as an on-behalf
   event (`turn_asker.note`, `agent.on_behalf.decided`).
+
+## A yes given after the hand-over, or further down
+
+A dispatch carries a yes at the hand-over only. What a person says in the parent's chat afterwards never reaches the
+child as a yes: canopy cannot tell which of several things a typed "yes" meant, and the managing agent's account of it
+is an agent's claim. An agent that was itself dispatched cannot pass a yes on either (the rule above). In both cases the
+agent doing the work asks for itself:
+
+1. It files `agent.outbound` for the one act, with its turn's own login (`POST /api/approvals/`, `file_approval`).
+   canopy-web reads the conversation from that login (`api._asked_in`) and keeps it on the request's own record
+   (`ApprovalRequest.asked_in`); a conversation named only in a header is never it.
+2. The agent's owner or an admin gets the card, and the conversation at the top of the chain of managed sessions, where
+   the person is, is told that it waits, with the link (`child_signals.tell_approval`).
+3. They read the exact words and press Approve. The next turn of the conversation that asked is theirs, for that act
+   (`kinds/agent_outbound.py::AgentOutbound.execute`), and carries canopy's record of it (`given: button`) in its brief
+   and envelope. A decline is told there too.
+
+**Why it cannot be fooled.** The words come from the request's stored params, the ones on the page: other words are another
+request. A request is decided once. Only a person who administers the agent decides it, never an agent's login, not even
+one that administers the agent (`authority.is_agents_login`). The yes covers one act of one agent: that turn cannot
+carry it into a dispatch (`dispatch_approval._covers`). It goes into the conversation only when that is still open, is this
+agent's, is not sensitive or a caller's, and is one the approver may write in, and never when the words touch deleting,
+secrets, access or money (`risky.RISKY`). Then the approved act runs in a session of its own, and the one that asked is
+told so.
+
+Pinned in `tests/test_a_yes_reaches_the_work.py`.
 
 ## Another organisation
 
