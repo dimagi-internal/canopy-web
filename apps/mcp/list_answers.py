@@ -80,7 +80,7 @@ def _clip(value, keep: int):
 
 
 def _tool_row(row: dict) -> dict:
-    """A tool call's or result's row, short: its long text clipped, and of a long list inside it only the start, so a
+    """A tool call's or result's row, short: its long text clipped, and of a long list or object inside it only the start, so a
     result of a thousand small parts is as short as one long string."""
     row = _clip(row, TOOL_ROW_CHARS)
     for most in (20, 5, 1):
@@ -93,7 +93,11 @@ def _tool_row(row: dict) -> dict:
 def _starts(value, most: int):
     if isinstance(value, list):
         return [_starts(v, most) for v in value[:most]] + ([f"… [+{len(value) - most} items]"] if len(value) > most else [])
-    return {k: _starts(v, most) for k, v in value.items()} if isinstance(value, dict) else value
+    if isinstance(value, dict):
+        fields = list(value.items())[:max(20, most)]  # a row's own fields are fewer
+        more = {"…": f"[+{len(value) - len(fields)} fields]"} if len(value) > len(fields) else {}
+        return {**{k: _starts(v, most) for k, v in fields}, **more}
+    return value
 
 
 def _counted(row):
