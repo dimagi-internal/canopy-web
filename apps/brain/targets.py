@@ -219,7 +219,10 @@ def follow(cap: BrainCapability) -> int:
 
 def no_start_was_lost(target: BrainTarget) -> bool:
     """Did the latest slot of the target's schedule (`last_slot`) start no run for a reason that stood then: nothing to
-    read, or a refusal (`why_not`)? Not when a start that should have worked did not."""
+    read, a refusal (`why_not`), or its creator's right gone? Not when a start that should have worked did not."""
+    if target.schedule.last_slot is not None and target.schedule.excused_slot == target.schedule.last_slot:
+        return True
+    # A slot from before `excused_slot` was kept: its event says, while it lasts.
     said = Event.objects.filter(workspace_id=target.workspace_id, source="brain.target",
                                 key=f"brain-target:{target.pk}:target.skipped").only("summary", "payload").first()
     at, last = (said.payload or {}).get("slot") if said is not None else None, target.schedule.last_slot
@@ -318,10 +321,14 @@ def announce(schedule: AgentSchedule, slot, *, manual: bool = False) -> tuple[Br
             return done, False
     run, why = start(target, slot=None if manual else slot)
     if run is None:
+        lost = why != NOTHING_NEW and not why_not(target, accountable=_accountable(target))
+        if not manual and slot == schedule.last_slot:
+            schedule.excused_slot = None if lost else slot
+            AgentSchedule.objects.filter(pk=schedule.pk).update(excused_slot=schedule.excused_slot)
         _record(target, "target.skipped", f"{target.capability.slug} for {label(target)} did not run: {why}",
                 aside=manual or (schedule.last_slot is not None and slot < schedule.last_slot),
                 slot=slot.isoformat() if slot else None, manual=manual,
-                lost=why != NOTHING_NEW and not why_not(target, accountable=_accountable(target)))
+                lost=lost)
         return None, False
     _record(target, "target.run", f"{target.capability.slug} for {label(target)}: run {run.pk} started",
             run=run.pk, manual=manual)

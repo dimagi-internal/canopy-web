@@ -14,9 +14,7 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from apps.agents.models import Agent
 from apps.canopy_sessions.child_signals import caller_session
-from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
 from . import asker, cards, delivery, kinds
@@ -55,11 +53,19 @@ def _evidence(items) -> list[dict]:
     return out[:5]
 
 
-def _approves_others(user, d) -> bool:
-    """Might `user` approve a request like `d` about somebody else: an admin of its workspace, or of the agent it is on?"""
-    slugs = [s.removeprefix("agent:") for s in d.scopes if s.startswith("agent:")]
-    return (perms.can(user, d.workspace, perms.MEMBERS_MANAGE)
-            or any(a.is_admin(user) for a in Agent.objects.filter(slug__in=slugs)))
+def _why_nobody(k, p, d) -> str:
+    """Why nobody can approve this, beyond the rule in `needs`: what those who meet the rule lack, that it is about the
+    only one who does, or that their accounts are closed. "" when nobody meets it."""
+    members = [m.user for m in wsvc.effective_memberships(d.workspace)]
+    people = [u for u in members if u.is_active]
+    if why := next(filter(None, (k.lacks(u, p, d) for u in people)), ""):
+        return why
+    about = (d.about_email or "").lower()
+    if about and any((u.email or "").lower() == about and k.could_otherwise(u, p, d) for u in people):
+        return k.own_request(p, d)
+    if any(not u.is_active and k.could_otherwise(u, p, d) for u in members):
+        return "everybody who could has a closed canopy account"
+    return ""
 
 
 def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_user=None, reason: str = "",
@@ -87,12 +93,7 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
             why = why_not_them(k, p, described, for_email)
             raise ApprovalError(f"{for_email.strip()} cannot approve this kind of request ({why})", 422)
     if not approvers:
-        members = [m.user for m in wsvc.effective_memberships(described.workspace) if m.user.is_active]
-        # "Nobody approves a request about themselves" is the reason only for somebody who approves others.
-        about = any((u.email or "").lower() == (described.about_email or "").lower()
-                    and _approves_others(u, described) for u in members)
-        why = (next(filter(None, (k.lacks(u, p, described) for u in members)), "")
-               or (k.own_request(p, described) if about else ""))
+        why = _why_nobody(k, p, described)
         raise ApprovalError(f"nobody can approve this: {k.label.lower()} needs {k.needs}"
                             + (f" ({why})" if why else ""), 422)
     session = session or caller_session()
@@ -133,6 +134,7 @@ def decide(request_id: int, user, decision: str, *, comment: str = "", via: str 
         raise ApprovalError("decision must be approve or decline", 422)
     if not getattr(user, "is_authenticated", False):
         raise ApprovalError("sign in to decide this", 401)
+    settle(request_id)  # one past its time, or whose subject is gone, closes here, whoever presses what
     with transaction.atomic():
         req = ApprovalRequest.objects.select_for_update(of=("self",)).select_related("workspace").filter(
             pk=request_id).first()
@@ -290,9 +292,14 @@ def _expire(req: ApprovalRequest, why: str | None) -> None:
 def _lapsed(req: ApprovalRequest) -> str | None:
     try:
         k, p = kinds.parse(req.kind, req.params)
-        return k.lapsed(p)
     except kinds.KindError:
-        return None
+        return None  # a kind or params this version does not know, perhaps the next one does
+    try:
+        if (why := k.lapsed(p)) is None:
+            k.describe(p)
+        return why
+    except kinds.KindError as exc:  # what it names is gone
+        return str(exc)
 
 
 def expire_due(now=None) -> int:

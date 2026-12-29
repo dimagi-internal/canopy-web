@@ -128,6 +128,13 @@ class WorkspaceMemberSetRole(Kind):
             plan=[f"{email}'s role in {ws.display_name} changes from {current} to {p.role}"],
             scopes=[f"workspace:{ws.slug}"], about_email=email)
 
+    def lapsed(self, p: SetRoleParams) -> str | None:
+        email = _email(p.email)
+        target = user_by_email(email)
+        if target is not None and wsvc.member_role(target, p.workspace) is not None:
+            return None
+        return f"{email} is no longer a member of {p.workspace}"
+
     def cannot_work(self, p: SetRoleParams) -> str:
         target = user_by_email(_email(p.email))
         role = wsvc.member_role(target, p.workspace) if target is not None else None
@@ -137,7 +144,7 @@ class WorkspaceMemberSetRole(Kind):
         return f"{p.email} is {role} of {p.workspace} through a workspace above it; ask to change their role there"
 
     def may_approve(self, user, p: SetRoleParams, d: Described) -> bool:
-        target = user_by_email(d.about_email)
+        target = user_by_email(_email(p.email))
         current = wsvc.member_role(target, p.workspace) if target is not None else None
         return (user.email or "").lower() != d.about_email and current is not None and _may_manage(
             user, p.workspace, current, p.role)

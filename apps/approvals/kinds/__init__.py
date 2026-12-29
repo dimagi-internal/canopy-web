@@ -17,7 +17,7 @@ model is involved in approving. A new kind is a new module here, registered with
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from django.contrib.auth import get_user_model
 from pydantic import BaseModel, ValidationError
@@ -139,10 +139,15 @@ class Kind:
             workspace_id=d.workspace, user__in=approvers).values_list("user_id", flat=True))
         return [u for u in approvers if u.pk in direct] or approvers
 
+    def could_otherwise(self, user, p, d: Described) -> bool:
+        """Whether `user` could approve this if it were about somebody else: only then is being its subject (or having
+        a closed account) the reason they can't. It never lets anyone approve."""
+        return self.may_approve(user, p, replace(d, about_email=""))
+
     def own_request(self, p, d: Described, *, to_them: bool = False) -> str:
         """Why the person the request is about (`d.about_email`) is refused as its approver, for the caller
-        who filed it: `needs` alone misleads when they do hold that authority. "" when the rule in `needs`
-        is the reason. `to_them`: said to that person instead."""
+        who filed it: `needs` alone misleads when they do hold that authority. Asked only of somebody who does
+        (`could_otherwise`). `to_them`: said to that person instead."""
         if to_them:
             return "it is about you, and nobody approves a request about themselves"
         return f"the request is about them ({d.about_email}), and nobody approves a request about themselves"

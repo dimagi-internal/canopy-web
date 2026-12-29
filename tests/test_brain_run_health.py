@@ -454,3 +454,47 @@ def test_a_start_that_broke_after_an_empty_slot_is_told(w):
         with pytest.raises(RuntimeError):
             targets.announce(AgentSchedule.objects.get(pk=w["target"].schedule_id), _latest_slot(w))
     assert len(_raised()) == 1
+
+
+def _creator_may(monkeypatch, why):
+    from apps.harness import triggers
+    monkeypatch.setattr(triggers, "refusal", lambda _s: why)
+
+
+def test_a_slot_refused_for_its_creators_lost_access_waits_once_the_access_is_back(w, monkeypatch):
+    """The slot was used up and nothing of the learner was at fault: the next one reads what is due."""
+    from apps.harness import triggers
+    from apps.harness.alerts import trigger as trigger_stopped
+    _aimed_ago(w, days=16)
+    s = AgentSchedule.objects.get(pk=w["target"].schedule_id)
+    _creator_may(monkeypatch, "they left the workspace")
+    with pytest.raises(triggers.TriggerRefused):
+        schedule_turns.fire_schedule(s, _latest_slot(w))
+    told = [r.subject_key for r in trigger_stopped.reconcile(timezone.now())]
+    assert _raised() == [] and told == [f"trigger:{s.pk}"]          # that alert has it meanwhile
+    _creator_may(monkeypatch, None)
+    assert targets.has_new(w["target"]) and _raised() == []
+
+
+def test_an_empty_slot_still_counts_after_its_event_is_pruned(w):
+    from apps.events.models import Event
+    _aimed_ago(w, days=16)
+    _fired(w, _latest_slot(w), sessions_due=False)
+    Event.objects.all().delete()
+    assert targets.has_new(w["target"]) and _raised() == []
+
+
+def test_a_lost_start_after_an_excused_slot_is_told_with_no_event_to_read(w):
+    from apps.events.models import Event
+    _aimed_ago(w, days=16)
+    _fired(w, _latest_slot(w, back=1), sessions_due=False)
+    _fired(w, _latest_slot(w), sessions_due=True)
+    Event.objects.all().delete()
+    assert len(_raised()) == 1
+
+
+def test_a_slot_reported_again_that_then_lost_its_start_is_told(w):
+    _aimed_ago(w, days=16)
+    _fired(w, _latest_slot(w), sessions_due=False)
+    _fired(w, _latest_slot(w), sessions_due=True)
+    assert len(_raised()) == 1
