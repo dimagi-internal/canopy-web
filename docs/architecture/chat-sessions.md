@@ -153,6 +153,14 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   The runner speaks as its owner, who often cannot read a teammate's chat; the claim is
   what entitles the box to the chat's sent files. A file that failed to download is
   named in the prompt, so the agent never answers as if it had seen it.
+- **A read-mode chat's agent opens only the files the claim names** (`chat_files`, decided by
+  `apps/canopy_sessions/chat_files.py`): sent in that chat by the member the turn is for, signed in and
+  typing in canopy's own chat, on a runner whose guard is new enough (`GUARD_VERSION`); never a contact's,
+  Slack's, email's or a host site's. The cloud runner
+  puts them in a folder of that turn outside the checkout, names it in the guard profile's
+  `attachment_dirs`, and deletes it when the turn ends, adopted or not (`canopy_runner.chat_files.hand_over`,
+  `cloud_runner._confined_files`). Any other file is named to the agent as withheld, and so is every file of a
+  confined turn on a laptop (`execute.prompt_with_files`).
 - **A pasted file is typed into the message where it was pasted, as `[Image #N]`**
   (`[File #N]` for a non-image; `SendBox`), N being its place among the staged files,
   which is the server's order (`Attachment` by `created_at`), so the host uploads one

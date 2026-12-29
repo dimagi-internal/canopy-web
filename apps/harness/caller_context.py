@@ -362,7 +362,7 @@ def build(turn, *, reader_user=None) -> dict:
     agent = turn.acting_agent
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     cs = getattr(turn, "chat_session", None)
-    context = _turn_context(turn, agent)
+    context = turn_context_of(turn, agent)
     rel = context.standing.relationship
     grant = _grant(turn, agent, context)
     described = who.describe(turn)
@@ -1004,7 +1004,7 @@ def _turn_mode(turn) -> dict | None:
     return None if resolved is None else {"mode": resolved.mode, "basis": resolved.basis}
 
 
-def _turn_context(turn, agent):
+def turn_context_of(turn, agent):
     """What this turn runs as. The claim that just resolved it left it on the turn, so a claim asks once."""
     held = getattr(turn, "_turn_context", None)
     if held is not None:
