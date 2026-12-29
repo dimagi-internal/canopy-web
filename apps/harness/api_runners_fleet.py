@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 
 from django.db import models
-from django.db.models import Q
 from django.http import HttpRequest
 from ninja.errors import HttpError
 
@@ -22,7 +21,6 @@ from .api import (  # noqa: E402
     JOB_CAPABILITIES,
     router,
     runner_or_404,
-    runner_read_q,
 )
 from .api_runners import _open_sessions_by_runner, _with_roots
 from .models import (
@@ -30,6 +28,7 @@ from .models import (
     Runner,
     RunnerLeave,
 )
+from .runner_queries import listed_runners
 from .schemas import (
     RunnerCapabilitiesIn,
     RunnerOut,
@@ -63,24 +62,14 @@ def get_runner(request: HttpRequest, runner_id: uuid.UUID) -> RunnerOut:
 
 
 def _visible_runners(request: HttpRequest):
-    qs = (
-        Runner.objects.exclude(status=Runner.RETIRED)
-        .filter(runner_read_q(request))
+    return listed_runners(
+        request,
         # What every RunnerOut row reads (`owner_email`, `paused_by_email`,
         # `private_runner_id`), joined here rather than fetched per row.
-        .select_related("owner", "paused_by", "private_runner", "fleet", "fleet_tree")
+        Runner.objects.select_related("owner", "paused_by", "private_runner", "fleet", "fleet_tree")
         .prefetch_related("declared_flags", "enrollments")
-        .order_by(models.F("last_heartbeat_at").desc(nulls_last=True))
+        .order_by(models.F("last_heartbeat_at").desc(nulls_last=True)),
     )
-    from apps.embedding import delegation
-
-    offered = delegation.offered_for(request)
-    if offered is not None:
-        # A site sees only the runners that serve its own agents — enough for a
-        # "continue on…" picker, and nothing about the rest of the fleet.
-        following = {r.pk for r in qs if routing.agents_following_runner(r) & set(offered)}
-        qs = qs.filter(Q(agent_assignments__agent_id__in=offered) | Q(pk__in=following)).distinct()
-    return qs
 
 
 def _runner_rows(request: HttpRequest, qs) -> list:
@@ -146,7 +135,7 @@ def update_runner_capabilities(request: HttpRequest, runner_id: uuid.UUID, paylo
     omits it — it belongs to the runner, so a capabilities PATCH must not drop
     it as a side effect.
     """
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     # A reported key sent back UNCHANGED is an echo, not a declaration: the page's
     # Slack & chat toggle round-trips the capabilities it read. Only a value that
     # differs from what the box reported is a hand edit to refuse.

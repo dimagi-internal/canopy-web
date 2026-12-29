@@ -88,7 +88,7 @@ def test_only_the_owner_may_change_it(world):
     from apps.harness.models import RunnerAdmin
 
     RunnerAdmin.objects.create(runner=world["box"], user=world["other"])
-    assert _make_private(pat_client(world["other"]), world["box"]).status_code == 404
+    assert _make_private(pat_client(world["other"]), world["box"]).status_code == 403
 
 
 def test_making_it_private_links_a_registration_the_runner_reads(world):

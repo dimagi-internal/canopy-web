@@ -170,7 +170,7 @@ def test_a_retired_box_runs_nothing(fleet):
 
 
 def test_someone_elses_box_is_not_yours_to_ask_about(fleet):
-    assert _agents(fleet["cloud"], as_user=fleet["laptop"].owner).status_code == 404
+    assert _agents(fleet["cloud"], as_user=fleet["laptop"].owner).status_code == 403  # listed to them: told who owns it
 
 
 def test_a_shared_read_asks_each_owners_license_once(fleet, monkeypatch):

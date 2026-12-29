@@ -41,11 +41,12 @@ def _grant(w, email="Ada@dimagi-ai.com", client=None):
     return (client or w.c).post(f"{w.base}/admins", data={"email": email}, content_type=JSON)
 
 
-def test_before_the_grant_the_fleet_is_not_there(w):
+def test_before_the_grant_the_fleet_is_not_theirs_to_read(w):
+    """They can see its machines in the runner list, so they are told who may rather than "not found"."""
     assert w.a.get(FLEETS).json() == []
     for path in ("", "/machines", "/report", "/replacements", "/admins"):
-        assert w.a.get(w.base + path).status_code == 404, path
-    assert w.a.post(f"{w.base}/machines/{OLD}/replace").status_code == 404
+        assert w.a.get(w.base + path).status_code == 403, path
+    assert w.a.post(f"{w.base}/machines/{OLD}/replace").status_code == 403
 
 
 def test_an_admin_reads_the_fleet_and_replaces_a_machine(w):
@@ -80,7 +81,7 @@ def test_what_costs_money_opens_secrets_or_widens_the_list_stays_the_owners(w):
     ):
         got = getattr(w.a, method)(w.base + path, data=body, content_type=JSON).status_code
         # 422: a body refused before the fleet is looked up says nothing about it.
-        assert got in (404, 422), (method, path, got)
+        assert got in (403, 422), (method, path, got)
     w.fleet.refresh_from_db()
     assert (w.fleet.max_members, w.fleet.status) == (3, "active")
     assert RunnerFleetAdmin.objects.get().user == w.ada
@@ -118,7 +119,7 @@ def test_an_admin_sees_every_session_that_keeps_a_machine_and_opens_none(w):
                                "snapshot_bytes": 512}]
     assert not r["mine"] and "secret-plan" not in res.content.decode()
     assert w.a.get(f"/api/canopy-sessions/{s.pk}").status_code in (403, 404)
-    assert w.a.get(f"/api/harness/runners/{w.old[0].pk}/leave").status_code == 404
+    assert w.a.get(f"/api/harness/runners/{w.old[0].pk}/leave").status_code == 403
 
 
 def test_another_owners_leftovers_stay_a_count(w):
@@ -141,7 +142,7 @@ def test_who_cannot_be_made_one(w, email, code):
 def test_it_ends_when_the_owner_says_or_when_they_leave_the_workspace(w):
     _grant(w)
     assert w.c.delete(f"{w.base}/admins/{w.ada.pk}").status_code == 204
-    assert w.a.get(w.base).status_code == 404
+    assert w.a.get(w.base).status_code == 403
     assert w.c.delete(f"{w.base}/admins/{w.ada.pk}").status_code == 404
 
     _grant(w)
@@ -154,7 +155,7 @@ def test_an_admin_checks_the_agents_they_administer_on_the_fleets_machines_and_n
     ours, theirs = w.old
     url = f"/api/harness/runners/{ours.pk}"
     start = lambda r=ours, **body: w.a.post(f"/api/harness/runners/{r.pk}/drill", data=body, content_type=JSON)  # noqa: E731
-    assert start().status_code == 404
+    assert start().status_code == 403
 
     _grant(w)
     # The fleet's admin is not thereby the agent's.
@@ -165,11 +166,11 @@ def test_an_admin_checks_the_agents_they_administer_on_the_fleets_machines_and_n
 
     row = w.a.get(url + "/").json()
     assert row["can_check"] and not row["can_administer"] and not row["can_manage"]
-    assert w.a.get(f"{url}/admins").status_code == 404
-    assert w.a.put(f"{url}/flags", data={"flags": []}, content_type=JSON).status_code == 404
+    assert w.a.get(f"{url}/admins").status_code == 403
+    assert w.a.put(f"{url}/flags", data={"flags": []}, content_type=JSON).status_code == 403
     # The other organisation's runner on the same machine is that organisation's, even to one of its members.
     WorkspaceMembership.objects.create(user=w.ada, workspace=w.m, role=WorkspaceMembership.EDITOR)
-    assert start(theirs).status_code == 404
+    assert start(theirs).status_code == 403
 
     w.c.delete(f"{w.base}/admins/{w.ada.pk}")
-    assert start().status_code == 404 and not w.a.get(url + "/").json()["can_check"]
+    assert start().status_code == 403 and not w.a.get(url + "/").json()["can_check"]

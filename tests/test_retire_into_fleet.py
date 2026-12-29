@@ -228,12 +228,12 @@ def test_who_may_retire_a_runner_into_a_fleet(w):
     c.force_login(sam)
     # An admin of the runner who does not own the fleet: the fleet is not theirs to see.
     RunnerAdmin.objects.create(runner=w.live, user=sam)
-    w.retire(client=c, code=404)
+    w.retire(client=c, code=403)
     assert w.rows(w.live, w.ace) == [("", "", 0, False, True)]
     # The fleet's owner who does not administer the runner does not see it.
     RunnerAdmin.objects.filter(runner=w.live, user=sam).delete()
     w.retire(code=401, client=Client())  # nobody signed in
-    w.retire(code=404, client=c)
+    w.retire(code=403, client=c)
     # Owning both is not enough without deciding routing at the tree's root.
     WorkspaceMembership.objects.filter(user=sam, workspace=w.ws).update(role=WorkspaceMembership.EDITOR)
     RunnerFleet.objects.filter(pk=w.fleet.pk).update(owner=sam)

@@ -23,7 +23,7 @@ from django.urls import reverse
 from ninja import Router, Status
 from ninja.errors import HttpError
 
-from apps.agents.gates import agent_for_admin
+from apps.agents.gates import agent_for_admin, agent_for_read
 from apps.agents.models import Agent
 from apps.api.auth import session_auth
 from apps.api.errors import ProblemError
@@ -399,12 +399,31 @@ def end_temporary(request: HttpRequest, access_id: uuid.UUID) -> TemporaryEndedO
     return TemporaryEndedOut(outcome=temporary.end(row, by=request.user))
 
 
+#: Word for word the same whether the id names nothing or someone's own connection.
+_NOT_VISIBLE = ("no connection of yours has this id: it does not exist, or it is private to the person or agent it "
+                "belongs to (only that person, or an admin of that agent, can see it: ask them)")
+
+
 def _visible(request: HttpRequest, connection_id: uuid.UUID) -> Connection:
     # Mine, or an agent's I administer; anyone else's id is a 404 (never probed).
-    conn = get_object_or_404(Connection.objects.select_related("app__workspace", "agent", "user"), pk=connection_id)
-    if not sharing.visible(conn, request.user):
-        raise HttpError(404, "Not Found")
+    conn = (Connection.objects.select_related("app__workspace", "agent", "user").filter(pk=connection_id).first())
+    if conn is None or not sharing.visible(conn, request.user):
+        raise HttpError(404, _NOT_VISIBLE)
     return conn
+
+
+def _refuse_unless_its_admin(request: HttpRequest, slug: str) -> None:
+    """403 with who may, for an agent the caller can see and does not administer. Asked before the connection is
+    looked up, so it says nothing about whether that exists or is lent. An agent they cannot see passes here
+    and gets the 404 that names neither."""
+    try:
+        agent = agent_for_read(request, slug)
+    except HttpError:
+        return
+    if not agent.is_admin(request.user):
+        who = f"{agent.owner.email} or another admin of {agent.slug}" if agent.owner_id else f"an admin of {agent.slug}"
+        raise HttpError(403, "this action requires the agent's owner or an admin: which tools a connection gives "
+                             f"{agent.slug} is set by {who}, on a connection of their own. Ask them")
 
 
 @router.post("/{provider}/request", response=ConnectionCallOut, exclude_unset=True,
@@ -632,14 +651,16 @@ def set_grant_tools(request: HttpRequest, connection_id: uuid.UUID, agent: str,
     """Set the classes of the connection's MCP tools that `agent`, which it is lent to, is given in its turns
     (`read`, `change`, `delete`, `reach`). Needs a viewer who may see the
     connection and administers that agent; no passkey, because the classes are a guardrail the agent's harness
-    enforces, not the limit (the connection's scopes are). 404 when it is not lent to `agent` or the viewer
-    may not see it or does not administer `agent`, 422 `bad_tool_classes`. Recorded `grant_tools_changed`."""
+    enforces, not the limit (the connection's scopes are). 403, saying who may, when the viewer can see `agent`
+    and does not administer it, whatever the connection; 404 when it is not lent to `agent`, or the viewer
+    may not see the connection or `agent`; 422 `bad_tool_classes`. Recorded `grant_tools_changed`."""
+    _refuse_unless_its_admin(request, agent)
     conn = _visible(request, connection_id)
     grant = (ConnectionGrant.objects.select_related("agent__workspace")
              .filter(connection=conn, agent__slug=agent).exclude(agent_id=conn.agent_id).first())
     if grant is None or not rcpt.administered(request.user, [grant.agent]):
         # One answer for "not lent to it" and "not yours to change", so a hidden team agent's slug is not confirmed.
-        raise HttpError(404, "Not Found")
+        raise HttpError(404, f"this connection is not lent to an agent called '{agent}' that you administer")
     try:
         classes = mcp_catalog.clean_classes(payload.tool_classes)
     except ValueError as exc:
@@ -673,7 +694,8 @@ def set_team_tools(request: HttpRequest, connection_id: uuid.UUID, team: str,
     if (ts is None or team not in workspaces.user_workspace_slugs(request.user)
             or len(rcpt.administered(request.user, [g.agent for g in grants])) != len(grants)):
         # One answer for "not shared with it" and "not yours to change", so a team is not confirmed to outsiders.
-        raise HttpError(404, "Not Found")
+        raise HttpError(404, f"this connection is not shared with a team called '{team}' that you are in and "
+                             "whose agents you all administer")
     try:
         classes = mcp_catalog.clean_classes(payload.tool_classes)
     except ValueError as exc:
