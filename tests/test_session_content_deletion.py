@@ -759,7 +759,7 @@ WORDS = {  # holds what was said: emptied (or dropped) by `content_deletion`
     "canopy_sessions.SessionKeyWrap", "canopy_sessions.RunnerBinding", "canopy_sessions.TransferRequest",
     "canopy_sessions.SessionHandoff", "canopy_sessions.Session", "canopy_sessions.AppViewSubscription",
     "canopy_sessions.ChatKey",
-    "agents.AgentSecretRequest", "harness.ActAsGrant", "harness.CallerToken", "harness.PendingMail", "harness.SentToFix",
+    "agents.AgentSecretRequest", "harness.ActAsGrant", "harness.CallerToken", "harness.PendingMail",
     "harness.Turn", "harness.TurnEvent", "harness.TurnTranscript", "harness.FailureInvestigation",
     "admission.AdmissionNotice",
     "slack.SlackMenuPost", "slack.SlackChoicePost", "slack.SlackTurnPost",
@@ -770,7 +770,7 @@ IDS_ONLY = {  # ids, switches and timestamps; nothing anyone said
     "canopy_sessions.SessionParticipant", "canopy_sessions.JoinRequest", "canopy_sessions.SessionReviewAsk",
     "canopy_sessions.CoachingInclusion",  # a person's yes to coaching one direct turn: who, which turn, when
     "canopy_sessions.SessionSeen",  # who last opened a session, and when
-    "harness.TurnAgentToken",
+    "harness.TurnAgentToken", "harness.SentToFix",
     "harness.MailboxArrival",  # which mail thread waits for, or went to, a trigger's turn: ids and a count
     # who owns a child, and the dispatcher's one-line reason for a handoff; nothing said in it
     "canopy_sessions.SessionOwnershipEvent",
