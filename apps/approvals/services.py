@@ -16,11 +16,10 @@ from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.child_signals import caller_session
-from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
 from . import asker, cards, delivery, kinds
-from .authority import approvers_of, may_approve, why_not_them, why_not_you  # noqa: F401 — re-exported: the one place callers ask
+from .authority import approvers_of, as_if_open, may_approve, why_not_them, why_not_you  # noqa: F401 — re-exported: the one place callers ask
 from .models import ApprovalEvent, ApprovalRequest
 
 logger = logging.getLogger(__name__)
@@ -55,11 +54,20 @@ def _evidence(items) -> list[dict]:
     return out[:5]
 
 
-def _approves_others(user, d) -> bool:
-    """Might `user` approve a request like `d` about somebody else: an admin of its workspace, or of the agent it is on?"""
-    slugs = [s.removeprefix("agent:") for s in d.scopes if s.startswith("agent:")]
-    return (perms.can(user, d.workspace, perms.MEMBERS_MANAGE)
-            or any(a.is_admin(user) for a in Agent.objects.filter(slug__in=slugs)))
+def _why_nobody(k, p, d) -> str:
+    """Why nobody can approve this, beyond the rule in `needs`: what those who meet the rule lack, that it is about the
+    only one who does, or that their accounts are closed. "" when nobody meets it."""
+    bots = set(Agent.objects.filter(user__isnull=False).values_list("user_id", flat=True))
+    members = [m.user for m in wsvc.effective_memberships(d.workspace) if m.user_id not in bots]
+    people = [u for u in members if u.is_active]
+    if why := next(filter(None, (k.lacks(u, p, d) for u in people)), ""):
+        return why
+    about = (d.about_email or "").lower()
+    if about and any((u.email or "").lower() == about and k.could_otherwise(u, p, d) for u in people):
+        return k.own_request(p, d)
+    if any(k.could_otherwise(as_if_open(u), p, d) for u in members if not u.is_active):
+        return "everybody who could has a closed canopy account"
+    return ""
 
 
 def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_user=None, reason: str = "",
@@ -87,12 +95,7 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
             why = why_not_them(k, p, described, for_email)
             raise ApprovalError(f"{for_email.strip()} cannot approve this kind of request ({why})", 422)
     if not approvers:
-        members = [m.user for m in wsvc.effective_memberships(described.workspace) if m.user.is_active]
-        # "Nobody approves a request about themselves" is the reason only for somebody who approves others.
-        about = any((u.email or "").lower() == (described.about_email or "").lower()
-                    and _approves_others(u, described) for u in members)
-        why = (next(filter(None, (k.lacks(u, p, described) for u in members)), "")
-               or (k.own_request(p, described) if about else ""))
+        why = _why_nobody(k, p, described)
         raise ApprovalError(f"nobody can approve this: {k.label.lower()} needs {k.needs}"
                             + (f" ({why})" if why else ""), 422)
     session = session or caller_session()
@@ -133,6 +136,9 @@ def decide(request_id: int, user, decision: str, *, comment: str = "", via: str 
         raise ApprovalError("decision must be approve or decline", 422)
     if not getattr(user, "is_authenticated", False):
         raise ApprovalError("sign in to decide this", 401)
+    if not user.is_active:  # a button in a message sent before the account was closed still names it
+        raise ApprovalError("Your canopy account is closed, so you can't decide this.", 403)
+    settle(request_id)  # one past its time, or that lapsed, closes here, whoever presses what
     with transaction.atomic():
         req = ApprovalRequest.objects.select_for_update(of=("self",)).select_related("workspace").filter(
             pk=request_id).first()
@@ -226,7 +232,8 @@ def _after_close(pk: int) -> None:
 
 
 def already_decided(req: ApprovalRequest) -> str:
-    return f"{DECIDED_ELSEWHERE} {cards.outcome_line(req)}"
+    said = cards.outcome_line(req)
+    return said if req.status == ApprovalRequest.EXPIRED else f"{DECIDED_ELSEWHERE} {said}"
 
 
 def cancel(request_id: int, user) -> ApprovalRequest:
@@ -304,10 +311,11 @@ def expire_due(now=None) -> int:
         ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, expires_at__lte=now)
         .values_list("pk", flat=True)[:100])
     lapsing = [k.slug for k in kinds.all_kinds() if type(k).lapsed is not kinds.Kind.lapsed]
-    for r in ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, kind__in=lapsing).exclude(pk__in=due)[:100]:
-        why = _lapsed(r)
-        if why is not None:
-            due[r.pk] = why
+    for slug in lapsing:  # each kind its own share, so many of one never keep another's from being looked at
+        for r in ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, kind=slug).exclude(pk__in=due)[:100]:
+            why = _lapsed(r)
+            if why is not None:
+                due[r.pk] = why
     for pk, why in due.items():
         with transaction.atomic():
             req = ApprovalRequest.objects.select_for_update(of=("self",)).filter(

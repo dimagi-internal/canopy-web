@@ -151,11 +151,15 @@ def get_approval(request: HttpRequest, approval_id: int) -> dict:
 def decide_approval(request: HttpRequest, approval_id: int, payload: ApprovalDecideIn) -> dict:
     """Approve (runs the kind's handler as you, once) or decline (nothing happens). A request is
     decided once: a second decision is a 409 naming who got there first. 403 when you do not hold
-    the authority the kind needs. An approval whose handler refuses comes back `failed` with the reason.
+    the authority the kind needs. An approval whose handler refuses comes back `failed` with the reason, and a
+    request past its time, or whose kind says it lapsed, comes back `expired` with why (`outcome`).
     A request whose card says `step_up` is approved only from its page (`page_url`) in a browser, with
     a passkey touch made for that request (`approve/begin` + `approve/finish`); here it is 403
     `passkey_for_this_request`. Declining needs no passkey."""
     seen = _visible(request, approval_id)
+    if seen.is_pending and not (services.settle(seen.pk) or seen).is_pending:
+        # An answer, not a 409: an error would roll the close back with the rest of the request.
+        return cards.build(_visible(request, seen.pk), viewer=request.user)
     # A passkey kind is never approved here, however recently this browser touched a passkey: the
     # touch must be made for THIS request (`approve/finish`), as an act-as-you approval's is.
     if payload.decision == "approve" and seen.is_pending and kinds.needs_step_up(seen.kind):

@@ -380,8 +380,8 @@ def test_a_member_named_by_another_of_their_addresses_is_not_called_a_stranger(w
 
 
 def test_a_refusal_about_another_kinds_subject_says_nobody_approves_their_own(world):
-    said = file(world, {"kind": "workspace.member.set_role", "for_email": "ada.admin@dimagi.com",
-                        "params": {"workspace": "connect", "email": "ada.admin@dimagi.com", "role": "viewer"}},
+    said = file(world, {"kind": "workspace.member.set_role", "for_email": "alice@dimagi.com",
+                        "params": {"workspace": "connect", "email": "alice@dimagi.com", "role": "viewer"}},
                 expect=422)["detail"]
     assert "about them" in said and "asked_by" not in said
 
@@ -689,3 +689,159 @@ def test_an_agents_owner_who_is_no_workspace_admin_is_still_told_they_are_named(
     assert file(world, {"kind": "agent.outbound", "params": outbound})["status"] == "pending"
     said = file(world, {"kind": "agent.admin.add", "params": {"agent": "hal", "email": "alice@dimagi.com"}}, expect=422)
     assert "about them" in said["detail"]
+
+
+def test_nobody_can_approve_does_not_blame_an_admin_who_could_not_have_approved_it(world):
+    """Only an owner may make an admin; the admin the request is about could not have approved it for anybody."""
+    WorkspaceMembership.objects.filter(role=WorkspaceMembership.OWNER).update(role=WorkspaceMembership.EDITOR)
+    role = {"kind": "workspace.member.set_role", "params": {
+        "workspace": "connect", "email": "ada.admin@dimagi.com", "role": "owner"}}
+    said = file(world, role, expect=422)["detail"]
+    assert "nobody can approve this" in said and "about them" not in said
+    said = file(world, {**role, "for_email": "ada.admin@dimagi.com"}, expect=422)["detail"]
+    assert "only an owner" in said and "about them" not in said
+
+
+def test_somebody_the_request_is_about_is_told_the_rule_when_they_do_not_meet_it(world):
+    from apps.approvals import authority
+    card = file(world, {"kind": "workspace.member.set_role", "params": {
+        "workspace": "connect", "email": "vic@dimagi.com", "role": "editor"}})
+    req = ApprovalRequest.objects.get(pk=card["id"])
+    assert "admin or owner" in authority.why_not_you(req, world["viewer"])
+    WorkspaceMembership.objects.filter(user=world["viewer"], workspace=world["connect"]).update(role="owner")
+    assert "about you" in authority.why_not_you(req, world["viewer"])
+
+
+def test_an_owner_whose_account_is_closed_is_not_told_it_needs_the_owner(world):
+    outbound = {"kind": "agent.outbound", "params": {"agent": "hal", "action": "send", "what": "the weekly note"}}
+    get_user_model().objects.filter(pk__in=[world["alice"].pk, world["viewer"].pk]).update(is_active=False)
+    assert "account is closed" in file(world, {**outbound, "for_email": "Alice@dimagi.com"}, expect=422)["detail"]
+    for other in ("vic@dimagi.com", "nobody@example.org"):      # a closed account that could not anyway is not told of
+        said = file(world, {**outbound, "for_email": other}, expect=422)["detail"]
+        assert "owner or one of its admins" in said and "closed" not in said
+    owners = WorkspaceMembership.objects.filter(role=WorkspaceMembership.OWNER)
+    get_user_model().objects.filter(pk__in=owners.values("user_id")).update(is_active=False)
+    assert "closed canopy account" in file(world, outbound, expect=422)["detail"]
+
+
+def test_a_role_change_for_somebody_who_left_closes_and_says_why(world, pushes):
+    def waiting(key):
+        wsvc.ensure_member(world["connect"], world["viewer"], WorkspaceMembership.VIEWER)
+        card = file(world, {"kind": "workspace.member.set_role", "idempotency_key": key, "params": {
+            "workspace": "connect", "email": "vic@dimagi.com", "role": "editor"}})
+        WorkspaceMembership.objects.filter(user=world["viewer"]).delete()
+        return card["id"]
+    for decision in ("decline", "approve"):
+        pk = waiting(decision)
+        r = _post(_client(world["alice"]), f"/api/approvals/{pk}/decide", {"decision": decision})
+        assert r.json()["status"] == "expired" and "no longer a member" in r.json()["outcome"], r.content
+        assert ApprovalRequest.objects.get(pk=pk).status == "expired"
+    pk = waiting("nobody looks")
+    assert services.expire_due() == 1 and ApprovalRequest.objects.get(pk=pk).status == "expired"
+
+
+def test_a_late_decision_closes_the_request_as_expired(world, pushes):
+    card = file(world)
+    ApprovalRequest.objects.filter(pk=card["id"]).update(expires_at=timezone.now() - timezone.timedelta(hours=1))
+    r = _post(_client(world["admin"]), f"/api/approvals/{card['id']}/decide", {"decision": "approve"})
+    assert r.json()["status"] == "expired" and r.json()["outcome"] == "Expired without a decision."
+    assert ApprovalRequest.objects.get(pk=card["id"]).status == "expired"
+    assert not WorkspaceMembership.objects.filter(user=world["wouter"], workspace=world["connect"]).exists()
+
+
+def test_a_late_press_that_is_not_the_web_page_closes_it_too(world, pushes):
+    card = file(world)
+    ApprovalRequest.objects.filter(pk=card["id"]).update(expires_at=timezone.now() - timezone.timedelta(hours=1))
+    with pytest.raises(services.ApprovalError, match="Expired"):
+        services.decide(card["id"], world["admin"], "approve", via="slack")
+    assert ApprovalRequest.objects.get(pk=card["id"]).status == "expired"
+
+
+def test_a_closed_owner_is_told_as_that_by_another_address_and_for_an_aws_role(world, monkeypatch):
+    from allauth.account.models import EmailAddress
+    from apps.approvals import authority
+    EmailAddress.objects.create(user=world["alice"], email="ali@home.example.org", verified=True, primary=False)
+    get_user_model().objects.filter(pk=world["alice"].pk).update(is_active=False)
+    outbound = {"kind": "agent.outbound", "params": {"agent": "hal", "action": "send", "what": "the weekly note"}}
+    assert "account is closed" in file(world, {**outbound, "for_email": "ali@home.example.org"}, expect=422)["detail"]
+    k = kinds.get("test_account.adopt" if "test_account.adopt" in kinds.REGISTRY else "agent.aws_role")
+    seen = []
+    monkeypatch.setattr(type(k), "may_approve", lambda self, user, p, d: seen.append(user) or user.is_active)
+    d = kinds.Described(workspace="dimagi", title="", summary="", plan=[], scopes=[])
+    assert authority.why_not_them(k, None, d, "alice@dimagi.com") == authority.CLOSED and seen
+    world["alice"].refresh_from_db()
+    assert world["alice"].is_active is False
+
+
+def test_an_agents_login_is_never_who_could_have_approved(world):
+    WorkspaceMembership.objects.filter(role=WorkspaceMembership.OWNER).update(role=WorkspaceMembership.EDITOR)
+    WorkspaceMembership.objects.filter(user=world["hal_login"], workspace=world["connect"]).update(role="owner")
+    wsvc.ensure_member(world["connect"], world["wouter"], WorkspaceMembership.EDITOR)
+    ask = {"kind": "workspace.member.set_role", "params": {
+        "workspace": "connect", "email": "hal@dimagi-ai.com", "role": "viewer"}}
+    assert "about them" not in file(world, ask, expect=422, as_user=world["wouter"])["detail"]
+    get_user_model().objects.filter(pk=world["hal_login"].pk).update(is_active=False)
+    other = {**ask, "params": {**ask["params"], "email": "ada.admin@dimagi.com"}}
+    assert "closed" not in file(world, other, expect=422, as_user=world["wouter"])["detail"]
+
+
+def test_what_may_come_back_keeps_a_request_waiting(world, pushes):
+    """A renamed agent, or a member whose account is closed for now, is no reason to close what waits."""
+    wsvc.ensure_member(world["connect"], world["wouter"], WorkspaceMembership.VIEWER)
+    send = file(world, {"kind": "agent.outbound", "params": {"agent": "hal", "action": "send", "what": "a note"}})
+    role = file(world, {"kind": "workspace.member.set_role", "idempotency_key": "r", "params": {
+        "workspace": "connect", "email": "wouter@dimagi.com", "role": "editor"}})
+    Agent.objects.filter(slug="hal").update(slug="hal-renamed")
+    get_user_model().objects.filter(pk=world["wouter"].pk).update(is_active=False)
+    assert services.expire_due() == 0
+    Agent.objects.filter(slug="hal-renamed").update(slug="hal")
+    get_user_model().objects.filter(pk=world["wouter"].pk).update(is_active=True)
+    alice = _client(world["alice"])
+    for card in (send, role):
+        assert _post(alice, f"/api/approvals/{card['id']}/decide", {"decision": "approve"}).json()["status"] == "done"
+
+
+def test_a_role_change_for_somebody_who_changed_their_address_says_that(world, pushes):
+    from allauth.account.models import EmailAddress
+    wsvc.ensure_member(world["connect"], world["wouter"], WorkspaceMembership.VIEWER)
+    card = file(world, {"kind": "workspace.member.set_role", "params": {
+        "workspace": "connect", "email": "wouter@dimagi.com", "role": "editor"}})
+    EmailAddress.objects.create(user=world["wouter"], email="wouter@dimagi.com", verified=True, primary=False)
+    get_user_model().objects.filter(pk=world["wouter"].pk).update(email="wout.new@dimagi.com")
+    r = _post(_client(world["alice"]), f"/api/approvals/{card['id']}/decide", {"decision": "decline"})
+    assert "another address of a member" in r.json()["outcome"] and "wout.new" not in r.json()["outcome"]
+
+
+def test_judging_a_closed_account_never_opens_it_for_the_rest_of_the_request(world):
+    from apps.approvals import authority
+    alice = world["alice"]
+    alice.is_active = False
+    assert authority.as_if_open(alice).is_active and alice.is_active is False
+
+
+def test_a_closed_account_decides_nothing_from_a_message_it_still_has(world, pushes):
+    card = file(world)
+    get_user_model().objects.filter(pk=world["admin"].pk).update(is_active=False)
+    world["admin"].refresh_from_db()
+    for decision in ("approve", "decline"):
+        with pytest.raises(services.ApprovalError, match="account is closed"):
+            services.decide(card["id"], world["admin"], decision, via="slack")
+    assert ApprovalRequest.objects.get(pk=card["id"]).status == "pending"
+    assert not WorkspaceMembership.objects.filter(user=world["wouter"], workspace=world["connect"]).exists()
+
+
+def test_many_waiting_role_changes_do_not_keep_another_kind_from_closing(world, pushes, monkeypatch):
+    wsvc.ensure_member(world["connect"], world["viewer"], WorkspaceMembership.VIEWER)
+    role = {"kind": "workspace.member.set_role", "params": {"workspace": "connect", "email": "vic@dimagi.com",
+                                                             "role": "editor"}}
+    site = kinds.get("workspace.host_site.connect")
+    first = ApprovalRequest.objects.get(pk=file(world, role)["id"])
+    old = ApprovalRequest.objects.create(workspace=world["connect"], kind=site.slug, title="x", params={
+        "workspace": "connect", "name": "s", "jwks_url": "https://s.example/keys"}, expires_at=first.expires_at)
+    monkeypatch.setattr(type(site), "lapsed", lambda self, p: "it is there already")
+    ApprovalRequest.objects.bulk_create([ApprovalRequest(
+        workspace=world["connect"], kind=first.kind, params=first.params, title="x", expires_at=first.expires_at)
+        for _ in range(101)])
+    services.expire_due()
+    old.refresh_from_db()
+    assert old.status == "expired"

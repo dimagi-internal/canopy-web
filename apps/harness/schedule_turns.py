@@ -131,8 +131,8 @@ def _refuse_if_stopped(schedule, *, slot: dt.datetime | None = None) -> None:
     if reason is None:
         return
     if slot is not None and (schedule.last_slot is None or slot > schedule.last_slot):
-        schedule.last_slot = slot
-        schedule.save(update_fields=["last_slot", "updated_at"])
+        schedule.last_slot = schedule.excused_slot = slot
+        schedule.save(update_fields=["last_slot", "excused_slot", "updated_at"])
         _record_refusal(schedule, reason, slot=slot)
     raise triggers.TriggerRefused(schedule, reason)
 
@@ -225,8 +225,8 @@ def _consume_idle_slot(schedule, slot: dt.datetime, why: str) -> None:
 
     if schedule.last_slot is not None and slot <= schedule.last_slot:
         return
-    schedule.last_slot = slot
-    schedule.save(update_fields=["last_slot", "updated_at"])
+    schedule.last_slot = schedule.excused_slot = slot
+    schedule.save(update_fields=["last_slot", "excused_slot", "updated_at"])
     events.record([{"source": "harness.schedule", "kind": "schedule.nothing_to_do",
                     "summary": f"{schedule.name} did not start a turn: {why}",
                     "key": f"schedule:{schedule.pk}:nothing-to-do",

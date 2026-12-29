@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Literal
 
+from django.contrib.auth import get_user_model
+
 from apps.common.schemas import StrictModel
 from apps.workspaces import invites, notifications
 from apps.workspaces import permissions as perms
@@ -128,6 +130,14 @@ class WorkspaceMemberSetRole(Kind):
             plan=[f"{email}'s role in {ws.display_name} changes from {current} to {p.role}"],
             scopes=[f"workspace:{ws.slug}"], about_email=email)
 
+    def lapsed(self, p: SetRoleParams) -> str | None:
+        """Only somebody who left. A closed account may be opened again, and its membership is still there."""
+        email = _email(p.email)
+        accounts = get_user_model().objects.filter(email__iexact=email)
+        if any(wsvc.member_role(u, p.workspace) is not None for u in accounts):
+            return None
+        return other_address_of_member(email, p.workspace) or f"{email} is no longer a member of {p.workspace}"
+
     def cannot_work(self, p: SetRoleParams) -> str:
         target = user_by_email(_email(p.email))
         role = wsvc.member_role(target, p.workspace) if target is not None else None
@@ -137,7 +147,7 @@ class WorkspaceMemberSetRole(Kind):
         return f"{p.email} is {role} of {p.workspace} through a workspace above it; ask to change their role there"
 
     def may_approve(self, user, p: SetRoleParams, d: Described) -> bool:
-        target = user_by_email(d.about_email)
+        target = user_by_email(_email(p.email))
         current = wsvc.member_role(target, p.workspace) if target is not None else None
         return (user.email or "").lower() != d.about_email and current is not None and _may_manage(
             user, p.workspace, current, p.role)

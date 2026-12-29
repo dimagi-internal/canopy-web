@@ -157,6 +157,9 @@ class AgentSchedule(models.Model):
         null=True, blank=True,
         help_text="Newest slot fired. The supersede + no-backfill anchor.",
     )
+    # The newest slot that was used up and started nothing for a reason that stood then (nothing to do, or the
+    # creator's right was gone). Equal to `last_slot`: no start was lost at it.
+    excused_slot = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
