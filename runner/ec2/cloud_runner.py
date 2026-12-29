@@ -1167,7 +1167,8 @@ def _credential_check() -> None:
             del _PROBES[label]
     with _HEALTH_LOCK:
         for name in [k for k in _HEALTH
-                     if k.startswith("claude.probe.") and k[len("claude.probe."):] not in staged]:
+                     if k.startswith(("claude.probe.", "claude.retention."))
+                     and k.split(".", 2)[2] not in staged]:
             del _HEALTH[name]
     # Only none is a problem. Any mix of logins, tokens and API keys, one or
     # several, is a working box — how many to hold is the operator's choice.
@@ -7013,22 +7014,24 @@ RUNNER_EXECUTOR = os.environ.get("RUNNER_EXECUTOR", DEFAULT_EXECUTOR).strip().lo
 # conversation's own session, kept for its next turn until the conversation has been
 # idle for a day or is closed (`kept_resume`, `sweep_kept_conversations`).
 #
-# canopy cannot see which key this box uses. The box REPORTS its mode on every
-# heartbeat (`data_mode`, plus a hash of the config it produced), and canopy-web
-# counts a person's `sensitive_data` declaration only while that report says
-# `sensitive_data` — a box declared for sensitive data but not running in
-# sensitive-data mode takes no sensitive work.
+# The box REPORTS its mode on every heartbeat (`data_mode`, plus a hash of the config it
+# produced), and canopy-web counts a person's `sensitive_data` declaration only while that
+# report says `sensitive_data`. Whether the key keeps nothing it asks Anthropic (`_retention_check`).
 #
-# Any other non-empty value (a typo, the retired `zdr`) fails closed, never open: it
-# locks the box down just the same, reports itself as what it is, which no flag
-# accepts, fails health (`claude.sensitive_data`) and claims no turn at all
-# (`_data_mode_refused`).
+# Any other non-empty value (a typo, the retired `zdr`) fails closed: the box is locked down
+# just the same, reports what no flag accepts, fails health (`claude.sensitive_data`) and
+# claims no turn (`_data_mode_refused`).
 RUNNER_DATA_MODE = os.environ.get("RUNNER_DATA_MODE", "").strip().lower()
 SENSITIVE_DATA = "sensitive_data"
 SENSITIVE_DATA_MODE = bool(RUNNER_DATA_MODE)
 #: The kind of credential a sensitive-data box uses: the ZDR API key (`_is_api_key`
 #: labels), a zero-data-retention organisation's. In an older bundle, its one API-key slot.
 ZDR_KEY_LABEL = "api-key"
+#: The only models a sensitive-data box may call: none is an Anthropic Covered Model, whose
+#: requests are kept 30 days (list: `canopy_runner.zero_retention`). Full names: `opus` became Opus 5.6.
+SENSITIVE_DATA_MODELS = ("claude-opus-5-5", "claude-sonnet-5-6", "claude-haiku-5-5")
+#: What a turn that asks for any other runs on.
+SENSITIVE_DATA_DEFAULT_MODEL = "claude-opus-5-5[1m]"
 #: What every sensitive-data turn's environment carries.
 SENSITIVE_DATA_ENV = {
     "DISABLE_TELEMETRY": "1",
@@ -7089,13 +7092,10 @@ def _abs_read_rule(path, suffix: str = "") -> str:
 
 
 def _sensitive_data_read_denies() -> list[str]:
-    """What no sensitive-data turn's read tools may open, whatever it is allowed:
-    every Claude transcript on the box (the CLI writes and resumes its own without a
-    tool call), the conversations this box keeps, and every other per-turn or box
-    secret under ~/.canopy and ~/.claude — profiles, chat keys, scoped and agent
-    tokens, delegations, the device key, the runner's own state, the per-turn env
-    root, the box-wide logs and session sidecars. A rule only governs a tool call,
-    so none of this stops Claude Code or the runner reading its own files."""
+    """What no sensitive-data turn's read tools may open, whatever it is allowed: every Claude
+    transcript on the box, the conversations it keeps, and every other per-turn or box secret under
+    ~/.canopy and ~/.claude. A rule only governs a tool call, so none of this stops Claude Code or
+    the runner reading its own files."""
     home = pathlib.Path.home()
     claude = _claude_home()
     dirs = [KEPT_ROOT, PROFILE_ROOT, CHAT_KEY_ROOT, SCOPED_TOKEN_ROOT, AGENT_TOKEN_ROOT,
@@ -7114,18 +7114,11 @@ def _sensitive_data_read_denies() -> list[str]:
 
 
 def _sensitive_data_turn_reads(cwd, caller_path, sessions=()) -> tuple[list[str], list[str]]:
-    """(allow, deny) read rules for one sensitive-data turn: its read tools reach its
-    own working directory, the oversized tool output of ITS OWN sessions (`sessions`:
-    every Claude session the turn has opened or resumed so far, `_claude_cmd`) and its
-    own caller envelope. Never another session's tool output in the same directory —
-    a fork's source conversation's among them.
-
-    Denied by pattern (`native_permissions.reach_denies`): every other directory's
-    sessions, every session of its own directory but its own, every caller envelope
-    but its own. By pattern, not by what is on disk when the rules are written, so a
-    session or envelope another turn makes later is covered too. A deny holds where
-    the allow list does not: an `@path` in a prompt is read with no tool call,
-    honouring deny rules alone. Raises ConfineError when the rules cannot be built."""
+    """(allow, deny) read rules for one sensitive-data turn: its read tools reach its own working
+    directory, its own caller envelope and the oversized tool output of ITS OWN `sessions` (every
+    one it opened or resumed so far, `_claude_cmd`), never a fork's source's. All others are denied
+    by pattern, so one made later is covered (`native_permissions.reach_denies`); a deny also holds
+    for an `@path` in a prompt, which the allow list does not. Raises ConfineError."""
     try:
         from canopy_runner import native_permissions  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001
@@ -7145,24 +7138,16 @@ def _sensitive_data_turn_reads(cwd, caller_path, sessions=()) -> tuple[list[str]
 
 def sensitive_data_settings(confined: dict | None = None, *, cwd=None,
                             caller_path=None, sessions=(), attachment_dir=None) -> dict:
-    """The `--settings` document for a sensitive-data turn: the locked profile, narrowed
-    further by a confined turn's own rules when it has them
-    (`native_permissions.cli_settings`).
+    """The `--settings` document for a sensitive-data turn: the locked profile, narrowed further by a
+    confined turn's own rules when it has them (`native_permissions.cli_settings`).
 
-    Deny is the union, plus every read no turn here may make
-    (`_sensitive_data_read_denies`). Allow is the confined turn's own list when it has
-    one (its profile decides), minus anything `SENSITIVE_DATA_DENY` holds;
-    otherwise `SENSITIVE_DATA_ALLOW`. Either way a read tool granted whole is granted
-    only inside the turn's own working directory (`cwd`; and its caller envelope,
-    `caller_path`) and its own sessions' tool output (`sessions`), never the box's
-    other conversations, and every other turn's envelope and every other session are
-    denied by pattern (`_sensitive_data_turn_reads`). Bypass and auto mode are
-    disabled and unlisted tools are refused.
+    Deny is the union, plus every read no turn here may make (`_sensitive_data_read_denies`). Allow
+    is the confined turn's own list, minus anything `SENSITIVE_DATA_DENY` holds, or
+    `SENSITIVE_DATA_ALLOW` when it has none. A read tool granted whole is granted only where
+    `_sensitive_data_turn_reads` says. Bypass and auto mode are off; unlisted tools are refused.
 
-    `attachment_dir` is where a private conversation's files for this turn were put
-    (inside `cwd`): Read is allowed there whatever the profile grants, as the
-    caller envelope is — they are the person's words, sent for this turn.
-    """
+    `attachment_dir` is where a private conversation's files for this turn were put (inside `cwd`):
+    readable whatever the profile grants, as the person's words sent for this turn."""
     doc = dict(confined or {})
     perms = dict(doc.get("permissions") or {})
     allow = perms.get("allow") if confined else None
@@ -7188,6 +7173,8 @@ def sensitive_data_settings(confined: dict | None = None, *, cwd=None,
     })
     doc["permissions"] = perms
     doc["env"] = {**(doc.get("env") or {}), **SENSITIVE_DATA_ENV}
+    # Holds for a model Claude Code picks itself too, not only the one the turn names (`_turn_model`).
+    doc.update(availableModels=list(SENSITIVE_DATA_MODELS), enforceAvailableModels=True)
     return doc
 
 
@@ -13658,6 +13645,8 @@ def _run_bootstrap() -> None:
     finally:
         _release_claims("code")
     _report_errors(_RUNNER_ID)
+    for label, _var, key in list(_CLAUDE_CREDS):   # the start's own ask may have had a clone without it
+        _retention_check(label, key)
     if not synced:
         _set_check("bootstrap", "fail", f"no runner clone at {RUNNER_SRC_DIR}; agent bootstrap skipped")
         return
@@ -14453,7 +14442,8 @@ def _probe_entry(entry: tuple[str, str, str]) -> dict:
                 # No MCP servers and no user plugins: Claude Code remembers a server that
                 # fails to start, and the next turn on this box would skip it.
                 [CLAUDE_BIN, "-p", PROBE_PROMPT, "--output-format", "json", "--max-turns", "1",
-                 "--strict-mcp-config", "--setting-sources", "project"],
+                 "--strict-mcp-config", "--setting-sources", "project",
+                 *(["--model", SENSITIVE_DATA_DEFAULT_MODEL] if SENSITIVE_DATA_MODE else [])],
                 cwd=scratch, env=_env_for_credential(entry), stdin=subprocess.DEVNULL,
                 capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
@@ -14496,6 +14486,18 @@ def _probe_entry(entry: tuple[str, str, str]) -> dict:
 
 def _probe_credential(index: int) -> dict:
     return _probe_entry(_CLAUDE_CREDS[index])
+
+
+def _retention_check(label: str, key: str) -> None:
+    """`claude.retention.<label>`: whether Anthropic keeps what this key sends (`zero_retention`)."""
+    if not (SENSITIVE_DATA_MODE and PROBE_ENABLED):
+        return
+    try:
+        from canopy_runner import zero_retention  # noqa: PLC0415
+        status, said = zero_retention.verdict(*zero_retention.ask(key, timeout=PROBE_TIMEOUT_SECONDS))
+    except Exception as exc:  # noqa: BLE001 — a check that cannot run is unknown
+        status, said = "warn", f"could not ask whether this key's workspace keeps requests ({type(exc).__name__})"
+    _set_check(f"claude.retention.{label}", status, f"{said} · asked {_iso(time.time())}")
 
 
 def _iso(epoch: float) -> str:
@@ -14544,6 +14546,7 @@ def _probe_all(labels: list[str] | None = None) -> None:
             _record_probe(result)
             _log(f"claude credential probe: {entry[0]} {result['status']}"
                  + (f" ({result['detail']})" if result["detail"] else ""))
+            _retention_check(entry[0], entry[2])
 
 
 #: One probe thread at a time: two would spend usage asking the same question.
@@ -18420,9 +18423,12 @@ _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}")
 def _turn_model(turn: dict) -> str:
     """The model canopy-web asks this turn to start on (the agent's `cli_models`
     for its CLI), or "" for the CLI's own default. Anything not shaped like a
-    model name is ignored rather than passed to the CLI."""
+    model name is ignored. A sensitive-data box always names one, and only one it may call."""
     model = str(turn.get("cli_model") or "").strip()
-    return model if _MODEL_NAME.fullmatch(model) else ""
+    model = model if _MODEL_NAME.fullmatch(model) else ""
+    if SENSITIVE_DATA_MODE and model.removesuffix("[1m]") not in SENSITIVE_DATA_MODELS:
+        return SENSITIVE_DATA_DEFAULT_MODEL
+    return model
 
 
 # ── lean page turns ─────────────────────────────────────────────────────────

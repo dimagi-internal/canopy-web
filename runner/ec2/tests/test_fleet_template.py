@@ -40,6 +40,17 @@ def test_the_rendered_user_data_fits_ec2s_cap(rendered):
     assert len("\n".join(line.strip() for line in body.splitlines()).encode()) < 16 * 1024
 
 
+def test_every_name_the_members_cloud_init_uses_is_one_the_fleet_template_has(rendered):
+    # AWS refuses the whole template over one it lacks ("Unresolved resource dependencies").
+    import re
+
+    params = rendered[rendered.index("\nParameters:"):rendered.index("\nConditions:")]
+    known = set(re.findall(r"^  (\w+):$", params, re.M)) | {"GroupName", "LifecycleHookName"}
+    user_data = rendered[rendered.index("#cloud-config"):rendered.index("- GroupName:")]
+    used = {n for n in re.findall(r"\$\{([^!}][^}]*)\}", user_data) if not n.startswith("AWS::")}
+    assert used and used <= known, used - known
+
+
 def test_a_box_template_without_its_name_line_is_refused():
     with pytest.raises(SystemExit):
         fleet_template.member_user_data(["#cloud-config", "RUNNER_WORKSPACE=x"])

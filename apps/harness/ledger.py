@@ -335,7 +335,7 @@ def no_messages_note(turn: Turn, user) -> str:
     from apps.canopy_sessions import access  # noqa: PLC0415 — canopy_sessions imports harness
 
     note = "This turn kept no readable transcript; that does not mean it did nothing."
-    session = turn.chat_session or turn.canopy_session
+    session = turn.home_session
     if session is not None:
         note += (f" Read its session instead: {session.pk}." if access.can_read(user, session) else
                  " Its words are in a session that is not open to you: ask the agent or person it belongs to.")

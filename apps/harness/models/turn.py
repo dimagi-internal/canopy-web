@@ -366,8 +366,9 @@ class Turn(models.Model):
     # session exists, first write wins (`session_sync.link_turn_session`). It is
     # what lets someone who dispatched a turn follow up in the same conversation
     # (`POST /api/canopy-sessions/<id>/send`) holding only the turn id. A chat
-    # turn leaves it null: `chat_session` already is its conversation, and
-    # `TurnOut.canopy_session_id` answers with either.
+    # turn leaves it null: `chat_session` already is its conversation. An EMAIL
+    # turn has both: its `chat_session` is the thread's anchor, which nothing runs
+    # in (`mail_anchor`). To ask which session a turn ran in, read `home_session`.
     canopy_session = models.ForeignKey(
         "canopy_sessions.Session", null=True, blank=True, on_delete=models.SET_NULL,
         related_name="driven_turns",
@@ -501,6 +502,20 @@ class Turn(models.Model):
         if self.chat_session_id and self.chat_session.agent_id:
             return self.chat_session.agent
         return None
+
+    @property
+    def home_session_id(self):
+        """The id of the session this turn RAN in, or None before there is one. The one
+        answer for "this turn's session": never pick between the two links by hand
+        (`tests/test_turn_home_session.py`). An email turn's `chat_session` is only its
+        thread's anchor, so the session its runner made wins; until that is linked the
+        anchor is all there is. A chat turn has no `canopy_session`."""
+        return self.canopy_session_id or self.chat_session_id
+
+    @property
+    def home_session(self):
+        """The session `home_session_id` names."""
+        return self.canopy_session if self.canopy_session_id else self.chat_session
 
     @property
     def tenant_slug(self) -> str | None:

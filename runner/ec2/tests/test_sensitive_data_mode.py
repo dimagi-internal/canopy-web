@@ -12,6 +12,7 @@ import json
 import pytest
 
 from _bundles import bundle
+from canopy_runner import zero_retention
 
 BUNDLE = bundle("tok-1", "tok-2", api_key="sk-ant-zdr")
 NO_KEY = bundle("tok-1", "tok-2")
@@ -75,6 +76,82 @@ def test_the_locked_profile(sensitive):
     assert "mcp__plugin_canopy_canopy-web__*" in perms["allow"]
     assert not any(sensitive._rule_tool(a) in sensitive.SENSITIVE_DATA_DENY for a in perms["allow"])
     assert sensitive.sensitive_data_settings()["env"]["DISABLE_TELEMETRY"] == "1"
+
+
+@pytest.mark.parametrize("asked,runs", [
+    ("opus[1m]", "claude-opus-5-5[1m]"),        # canopy-web's default: the alias is Opus 5.6
+    ("claude-opus-5-6", "claude-opus-5-5[1m]"), ("fable", "claude-opus-5-5[1m]"),
+    ("", "claude-opus-5-5[1m]"), ("--resume", "claude-opus-5-5[1m]"),
+    ("claude-opus-5-5", "claude-opus-5-5"), ("claude-sonnet-5-6[1m]", "claude-sonnet-5-6[1m]"),
+    ("sonnet", "claude-opus-5-5[1m]"),        # an alias will move to a new model again
+])
+def test_a_turn_runs_only_on_a_model_served_without_retention(sensitive, ordinary, asked, runs):
+    assert sensitive._turn_model({"cli_model": asked}) == runs
+    if not asked.startswith("-"):
+        assert ordinary._turn_model({"cli_model": asked}) == asked
+
+
+def test_the_settings_hold_claude_code_to_those_models(sensitive):
+    # Whatever a confined turn's own layer says.
+    doc = sensitive.sensitive_data_settings({"availableModels": ["opus"], "enforceAvailableModels": False})
+    assert doc["enforceAvailableModels"] is True
+    assert set(doc["availableModels"]) == set(sensitive.SENSITIVE_DATA_MODELS)
+    assert zero_retention.COVERED_MODEL not in doc["availableModels"]
+
+
+REFUSED = (400, '{"error":{"message":"In order to access this model, your organization or workspace '
+                'must have data retention enabled."}}')
+
+
+@pytest.mark.parametrize("answer,status,says", [
+    (REFUSED, "ok", "keeps nothing"),
+    ((200, "{}"), "warn", "Claude Console"),
+    ((400, '{"error":{"message":"max_tokens is too small"}}'), "warn", "could not tell"),
+    ((529, "overloaded"), "warn", "could not tell"),
+    (OSError("no route"), "warn", "could not ask"),
+])
+def test_the_box_asks_anthropic_whether_its_key_keeps_anything(sensitive, monkeypatch, answer, status, says):
+    asked = []
+
+    def ask(key, timeout):
+        asked.append(key)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(sensitive, "PROBE_ENABLED", True)
+    monkeypatch.setattr(zero_retention, "ask", ask)
+    monkeypatch.setattr(sensitive, "_probe_entry", lambda e: {
+        "label": e[0], "status": "ok", "detail": "", "reset": None, "at": 0.0})
+    _stage(sensitive, BUNDLE)
+    sensitive._probe_all()
+    check = sensitive._HEALTH["claude.retention.api-key:k"]
+    assert asked == ["sk-ant-zdr"]
+    assert check["status"] == status and says in check["detail"] and "sk-ant" not in check["detail"]
+    assert sensitive.sensitive_data_readiness() == (True, "")  # it reports, it never stops the box
+    _stage(sensitive, {})
+    sensitive._credential_check()
+    assert "claude.retention.api-key:k" not in sensitive._HEALTH
+
+
+def test_an_ordinary_box_never_asks_about_retention(ordinary, monkeypatch):
+    monkeypatch.setattr(ordinary, "PROBE_ENABLED", True)
+    monkeypatch.setattr(zero_retention, "ask", lambda *a, **k: pytest.fail("asked"))
+    ordinary._retention_check("api-key:k", "sk")
+    assert not any(k.startswith("claude.retention.") for k in ordinary._HEALTH)
+
+
+def test_the_probe_asks_a_model_the_box_may_call(sensitive, monkeypatch):
+    seen = []
+
+    def run(argv, **kw):
+        seen.extend(argv)
+        raise OSError("stop here")
+
+    monkeypatch.setattr(sensitive, "PROBE_ENABLED", True)
+    monkeypatch.setattr(sensitive.subprocess, "run", run)
+    sensitive._probe_entry(("api-key:k", "ANTHROPIC_API_KEY", "sk"))
+    assert seen[seen.index("--model") + 1] == "claude-opus-5-5[1m]"
 
 
 def test_a_confined_turns_rules_narrow_the_profile_and_never_widen_it(sensitive):

@@ -253,8 +253,8 @@ class TurnOut(Schema):
     # ext_id, the way every route names a task (it is the agent's own task).
     raised_from_task_ext_id: str | None = None
     session_id: str
-    # The canopy conversation this turn ran in — a chat turn's own session, or the
-    # one its runner made for an agent/project turn (`Turn.canopy_session`). Null
+    # The canopy conversation this turn ran in (`Turn.home_session`) — a chat turn's own
+    # session, or the one its runner made for an agent, project or email turn. Null
     # until that exists (the turn is still queued, or no runner reported one).
     # NOT `session_id` above, which is the runner's own name for its live session.
     # Follow up there with `POST /api/canopy-sessions/{canopy_session_id}/send`.
@@ -357,12 +357,11 @@ class TurnOut(Schema):
 
     @staticmethod
     def resolve_canopy_session_id(obj) -> uuid.UUID | None:
-        return getattr(obj, "chat_session_id", None) or getattr(obj, "canopy_session_id", None)
+        return getattr(obj, "home_session_id", None)
 
     @staticmethod
     def resolve_canopy_session_url(obj) -> str | None:
-        session = (obj.chat_session if getattr(obj, "chat_session_id", None)
-                   else obj.canopy_session if getattr(obj, "canopy_session_id", None) else None)
+        session = getattr(obj, "home_session", None)
         if session is None:
             return None
         return links.scoped_url_or_none(session.workspace_id, f"/sessions/{session.pk}")

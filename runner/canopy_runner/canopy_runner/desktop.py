@@ -1584,7 +1584,7 @@ class TurnRun:
         complete = chunk[: chunk.rfind(b"\n") + 1] if chunk else b""
         if not complete:
             return offset
-        lines = [ln for ln in complete.decode(errors="replace").splitlines() if ln.strip()]
+        lines = [ln for ln in complete.decode(errors="replace").split("\n") if ln.strip()]
         for batch in batches(lines):
             self.client.post_transcript(self.id, batch, batch_id=uuid.uuid4().hex)
         if not events:

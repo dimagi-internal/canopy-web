@@ -77,7 +77,7 @@ def close_turn(
     turn.refresh_from_db()
     if not updated:
         return False
-    if sensitive and (turn.chat_session_id or turn.canopy_session_id):
+    if sensitive and turn.home_session_id:
         _forget_the_page(turn)
     if sensitive and turn.chat_session_id:
         # Its files' agent copy was held for this turn alone, like its prompt.
@@ -127,7 +127,7 @@ def close_turn(
 
     # A move of the conversation asked for from inside this turn is made now, before
     # anything below decides where the session goes. After commit, and it never raises.
-    if turn.chat_session_id or turn.canopy_session_id:
+    if turn.home_session_id:
         from apps.canopy_sessions import transfer_requests  # noqa: PLC0415 — canopy_sessions imports harness
 
         transaction.on_commit(lambda pk=turn.pk: transfer_requests.after_turn(pk))
@@ -135,14 +135,14 @@ def close_turn(
     # A session nobody attended settles once its turn is done: archived when clearly
     # finished, handed to its person when it asks something, else left alone
     # (apps/canopy_sessions/housekeeping.py). After commit, and it never raises.
-    if status == Turn.DONE and (turn.chat_session_id or turn.canopy_session_id):
+    if status == Turn.DONE and turn.home_session_id:
         from apps.canopy_sessions import housekeeping  # noqa: PLC0415 — canopy_sessions imports harness
 
         transaction.on_commit(lambda pk=turn.pk: housekeeping.settle_after_turn(pk))
 
     # A session on a LEAVING box moves the moment its turn ends (after the settle
     # above, which may close it instead). After commit, and it never raises.
-    if turn.claimed_by_id and (turn.chat_session_id or turn.canopy_session_id):
+    if turn.claimed_by_id and turn.home_session_id:
         from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
 
         transaction.on_commit(lambda pk=turn.pk: runner_leave.after_turn(pk))
@@ -193,7 +193,7 @@ def _forget_the_page(turn: Turn) -> None:
     declares the page again before its next send."""
     from . import sensitivity  # noqa: PLC0415 — as close_turn: sensitivity reads harness models
 
-    conversation_id = turn.chat_session_id or turn.canopy_session_id
+    conversation_id = turn.home_session_id
     if Turn.objects.filter(sensitivity.turns_of_q(conversation_id),
                            status__in=list(Turn.NON_TERMINAL)).exists():
         return
