@@ -176,18 +176,16 @@ class AgentAwsRole(Kind):
             return False
         if d.about_email and (user.email or "").lower() == d.about_email:
             return False
-        return self._has_the_authority(user, d) and self._can_make_the_keys(user, _row(p.request))
-
-    def _has_the_authority(self, user, d: Described) -> bool:
-        return bool(user.is_superuser) or perms.can(user, d.workspace, perms.OWN)
-
-    def _can_make_the_keys(self, user, row: AgentAwsRoleRequest) -> bool:
-        """A sealed grant is useless unless its approver's browser can make the session."""
+        if not (bool(user.is_superuser) or perms.can(user, d.workspace, perms.OWN)):
+            return False
+        row = _row(p.request)
+        # A sealed grant is useless unless its approver's browser can make the session.
         return row.delivery != AgentAwsRoleRequest.SEALED or aws_sealed.may_mint(user, row.role)
 
     def lacks(self, user, p: Params, d: Described, *, to_them: bool = False) -> str:
         row = _row(p.request)
-        if is_agent_login(user) or not self._has_the_authority(user, d) or self._can_make_the_keys(user, row):
+        if (is_agent_login(user) or not (user.is_superuser or perms.can(user, d.workspace, perms.OWN))
+                or row.delivery != AgentAwsRoleRequest.SEALED or aws_sealed.may_mint(user, row.role)):
             return ""
         return (f"the keys for {row.role} are made in the approver's browser with that role's sealed approver key, and "
                 f"{'you hold' if to_them else 'they hold'} no copy of it. Only someone who holds it can approve this")

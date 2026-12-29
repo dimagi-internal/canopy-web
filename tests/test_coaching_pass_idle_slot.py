@@ -92,3 +92,34 @@ def test_a_runner_reporting_a_used_slot_again_counts_once(w):
     for _ in range(2):
         assert schedule_turns.fire_schedule(s, SLOT) == (None, False)
     assert Event.objects.get(kind="schedule.nothing_to_do").count == 1
+
+
+# ---- the pass starts for the people its own turn would list, no others ------------------
+
+def _by(w, kind):
+    who = User.objects.create_user(kind, f"{kind}@example.org", "pw")
+    wsvc.ensure_member(w["ws"], who, WorkspaceMembership.OWNER if kind == "owner" else WorkspaceMembership.EDITOR)
+    if kind == "agent":
+        Agent.objects.create(slug="ada", name="Ada", workspace=w["ws"], user=who)
+    return who
+
+
+@pytest.mark.parametrize("kind, starts", [("owner", True), ("editor", False), ("agent", False)])
+def test_a_pass_starts_only_when_its_turn_would_list_somebody(w, kind, starts):
+    CoachingOptIn.objects.create(user=w["person"])
+    s = _pass(w, created_by=_by(w, kind))
+    assert schedule_turns.fire_schedule(s, SLOT)[1] is starts
+    if not starts:
+        assert "whoever set its schedule up" in Event.objects.get(kind="schedule.nothing_to_do").summary
+        assert schedule_turns.run_schedule_now(s) is not None
+
+
+def test_a_pass_set_up_by_somebody_enrolled_starts_for_them(w):
+    CoachingOptIn.objects.create(user=w["person"])
+    assert schedule_turns.fire_schedule(_pass(w, created_by=w["person"]), SLOT)[1]
+
+
+def test_somebody_whose_account_is_closed_is_nobody(w):
+    CoachingOptIn.objects.create(user=w["person"])
+    User.objects.filter(pk=w["person"].pk).update(is_active=False)
+    assert schedule_turns.fire_schedule(_pass(w), SLOT) == (None, False)

@@ -11,7 +11,8 @@ at its next message, and an idle one is never woken for it.
 
 * **Same thing** is a reference both turns hold: a GitHub pull request or issue (its URL
   or `repo#123`), or a board task: its key or the agent's own short number for it (`T27`) in the
-  prompt, or the card the turn was dispatched on (`Turn.task_ext_ids`). Alike wording is not one.
+  prompt, or the card the turn was dispatched on (`Turn.task_ext_ids`), found as `services.get_task` finds it: by key
+  or number in either case, the agent's own cards first, then one it is assigned. Alike wording is not one.
 * **Open** is a turn that has not ended, or one of the last day whose session is not archived.
 * **Only what the caller may read**: a turn whose content the caller may not read
   (`turn_access.can_read_turn_content`) is left out whole, a sensitive one always, so its
@@ -23,6 +24,7 @@ import datetime as dt
 import re
 
 from django.db.models import Q
+from django.db.models.functions import Upper
 from django.utils import timezone
 
 from . import sensitivity, turn_access
@@ -40,15 +42,20 @@ _TASK = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-\d{1,9}\b")
 _SHORT = re.compile(r"(?<![\w-])T\d{1,9}\b(?!-)")
 
 
-def _named(prompt: str) -> tuple[set[str], set[str]]:
-    """The pull requests and issues a prompt names (`repo#123`), and what may be task keys."""
+def _cards(cards) -> set[str]:
+    return {c.strip().upper() for c in cards or [] if isinstance(c, str) and c.strip()}
+
+
+def _named(prompt: str, cards) -> tuple[set[str], set[str]]:
+    """The pull requests and issues a turn names (`repo#123`), and what may be task keys: in its prompt, or the card
+    it was dispatched on."""
     refs = {f"{(m[1] or m[3]).lower()}#{m[2] or m[4]}" for m in _GITHUB.finditer(prompt or "")}
-    return refs, set(_TASK.findall(prompt or ""))
+    return refs, set(_TASK.findall(prompt or "")) | _cards(cards)
 
 
 def _short(prompt: str, cards) -> set[str]:
     """The agent's own task numbers a turn holds: in its prompt, and of the card it was dispatched on."""
-    return set(_SHORT.findall(prompt or "")) | {c for c in cards or [] if isinstance(c, str)}
+    return set(_SHORT.findall(prompt or "")) | _cards(cards)
 
 
 def _subject(agent, held) -> tuple[set[str], set[str]]:
@@ -58,7 +65,7 @@ def _subject(agent, held) -> tuple[set[str], set[str]]:
 
     refs, keys, short = set(), set(), set()
     for prompt, cards in held:
-        more_refs, more_keys = _named(prompt)
+        more_refs, more_keys = _named(prompt, cards)
         refs |= more_refs
         keys |= more_keys
         short |= _short(prompt, cards)
@@ -70,11 +77,15 @@ def _subject(agent, held) -> tuple[set[str], set[str]]:
 
 
 def _keys_of(agent, short) -> dict[str, str]:
-    """`{T number: key}` for the tasks of `agent` that `short` names."""
+    """`{T number: key}` for the tasks `short` (upper case) names to `agent`: its own, else one it is assigned."""
     from apps.agents.models import AgentTask  # noqa: PLC0415 — agents imports this package
 
-    return dict(AgentTask.objects.filter(created_by_agent=agent, ext_id__in=short).exclude(key="")
-                .values_list("ext_id", "key"))
+    found: dict[str, str] = {}
+    for mine in (Q(created_by_agent=agent), Q(agent=agent)):
+        for number, key in (AgentTask.objects.annotate(named=Upper("ext_id")).filter(mine, named__in=short)
+                            .exclude(key="").values_list("named", "key")):
+            found.setdefault(number, key)
+    return found
 
 
 def also_open(turn: Turn, user) -> list[dict]:
@@ -134,7 +145,7 @@ def _open_on(turn: Turn, subject: tuple[set[str], set[str]], readers, *, own: se
             continue
         if children_of is not None and children_of.pk in (row.parent_session_id, session and session.parent_session_id):
             continue
-        their_refs, their_keys = _named(row.prompt)
+        their_refs, their_keys = _named(row.prompt, row.task_ext_ids)
         their_keys |= {key_of[n] for n in theirs.get(row.pk, ()) if n in key_of}
         shared = sorted(refs & their_refs) + sorted(keys & their_keys)
         if not shared or not all(turn_access.can_read_turn_content(user, row, memo)

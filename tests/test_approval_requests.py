@@ -631,3 +631,29 @@ def test_the_passkey_ceremony_is_only_for_who_may_approve_a_passkey_kind_in_a_br
     no_key = _client(world["admin"]).post(f"/api/approvals/{card['id']}/approve/begin")
     assert no_key.status_code == 409 and no_key.json()["error"] == "no_passkey"
     assert ApprovalRequest.objects.get(pk=card["id"]).status == "pending"
+
+
+def test_other_kinds_name_another_address_and_an_inherited_role_for_what_they_are(world):
+    from allauth.account.models import EmailAddress
+    EmailAddress.objects.create(user=world["wouter"], email="wout@home.example.org", verified=True, primary=False)
+    admin = file(world, {"kind": "agent.admin.add", "params": {"agent": "hal", "email": "wout@home.example.org"}},
+                 expect=422)["detail"]
+    assert "another address of a member" in admin and "wouter@dimagi.com" not in admin
+    boss = a_user("above@dimagi.com")
+    wsvc.ensure_member(world["ws"], boss, WorkspaceMembership.ADMIN)
+    above = file(world, {"kind": "workspace.member.set_role", "params": {
+        "workspace": "connect", "email": "above@dimagi.com", "role": "viewer"}}, expect=422)["detail"]
+    assert "through a workspace above it" in above
+
+
+def test_nobody_can_approve_does_not_blame_somebody_who_could_not_anyway(world):
+    WorkspaceMembership.objects.filter(role=WorkspaceMembership.OWNER).update(role=WorkspaceMembership.EDITOR)
+    WorkspaceMembership.objects.filter(role=WorkspaceMembership.ADMIN).update(role=WorkspaceMembership.EDITOR)
+    said = file(world, ADD, expect=422)["detail"]
+    assert "nobody can approve this" in said and "about them" not in said
+
+
+def test_an_agents_login_is_told_that_only_a_person_approves(world):
+    from apps.approvals import authority
+    req = ApprovalRequest.objects.get(pk=file(world, ADD)["id"])
+    assert "only a person approves" in authority.why_not_you(req, world["hal_login"])

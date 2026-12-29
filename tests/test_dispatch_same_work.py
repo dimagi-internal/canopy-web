@@ -214,3 +214,30 @@ def test_the_session_already_on_a_card_hears_of_the_second_one(w):
     _open(w, "Send it again", canopy_session=newer, task_ext_ids=["T27"])
     [line] = _told(here)
     assert str(newer.pk) in line and card.key in line
+
+
+@pytest.mark.parametrize("first, second", [("t27", "T27"), ("t27", "t27"), ("{key}", "T27"), ("{key}", "{key}"),
+                                           ("{low}", "t27")])
+def test_a_dispatch_names_the_card_as_the_board_finds_it(w, first, second):
+    card = _card(w, "T27")
+    first, second = (x.format(key=card.key, low=card.key.lower()) for x in (first, second))
+    assert _dispatch_onto(w, first) == []
+    assert [o["about"] for o in _dispatch_onto(w, second)] == [[card.key]]
+
+
+@pytest.mark.parametrize("prompt", [None, "Finish T27"])
+def test_a_card_another_agent_filed_for_this_one_is_the_same_card(w, prompt):
+    card = AgentTask.objects.create(agent=w["hal"], created_by_agent=w["eva"], ext_id="T27", title="Card",
+                                    workspace=w["ws"])
+    first = (_dispatch_onto(w, "T27") if prompt is None else _dispatch(w, prompt))
+    again = (_dispatch_onto(w, "T27") if prompt is None else _dispatch(w, prompt))
+    assert first == [] and [o["about"] for o in again] == [[card.key]]
+
+
+def test_its_own_card_comes_before_one_it_was_given_with_the_same_number(w):
+    own = _card(w, "T27")
+    given = AgentTask.objects.create(agent=w["hal"], created_by_agent=w["eva"], ext_id="T27", title="Card",
+                                     workspace=w["ws"])
+    _open(w, f"Do {given.key}")
+    assert _dispatch_onto(w, "T27") == []
+    assert [o["about"] for o in _dispatch(w, f"Do {own.key}")] == [[own.key]]

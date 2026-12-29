@@ -16,6 +16,7 @@ and `archive` keeps them; neither deletes anything.
 """
 from __future__ import annotations
 
+import copy
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -23,7 +24,7 @@ from django.utils import timezone
 from apps.harness import runner_requirements as rr
 
 from . import lifecycle
-from .access import coach_scope, opted_in, removed_from_learning, sessions_of_q
+from .access import coach_scope, removed_from_learning, review_grantors, sessions_of_q
 from .models import CoachingOptIn, CoachingRole, Session
 
 
@@ -39,13 +40,27 @@ PASS_PROMPTS = (["/canopy:coach"], ["/canopy:coach", "--dry-run"])
 
 
 def nobody_enrolled(schedule) -> str:
-    """Why a slot of `schedule` needs no turn (`harness.schedule_hooks`): it is the coaching pass and nobody the
-    coach covers has coaching on. "" for any other schedule, a pass with more in its prompt, or an agent that is no
-    coach (its turn says so)."""
-    if schedule.job or (schedule.prompt or "").split() not in PASS_PROMPTS or schedule.agent.user is None:
+    """Why a slot of `schedule` needs no turn (`harness.schedule_hooks`): it is the coaching pass and its list of
+    people would be empty, asked of the one rule (`access.review_grantors`) as that turn would ask it. "" for any other
+    schedule, a pass with more in its prompt, or an agent that is no coach (its turn says so)."""
+    from apps.harness import schedule_turns, turn_asker  # noqa: PLC0415 — harness imports this app
+    from apps.harness.models import Turn  # noqa: PLC0415 — as above
+
+    agent = schedule.agent
+    if schedule.job or (schedule.prompt or "").split() not in PASS_PROMPTS or agent.user is None:
         return ""
-    scope = coach_scope(schedule.agent.user)
-    return "nobody has turned coaching on" if scope and not opted_in(scope).exists() else ""
+    if not coach_scope(agent.user):
+        return ""
+    by = schedule_turns.schedule_initiator(schedule)
+    login = copy.copy(agent.user)       # this copy alone answers as the turn would; nothing is saved
+    turn = Turn(agent=agent, initiator_kind=by.kind, initiator_user=by.user, initiator_via=by.via)
+    setattr(login, turn_asker.STANDING_ATTR, turn_asker.standing_of(turn, agent))
+    if review_grantors(login).filter(user__is_active=True).exists():
+        return ""
+    if schedule.created_by_id is None:
+        return "nobody has turned coaching on"
+    return ("nobody its schedule may coach has turned coaching on (a pass sees whoever set its schedule up, or everyone "
+            "when that is an owner or admin of the agent)")
 
 
 def full_upload_session_ids(runner) -> set:

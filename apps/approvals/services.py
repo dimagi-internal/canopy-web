@@ -77,8 +77,9 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
             raise ApprovalError(f"{for_email.strip()} cannot approve this kind of request ({why})", 422)
     if not approvers:
         owners = [m.user for m in wsvc.effective_memberships(described.workspace) if m.user.is_active]
+        about = any((u.email or "").lower() == (described.about_email or "").lower() for u in owners)
         why = (next(filter(None, (k.lacks(u, p, described) for u in owners)), "")
-               or (k.own_request(p, described) if described.about_email else ""))
+               or (k.own_request(p, described) if about else ""))
         raise ApprovalError(f"nobody can approve this: {k.label.lower()} needs {k.needs}"
                             + (f" ({why})" if why else ""), 422)
     session = session or caller_session()

@@ -344,6 +344,13 @@ def _capability(turn, agent, context) -> dict | None:
     return profile
 
 
+def _unattended(turn, agent) -> bool:
+    from . import turn_asker  # noqa: PLC0415 — it imports the credentials, which read this module
+
+    stand = turn_asker.standing_of(turn, agent) if agent is not None else None
+    return stand is not None and stand.unattended
+
+
 def build(turn, *, reader_user=None) -> dict:
     """The envelope for one turn. Safe to call on every claim.
 
@@ -365,6 +372,10 @@ def build(turn, *, reader_user=None) -> dict:
         "agent": agent.slug if agent is not None else None,
         "who": described,
         "verified": is_verified(turn),
+        # WHETHER NOBODY STANDS BEHIND THIS TURN (`turn_asker.standing_of`): no asker, and no person or agent login that
+        # set its schedule up. Only such a turn may scope another to one person (`TurnIn.reads_for`), which `who` alone
+        # does not show. false with no agent. Additive: no VERSION bump.
+        "unattended": _unattended(turn, agent),
         "relationship": rel,
         "contact": _contact(turn.initiator_contact) if turn.initiator_contact_id else None,
         # WHAT CANOPY KNOWS ABOUT THE HUMAN ASKING (v3, fleet brain): live facts

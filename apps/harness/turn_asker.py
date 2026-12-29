@@ -464,6 +464,11 @@ def standing(user) -> AnsweringTo | None:
     return found
 
 
+def standing_of(turn: Turn, agent: Agent) -> AnsweringTo | None:
+    """Whom `turn` of `agent` answers to, asked of the turn itself rather than of a request inside it."""
+    return _standing_of(turn, agent)
+
+
 def _standing_of(turn: Turn, agent: Agent) -> AnsweringTo | None:
     try:
         person = _principal(turn)

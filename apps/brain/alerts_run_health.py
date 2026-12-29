@@ -21,6 +21,7 @@ from datetime import timedelta
 from canopy_cron import next_slots
 
 from apps.attention.alerts import DISMISS, NOTHING_OWED, Action, Raise
+from apps.harness import schedule_turns
 from apps.harness.models import FailureInvestigation, Turn
 
 from . import actor as actor_mod
@@ -74,13 +75,16 @@ def _in_hand(inv: FailureInvestigation, before: BrainRun, run: BrainRun) -> bool
 
 
 def _waits_for_its_next_slot(t: BrainTarget, now) -> bool:
-    """Had `t` nothing to read at its latest slot, with the next not yet past? Then what is due now came since, and
-    the next slot starts it: nobody has anything to repair."""
-    last = t.schedule.last_slot
-    if not targets.nothing_was_due_at(t, last):
+    """Is no slot of `t` owed yet, and did the latest one have nothing to read? Then what is due now came since, and
+    the next slot starts it: nobody has anything to repair. A schedule that was paused, retimed or switched on again
+    counts from then (`fire_after_of`), and `last_slot` is then no slot of its own: none has fired since."""
+    s = t.schedule
+    owed = next_slots(s.cron, s.timezone, now=schedule_turns.fire_after_of(s), count=1)
+    if not owed or now >= owed[0] + SLOT_LAG:
         return False
-    after = next_slots(t.schedule.cron, t.schedule.timezone, now=last, count=1)
-    return bool(after) and now < after[0] + SLOT_LAG
+    fired = s.last_slot is not None and next_slots(s.cron, s.timezone, now=s.last_slot - timedelta(microseconds=1),
+                                                   count=1) == [s.last_slot]
+    return not fired or targets.nothing_was_due(t)
 
 
 def _never_ran(t: BrainTarget, now) -> Raise | None:

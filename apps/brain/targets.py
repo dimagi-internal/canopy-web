@@ -216,19 +216,18 @@ def follow(cap: BrainCapability) -> int:
     return AgentSchedule.objects.filter(brain_target__capability=cap).update(**fields)
 
 
-def nothing_was_due_at(target: BrainTarget, slot) -> bool:
-    """Did the target's schedule fire at `slot` and start no run because nothing was due to be read then?"""
-    if slot is None:
-        return False
+def nothing_was_due(target: BrainTarget) -> bool:
+    """Did the latest slot of the target's schedule that started no run have nothing to read?"""
     said = (Event.objects.filter(workspace_id=target.workspace_id, source="brain.target",
-                                 key=f"brain-target:{target.pk}:target.skipped").values_list("payload", flat=True).first())
-    return bool(said) and said.get("slot") == slot.isoformat() and said.get("why") == NOTHING_NEW
+                                 key=f"brain-target:{target.pk}:target.skipped").values_list("summary", flat=True).first())
+    return bool(said) and said.endswith(f"did not run: {NOTHING_NEW}")
 
 
-def _record(target: BrainTarget, kind: str, summary: str, **payload) -> None:
+def _record(target: BrainTarget, kind: str, summary: str, *, aside: bool = False, **payload) -> None:
+    """One row per kind, or a second one for what is `aside` from its slots (Run now, an old slot reported again)."""
     try:
         events.record([{"source": "brain.target", "kind": kind, "summary": summary[:500],
-                        "key": f"brain-target:{target.pk}:{kind}",
+                        "key": f"brain-target:{target.pk}:{kind}" + (":aside" if aside else ""),
                         "payload": {"target": target.pk, "capability": target.capability.slug, **payload}}],
                       workspace=target.workspace)
     except Exception:  # noqa: BLE001 — a log line never fails a fire
@@ -311,7 +310,8 @@ def announce(schedule: AgentSchedule, slot, *, manual: bool = False) -> tuple[Br
     run, why = start(target, slot=None if manual else slot)
     if run is None:
         _record(target, "target.skipped", f"{target.capability.slug} for {label(target)} did not run: {why}",
-                slot=slot.isoformat() if slot else None, manual=manual, why=why)
+                aside=manual or (schedule.last_slot is not None and slot < schedule.last_slot),
+                slot=slot.isoformat() if slot else None, manual=manual)
         return None, False
     _record(target, "target.run", f"{target.capability.slug} for {label(target)}: run {run.pk} started",
             run=run.pk, manual=manual)

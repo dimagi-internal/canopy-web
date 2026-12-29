@@ -12,7 +12,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
 from . import Described, ExecError, Kind, KindError, register, user_by_email
-from .workspace_members import _email
+from .workspace_members import _email, other_address_of_member
 
 
 class Params(StrictModel):
@@ -46,6 +46,8 @@ class AgentAdminAdd(Kind):
     def describe(self, p: Params) -> Described:
         agent = _agent(p.agent)
         email = _email(p.email)
+        if user_by_email(email) is None and (why := other_address_of_member(email, agent.workspace_id)):
+            raise KindError(why)
         name = agent.display_name
         return Described(
             workspace=agent.workspace_id,
