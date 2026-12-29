@@ -87,11 +87,11 @@ from apps.events import services as events
 from apps.tokens import kinds
 
 from . import initiator as who
-from . import turn_asker
+from . import repeat, turn_asker
 from .caller_context import is_verified
 from .models import ActAsGrant, Turn
 from .routing import EXECUTING
-from .turn_mode import AUTO
+from .turn_mode import AUTO, MANUAL
 
 logger = logging.getLogger(__name__)
 
@@ -872,12 +872,28 @@ def collects_by_reading(request) -> bool:
             and request.META.get("HTTP_ACCEPT") == _ACT_AS_ACCEPT)
 
 
-def _working_turn(user, credential: dict | None) -> Turn | None:
-    """The turn a request is made in, whoever started it: `agent_turn` knows only one that does a person's work."""
+def _working_turn(user, credential: dict | None) -> list[Turn]:
+    """Every turn a request may be made in, whoever started it (`agent_turn` knows only one that does a person's
+    work), with the messages typed into it while it ran. A laptop's login is its session's: a message only queued
+    there is not what the agent is working on, so what runs, and the newest that ever started, count too."""
     cred = credential or {}
+    session_id = None
     if kinds.kind_of(cred) is kinds.KINDS[kinds.CALLER_TOKEN]:  # a chat with no agent
-        return Turn.objects.filter(pk=cred.get("turn_id")).first()
-    return turn_asker.serving_turn(user, credential=credential, session_login_live=True)
+        found = [Turn.objects.filter(pk=cred.get("turn_id")).first()]
+    else:
+        turn, session_id = turn_asker.serving(user, credential) or (None, None)
+        found = [turn]
+    if session_id is not None:
+        found += [turn_asker.newest_turn(session_id, besides=Q(status=Turn.QUEUED)),
+                  *Turn.objects.filter(chat_session_id=session_id, status__in=EXECUTING)]
+    hosts = {t.rides_turn_id or t.pk for t in found if t is not None}
+    return list(Turn.objects.filter(Q(pk__in=hosts) | Q(rides_turn_id__in=hosts)))
+
+
+def _news_of(turn: Turn, grant: ActAsGrant) -> bool:
+    """Canopy's own message that `grant`, asked for by a chat with no agent, was approved."""
+    return (grant.agent_id is None and who.written_by(turn) == who.BY_CANOPY
+            and str(grant.pk) in (turn.origin_ref.get(NEWS_OF) or ()))
 
 
 def asked_under_review(grant: ActAsGrant) -> bool:
@@ -886,31 +902,26 @@ def asked_under_review(grant: ActAsGrant) -> bool:
     return (grant.asked_in_mode or AUTO) != AUTO or grant.turn.turn_mode != AUTO
 
 
-#: `Turn.origin_ref` keys of a turn canopy wrote to move or carry on a conversation, whoever it runs for.
-_CANOPY_CARRIED = ("continues_turn", "transfer_from", "handoff")
-
-
 def person_wrote(turn: Turn, person) -> bool:
     """Whether `person` themselves, verified, wrote the message `turn` answers: not another agent, a colleague, a
-    schedule, an agent's report, or canopy moving the conversation or carrying on after a cut."""
+    schedule, an agent's report, canopy moving the conversation or carrying on after a cut, or mail that others'
+    messages were folded into (`mail_coalesce`)."""
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     return (turn.initiator_kind == who.USER and turn.initiator_user_id == person.pk and is_verified(turn)
             and who.written_by(turn) is None and turn.origin != Turn.ORIGIN_CANOPY_SCHEDULER
-            and not any(ref.get(k) for k in _CANOPY_CARRIED))
+            and not repeat.canopy_carried(turn) and not ref.get("coalesced_messages"))
 
 
 def collect_refusal(user, credential: dict | None, grant: ActAsGrant) -> str | None:
     """Why the turn collecting now may not have `grant`'s token, or None: a write asked for by a reviewed turn is
-    handed to an unreviewed (`auto`) one only when the grant's own person wrote all of it, a message typed into it
-    while it ran included. A laptop's login collects in whatever turn is newest there."""
+    handed only to a reviewed one, or to one whose every message the grant's own person wrote. A chat with no agent
+    has no review, so there canopy's own message about this request does as well."""
     if grant.scope != ActAsGrant.WRITE or not asked_under_review(grant):
         return None
-    turn = _working_turn(user, credential)
-    if turn is not None:
-        together = list(Turn.objects.filter(Q(pk=turn.rides_turn_id or turn.pk)
-                                            | Q(rides_turn_id=turn.rides_turn_id or turn.pk)))
-        if all(t.turn_mode != AUTO for t in together) or all(person_wrote(t, grant.person) for t in together):
-            return None
+    turns = _working_turn(user, credential)
+    if turns and (all(t.turn_mode == MANUAL for t in turns)
+                  or all(person_wrote(t, grant.person) or _news_of(t, grant) for t in turns)):
+        return None
     return ("this turn runs unreviewed (auto) and is not only that person's own message, so it may not collect a write "
             "permission a reviewed turn asked for. The token still waits: collect it in the turn their next message "
             "starts")

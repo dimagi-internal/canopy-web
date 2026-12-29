@@ -764,8 +764,9 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                 turn = None
         if turn is None:
             turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", origin_ref,
+                           # canopy's words, whatever brief they carry
                            enqueued_by=h.requested_by,
-                           initiator=_initiator_from(h.initiator, h.requested_by))
+                           initiator=_canopys(_initiator_from(h.initiator, h.requested_by)))
         h.turn, h.settled_at, h.resume_planned, h.quiet = turn, timezone.now(), resume, False
         if captured:
             h.restore_status = SessionHandoff.PENDING

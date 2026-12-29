@@ -15,6 +15,16 @@ from . import initiator as who
 from . import turn_mode
 
 
+#: `Turn.origin_ref` keys of a turn canopy wrote to move a conversation or carry on after a cut, whoever it runs for.
+#: Such a turn may be older than the mark that says so (`initiator.BY_CANOPY`).
+CANOPY_CARRIED = ("continues_turn", "transfer_from", "handoff")
+
+
+def canopy_carried(turn) -> bool:
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    return any(ref.get(k) for k in CANOPY_CARRIED)
+
+
 def again(turn, *, as_: who.Initiator | None = None, canopys_words: bool = False) -> tuple[who.Initiator, dict]:
     """(the initiator, `origin_ref` keys) of a turn that repeats `turn` or goes on with it. Everything carried only
     ever refuses: who wrote its words when the person did not (`initiator.WRITTEN_BY`), the review it is held to
@@ -25,7 +35,8 @@ def again(turn, *, as_: who.Initiator | None = None, canopys_words: bool = False
     asker = as_ or who.Initiator(
         turn.initiator_kind or who.UNKNOWN, turn.initiator_via, turn.initiator_assurance, user=turn.initiator_user,
         contact=turn.initiator_contact, agent_slug=turn.initiator_agent)
-    writer = who.written_by(turn) or asker.written_by or (who.BY_CANOPY if canopys_words else None)
+    writer = who.written_by(turn) or asker.written_by or (
+        who.BY_CANOPY if canopys_words or canopy_carried(turn) else None)
     was = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     held = {}
     if was.get(turn_mode.HELD_TO):

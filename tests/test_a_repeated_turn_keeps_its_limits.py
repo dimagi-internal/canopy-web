@@ -5,20 +5,25 @@ from __future__ import annotations
 import ast
 import dataclasses
 import datetime as dt
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from django.test import Client
 from django.utils import timezone
 
-from apps.canopy_sessions import carry_on, handoff, staleness
-from apps.canopy_sessions.models import RunnerBinding, Session
+from apps.canopy_sessions import carry_on, handoff, placement, staleness
+from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
 from apps.harness import act_as, repeat, turn_mode
 from apps.harness import initiator as who
 from apps.harness.models import Runner, Turn
 from apps.host_grants import host_grants, kept_questions
 from apps.slack import offline
 from apps.slack import services as slack
+
+from tests.fixtures.turns import box_login
+from tests.token_helpers import bearer_headers
 
 from .test_act_as_you_on_canopy import _chat_turn, w  # noqa: F401 — the fixture
 
@@ -117,7 +122,7 @@ def test_work_of_nobodys_carried_on_is_still_not_a_persons(w):  # noqa: F811
 
 @pytest.mark.parametrize("sent_by", ["a late restore", "late clones"])
 def test_a_turn_canopy_writes_for_a_handoff_is_not_that_person_speaking(w, sent_by, monkeypatch):  # noqa: F811
-    from apps.canopy_sessions.models import HandoffArchive, SessionHandoff
+    from apps.canopy_sessions.models import HandoffArchive
     from apps.harness.models import RunnerLeave
 
     session, turn = _limited(w)
@@ -152,6 +157,42 @@ def test_whoever_asks_for_the_repeat_never_clears_who_wrote_it(w):  # noqa: F811
     assert held == {turn_mode.HELD_TO: "an-earlier-turn", "acts_as": "viewer"}
 
 
+@pytest.mark.parametrize("key", repeat.CANOPY_CARRIED)
+def test_repeating_a_turn_canopy_wrote_before_it_was_marked_marks_it(w, key):  # noqa: F811
+    _session, turn = _limited(w, origin_ref={key: "x"})
+    assert repeat.again(turn)[0].written_by == who.BY_CANOPY
+
+
+def test_a_move_is_not_the_person_speaking_and_is_still_their_work(w):  # noqa: F811
+    session, turn = _limited(w, origin_ref={})
+    _end(turn)
+    RunnerBinding.objects.create(session=session, runner=w["box"], session_key="k")
+    target = Runner.objects.create(name="box-2", kind=Runner.CLOUD, owner=w["jj"], workspace=w["ws"],
+                                   host="box-2", capabilities={"sessions": True, "claude_code": True},
+                                   last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
+    placement.transfer_session(session=session, placement=str(target.pk), brief="go on", user=w["jj"],
+                               initiator=who.for_user(w["jj"], via="transfer", assurance=who.SESSION))
+    h = SessionHandoff.objects.get(session=session)
+    moved = h.turn or handoff.settle(h).turn
+    assert who.written_by(moved) == who.BY_CANOPY and not act_as.attended_by(moved, w["jj"], live=False)
+    assert Turn.objects.filter(staleness.person_turn_q(), pk=moved.pk).exists()
+
+
+def test_a_close_out_neither_clears_nor_sets_what_canopy_decided(w):  # noqa: F811
+    """The report is the agent's, `origin_ref` included."""
+    session, turn = _limited(w)
+    login = box_login(w, turn)
+    said = dict.fromkeys(LIMITS) | {"on_behalf_of": {"user_id": w["col"].pk}, "kind": "huddle_round"}
+    for session_id, named in (("c1", {"turn_id": str(turn.pk)}), ("c2", {})):
+        sent = Client().post("/api/agents/hal/turns/", json.dumps({
+            "cli_session_id": session_id, "title": "t", "origin_ref": said, **named}),
+            content_type="application/json", **bearer_headers(login))
+        assert sent.status_code in (200, 201), sent.content
+    turn.refresh_from_db()
+    assert turn.origin_ref == {**LIMITS, "kind": "huddle_round"}
+    assert Turn.objects.get(cli_session_id="c2").origin_ref == {"kind": "huddle_round"}
+
+
 # --- every place that starts a turn out of another one ---------------------------------------
 
 STARTS = {"enqueue_turn", "send_from", "send_message", "_send"}
@@ -178,6 +219,52 @@ NOT_A_REPEAT = {
 }
 
 
+#: These write `origin_ref` on a turn that exists, or make a turn without `enqueue_turn`; each, and why nothing is lost.
+WRITES_REF = {
+    "apps/agents/proposals.py::propose_task": "a board task, not a turn",
+    "apps/contacts/services.py::_scrub_contact_turns": "an erased contact's turns, with no words left to run",
+    "apps/canopy_sessions/content_deletion.py::_scrub_turns": "a deleted conversation takes no more turns",
+    "apps/canopy_sessions/faults.py::_resume": "adds a key", "apps/canopy_sessions/faults.py::retry": "adds a key",
+    "apps/harness/agent_report.py::upsert_turn": "the agent's keys, less NOT_THE_REPORTS",
+    "apps/harness/channels/email.py::refused_email_turn": "a refused message, never run",
+    "apps/harness/claim.py::claim_next_turn": "lowers the role",
+    "apps/harness/dispatch_approval.py::withdraw": "stops the yes it carries",
+    "apps/harness/local_turns.py::open_turn": "the person's own local turn",
+    "apps/harness/mail_coalesce.py::_fold_into": "adds a later message, which `person_wrote` then tells apart",
+    "apps/harness/services.py::_apply_capability": "adds a key", "apps/harness/services.py::_back_in_queue": "adds a key",
+    "apps/harness/services.py::enqueue_turn": "the one place turns are made",
+    "apps/harness/services.py::finish_turn": "adds a key", "apps/harness/services.py::requeue_capped_session": "adds a key",
+    "apps/host_grants/kept_questions.py::_ask_one": "removes its own key",
+    "apps/host_grants/kept_questions.py::keep": "adds a key",
+    "apps/retention/services.py::_scrub_turns": "removes `host_context`",
+}
+
+
+def _writes_ref(node) -> bool:
+    for n in ast.walk(node):
+        if isinstance(n, ast.Attribute) and n.attr == "origin_ref" and isinstance(n.ctx, ast.Store):
+            return True
+        if (isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Store) and isinstance(n.slice, ast.Constant)
+                and n.slice.value == "origin_ref"):
+            return True
+        if isinstance(n, ast.Call) and any(k.arg == "origin_ref" for k in n.keywords):
+            name = getattr(n.func, "attr", getattr(n.func, "id", ""))
+            if name in ("update", "back_in_queue") or ast.unparse(n.func) == "Turn.objects.create":
+                return True
+    return False
+
+
+@pytest.mark.guard
+def test_every_place_that_rewrites_a_turns_origin_is_listed():
+    """`origin_ref` holds what a turn is refused, so whatever writes it says here why it takes none of that away."""
+    root = Path(__file__).resolve().parents[1]
+    found = {f"{p.relative_to(root).as_posix()}::{f.name}" for p in (root / "apps").rglob("*.py")
+             if not {"tests", "migrations"} & set(p.parts)
+             for f in ast.walk(ast.parse(p.read_text()))
+             if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef) and _writes_ref(f)}
+    assert found == set(WRITES_REF)
+
+
 def _uses(path: Path):
     for node in ast.walk(ast.parse(path.read_text())):
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
@@ -187,6 +274,7 @@ def _uses(path: Path):
         yield node.name, called, read
 
 
+@pytest.mark.guard
 def test_every_place_that_starts_a_turn_out_of_another_is_listed_and_keeps_its_limits():
     """One that copies a turn's asker or words by hand forgets what the turn was refused. Get both from
     `harness/repeat.py::again`, then list the function in REPEATS; or say in NOT_A_REPEAT what it is instead."""

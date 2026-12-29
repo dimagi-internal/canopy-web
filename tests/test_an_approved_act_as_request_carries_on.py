@@ -385,6 +385,51 @@ def test_an_unreviewed_turn_someone_else_started_collects_no_reviewed_write(w, b
     assert _collect(_login(w, theirs), gid).status_code == 200
 
 
+def test_mail_others_were_folded_into_collects_no_reviewed_write(w):  # noqa: F811
+    session, gid = _reviewed_write(w)
+    turn = _chat_turn(w, session)
+    login = _login(w, turn)
+    Turn.objects.filter(pk=turn.pk).update(turn_mode="auto", origin_ref={"coalesced_messages": 1})
+    assert _collect(login, gid).status_code == 403
+
+
+@pytest.mark.parametrize("queued_by", ["the person", "another agent"])
+def test_a_message_only_waiting_on_a_laptop_says_nothing_of_what_runs_there(w, queued_by):  # noqa: F811
+    session, asked_in, login = _laptop_session(w)
+    gid = _ask(login, scope="write").json()["id"]
+    Turn.objects.filter(chat_session=session).update(turn_mode="manual", status=Turn.DONE)
+    ActAsGrant.objects.filter(pk=gid).update(status=ActAsGrant.APPROVED, scope="write", approved_at=timezone.now(),
+                                             expires_at=timezone.now() + dt.timedelta(minutes=9))
+    eva = {"written_by": {"name": "Eva", "agent": "eva"}}
+    running = _turn(w, chat_session=session, claimed_by=asked_in.claimed_by, turn_mode="auto", origin_ref=eva)
+    waiting = _turn(w, chat_session=session, claimed_by=None, status=Turn.QUEUED,
+                    origin_ref=eva if queued_by == "another agent" else {})
+    assert _collect(login, gid).status_code == 403
+    # Over, it is still what the laptop last worked on.
+    _end(running)
+    assert _collect(login, gid).status_code == 403
+    Turn.objects.filter(pk=waiting.pk).update(status=Turn.RUNNING, turn_mode="auto", origin_ref={})
+    assert _collect(login, gid).status_code == 200
+
+
+@pytest.mark.parametrize("by,status", [("a report", 403), ("canopy, about it", 200), ("the person", 200)])
+def test_a_chat_with_no_agent_collects_its_write_for_the_person_or_the_news_of_it(
+        w, attending, approve, by, status):  # noqa: F811
+    session, turn, token = _agentless_chat(w)
+    gid = _chat_ask(token, scope="write").json()["id"]
+    _end(turn)
+    approve(gid, "write")
+    if by == "canopy, about it":
+        then = _news(session).get()
+    else:
+        then = _turn(w, chat_session=session, origin_ref={
+            "written_by": {"name": "Eva", "agent": "eva"}} if by == "a report" else {})
+    Turn.objects.filter(pk=then.pk).update(status=Turn.RUNNING, claimed_by=w["box"])
+    then.refresh_from_db()
+    from apps.harness import caller_tokens
+    assert _collect(caller_tokens.mint(then, scoped=True), gid).status_code == status
+
+
 @pytest.mark.parametrize("theirs", ["the running turn", "the message typed into it"])
 def test_a_message_another_agent_typed_into_the_turn_counts(w, theirs):  # noqa: F811
     session, gid = _reviewed_write(w)
@@ -414,9 +459,12 @@ def test_the_mode_a_turn_asked_in_is_kept_with_the_request(w):  # noqa: F811
     assert not act_as.asked_under_review(ActAsGrant.objects.get(pk=gid))
 
 
-@pytest.mark.parametrize("a_report_after_it", [False, True])
+@pytest.mark.parametrize("after_it", [None, {"written_by": {"name": "Eva", "agent": "eva"}}, {"transfer_from": "box"}])
+@pytest.mark.parametrize("filed_here", [True, False])
 def test_asked_unreviewed_it_is_followed_up_reviewed_once_the_persons_newest_turn_is(
-        w, approve, a_report_after_it):  # noqa: F811
+        w, approve, after_it, filed_here):  # noqa: F811
+    if after_it and not filed_here:
+        pytest.skip("only the newest turn may merely name the conversation")
     w["hal"].turn_mode = "auto"
     w["hal"].save(update_fields=["turn_mode"])
     session = _chat(w)
@@ -424,12 +472,10 @@ def test_asked_unreviewed_it_is_followed_up_reviewed_once_the_persons_newest_tur
     Turn.objects.filter(pk=first.pk).update(turn_mode="auto")
     gid = _ask(_login(w, first), scope="read").json()["id"]
     _end(first)
-    later = _chat_turn(w, session, status=Turn.DONE)
-    Turn.objects.filter(pk=later.pk).update(turn_mode="manual")
-    if a_report_after_it:
-        report = _chat_turn(w, session, status=Turn.DONE)
-        Turn.objects.filter(pk=report.pk).update(turn_mode="auto",
-                                                 origin_ref={"written_by": {"name": "Eva", "agent": "eva"}})
+    _turn(w, status=Turn.DONE, turn_mode="manual", **(
+        {"chat_session": session} if filed_here else {"origin_ref": {"chat_session_id": str(session.pk)}}))
+    if after_it:
+        _turn(w, chat_session=session, status=Turn.DONE, turn_mode="auto", origin_ref=after_it)
     approve(gid)
     claimed = _claim(w)
     assert claimed.pk == _news(session).get().pk and claimed.turn_mode == "manual"

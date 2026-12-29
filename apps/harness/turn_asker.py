@@ -378,7 +378,7 @@ def named_conversation(turn: Turn):
         named = uuid.UUID(str(ref.get("chat_session_id") or ""))
     except ValueError:
         return None
-    person = accountable_person(turn)
+    person = accountable_person(turn) or turn.initiator_user  # one canopy cannot vouch for still ends another's
     session = Session.objects.select_related("agent").filter(pk=named).first() if person is not None else None
     return named if session is not None and access.can_write(person, session) else None
 
