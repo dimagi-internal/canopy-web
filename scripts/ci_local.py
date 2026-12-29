@@ -50,7 +50,8 @@ POSTGRES = "scripts/test_postgres.sh"
 #: Steps that only prepare GitHub's machine; `_prepare` does what is needed here.
 SETUP = {"Set up Python", "Sync dependencies", "Install dependencies", "Start PostgreSQL for the changed test files"}
 #: Steps long enough to be parts of their own: how many. The backend suite is `backend_parts`.
-PARTS = {"Guard tests": 2, "The test files this PR changed, or that read a doc it changed": 1, ONLY_ON_POSTGRES: 1}
+PARTS = {"Guard tests": 2, "The test files this PR changed, or that read a doc it changed": 1,
+         "The tests about the code this PR changed": 1, ONLY_ON_POSTGRES: 1}
 BACKEND = "Run pytest"
 #: The whole frontend suite, and into how many: one process running all of it can outgrow node's memory.
 VITEST, VITEST_PARTS = "npm run test", 3

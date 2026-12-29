@@ -2,8 +2,9 @@
 
     python3 scripts/ci_scope.py          # in Actions: writes the answers to $GITHUB_OUTPUT
     git diff --name-only --no-renames <base>...HEAD | python3 scripts/ci_scope.py --pr
-                                         # a PR's: which tests read the docs it changed (`doc_readers`),
-                                         # and which tests on a real machine it waits for (`REAL_MACHINES`)
+                                         # a PR's: which tests read the docs it changed (`doc_readers`), which
+                                         # are about the code it changed (`suites_of`, `about`), and which
+                                         # tests on a real machine it waits for (`REAL_MACHINES`)
     python3 scripts/ci_scope.py --doc-checks    # the docs' own checks, as arguments for pytest
     python3 scripts/ci_scope.py --frontend-reads    # what the frontend's code reads outside frontend/
 
@@ -24,8 +25,10 @@ import functools
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Iterable
 from fnmatch import fnmatch
 from pathlib import Path
@@ -82,6 +85,15 @@ REAL_MACHINES = {
     "windows": (*_WINDOWS_INSTALLER, "runner/canopy_runner/*", "runner/canopy_acp/*"),
     "windows_installer": _WINDOWS_INSTALLER,
 }
+#: The measured seconds of tests about its code that a PR runs, shared by four workers: about a minute and a half.
+ABOUT_SECONDS = 240
+WEIGHTS = "tests/fixtures/shard_weights.json"
+_BACKEND_TEST = re.compile(r"(?:tests|apps/[^/]+/tests)/(?:.*/)?test_[^/]*\.py")
+_SUITE_TEST = re.compile(r"((?:runner|packages|sdk)/[^/]+)/tests/(?:.*/)?test_[^/]*\.py")
+_IMPORT = re.compile(r"^\s*from ([\w.]+) import (\([^)]*\)|.+)$", re.M)
+_ROUTE = re.compile(r"^@\w+\.(?:get|post|put|patch|delete)\(\s*[\"']([^\"']+)", re.M)
+#: A file that is all guards runs on every PR already, and one that is all advisory blocks nothing.
+_RUNS_ANYWAY = re.compile(r"^pytestmark = pytest\.mark\.(guard|advisory)$", re.M)
 #: GitHub lists at most this many files in a comparison.
 MOST_FILES = 300
 
@@ -154,29 +166,96 @@ def _reads(test: str, doc: str) -> bool:
 
 def doc_readers(files: Iterable[str]) -> dict[str, list[str]]:
     """The tests whose code names a changed doc, by the folder their suite runs from ("." is the
-    backend's). A file that is all guards runs on every PR already, and one that is all advisory
-    blocks nothing, so neither is listed."""
+    backend's), those that run anyway aside."""
     docs = [f for f in files if is_doc(f)]
     found: dict[str, list[str]] = {}
     for test in _tracked() if docs else ():
         if not re.search(r"(^|/)tests/(.*/)?test_[^/]*\.py$", test) or not (ROOT / test).is_file():
             continue
         if (any(_reads(test, doc) for doc in docs)
-                and not re.search(r"^pytestmark = pytest\.mark\.(guard|advisory)$", _text(test), re.M)):
+                and not _RUNS_ANYWAY.search(_text(test))):
             separate = test.split("/")[0] in ("runner", "packages", "sdk")
             suite = test[:test.index("/tests/")] if separate else "."
             found.setdefault(suite, []).append(test.removeprefix(f"{suite}/"))
     return found
 
 
+def suites_of(files: Iterable[str]) -> list[str]:
+    """The runner and package folders whose code or tests changed, each with a suite of its own."""
+    suites = {m[1] for path in _tracked() if (m := _SUITE_TEST.fullmatch(path))}
+    return sorted(suites & {"/".join(f.split("/")[:2]) for f in files if not is_doc(f)})
+
+
+@functools.cache
+def _modules(test: str) -> frozenset[str]:
+    """Every dotted name of ours in a test file, imported or patched, and what each is part of."""
+    text = _text(test)
+    dotted = set(re.findall(r"\b(?:apps|config)(?:\.\w+)+", text))
+    dotted |= {f"{module}.{name}" for module, names in _IMPORT.findall(text) for name in re.findall(r"\w+", names)}
+    parts = [name.split(".") for name in dotted]
+    return frozenset(".".join(p[:i]) for p in parts for i in range(2, len(p) + 1))
+
+
+def _routes(path: str) -> list[re.Pattern[str]]:
+    """How a test writes the address of each route declared in a file; one that is only parameters is none."""
+    code = (ROOT / path).read_text(encoding="utf-8") if (ROOT / path).is_file() else ""
+    fixed = [[re.escape(part) for part in re.split(r"\{[^}]*\}", route.rstrip("/"))] for route in _ROUTE.findall(code)]
+    return [re.compile(r"[^/\s\"']+".join(parts) + r"(?![\w/{-])") for parts in fixed if re.search("[a-z]", "".join(parts))]
+
+
+def about(files: Iterable[str]) -> dict[str, float]:
+    """The backend tests about the changed code: they name a changed module, a route it declares or a changed
+    file, or are its app's own. The fewer tests name a thing, the more each of them is about it."""
+    tests = [t for t in _tracked() if _BACKEND_TEST.fullmatch(t) and (ROOT / t).is_file()
+             and not _RUNS_ANYWAY.search(_text(t))]
+    score: Counter[str] = Counter()
+    for f in files:
+        if is_doc(f) or "/migrations/" in f or re.search(r"(^|/)tests/", f):
+            continue
+        name = f.rpartition("/")[2]
+        groups = [[t for t in tests if name in _text(t) and _reads(t, f)]]
+        if re.fullmatch(r"(?:apps|config)/.+\.py", f):
+            module = f.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+            own = "/".join(f.split("/")[:2]) + "/tests/"
+            groups += [[t for t in tests if module in _modules(t)], [t for t in tests if t.startswith(own)],
+                       *([t for t in tests if route.search(_text(t))] for route in _routes(f))]
+        for group in groups:
+            for test in group:
+                score[test] += 1 / len(group)
+    return dict(score)
+
+
+def within(score: dict[str, float], limit: float = ABOUT_SECONDS) -> list[str]:
+    """Those that say most for their time, until `limit` seconds are full; the queue runs the rest."""
+    if not score:
+        return []
+    weights = json.loads((ROOT / WEIGHTS).read_text(encoding="utf-8"))
+    usual = statistics.median(weights.values())
+    seconds = {test: weights.get(test, usual) for test in score}
+    picked, total = [], 0.0
+    for test in sorted(score, key=lambda t: (-score[t] / (seconds[t] + 1), t)):
+        if total + seconds[test] <= limit:
+            picked.append(test)
+            total += seconds[test]
+    if len(picked) < len(score):
+        print(f"::notice::{len(score)} test files are about this change: the {len(picked)} closest to it run here, "
+              "the merge queue runs them all.")
+    return sorted(picked)
+
+
 def pr_main(files: list[str]) -> int:
     readers = doc_readers(files)
+    suites = suites_of(files)
+    backend = readers.pop(".", [])
     _answer([
         *(f"{name}={str(any(fnmatch(f, p) for f in files if not is_doc(f) for p in paths)).lower()}"
           for name, paths in REAL_MACHINES.items()),
-        f"backend={' '.join(readers.pop('.', []))}",
+        f"backend={' '.join(backend)}",
         # One "<folder> <file> <file>…" per suite, for a shell loop.
-        f"others={';'.join(' '.join([suite, *tests]) for suite, tests in sorted(readers.items()))}",
+        f"others={';'.join(' '.join([suite, *tests]) for suite, tests in sorted(readers.items()) if suite not in suites)}",
+        f"suites={' '.join(suites)}",
+        # Without those the PR's other step runs.
+        f"about={' '.join(within({t: s for t, s in about(files).items() if t not in {*files, *backend}}))}",
     ])
     return 0
 

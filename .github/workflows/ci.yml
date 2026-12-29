@@ -17,8 +17,8 @@ name: CI
 # ~6 min queue) to re-prove what the queue proves anyway. On a PR the two
 # required names are now GATES that pass on the PR-only jobs: `PR fast checks`
 # (version bumps measured against the PR base, which the queue cannot see, then
-# lint, every guard, codegen sync and the PR's changed tests) and `PR frontend
-# checks` (a type check and the tests near the PR's changes). The
+# lint, every guard, codegen sync, the PR's changed tests and those about the code it
+# changed) and `PR frontend checks` (a type check and the tests near the PR's changes). The
 # real suites run in `merge_group`. A failure there ejects the PR AND rebuilds
 # every queue entry behind it, which is why anything a PR alone can fail is
 # caught here first. `Secret scan` still runs on the PR, where it is useful
@@ -585,7 +585,9 @@ jobs:
         run: uv run --extra dev python scripts/gen_api_types.py --check
 
       # A test may read a doc: a PR that changes one runs the tests whose code names it, the
-      # runner's included. And whether it changes what is tested on a real machine: a root broker, or the runner.
+      # runner's included. The suites of the runner and package folders it changed, and the backend
+      # tests closest to the code it changed, within a time limit. And whether it changes what is
+      # tested on a real machine: a root broker, or the runner.
       - name: What this PR's changes need
         id: changes
         env:
@@ -640,17 +642,35 @@ jobs:
           done < <(echo "$OTHERS" | tr ';' '\n')
           exit $failed
 
+      # The whole suite of each folder changed, as the queue runs it: a test of the runner's size or
+      # of how it is shipped fails on a change to a file it never imports by name. canopy_listen's
+      # one extra is speech models for a Mac.
+      - name: The runner and package suites this PR changed
+        if: steps.changes.outputs.suites != ''
+        env:
+          SUITES: ${{ steps.changes.outputs.suites }}
+        run: |
+          failed=0
+          for suite in $SUITES; do
+            echo "== $suite"
+            extras=--all-extras
+            [ "$suite" != packages/canopy_listen ] || extras=
+            (cd "$suite" && uv run $extras --with pytest --with pytest-timeout --with pytest-xdist --with psutil \
+              pytest -q -n auto) || failed=1
+          done
+          exit $failed
+
       # The PR's own test files, on PostgreSQL as in the queue: SQLite would pass what the queue
       # then refuses.
       - name: Start PostgreSQL for the changed test files
-        if: steps.changed.outputs.files != ''
+        if: steps.changed.outputs.files != '' || steps.changes.outputs.about != ''
         run: >-
           docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 -v /tmp/pgsock:/var/run/postgresql
           --shm-size 1g pgvector/pgvector:pg18
           && timeout 60 bash -c 'until pg_isready -q -h localhost -U postgres; do sleep 1; done'
 
       - name: Build the test database
-        if: steps.changed.outputs.files != ''
+        if: steps.changed.outputs.files != '' || steps.changes.outputs.about != ''
         uses: ./.github/actions/postgres-test-db
         with:
           workers: "4"
@@ -667,6 +687,20 @@ jobs:
           # deselected here (the contract suite needs a live server). Not a failure.
           uv run pytest --ds=config.settings.pgtest --reuse-db --migrations -n 4 -q \
             -m "not needs_migrations and not advisory" $CHANGED || [ $? -eq 5 ]
+
+      # The other tests about the code this PR changed (scripts/ci_scope.py, `about`), so that a
+      # test nobody thought of fails here and not in the queue. The guards have run above.
+      - name: The tests about the code this PR changed
+        if: steps.changes.outputs.about != ''
+        env:
+          ABOUT: ${{ steps.changes.outputs.about }}
+          PYTHONPYCACHEPREFIX: /tmp/pycache
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
+          PG_TEST_SOCKET: /tmp/pgsock
+        run: |
+          uv run pytest --ds=config.settings.pgtest --reuse-db --migrations -n 4 -q \
+            -m "not needs_migrations and not nightly and not advisory and not guard and not slow_guard" \
+            $ABOUT || [ $? -eq 5 ]
 
       # An access rule went live before anyone had tried to get round it, and the review afterwards
       # found gaps. So a PR that adds or alters one (declared in the script) carries that review in

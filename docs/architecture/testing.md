@@ -177,6 +177,12 @@ once a day, the bytecode the suite compiles to (`.github/actions/python-bytecode
 its tests about 15 seconds sooner. The PR's `PR fast checks` runs the
 test files the PR changed on the same database, up to 60 of them; a wider sweep is left to the queue.
 
+**A PR runs the tests about the code it changed too** (`scripts/ci_scope.py`): the whole suite of each folder of
+`runner/`, `packages/` and `sdk/` it changed (`suites_of`), and the backend tests that name a changed module, a route
+it declares or a changed file, or belong to its app (`about`). Those closest to the change run first, within
+`ABOUT_SECONDS`; when more are about it, the job says so and the queue runs them all.
+To see them: `git diff --name-only origin/main...HEAD | python3 scripts/ci_scope.py --pr`.
+
 **A PR that changes a doc runs the tests that read it**, the runner's and the packages' included:
 `scripts/ci_scope.py --pr` finds the tests whose code names the doc by its path, its file name or
 a pattern. To see them: `echo docs/architecture/runner-jobs.md | python3 scripts/ci_scope.py --pr`.
