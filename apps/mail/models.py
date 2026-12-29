@@ -144,7 +144,8 @@ class MailThread(models.Model):
     """The mailbox address this thread belongs to, snapshotted from the route at creation."""
     agent_slug = models.CharField(max_length=100, blank=True, default="", db_index=True)
     """The agent whose mailbox received the thread, snapshotted at creation ("" for a
-    non-agent route), so the agent's list keeps the thread after its route is removed."""
+    non-agent route), so the agent's list keeps the thread after its route is removed. Set to
+    the agent that has the route whenever it leaves that agent (`threads.keep_holder`)."""
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     """The `thread_id` turns and agents carry."""
     subject = models.CharField(max_length=998, blank=True, default="")

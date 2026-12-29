@@ -40,3 +40,17 @@ def start(route: MailRoute, parsed, *, spam: bool = False) -> MailThread:
     return MailThread.objects.create(workspace=route.workspace, route=route, spam=spam,
                                      owner=route.forward_to if route.kind == MailRoute.FORWARD else None,
                                      subject=parsed.subject[:998])
+
+
+def keep_holder(route: MailRoute) -> None:
+    """Before an address leaves the agent that has it, for another use or for good: its threads are that agent's
+    now, not the one's it had when they began, so nobody gains them. A person's own thread stays theirs."""
+    if route.agent_id is not None:
+        slug = route.agent.slug
+        (MailThread.objects.filter(route=route, owner__isnull=True)
+         .exclude(agent_slug=slug).update(agent_slug=slug))
+
+
+def on_route_removed(sender, instance: MailRoute, **kwargs) -> None:
+    """`pre_delete`, so an address that goes with its domain or agent counts too."""
+    keep_holder(instance)
