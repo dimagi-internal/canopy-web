@@ -89,7 +89,7 @@ def _unrun_past_deadline(turn, now) -> bool:
     is not stale, however long that turn takes; once the conversation is free, its
     clock starts from when the last turn before it that ran ended (`finished_at`),
     or from when it was asked if that is later."""
-    conversation = turn.chat_session_id or turn.canopy_session_id
+    conversation = turn.home_session_id
     if not conversation:
         return True
     others = Turn.objects.filter(sensitivity.turns_of_q(conversation)).exclude(pk=turn.pk)

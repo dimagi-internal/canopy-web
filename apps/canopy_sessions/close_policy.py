@@ -157,6 +157,27 @@ def judge(session: Session) -> tuple[str, str]:
     return judging.UNSURE, outcome.why if not outcome.done else "its agent has not said it finished"
 
 
+def judge_answered_mail(session: Session) -> tuple[str, str]:
+    """`(verdict, why)` for a person's mail its agent says it finished (`staleness.answered_mail_q`), with no
+    `close_when_finished` set. INERT needs all of: its last turn was mail, ran in auto mode, ended cleanly and said
+    `finished`; nothing queued, waiting or at work under it; and its last words, readable, ask nothing. A question
+    beside a `finished` is a doubt, and stays open. Never ASKS: the person already has the reply, so there is no one
+    to hand it to."""
+    busy, last = judging.unsettled(session)
+    if busy:
+        return judging.UNSURE, busy
+    if last.origin != Turn.ORIGIN_EMAIL or last.turn_mode != "auto" or last.handback != FINISHED:
+        return judging.UNSURE, "its agent has not said it finished answering the newest email"
+    if _child_at_work(session):
+        return judging.UNSURE, "a session it started is still open"
+    text, agent_last = judging.last_words(session)
+    if not agent_last or not text:
+        return judging.UNSURE, "its last reply is not an agent's, or could not be read"
+    if judging.asks_something(text):
+        return judging.UNSURE, f"its agent said it finished, but its last words ask: {judging.asking_line(text)}"
+    return judging.INERT, "answered by email, and its agent says it finished"
+
+
 def outcome_of(session: Session) -> Outcome:
     if not session.work_kind:
         return Outcome(True, "its agent says the work is done")

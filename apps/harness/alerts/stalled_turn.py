@@ -80,7 +80,7 @@ def _held(now):
 
 
 def _session(turn: Turn):
-    return turn.chat_session or turn.canopy_session
+    return turn.home_session
 
 
 def _stamp(value) -> dt.datetime | None:

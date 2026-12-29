@@ -1,0 +1,190 @@
+"""A person's email to an agent: its agent's `finished` lands on the session it ran in, and that session closes.
+
+An email turn names two sessions: `chat_session`, the thread's anchor nobody reads (`harness.mail_anchor`), and
+`canopy_session`, the work session its runner made. The mark and the turn-end settle both read the anchor, so an
+answered email stayed on its sender's list as "your move" for a day.
+"""
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client
+from django.utils import timezone
+
+from apps.agents.models import Agent
+from apps.canopy_sessions import housekeeping, ownership
+from apps.canopy_sessions.models import Message, Session
+from apps.harness import mail_anchor, session_sync
+from apps.harness.models import Runner, Turn
+from apps.harness.schemas.turns import TurnOut
+from apps.harness.turn_close import close_turn
+from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def _settle_on(settings):
+    settings.SESSION_SETTLE_ENABLED = True
+
+THREAD = "1a2c32b76bdb2426"
+HANDBACK = "/api/canopy-sessions/lineage/handback"
+
+
+class World:
+    pass
+
+
+@built_once
+def mail():
+    w = World()
+    w.jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
+    w.login = User.objects.create_user("ada", "ada@dimagi-ai.com", "pw")
+    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=w.jj)
+    WorkspaceMembership.objects.create(user=w.jj, workspace=ws, role=WorkspaceMembership.OWNER)
+    WorkspaceMembership.objects.create(user=w.login, workspace=ws, role=WorkspaceMembership.EDITOR)
+    w.agent = Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=w.jj, user=w.login)
+    w.other = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=w.jj)
+    w.box = Runner.objects.create(
+        name="cloud-1", kind=Runner.CLOUD, workspace=ws, location=Runner.LOCAL, status=Runner.ONLINE,
+        last_heartbeat_at=timezone.now(), owner=w.jj, host="cloud-1", capabilities={"sessions": True})
+    w.anchor = session_sync.email_thread_session(w.agent, THREAD, "a problem with machine setup")
+    return w
+
+
+def _turn(w, name="m1", *, mode="auto"):
+    return Turn.objects.create(
+        chat_session=w.anchor, origin=Turn.ORIGIN_EMAIL, idempotency_key=name, status=Turn.RUNNING, turn_mode=mode,
+        claimed_by=w.box, claimed_at=timezone.now(), initiator_kind="user", initiator_user=w.jj,
+        origin_ref={"thread_id": THREAD})
+
+
+def _record(w, turn):
+    return session_sync.record_session(w.agent, THREAD, runner=w.box, session_key="05c619da", title="Setup",
+                                       turn=turn).session
+
+
+def _say(w, turn, kind="finished"):
+    c = Client()
+    c.force_login(w.login)
+    return c.post(HANDBACK, {"kind": kind, "turn_id": str(turn.pk)}, content_type="application/json")
+
+
+def _reply(work, text="Live and sent."):
+    at = work.messages.count()
+    Message.objects.create(session=work, role=Message.USER, plaintext="/ada:turn", turn_index=at)
+    Message.objects.create(session=work, role=Message.ASSISTANT, plaintext=text, turn_index=at + 1)
+
+
+def _end(capture, turn):
+    with capture(execute=True):
+        assert close_turn(turn, Turn.DONE, "done", from_states=[Turn.RUNNING])
+
+
+def _status(session):
+    session.refresh_from_db()
+    return session.status
+
+
+def test_an_answered_email_closes_when_the_turn_ends(mail, django_capture_on_commit_callbacks):
+    turn = _turn(mail)
+    work = _record(mail, turn)
+    r = _say(mail, turn)
+    assert r.status_code == 200, r.content
+    assert r.json()["session_id"] == str(work.pk)
+    work.refresh_from_db()
+    mail.anchor.refresh_from_db()
+    turn.refresh_from_db()
+    assert (work.handback, mail.anchor.handback, turn.handback) == ("finished", "", "finished")
+
+    _reply(work)
+    assert _status(work) == Session.ACTIVE
+    _end(django_capture_on_commit_callbacks, turn)
+    assert _status(work) == Session.ARCHIVED and work.reap_state == ownership.SETTLED
+    assert ownership.log_of(work)[-1]["reason"] == "answered by email, and its agent says it finished"
+    # An archive sends no close signal: the anchor, never listed, follows on its own sweep.
+    assert mail_anchor.sweep() == [mail.anchor.pk]
+
+
+def test_new_mail_reopens_it_and_the_old_finished_does_not_close_it_again(mail, django_capture_on_commit_callbacks):
+    first = _turn(mail)
+    work = _record(mail, first)
+    _say(mail, first)
+    _reply(work)
+    _end(django_capture_on_commit_callbacks, first)
+    assert _status(work) == Session.ARCHIVED
+
+    second = _turn(mail, "m2")
+    assert _record(mail, second).pk == work.pk
+    assert _status(work) == Session.ACTIVE
+    _reply(work, "Looked again.")
+    _end(django_capture_on_commit_callbacks, second)     # said nothing this time
+    assert _status(work) == Session.ACTIVE
+
+
+def test_a_mark_before_the_session_is_known_is_told_to_try_again(mail):
+    turn = _turn(mail)
+    r = _say(mail, turn)
+    assert r.status_code == 409, r.content
+    mail.anchor.refresh_from_db()
+    assert mail.anchor.handback == ""
+
+
+def test_the_mark_never_lands_on_another_agents_session(mail):
+    turn = _turn(mail)
+    theirs = Session.objects.create(agent=mail.other, workspace=mail.other.workspace, title="hal's")
+    Turn.objects.filter(pk=turn.pk).update(canopy_session=theirs)
+    assert _say(mail, turn).status_code in (403, 404)
+    theirs.refresh_from_db()
+    assert theirs.handback == ""
+
+
+def _chatted(w, work, turn):
+    Turn.objects.create(chat_session=work, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, idempotency_key="chat",
+                        status=Turn.DONE, turn_mode="auto", claimed_by=w.box, initiator_kind="user",
+                        initiator_user=w.jj, rides_turn=turn)
+    Turn.objects.filter(idempotency_key="chat").update(created_at=turn.created_at - dt.timedelta(minutes=1))
+
+
+def _child(w, work, turn):
+    Session.objects.create(agent=w.other, workspace=work.workspace, title="child", parent_session=work,
+                           ownership=ownership.MANAGED)
+
+
+def _keep_open(w, work, turn):
+    Session.objects.filter(pk=work.pk).update(close_when_finished=False)
+
+
+@pytest.mark.parametrize("said,words,mode,also", [
+    ("", "Live and sent.", "auto", None),
+    ("asks", "Live and sent.", "auto", None),
+    ("finished", "Live and sent. Shall I roll it out everywhere?", "auto", None),
+    ("finished", "The draft is ready.", "manual", None),
+    ("finished", "Live and sent.", "auto", _chatted),
+    ("finished", "Live and sent.", "auto", _child),
+    ("finished", "Live and sent.", "auto", _keep_open),
+], ids=["said-nothing", "asks", "finished-with-a-question", "manual", "person-chatted", "child-at-work", "set-open"])
+def test_what_keeps_an_emailed_session_open(mail, django_capture_on_commit_callbacks, said, words, mode, also):
+    turn = _turn(mail, mode=mode)
+    work = _record(mail, turn)
+    if said:
+        assert _say(mail, turn, said).status_code == 200
+    _reply(work, words)
+    if also:
+        also(mail, work, turn)
+    _end(django_capture_on_commit_callbacks, turn)
+    assert _status(work) == Session.ACTIVE
+    [row] = housekeeping.settle(dry_run=False, session_ids=[work.pk])
+    assert row.action in (housekeeping.SKIPPED, housekeeping.LEFT_OPEN) and _status(work) == Session.ACTIVE
+
+
+def test_a_mail_turn_names_and_links_the_session_it_ran_in(mail):
+    turn = _turn(mail)
+    work = _record(mail, turn)
+    turn.refresh_from_db()
+    assert (turn.home_session, turn.home_session_id) == (work, work.pk)
+    assert TurnOut.resolve_canopy_session_id(turn) == work.pk
+    assert TurnOut.resolve_canopy_session_url(turn).endswith(f"/w/w1/sessions/{work.pk}")
