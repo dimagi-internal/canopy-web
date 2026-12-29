@@ -20439,6 +20439,8 @@ def _conclude_adopted(runner_id, turn_id, turn, state, ok, text, cli_session_id,
         body = {"status": finish, "result_note": _result_note(text, turn)}
         if cli_session_id:
             body["session_key"] = cli_session_id
+        if state.get("loaded_plugins"):
+            body["loaded_plugins"] = state["loaded_plugins"]
         fstatus, _ = _post_finish(turn_id, body)
         _update_turn_state(turn_id, reported=True)
         _lifecycle(turn_id, "reported", status=finish, http=fstatus, agent=slug,
@@ -20669,6 +20671,8 @@ def _run_turn(runner_id: str, turn: dict) -> None:
             if not job:
                 # After the claim installed the pulled clone, before Claude starts.
                 _note_loaded_plugins(turn_id, lean=bool(_TURN_ENV.lean))
+                # Kept with the turn too: a daemon that takes it over after a restart has no memory of it.
+                _update_turn_state(turn_id, loaded_plugins=_LOADED_PLUGINS.get(turn_id) or {})
             if _TURN_ENV.lean:
                 _lifecycle(turn_id, "prepared", lean=True, secs=round(time.time() - prep_started, 2))
         except AgentNotHere as exc:
