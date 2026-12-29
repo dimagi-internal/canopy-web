@@ -136,7 +136,7 @@ def decide(request_id: int, user, decision: str, *, comment: str = "", via: str 
         raise ApprovalError("decision must be approve or decline", 422)
     if not getattr(user, "is_authenticated", False):
         raise ApprovalError("sign in to decide this", 401)
-    settle(request_id)  # one past its time, or whose subject is gone, closes here, whoever presses what
+    settle(request_id)  # one past its time, or that lapsed, closes here, whoever presses what
     with transaction.atomic():
         req = ApprovalRequest.objects.select_for_update(of=("self",)).select_related("workspace").filter(
             pk=request_id).first()
@@ -295,25 +295,21 @@ def _expire(req: ApprovalRequest, why: str | None) -> None:
 def _lapsed(req: ApprovalRequest) -> str | None:
     try:
         k, p = kinds.parse(req.kind, req.params)
+        return k.lapsed(p)
     except kinds.KindError:
-        return None  # a kind or params this version does not know, perhaps the next one does
-    try:
-        if (why := k.lapsed(p)) is None:
-            k.describe(p)
-        return why
-    except kinds.KindError as exc:  # what it names is gone
-        return str(exc)
+        return None
 
 
 def expire_due(now=None) -> int:
-    """Close every pending request past its time, or that can no longer be done (`_lapsed`).
+    """Close every pending request past its time, or whose kind says it lapsed (`Kind.lapsed`).
     Returns how many."""
     now = now or timezone.now()
     n = 0
     due: dict[int, str | None] = dict.fromkeys(
         ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, expires_at__lte=now)
         .values_list("pk", flat=True)[:100])
-    for r in ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING).exclude(pk__in=due).iterator():
+    lapsing = [k.slug for k in kinds.all_kinds() if type(k).lapsed is not kinds.Kind.lapsed]
+    for r in ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, kind__in=lapsing).exclude(pk__in=due)[:100]:
         why = _lapsed(r)
         if why is not None:
             due[r.pk] = why

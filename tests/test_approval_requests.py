@@ -740,14 +740,6 @@ def test_a_role_change_for_somebody_who_left_closes_and_says_why(world, pushes):
     assert services.expire_due() == 1 and ApprovalRequest.objects.get(pk=pk).status == "expired"
 
 
-def test_a_request_whose_agent_is_gone_closes_when_somebody_decides_it(world, pushes):
-    card = file(world, {"kind": "agent.outbound", "params": {"agent": "hal", "action": "send", "what": "a note"}})
-    Agent.objects.filter(slug="hal").update(slug="hal-renamed")
-    r = _post(_client(world["alice"]), f"/api/approvals/{card['id']}/decide", {"decision": "decline"})
-    assert r.json()["status"] == "expired" and "no agent" in r.json()["outcome"], r.content
-    assert ApprovalRequest.objects.get(pk=card["id"]).status == "expired"
-
-
 def test_a_late_decision_closes_the_request_as_expired(world, pushes):
     card = file(world)
     ApprovalRequest.objects.filter(pk=card["id"]).update(expires_at=timezone.now() - timezone.timedelta(hours=1))
@@ -793,9 +785,35 @@ def test_an_agents_login_is_never_who_could_have_approved(world):
     assert "closed" not in file(world, other, expect=422, as_user=world["wouter"])["detail"]
 
 
-def test_a_request_whose_agent_is_gone_closes_with_nobody_pressing(world, pushes):
-    card = file(world, {"kind": "agent.outbound", "params": {"agent": "hal", "action": "send", "what": "a note"}})
-    assert services.expire_due() == 0
+def test_what_may_come_back_keeps_a_request_waiting(world, pushes):
+    """A renamed agent, or a member whose account is closed for now, is no reason to close what waits."""
+    wsvc.ensure_member(world["connect"], world["wouter"], WorkspaceMembership.VIEWER)
+    send = file(world, {"kind": "agent.outbound", "params": {"agent": "hal", "action": "send", "what": "a note"}})
+    role = file(world, {"kind": "workspace.member.set_role", "idempotency_key": "r", "params": {
+        "workspace": "connect", "email": "wouter@dimagi.com", "role": "editor"}})
     Agent.objects.filter(slug="hal").update(slug="hal-renamed")
-    assert services.expire_due() == 1
-    assert "no agent" in cards.outcome_line(ApprovalRequest.objects.get(pk=card["id"]))
+    get_user_model().objects.filter(pk=world["wouter"].pk).update(is_active=False)
+    assert services.expire_due() == 0
+    Agent.objects.filter(slug="hal-renamed").update(slug="hal")
+    get_user_model().objects.filter(pk=world["wouter"].pk).update(is_active=True)
+    alice = _client(world["alice"])
+    for card in (send, role):
+        assert _post(alice, f"/api/approvals/{card['id']}/decide", {"decision": "approve"}).json()["status"] == "done"
+
+
+def test_a_role_change_for_somebody_who_changed_their_address_says_that(world, pushes):
+    from allauth.account.models import EmailAddress
+    wsvc.ensure_member(world["connect"], world["wouter"], WorkspaceMembership.VIEWER)
+    card = file(world, {"kind": "workspace.member.set_role", "params": {
+        "workspace": "connect", "email": "wouter@dimagi.com", "role": "editor"}})
+    EmailAddress.objects.create(user=world["wouter"], email="wouter@dimagi.com", verified=True, primary=False)
+    get_user_model().objects.filter(pk=world["wouter"].pk).update(email="wout.new@dimagi.com")
+    r = _post(_client(world["alice"]), f"/api/approvals/{card['id']}/decide", {"decision": "decline"})
+    assert "another address of a member" in r.json()["outcome"] and "wout.new" not in r.json()["outcome"]
+
+
+def test_judging_a_closed_account_never_opens_it_for_the_rest_of_the_request(world):
+    from apps.approvals import authority
+    alice = world["alice"]
+    alice.is_active = False
+    assert authority.as_if_open(alice).is_active and alice.is_active is False

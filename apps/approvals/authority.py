@@ -1,6 +1,8 @@
 """Who holds the authority a request needs — asked of the kind, never of the requester."""
 from __future__ import annotations
 
+import copy
+
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 
@@ -26,10 +28,11 @@ CLOSED = "their canopy account is closed"
 
 
 def as_if_open(user):
-    """`user`, whose account is closed, to be judged as if it were not: some kinds refuse a closed account themselves.
-    Only to say why; never saved, never let in."""
-    user.is_active = True
-    return user
+    """A copy of `user`, whose account is closed, to be judged as if it were not: some kinds refuse a closed account
+    themselves. Only to say why. A copy, because `user` may be shared with whatever else reads this request's people."""
+    judged = copy.copy(user)
+    judged.is_active = True
+    return judged
 
 
 def _closed_accounts(email: str) -> list:

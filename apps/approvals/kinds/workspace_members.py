@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Literal
 
+from django.contrib.auth import get_user_model
+
 from apps.common.schemas import StrictModel
 from apps.workspaces import invites, notifications
 from apps.workspaces import permissions as perms
@@ -129,11 +131,12 @@ class WorkspaceMemberSetRole(Kind):
             scopes=[f"workspace:{ws.slug}"], about_email=email)
 
     def lapsed(self, p: SetRoleParams) -> str | None:
+        """Only somebody who left. A closed account may be opened again, and its membership is still there."""
         email = _email(p.email)
-        target = user_by_email(email)
-        if target is not None and wsvc.member_role(target, p.workspace) is not None:
+        accounts = get_user_model().objects.filter(email__iexact=email)
+        if any(wsvc.member_role(u, p.workspace) is not None for u in accounts):
             return None
-        return f"{email} is no longer a member of {p.workspace}"
+        return other_address_of_member(email, p.workspace) or f"{email} is no longer a member of {p.workspace}"
 
     def cannot_work(self, p: SetRoleParams) -> str:
         target = user_by_email(_email(p.email))
