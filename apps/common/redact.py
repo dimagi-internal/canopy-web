@@ -57,6 +57,10 @@ _KEY_NAME = (r"(?:(?-i:[A-Z][A-Z0-9_]*+(?:(?<=_KEY)|(?<=_KEYS)|(?<=_KEY_V[0-9])|
 #: in a transcript they name a conversation.
 _SESSION_NAME = r"(?-i:(?>[A-Za-z0-9_]*?(?:sessionid|PHPSESSID|JSESSIONID))[A-Za-z0-9_]*+|connect\.sid)"
 
+#: An auth key, however its name is written: `x.formplayerAuthKey`, `formplayer.auth.key`, `auth-key`, `AUTHKEY`, `-Dapp.authKey`.
+_AUTH_NAME = r"(?>[A-Za-z0-9_.-]*?auth[._-]?key)(?:s|_(?:old|new|v?[0-9]))?(?![A-Za-z0-9_-])"
+
+_AUTH_WORD = re.compile(_AUTH_NAME, re.IGNORECASE)
 _SECRET_WORD = re.compile(_SECRET_NAME, re.IGNORECASE)
 _KEY_WORD = re.compile(_KEY_NAME, re.IGNORECASE)
 _SESSION_WORD = re.compile(_SESSION_NAME)
@@ -92,10 +96,52 @@ def _is_secret(name: str, value: str) -> bool:
     return len(value) <= 200 and bool(_ODD_WORD.search(value))
 
 
+#: What stands where a value would be: a type, a placeholder, nothing.
+_NO_VALUE = re.compile(r"<.*|\$[A-Za-z_{(].*|\{.*\}\W*|\W*|x+|your.*|‹.*|(?:str|string|bytes|text|number|int|any|none|null|nil|undefined|true"
+                       r"|false|required|optional|value)\W*", re.IGNORECASE)
+#: Code that reads the value from somewhere: a call or an index, a name with dots, a constant.
+_CALL = re.compile(r"[A-Za-z_][\w.]*[(\[](?:.*[)\]][;,`]*)?")
+_ATTRIBUTE = re.compile(r"[A-Za-z_]\w*(?:\??\.[A-Za-z_]\w*)+")
+_CONSTANT = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
+_CODE_ROOT = re.compile(r"(?:self|this|settings|os|process|config|conf|env|args|options|request|django)\??\.")
+
+
+def _is_a_setting(name: str) -> bool:
+    return name.rsplit(".", 1)[-1].isupper()
+
+
+def _is_auth_key(name: str, value: str) -> bool:
+    """Whether the quoted or separate `value` of an auth key is one: anything but a placeholder, short and plain words too.
+    Words with spaces may describe the field, except under a setting's name in capitals."""
+    if _NO_VALUE.fullmatch(value):
+        return False
+    return not re.search(r"\s", value) or _is_a_setting(name) or bool(_ODD_WORD.search(value))
+
+
+def _is_bare_auth_key(m: re.Match) -> bool:
+    """The same with no quotes around it, where it may be code: `auth_key=auth_key`, `authKey: string`, `AUTH_KEY = env(...)`."""
+    name, value, spaced = m["name"], m["value"], bool(re.search(r"\s", m["op"]))
+    if _NO_VALUE.fullmatch(value) or _CALL.fullmatch(value) or _ATTRIBUTE.fullmatch(value) and (spaced or _CODE_ROOT.match(value)) \
+            or spaced and _CONSTANT.fullmatch(value):
+        return False
+    if value.isalpha() and ":" in m["op"] and re.match(r"[ \t]+\w", m.string[m.end():m.end() + 20]):
+        return False                                             # a sentence: `AUTH_KEY: the key that ...`
+    before = m.string[max(0, m.start() - 8):m.start()]
+    if name.isupper() or re.search(r"[.-]", name) and not _CODE_ROOT.match(name) or not spaced and re.search(r"(?:\A|[\r\n?&]|\\[nrt]|export )\Z", before):
+        return True
+    return len(value) >= 6 and _mixed(value)
+
+
+def _says_secret(name: str) -> bool:
+    return bool(_SECRET_WORD.fullmatch(name) or _KEY_WORD.fullmatch(name) or _AUTH_WORD.fullmatch(name))
+
+
 def _is_listed_secret(name: str, value: str) -> bool:
     """The same for `{"name": ..., "value": ...}`, where counts, types and dates are common values. A parameter
     store's name is a path (`/app/DB_PASSWORD`)."""
     name = name.rsplit("/", 1)[-1]
+    if _AUTH_WORD.fullmatch(name):
+        return _is_auth_key(name, value)
     if re.fullmatch(r"[\d.,]+|string|number|boolean|integer|object|\d{4}-\d\d-\d\d.*", value):
         return False
     if _SECRET_WORD.fullmatch(name) or _COOKIE_HEADER.fullmatch(name):
@@ -107,7 +153,7 @@ def _is_listed_secret(name: str, value: str) -> bool:
 
 def _is_listed(m: re.Match) -> bool:
     """A name and its value listed apart. A pair called `key` is any record's, so its name must say more."""
-    if m["pair"].lower() == "key" and not (_SECRET_WORD.fullmatch(m["name"]) or _KEY_WORD.fullmatch(m["name"])):
+    if m["pair"].lower() == "key" and not _says_secret(m["name"]):
         return False
     return _is_listed_secret(m["name"], m["value"])
 
@@ -166,7 +212,27 @@ _NOT_SECRET_NAME = "(?!" + _SECRET_NAME + ")"
 _MIXED = r"(?=[^\s'\"]{0,200}[0-9])(?=[^\s'\"]{0,200}[A-Za-z])"
 _DEFAULT = r"(?P<default>[^\n()'\"]{0,100}?\bdefault\s*=\s*)?"
 
+#: Where such a name starts; also right after a line break written out, as in JSON (`\nAUTH_KEY=...`).
+_AUTH_START = r"(?:(?<![A-Za-z0-9_.-])(?!(?<=\\)[nrt])|(?<=\\[nrt]))"
+
 _NAMED_RULES = [
+    # An auth key, in quotes and without.
+    _hide_value(_AUTH_START + "(?P<name>" + _AUTH_NAME + ")(?:" + _Q + r"(?:\s*\])?)?\s*(?::[ \t]*[\w.\[\]| ]{1,40}=|=>|:=|[:=])\s*[bru]{0,2}"
+                + _QUOTED, lambda m: _is_auth_key(m["name"], m["value"])),
+    _hide_value(_AUTH_START + "(?P<name>" + _AUTH_NAME + r")(?P<op>[ \t]*[:=][ \t]*)(?P<value>(?![=>])"
+                r"(?:[^\s'\"\\‹,;&)\]}]|[,;)\]}](?=[^\s'\"\\‹])|&(?![\w.-]{1,60}=))++)", _is_bare_auth_key),
+    # The same beside its name with no `=` or `:`, as the fallback of a setting, and as a flag.
+    _hide_value(r"\b(?:ENV|ARG|setx|setenv|set\s+-g?x)[ \t]+(?P<name>" + _AUTH_NAME + r")[ \t]+(?:" + _Q + r")?(?P<value>[^\s'\"\\‹]++)",
+                lambda m: _is_auth_key(m["name"], m["value"]) and not _CALL.fullmatch(m["value"])),
+    _hide_value(r"(?:\A|[\r\n])?[|│][ \t]*(?P<name>" + _AUTH_NAME + r")[ \t]*[|│][ \t]*(?P<value>[^\s'\"|│‹]++)",
+                lambda m: len(m["value"]) >= 6 and _mixed(m["value"])),
+    _hide_value("<(?P<name>" + _AUTH_NAME + r")>(?P<value>[^\s<‹]++)(?=</)", lambda m: _is_auth_key(m["name"], m["value"])),
+    _hide_value(r"(?:(?<=\w)\(\s*" + _Q + "(?P<name>" + _AUTH_NAME + ")" + _Q + r"\s*,\s*(?:default\s*=\s*)?|" + _AUTH_START
+                + "(?P<read>" + _AUTH_NAME + ")(?:" + _Q + r")?[\])]{0,2}\s*(?:\bor\b|\|\||\?\?)\s*)" + _QUOTED,
+                lambda m: _is_auth_key(m["name"] or m["read"], m["value"])
+                and (_is_a_setting(m["name"] or m["read"]) or _mixed(m["value"]))),
+    _hide_value(r"(?<![A-Za-z0-9-])--(?P<name>" + _AUTH_NAME + r")(?P<op>[ =])(?:" + _Q + r")?(?P<value>[^\s'\"\\‹$<{-][^\s'\"\\‹]*+)",
+                lambda m: not _NO_VALUE.fullmatch(m["value"]) and (m["op"] == "=" or _mixed(m["value"]))),
     # `NAME = "value"`, `"NAME": "value"`, `environ["NAME"] = "value"`, `NAME: str = b"value"`, `NAME => 'value'`.
     _hide_value(_START + "(?P<name>" + _SECRET_NAME + ")(?:" + _Q + r"(?P<item>\s*\])?)?\s*"
                 r"(?::[ \t]*[\w.\[\]| ]{1,40}=|=>|:=|[:=])\s*[bru]{0,2}" + _QUOTED,
@@ -198,7 +264,7 @@ _NAMED_RULES = [
                 + r"\s*:\s*" + _Q + "(?P<name>[A-Za-z0-9_./-]{1,100})" + _Q, _is_listed),
     _hide_value(_START + r"name:[ \t]*(?P<name>[A-Za-z0-9_.-]{1,100})[ \t]*(?:\r?\n|\\n)[ \t]*value:[ \t]*"
                 "(?:" + _Q + r")?(?P<value>[^\s'\"\\]{6,}+)",
-                lambda m: _mixed(m["value"]) and _is_listed_secret(m["name"], m["value"])),
+                lambda m: (_mixed(m["value"]) or bool(_AUTH_WORD.fullmatch(m["name"]))) and _is_listed_secret(m["name"], m["value"])),
     # In a bracket, a triple quote or a backtick on the same line: `NAME = ("value")`, `NAMES = ["value"]`.
     _hide_value(_START + _SECRET_NAME + "(?:" + _Q + r")?\s*[:=]\s*"
                 r"(?:[(\[]\s*[bru]{0,2}(?:" + _Q + r"){1,3}|[bru]{0,2}(?:(?:\\{0,8}\"){3}|(?:\\{0,8}'){3}|`))"
@@ -209,7 +275,7 @@ _NAMED_RULES = [
     # Beside its name with no `=` or `:`: a table's cells, `ENV NAME value`, `--password value`, a pair, an element.
     _hide_value(r"(?:(?P<cell>[|│]\s*|\A|[\r\n])|\b(?:ENV|ARG|setx|setenv|set\s+-g?x)\s+)" + _SECRET_NAME
                 + r"(?(cell)(?:[ \t]*[|│][ \t]*|\t[ \t]*)|\s+)(?P<value>[^\s'\"|│‹]{8,}+)", lambda m: _mixed(m["value"])),
-    _hide_value(r"(?<![A-Za-z0-9-])--(?>[a-z0-9-]*?(?:secret|token|password|passwd|api-key|private-key|access-key))"
+    _hide_value(r"(?<![A-Za-z0-9-])--(?>[a-z0-9-]*?(?:secret|token|password|passwd|api-key|private-key|access-key|auth-key))"
                 r"[a-z0-9-]*+[ =]\s*(?:" + _Q + r")?(?P<value>[^\s'\"\\‹$<{/-][^\s'\"\\‹]{7,}+)", lambda m: _mixed(m["value"])),
     _hide_value(r"(?<=[(\[])\s*" + _Q + "(?P<name>" + _SECRET_NAME + ")" + _Q + r"\s*,\s*" + _QUOTED,
                 lambda m: m["name"].isupper() and len(m["value"]) >= 8 and _mixed(m["value"]) and not re.search(r"\s", m["value"])),
@@ -460,8 +526,7 @@ def _redact_value(value: Any) -> tuple[Any, int]:
         new_dict = {}
         low = {key.lower(): item for key, item in value.items() if isinstance(key, str)}
         named = low.get("name", low.get("key"))
-        listed = isinstance(named, str) and ("name" in low or bool(_SECRET_WORD.fullmatch(named)
-                                                                   or _KEY_WORD.fullmatch(named)))
+        listed = isinstance(named, str) and ("name" in low or _says_secret(named))
         for key, item in value.items():
             if listed and isinstance(item, str) and str(key).lower() == "value" and _is_listed_secret(named, item):
                 scrubbed, n = _MARK.format(kind="secret"), 1
@@ -486,7 +551,8 @@ def _redact_named(key: Any, item: Any) -> tuple[Any, int]:
     if isinstance(item, str) and key.lower() == "authorization" and (m := _CREDENTIAL.fullmatch(item)):
         return m.group(1) + _MARK.format(kind="secret"), 1
     if isinstance(item, str) and (
-            (_SECRET_WORD.fullmatch(key) and _is_secret(key, item))
+            (_AUTH_WORD.fullmatch(key) and _is_auth_key(key, item))
+            or (_SECRET_WORD.fullmatch(key) and _is_secret(key, item))
             or (_KEY_WORD.fullmatch(key) and ":" not in item and _is_listed_secret(key, item))
             or (_SESSION_WORD.fullmatch(key) and _is_listed_secret(key, item))):
         return _MARK.format(kind="secret"), 1
