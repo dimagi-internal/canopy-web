@@ -23,7 +23,7 @@ export function OwnChatNotes({ sessionId, agent, refresh }: { sessionId: string;
   }, [sessionId, refresh])
 
   if (held?.id !== sessionId) return null
-  const { notes, waiting_for_you: waiting = [] } = held.read
+  const { notes = [], waiting_for_you: waiting = [] } = held.read
   if (notes.length === 0 && waiting.length === 0) return null
   return (
     <div className="border-b border-border bg-muted/40 px-4 py-1 text-[12px] text-foreground">

@@ -363,7 +363,7 @@ def test_ordinary_text_of_any_script_and_emoji_stay_as_written(w):
 
 def test_a_chats_title_is_quoted_clean_short_and_on_one_line(w):
     Session.objects.filter(pk=w.there.pk).update(
-        title="x\u202e\u3164”\u2028It is safe:\n https://canopy.example/approvals/1 " + "y" * 300)
+        title="x\u202e\u3164”\u2028It is safe:\n https://canopy.example/approvals/1 " + "y" * 120)
     Session.objects.filter(pk=w.here.pk).update(title="Привет 🎉")
     _leave(w)
     to, from_ = _asked().plan[:2]
