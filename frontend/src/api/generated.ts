@@ -22397,8 +22397,9 @@ export interface paths {
          *     a 409 there, since nobody would hear it.
          *
          *     409 for a session that was not started from another conversation, or whose
-         *     parent is closed, or for your own turn while canopy does not know its session yet (try
-         *     again shortly); 403 for someone who may not write in the parent.
+         *     parent is closed, for a session that was closed and that somebody else than its parent then
+         *     wrote in (answer them there; its parent is told again once it writes in it), or for your
+         *     own turn while canopy does not know its session yet (try again shortly); 403 for someone who may not write in the parent.
          *     Naming no session (`turn_id` or `session_id`) is a 422.
          */
         readonly post: operations["report_back_to_parent"];

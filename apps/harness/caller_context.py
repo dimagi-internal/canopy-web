@@ -580,11 +580,17 @@ def build(turn, *, reader_user=None) -> dict:
     }
 
 
+#: Said to the agent of a managed child that somebody else took up after it was closed (`canopy_sessions.reopened`).
+_TAKEN_UP = ("The conversation this came from closed this session, and somebody else has written in it since: that "
+             "conversation is not told of the work now. Answer whoever wrote in your reply here, put your questions "
+             "to them, and do not report back.")
+
+
 def _managed_child(turn) -> dict | None:
     """The turn's session says whether it is a managed child. A dispatched turn is claimed before its
     runner makes the session, so until then the turn's own declaration answers, which the session is
     born with (`ownership.adopt_from_turn`)."""
-    from apps.canopy_sessions import ownership  # noqa: PLC0415 — harness ↛ canopy_sessions at import
+    from apps.canopy_sessions import ownership, reopened  # noqa: PLC0415 — harness ↛ canopy_sessions at import
 
     session = getattr(turn, "chat_session", None) or getattr(turn, "canopy_session", None)
     if (session or turn).ownership != MANAGED:
@@ -596,7 +602,8 @@ def _managed_child(turn) -> dict | None:
         "parent_session_id": str(parent_id) if parent_id else None,
         "owner_agent": owner.slug if owner is not None else None,
         "reported_back": session is not None and session.reported_back_at is not None,
-        "report_back": ("You own this work to done, and the conversation it came from is the one you "
+        "report_back": (_TAKEN_UP if reopened.by_others(session) else
+                        "You own this work to done, and the conversation it came from is the one you "
                         "answer to: report_back_to_parent with this turn_id, a summary and its `kind` — "
                         "`blocked` the moment you need a decision (say what, and the options) rather than "
                         "asking a person on this session's own page, `decided` when a call is made, "
@@ -674,10 +681,11 @@ def _tools_that_fit(turn, cs) -> dict:
     from . import situations  # noqa: PLC0415 — as its neighbours
 
     try:
-        from apps.canopy_sessions import child_signals  # noqa: PLC0415 — as `_managed_children`
+        from apps.canopy_sessions import child_signals, reopened  # noqa: PLC0415 — as `_managed_children`
 
         return situations.envelope_block(situations.facts_of_turn(
-            turn, slack=_slack_location(cs), managing=child_signals.is_managing(cs)))
+            turn, slack=_slack_location(cs), managing=child_signals.is_managing(cs),
+            reports=not reopened.by_others(cs)))
     except Exception:  # noqa: BLE001 — a hint never costs a turn its envelope
         logger.warning("situational tools for turn %s could not be worked out", turn.pk, exc_info=True)
         return {"situations": [], "tools": []}

@@ -146,11 +146,13 @@ class Facts:
     on_page: bool = False
 
 
-def facts_of_turn(turn, *, slack: dict | None, managing: bool = False) -> Facts:
+def facts_of_turn(turn, *, slack: dict | None, managing: bool = False,
+                  reports: bool = True) -> Facts:
     """The facts of `turn`. `slack` is its conversation's Slack location (the caller
     reads it with `apps/slack/location.location_of`; the harness does not import Slack
     for it); `managing`, whether it has open managed children
-    (`canopy_sessions.child_signals.is_managing`). A pure read of loaded rows."""
+    (`canopy_sessions.child_signals.is_managing`); `reports`, whether the conversation it came
+    from still hears of it (not `canopy_sessions.reopened.by_others`). A pure read of loaded rows."""
     from . import initiator as who  # noqa: PLC0415 — keep this module free of model imports at load
 
     cs = turn.chat_session if getattr(turn, "chat_session_id", None) else None
@@ -163,7 +165,7 @@ def facts_of_turn(turn, *, slack: dict | None, managing: bool = False) -> Facts:
                         and bool(turn.initiator_user_id)),
         in_conversation=cs is not None,
         slack=slack,
-        child_session=bool(cs is not None and cs.parent_session_id),
+        child_session=bool(cs is not None and cs.parent_session_id and reports),
         managing=managing,
         agent_task=bool(ref.get("agent_task")),
         on_page=bool(isinstance(state, dict) and state.get("resource")),
