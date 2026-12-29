@@ -176,6 +176,45 @@ def test_a_parent_that_closes_its_child_gets_the_unread_reports_in_the_answer(w)
     assert len(body["reports"]) == 1 and "All three done" in body["reports"][0]
     now = {t.pk: t.status for t in Turn.objects.filter(chat_session=w["parent"])}
     assert [now[t.pk] for t in (decided, final, others)] == [Turn.QUEUED, Turn.CANCELLED, Turn.QUEUED]
+    again = agent_client(w["ada"], w["parent"]).post(f"/api/canopy-sessions/{child.pk}/close?take_reports=true").json()
+    assert again["reports"] == body["reports"]             # the first answer may never have arrived
+
+
+def test_a_close_that_fails_half_way_withdraws_nothing(w, monkeypatch):
+    child = _managed_child(w)
+    for words in ("part one", "part two"):
+        lineage_api.report_back(child, asker=w["jj"], summary=words, kind="final")
+    calls = []
+
+    def second_fails(*a, **k):
+        calls.append(a)
+        if len(calls) == 2:
+            raise RuntimeError("no")
+        return close_turn(*a, **k)
+
+    monkeypatch.setattr(child_signals, "close_turn", second_fails)
+    with pytest.raises(RuntimeError):
+        child_signals.take_reports(child, w["parent"])
+    assert Turn.objects.filter(chat_session=w["parent"], status=Turn.QUEUED).count() == 2
+
+
+def test_a_report_with_no_words_left_stays_a_message(w):
+    child = _managed_child(w)
+    final = lineage_api.report_back(child, asker=w["jj"], summary="All done", kind="final")
+    Turn.objects.filter(pk=final.pk).update(prompt="")
+    assert child_signals.take_reports(child, w["parent"]) == []
+    final.refresh_from_db()
+    assert final.status == Turn.QUEUED
+
+
+def test_a_close_out_filed_by_a_turn_still_running_comes_with_the_close(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    Turn.objects.filter(pk=turn.pk).update(reported_at=timezone.now(), report_title="Deck built", report_summary="12 slides")
+    given = child_signals.take_reports(child, w["parent"])
+    assert len(given) == 1 and "12 slides" in given[0]
+    _end(django_capture_on_commit_callbacks, Turn.objects.get(pk=turn.pk), Turn.CANCELLED)
+    assert not Turn.objects.filter(chat_session=w["parent"], status=Turn.QUEUED).exists()
 
 
 def test_a_report_sent_twice_does_not_withdraw_itself(w):
