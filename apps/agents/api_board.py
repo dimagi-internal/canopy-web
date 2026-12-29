@@ -11,7 +11,7 @@ import logging
 from django.db import transaction
 from django.db.models import Case, IntegerField, Q, When
 from django.http import HttpRequest
-from ninja import Router, Status
+from ninja import Query, Router, Status
 from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
@@ -343,19 +343,25 @@ def create_tasks(request: HttpRequest, slug: str, payload: list[AgentTaskIn]) ->
     return Status(201, [AgentTaskOut.model_validate(t) for t in tasks])
 
 
+def notes_until(task: AgentTaskOut, end: int | None) -> AgentTaskOut:
+    """The card with its notes ending at character `end`: the page before one that starts there."""
+    return task if end is None else task.model_copy(update={"notes": task.notes[:end]})
+
+
 @router.get("/{slug}/tasks/{ref}/", response=AgentTaskDetailOut,
             summary="Get one task with everything done to it",)
 @gate("member")
-def get_task(request: HttpRequest, slug: str, ref: str) -> AgentTaskDetailOut:
+def get_task(request: HttpRequest, slug: str, ref: str, notes_to: int | None = Query(None, ge=0)) -> AgentTaskDetailOut:
+    """`notes_to`: only the notes before that character (`get_task_by_key` says when to use it)."""
     agent = agent_for_read(request, slug)
     task = _get_task_or_404(agent, ref, request)
     freshness.annotate_linked_work([task])
     # Built from the plain task shape: `task.actions` is a manager, not a list.
-    return AgentTaskDetailOut(
+    return notes_until(AgentTaskDetailOut(
         **AgentTaskOut.model_validate(task).model_dump(),
         actions=[AgentTaskActionOut.model_validate(a)
                  for a in task.actions.select_related("agent", "task")],
-    )
+    ), notes_to)
 
 
 @router.patch("/{slug}/tasks/{ref}/", response=AgentTaskOut, summary="Update a task's fields",)

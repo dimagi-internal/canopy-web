@@ -11,7 +11,8 @@ A session's transcript (`SESSION_TOOL`, its default tail and every whole-session
 page of its messages (`shorten_messages`), a turn's events and messages (`shorten_events`, `shorten_turn_messages`, which stop earlier), its raw transcript (`shorten_raw`)
 and a session's info (`shorten_info`).
 Machines (`shorten_machines`) keep their whole time range, in longer steps. An app is told without its pages' code (`shorten_app`). A project's page
-(`shorten_parts`) holds several lists, each shortened as a list is.
+(`shorten_parts`) holds several lists, each shortened as a list is. A card (`shorten_task`) keeps its fields and the
+newest of its notes and history, and says how to read the older ones.
 Any other tool that reads one thing, or the words of a conversation, answers in full.
 """
 from __future__ import annotations
@@ -354,9 +355,56 @@ def shorten_machines(answer: dict) -> dict | None:
                          (f"every {every} steps of a machine's history are joined into one, which keeps their worst moment",))
 
 
+#: One card of a board, by its key and by its agent. The first also carries the card's history.
+TASK_TOOLS = ("get_task_by_key", "get_task")
+#: The most of a card's notes one answer holds: their end, where the newest are.
+NOTES_CHARS = 16_000
+#: What of a card is written oldest first, so that its end is what matters.
+NEWEST_LAST = ("notes", "events")
+
+
+def shorten_task(answer: dict) -> dict | None:
+    """A card made to fit, or None when it already does: its own fields stay, of its notes only the end (the newest are
+    written last), of its history the newest rows, and of whatever else is long the start."""
+    if _size(answer) <= MAX_LIST_CHARS:
+        return None
+    short, cut = dict(answer), set()
+    for key in ("events", "actions", "subtasks", "relations"):
+        if isinstance(short.get(key), list):
+            short[key] = [_clip(_without_empty(r), 300) for r in short[key]]
+    if len(short.get("notes") or "") > NOTES_CHARS:
+        short["notes"] = short["notes"][-NOTES_CHARS:]
+        cut.add("notes")
+    while _size(short) > MAX_LIST_CHARS - 2000:  # the note
+        # The longest gives way first, by a tenth, so that what is kept fills the answer.
+        key = max(short, key=lambda k: _size(short[k]))
+        value, newest_last = short[key], key in NEWEST_LAST
+        cut.add(key)
+        if isinstance(value, (str, list)) and len(value) > 1:
+            keep = max(1, len(value) * 9 // 10)
+            short[key] = value[-keep:] if newest_last else value[:keep]
+        elif (clipped := _clip(value, 300)) != value:
+            short[key] = clipped
+        else:
+            short[key] = None if isinstance(value, str) else f"[{len(value)} not shown]"
+    did = ["in its history and subtasks, empty fields are left out and text over 300 characters is clipped"]
+    for key in sorted(cut):
+        whole, kept, end = answer[key], short[key], "last" if key in NEWEST_LAST else "first"
+        if key == "notes":
+            start = len(whole) - len(kept or "")
+            short[key] = f"[{start} earlier characters: `notes_to` {start}] …{kept}"
+            did.append(f"`notes` holds characters {start} to {len(whole)}; for the ones before, ask again with `notes_to` {start}")
+        elif isinstance(kept, (str, list)) and type(kept) is type(whole):
+            did.append(f"`{key}` has only its {end} {len(kept)} of {len(whole)}{' characters' if isinstance(whole, str) else ''}")
+        else:
+            did.append(f"`{key}` is not shown")
+    note = f"This card was too long for one answer: {'; '.join(did)}. Never write clipped text back."
+    return {**short, "shortened": note}
+
+
 #: An installed app: its pages' code is most of it.
 APP_TOOL = "get_workspace_app"
 #: What is not one list and is still shortened, by tool.
 ONE_THING = {EVENTS_TOOL: shorten_events, TURN_MESSAGES_TOOL: shorten_turn_messages, INFO_TOOL: shorten_info, MESSAGES_TOOL: shorten_messages,
              MACHINES_TOOL: shorten_machines, MACHINE_TOOL: shorten_machines, PROJECT_TOOL: shorten_parts, "get_project": shorten_parts,
-             **dict.fromkeys(AUTONOMY_TOOLS, shorten_parts)}
+             **dict.fromkeys(AUTONOMY_TOOLS, shorten_parts), **dict.fromkeys(TASK_TOOLS, shorten_task)}

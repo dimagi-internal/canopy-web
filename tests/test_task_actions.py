@@ -376,3 +376,16 @@ def test_unknown_waiting_on_rolls_back_the_batch(world):
         services.create_tasks(agent, [{"title": "a"},
                                       {"title": "b", "waiting_on_email": "stranger@x.com"}])
     assert not agent.tasks.exists()
+
+
+@pytest.mark.parametrize("address", ["/api/tasks/{key}/", "/api/agents/eva/tasks/{ext_id}/"])
+def test_the_older_notes_of_a_card_are_read_with_notes_to(world, client, address):
+    """A long card's tool answer holds only the end of its notes, and names the `notes_to` for the rest."""
+    u, _ws, agent = world
+    [task] = services.create_tasks(agent, [{"title": "Long", "idempotency_key": "k9", "notes": "older, then newer"}])
+    client.force_login(u)
+    url = address.format(key=task.key, ext_id=task.ext_id)
+    assert client.get(url).json()["notes"] == "older, then newer"
+    assert client.get(f"{url}?notes_to=5").json()["notes"] == "older"
+    assert client.get(f"{url}?notes_to=0").json()["notes"] == ""
+    assert client.get(f"{url}?notes_to=-1").status_code == 422
