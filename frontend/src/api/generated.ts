@@ -20627,7 +20627,7 @@ export interface paths {
          * @description The turn's retained transcript parsed into messages (user, assistant,
          *     tool use, tool result), with secrets scrubbed. Bounded: `truncated` is true
          *     when the view stopped early. Empty for a turn that kept no transcript:
-         *     `note` then says so, and names the session to read instead if it has one.
+         *     `note` then says so, and names the session to read instead if you may open it.
          */
         readonly get: operations["read_turn_messages"];
         readonly put?: never;
@@ -23132,6 +23132,10 @@ export interface paths {
          *     the last hours, and it is neither a child that agent manages nor the session it is
          *     speaking from. `detail` says which. Pass `even_if_in_use` when its person asked for
          *     this very session to end.
+         *
+         *     Pass `take_reports` when you close a child your own conversation manages: `reports` is then what it
+         *     had reported and you had not been given yet. Read them here: they no longer arrive as messages, each of
+         *     which would start you again.
          *
          *     There is deliberately no `unbound` refusal: a session with no binding has
          *     nothing on a box, which is the second branch rather than an error.
@@ -108032,6 +108036,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly even_if_in_use?: boolean;
+                readonly take_reports?: boolean;
             };
             readonly header?: never;
             readonly path: {

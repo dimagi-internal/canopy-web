@@ -13,7 +13,7 @@ from apps.agents import services as agent_services
 from apps.api.errors import refusals
 from apps.api.route_gates import gate
 from apps.embedding import delegation
-from apps.harness import acting_person, clis, sensitivity
+from apps.harness import acting_person, clis, sensitivity, turn_asker
 from apps.harness import initiator as who
 from apps.harness.models import Runner, Turn
 from apps.realtime import groups
@@ -588,7 +588,8 @@ def answer_menu(request: HttpRequest, session_id: uuid.UUID, payload: MenuAnswer
 
 @router.post("/{session_id}/close", response=dict, summary="Close a session for good")
 @gate("session-acl", kind="conversation")  # write
-def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: bool = False):
+def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: bool = False,
+                  take_reports: bool = False):
     """End a session — delete its emdash task if a runner is reporting one, or
     archive it outright if nothing exists on a box.
 
@@ -603,6 +604,10 @@ def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: b
     speaking from. `detail` says which. Pass `even_if_in_use` when its person asked for
     this very session to end.
 
+    Pass `take_reports` when you close a child your own conversation manages: `reports` is then what it
+    had reported and you had not been given yet. Read them here: they no longer arrive as messages, each of
+    which would start you again.
+
     There is deliberately no `unbound` refusal: a session with no binding has
     nothing on a box, which is the second branch rather than an error.
     """
@@ -613,7 +618,19 @@ def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: b
     ok = outcome in ("closing", "closed")
     if ok:
         ownership.note_closed(session, request.user)
-    return {"ok": ok, "closing": outcome == "closing", "reason": "" if ok else outcome}
+    reports = (child_signals.take_reports(session, _speaking_from(request))
+               if take_reports and (ok or outcome == "already_closed") else [])
+    return {"ok": ok, "closing": outcome == "closing", "reason": "" if ok else outcome,
+            **({"reports": reports} if reports else {})}
+
+
+def _speaking_from(request: HttpRequest) -> Session | None:
+    """The conversation of the agent's own running turn this request is made in, or None."""
+    served = turn_asker.serving(request.user, getattr(request, "auth_credential", None))
+    if served is None:
+        return None
+    turn, session_id = served
+    return Session.objects.filter(pk=session_id).first() if session_id else sensitivity.conversation_of(turn)
 
 
 @router.delete("/{session_id}/content", response=SessionContentDeletedOut,

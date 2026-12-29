@@ -329,12 +329,16 @@ def iter_transcript_lines(turn: Turn):
         yield pending.decode("utf-8", errors="replace")
 
 
-def no_messages_note(turn: Turn) -> str:
-    """Why a turn's reading view is empty: an empty list alone reads as "it did nothing"."""
+def no_messages_note(turn: Turn, user) -> str:
+    """Why a turn's reading view is empty: an empty list alone reads as "it did nothing". It names the
+    turn's session only to a `user` who may open it."""
+    from apps.canopy_sessions import access  # noqa: PLC0415 — canopy_sessions imports harness
+
     note = "This turn kept no readable transcript; that does not mean it did nothing."
-    session_id = turn.chat_session_id or getattr(turn, "canopy_session_id", None)
-    if session_id:
-        note += f" Read its session instead: {session_id}."
+    session = turn.chat_session or turn.canopy_session
+    if session is not None:
+        note += (f" Read its session instead: {session.pk}." if access.can_read(user, session) else
+                 " Its words are in a session that is not open to you: ask the agent or person it belongs to.")
     return note
 
 

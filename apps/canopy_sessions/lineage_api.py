@@ -590,6 +590,7 @@ def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, age
     )
 
 
+@transaction.atomic
 def report_back(child: Session, *, asker, summary: str, final: bool = True, kind: str = "", initiator=None,
                 agent=None, relayed: bool = False, client_id: str = ""):
     """Send `child`'s outcome to its parent as a turn there, asked by `asker` — the
@@ -601,7 +602,12 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     child; `relayed` a close-out canopy relays for it. A final report stamps
     `Session.reported_back_at`, which tells the reaper the work is done. One sent while the
     child waits for an answer to a blocked report (`blocked.py`) does not: it goes to the parent as
-    still blocked, and the child stays open."""
+    still blocked, and the child stays open.
+
+    One report of a child at a time: the row is held from reading what this one overtakes until it is
+    recorded, so of two sent at the same moment the later sees the earlier."""
+    now = Session.objects.select_for_update(of=("self",)).get(pk=child.pk)
+    child.metadata, child.reported_back_at, child.blocked_at = now.metadata, now.reported_back_at, now.blocked_at
     kind = report_kind(kind, final=final)
     unanswered = kind in (FINAL, PROGRESS) and blocked.is_unanswered(child)
     still_blocked = kind == FINAL and unanswered
@@ -622,11 +628,12 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     initiator = initiator or who.for_user(asker, via=REPORT_VIA, assurance=who.INTERNAL)
     # What the child says now overtakes its unread updates; a decision or a new block is about one thing only.
     overtaken = list(child_signals.unread_updates(child)) if kind in (FINAL, PROGRESS) or still_blocked else []
+    replaces = child_signals.updates_in(child, overtaken)
     try:
         _message, turn = send_paths.send_from(
             "rest", session=parent,
             text=report_prompt(child, asker, summary, kind=kind, agent=agent, relayed=relayed,
-                               still_blocked=still_blocked, unanswered=unanswered, replaces=len(overtaken),
+                               still_blocked=still_blocked, unanswered=unanswered, replaces=replaces,
                                written_by=initiator.written_by),
             user=asker, client_id=client_id or f"{REPORT_VIA}-{uuid.uuid4().hex}",
             runner_requirements=(), chat_surface=False, initiator=initiator)
@@ -635,8 +642,11 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     except caller_conversation.CallerConversation:
         raise ReportRefusedError(409, "the conversation this came from is confined to what its caller may ask, so "
                                  "this report is not posted into it") from None
+    if any(r.get("turn") == str(turn.pk) for r in (child.metadata or {}).get(lineage.REPORTS_KEY) or []):
+        return turn  # the same report sent again (`client_id`): it overtakes nothing, itself least of all
     lineage.record_report(child, kind=kind, final=final, by=asker, turn=turn, relayed=relayed,
-                          still_blocked=still_blocked, agent_slug=agent.slug if agent is not None else "")
+                          still_blocked=still_blocked, agent_slug=agent.slug if agent is not None else "",
+                          replaces=replaces)
     child_signals.withdraw_updates(overtaken)
     return turn
 

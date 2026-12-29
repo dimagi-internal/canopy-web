@@ -28,7 +28,8 @@ An `asked` or `idle` message still queued in the parent when the child closes is
 `idle` one is also withdrawn when a later turn of the same child ends idle: the newer one
 replaces it, so a parent never has two unread about one session. In the same way a child's
 `final` or newer `progress` report withdraws its own `progress` reports the parent has not
-started on (`withdraw_updates`).
+started on (`withdraw_updates`), and a parent that closes the child itself is given its unread
+`progress` and `final` reports in the close's answer when it asks for them, not as messages (`take_reports`).
 
 `child_failed.py` covers a turn that failed or was lost. Each message is canopy's own
 (`initiator.system`), accountable to the person behind the dispatching turn
@@ -433,10 +434,54 @@ def unread_updates(child: Session):
     return _waiting_in_parent(child, Q(pk__in=sent))
 
 
+def updates_in(child: Session, turns) -> int:
+    """How many interim updates `turns` (`unread_updates`) stand for: each one, and those it replaced itself."""
+    replaced = {r.get("turn"): r.get("replaces") or 0
+                for r in (child.metadata or {}).get(lineage.REPORTS_KEY) or []}
+    return sum(1 + replaced.get(str(turn.pk), 0) for turn in turns)
+
+
 def withdraw_updates(turns) -> int:
     """`turns` (`unread_updates`) were overtaken by the same child's later update or final report: the parent hears where it stands once.
     A decision or a block it reported is never among them."""
     return _withdraw(turns, "withdrawn: a later report of the same session replaces it")
+
+
+#: The note on a report given in the answer to a close: closing again gives it again (an answer can be lost).
+_TAKEN = "withdrawn: given in the answer to closing the session"
+
+
+@transaction.atomic
+def take_reports(child: Session, reader: Session | None) -> list[str]:
+    """The conversation `reader` closed its managed `child`: what the child had reported and `reader` had not been given
+    yet, oldest first, for the close's own answer. Those messages are withdrawn: each would start `reader` again
+    about a session it had just finished with. A decision or a block still arrives as a message, and so does everything
+    when somebody else closed the child, or `reader`'s words may not be read here. A report whose words are not kept
+    (the child turned sensitive) stays a message. A close-out a turn of the child has filed is relayed now, not when that turn ends."""
+    from .lineage_api import relay_closeout  # noqa: PLC0415 — lineage_api imports the routers
+
+    if (reader is None or child.ownership != ownership.MANAGED or child.parent_session_id != reader.pk
+            or sensitivity.is_sensitive(reader)):
+        return []
+    given = _take_queued(child, reader)     # before the relay, which would withdraw the updates among them unread
+    for turn in staleness.driving_turns_of(child).filter(reported_at__isnull=False).order_by("-created_at")[:1]:
+        if relay_closeout(turn) is not None:
+            child.refresh_from_db(fields=["metadata"])
+            given = _take_queued(child, reader)
+    return given
+
+
+def _take_queued(child: Session, reader: Session) -> list[str]:
+    sent = [r["turn"] for r in (child.metadata or {}).get(lineage.REPORTS_KEY) or []
+            if r.get("kind") in ("progress", "final") and r.get("turn")]
+    given = []
+    for turn in (Turn.objects.filter(pk__in=sent, chat_session=reader)
+                 .filter(Q(status=Turn.QUEUED) | Q(status=Turn.CANCELLED, result_note=_TAKEN)).order_by("created_at", "pk")):
+        words = turn.prompt     # read first: closing a turn can clear them
+        if words and (turn.status == Turn.CANCELLED
+                      or close_turn(turn, Turn.CANCELLED, _TAKEN, from_states=[Turn.QUEUED])):
+            given.append(words)
+    return given
 
 
 def withdraw_untold(child: Session) -> int:
