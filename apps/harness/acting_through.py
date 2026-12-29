@@ -17,7 +17,7 @@ HOW_TO_WRITE = ("Your canopy tools read as {person} and cannot change anything, 
 
 
 def _said(agent, person) -> dict:
-    name = person.email or person.get_username()
+    name = person.email or "the person who asked"
     return {"agent": agent.slug, "read_as": name, "may_write": False,
             "to_write": HOW_TO_WRITE.format(person=name, agent=agent.slug)}
 

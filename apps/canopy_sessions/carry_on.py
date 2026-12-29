@@ -162,6 +162,8 @@ def as_run(turn: Turn) -> tuple[dict, dict]:
     if was.get("schedule_id") and not ref.get("trigger_id"):
         ref.update(trigger_id=was["schedule_id"], trigger_name=was.get("schedule_name", ""),
                    trigger_kind=triggers.CRON)
+    if was.get("acts_as"):
+        ref["acts_as"] = was["acts_as"]   # started in a lower role: it goes on in it
     return ref, {
         "continues": turn, "enqueued_by": turn.enqueued_by,
         "capability": turn_context.requested_of(turn),

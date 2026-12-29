@@ -57,6 +57,6 @@ def not_running(agent) -> str:
     if schedule_problem(agent):
         return SAY_NO_SCHEDULE
     last = (RunnerDrill.objects.filter(agent=agent, finished_at__isnull=False).order_by("-finished_at").first())
-    held = last is not None and any(c.get("name") == CHECK_NAME and c.get("level") in ("problem", "blocker")
+    held = last is not None and any(isinstance(c, dict) and c.get("name") == CHECK_NAME and c.get("level") in ("problem", "blocker")
                                     for c in last.checks or [])
     return SAY_HELD if held else ""

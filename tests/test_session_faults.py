@@ -400,3 +400,25 @@ def test_being_out_of_credit_is_not_carried_on(world):
     _turn(world, s, Turn.FAILED, result_note="Working.\n\n[runner] out of credit — every Claude credential on this box is "
                                              "out of credit. This will NOT clear on its own")
     assert faults.sweep()["retried"] == 0 and _is_theirs(world, s)
+
+
+@pytest.mark.parametrize("case", ["left_canopy", "private", "carried_on_before"])
+def test_a_capped_chat_that_must_not_go_on_by_itself(world, case, monkeypatch):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Working.")))
+    t = _turn(world, s, Turn.FAILED, result_note=CAPPED_NOTE)
+    assert faults.may_carry_on_here(s, t)
+    if case == "left_canopy":
+        t.initiator_user.is_active = False
+    elif case == "private":
+        monkeypatch.setattr(faults.sensitivity, "is_sensitive", lambda session: True)
+    else:
+        t.origin_ref = {**(t.origin_ref or {}), faults.RETRIED: "resumed"}
+    assert not faults.may_carry_on_here(s, t)
+
+
+def test_a_run_started_in_a_lower_role_goes_on_in_it(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Working.")))
+    t = _turn(world, s, Turn.FAILED, result_note=CAPPED_NOTE)
+    Turn.objects.filter(pk=t.pk).update(origin_ref={**(t.origin_ref or {}), "acts_as": "viewer"})
+    assert faults.sweep()["retried"] == 1
+    assert Turn.objects.exclude(pk=t.pk).get().origin_ref["acts_as"] == "viewer"

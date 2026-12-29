@@ -274,6 +274,16 @@ def test_with_nowhere_to_go_a_cut_off_chat_carries_on_after_the_reset(
     assert (again.origin_ref or {}).get(services.CONTINUES) == str(run.pk) and "usage limit" in again.prompt
 
 
+def test_a_run_that_already_carried_on_once_does_not_start_again_at_every_reset(
+        ctx, laptop, django_capture_on_commit_callbacks):
+    Runner.objects.filter(pk__in=[ctx.new.pk, ctx.old.pk]).update(status=Runner.RETIRED)
+    s, run = _long_run(ctx, laptop)
+    Turn.objects.filter(pk=run.pk).update(origin_ref={**(run.origin_ref or {}), "fault_retry": "resumed"})
+    _cap(laptop, django_capture_on_commit_callbacks)
+    cap_pause.tick()
+    assert not Turn.objects.filter(chat_session=s, status=Turn.QUEUED).exists()
+
+
 @pytest.mark.parametrize("case", ["ended_long_before", "finished_its_work"])
 def test_a_run_the_cap_did_not_cut_is_not_carried_on(ctx, laptop, django_capture_on_commit_callbacks, case):
     s, _run = (_long_run(ctx, laptop, ended=dt.timedelta(hours=1)) if case == "ended_long_before" else

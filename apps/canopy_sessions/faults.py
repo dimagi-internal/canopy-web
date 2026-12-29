@@ -264,10 +264,16 @@ def _resumable(session, turn: Turn) -> bool:
 
 
 def may_carry_on_here(session, turn: Turn) -> bool:
-    """May canopy have `session` carry on from `turn` by itself, where it is? (See `_resumable`.)"""
+    """May canopy have `session` carry on from `turn` by itself, where it is? (See `_resumable`.) Never in a private
+    conversation, never a second time in a row, and only while whoever asked still has an account and may write there."""
     from . import access, ownership  # noqa: PLC0415 — both reach feed's importers
     from .send import default_origin  # noqa: PLC0415 — send reaches placement, which imports this package
 
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    if ref.get(RETRIED) or sensitivity.is_sensitive(session):
+        return False
+    if turn.initiator_user is None or not turn.initiator_user.is_active:
+        return False
     return (turn.chat_session_id == session.pk
             and turn.origin == default_origin(session) and session.ownership != ownership.MANAGED
             and persons_run(session, turn)
