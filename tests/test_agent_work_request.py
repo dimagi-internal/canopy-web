@@ -313,6 +313,13 @@ def test_work_that_never_got_a_session_says_so_too(w, django_capture_on_commit_c
 def test_the_envelope_marks_it(w, far):
     listed = child_signals.children_of(w["chat"])
     assert [CANNOT in c["note"] for c in listed] == [True]
+    do = caller_context._managed_children(Turn(chat_session=w["chat"]))["do"]
+    assert do.index("do not try to close it") < do.index("Close one as soon as")
+
+
+def test_closing_one_canopy_closed_already_says_that(w, far):
+    Session.objects.filter(pk=far[0].pk).update(status=Session.ARCHIVED)
+    assert _close(bearer_headers(far[2]), far[0]).json()["reason"] == "already_closed"
 
 
 def test_a_session_in_its_own_workspace_is_still_baileys_to_close(w, far):

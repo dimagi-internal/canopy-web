@@ -616,7 +616,7 @@ def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: b
     nothing on a box, which is the second branch rather than an error.
     """
     if far := out_of_reach.refusal(request.user, session_id):
-        return {"ok": False, "closing": False, "reason": out_of_reach.OUT_OF_REACH, "detail": far}
+        return far
     session = _session_or_404(request, session_id, write=True)   # membership gate: non-member -> 404
     if not even_if_in_use and (why := still_in_use.refusal(request.user, session, verb="close")):
         return {"ok": False, "closing": False, "reason": still_in_use.IN_USE, "detail": why}

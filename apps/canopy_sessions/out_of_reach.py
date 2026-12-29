@@ -40,13 +40,17 @@ def note(child) -> str:
             "linked here. More work for it is a new request (create_work_request).")
 
 
-def refusal(user, session_id) -> str:
-    """Why `user`, an agent managing `session_id` from outside its workspace, cannot close it; "" for anyone else."""
+def refusal(user, session_id) -> dict | None:
+    """What `close_session` answers `user`, an agent managing `session_id` from outside its workspace; None for anyone
+    else."""
     agent = ownership.agent_of_login(user)
     if agent is None:
-        return ""
+        return None
     child = (Session.objects.select_related("owner_agent__user")
              .filter(pk=session_id, ownership=ownership.MANAGED, owner_agent=agent).first())
     if child is None or not is_out_of_reach(child):
-        return ""
-    return f"This session is in a workspace you are not in, so it is not yours to close. {_CLOSES}"
+        return None
+    closed = child.status == Session.ARCHIVED
+    return {"ok": False, "closing": False, "reason": "already_closed" if closed else OUT_OF_REACH,
+            "detail": "canopy closed it already." if closed else
+            f"This session is in a workspace you are not in, so it is not yours to close. {_CLOSES}"}

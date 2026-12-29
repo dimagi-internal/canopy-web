@@ -607,13 +607,15 @@ def _managed_children(turn) -> dict | None:
     children = child_signals.children_of(session)
     if not children:
         return None
+    # First, because the plugin shows only the start of `do`, and older ones never show a child's `note`.
+    far = ("One with a `note` is not in your reach: do not try to close it or ask the person to, canopy does it. "
+           if any(c.get("note") for c in children) else "")
     return {
         "children": children,
-        "do": ("You manage these. Close one as soon as its work is finished and nothing more is queued "
+        "do": (far + "You manage these. Close one as soon as its work is finished and nothing more is queued "
                "(close_session with take_reports: its unread reports come in the answer). Answer one waiting on a decision (answer_menu) when it is yours to make, or put "
                "it to the person here. One that went silent: read where it stands, then close it, send it "
-               "what it needs, or tell the person what is waiting on them. One with a `note` is not in your reach: the note "
-               "says what you can do."),
+               "what it needs, or tell the person what is waiting on them."),
     }
 
 
