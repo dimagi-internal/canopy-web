@@ -675,3 +675,16 @@ def test_nobody_can_approve_does_not_blame_a_viewer(world):
     said = file(world, {"kind": "workspace.member.set_role", "params": {
         "workspace": "connect", "email": "vic@dimagi.com", "role": "owner"}}, expect=422)["detail"]
     assert "nobody can approve this" in said and "about them" not in said
+
+
+def test_an_agents_owner_who_is_no_workspace_admin_is_still_told_they_are_named(world):
+    boss = a_user("sole.owner@dimagi.com")
+    wsvc.ensure_member(world["ws"], boss, WorkspaceMembership.OWNER)
+    WorkspaceMembership.objects.filter(user=world["alice"], workspace=world["ws"]).update(role=WorkspaceMembership.EDITOR)
+    get_user_model().objects.filter(pk=boss.pk).update(is_active=False)
+    outbound = {"agent": "hal", "action": "send", "what": "the weekly note"}
+    said = file(world, {"kind": "agent.outbound", "params": {**outbound, "asked_by": "alice@dimagi.com"}}, expect=422)
+    assert "asked_by" in said["detail"] and "leave" in said["detail"]
+    assert file(world, {"kind": "agent.outbound", "params": outbound})["status"] == "pending"
+    said = file(world, {"kind": "agent.admin.add", "params": {"agent": "hal", "email": "alice@dimagi.com"}}, expect=422)
+    assert "about them" in said["detail"]
