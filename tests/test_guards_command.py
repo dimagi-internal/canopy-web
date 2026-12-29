@@ -81,3 +81,35 @@ def test_a_waiting_run_says_what_it_waits_behind_and_keeps_saying_it(tmp_path):
     assert "nothing has run yet: guards.py --part 2/4 waits its turn behind ci_local.py 3 (Guard tests)" in said[0]
     assert f"process {os.getpid()}" in said[1]
     assert said[-1].endswith("guards.py --part 2/4 starts now.")
+
+
+def test_runs_of_other_checkouts_take_turns_too_and_the_wait_ends(tmp_path):
+    """Several agents' runs at once, each in its own checkout, starved each other until none finished in its time."""
+    lock, said, order = tmp_path / "lock", [], []
+    with guards.machine_turn("the first", say=said.append, lock=lock):
+        assert not said and lock.stat().st_mode & 0o777 == 0o666  # any user of the machine may take it
+        waiter = threading.Thread(target=lambda: order.append(_turn(lock, said, most=10)))
+        waiter.start()
+        while not said:
+            waiter.join(0.01)
+        assert "WAITING" in said[0] and not order
+        # Somebody who never lets go holds nobody up for good.
+        _turn(lock, late := [], most=0.3)
+        assert "beside it" in late[-1]
+        order.append("first")
+    waiter.join(10)
+    assert order == ["first", "ran"]
+
+
+def _turn(lock, said, most):
+    with guards.machine_turn("the second", say=said.append, lock=lock, most=most):
+        return "ran"
+
+
+def test_a_lock_that_cannot_be_opened_stops_nobody(tmp_path):
+    assert _turn(tmp_path / "missing" / "lock", said := [], most=1) == "ran" and not said
+
+
+def test_the_lock_is_in_the_folder_users_share_when_there_is_one(tmp_path):
+    assert guards.machine_lock(tmp_path).parent == tmp_path
+    assert guards.machine_lock(tmp_path / "none").parent != tmp_path / "none"

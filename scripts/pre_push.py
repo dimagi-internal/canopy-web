@@ -7,8 +7,8 @@ in its `.git/hooks` (`install`, called by conftest.py and scripts/ci_local.py), 
 pre-push hook already or `core.hooksPath` is set. `git push --no-verify` goes past it.
 
 It runs the lint, the guards that take seconds and the docs' own checks, all as CI does. The slow guards are
-left to scripts/guards.py and CI. A push never waits longer than `LIMIT`: on a busy machine what has not
-finished by then is named and the push goes on.
+left to scripts/guards.py and CI. A push never waits longer than `TURN` and `LIMIT`: on a busy machine what has
+not finished by then is named and the push goes on.
 """
 from __future__ import annotations
 
@@ -28,8 +28,10 @@ from scripts import ci_scope, guards  # noqa: E402 — the path above finds them
 
 #: An agent's command is cut off after two minutes unless it asked for more, and a push is one.
 LIMIT = 80
+#: What it first waits for another test run on the machine to end; with LIMIT still inside those two minutes.
+TURN = 30
 #: A guard file that takes longer than this in CI (tests/fixtures/shard_weights.json) is not a quick one.
-QUICK = 20
+QUICK = 3
 MARKER = "canopy-web: scripts/pre_push.py"
 #: What it ends with to stop the push. Any other end lets it go: a rule broke, not uv or the network.
 REFUSED = 9
@@ -76,7 +78,8 @@ def install(root: Path = ROOT) -> bool:
 
 def quick_guards(root: Path = ROOT) -> list[str]:
     weights = json.loads((root / "tests/fixtures/shard_weights.json").read_text())
-    return [f for f in guards.guard_files(root) if weights.get(f, 0) <= QUICK]
+    # The longest first, or one worker is left with them at the end while the others have nothing to do.
+    return sorted((f for f in guards.guard_files(root) if weights.get(f, 0) <= QUICK), key=lambda f: -weights.get(f, QUICK))
 
 
 def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
@@ -91,7 +94,7 @@ def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
         "Lint": [*python, "ruff", "check", ".", "--quiet", "--select", "F", "--ignore", "F403,F405"],
         "The docs' own checks": [*new, "--only-new-fail", "-q", "--no-header", *ci_scope.DOC_CHECKS],
         "The quick guards": [*new, "-v", "--no-header", "-n", str(max(1, min(4, cores) - 1)), "--dist", "loadfile",
-                             "-m", "guard and not slow_guard and not needs_migrations", *files],
+                             "--no-loadscope-reorder", "-m", "guard and not slow_guard and not needs_migrations", *files],
     }
 
 
@@ -130,8 +133,9 @@ def main() -> int:
     if not changed:
         return 0
     print("canopy-web: the quick rules, before the push (git push --no-verify goes past them)", file=sys.stderr, flush=True)
-    started = time.monotonic()
-    failed, unfinished = run(checks(base, changed, os.cpu_count() or 1))
+    with guards.machine_turn("the push's check", most=TURN):
+        started = time.monotonic()
+        failed, unfinished = run(checks(base, changed, os.cpu_count() or 1))
     took = f"{time.monotonic() - started:.0f}s"
     if unfinished:
         print(f"Not finished in {took}: {', '.join(unfinished)}. Run scripts/guards.py, or wait for CI.",

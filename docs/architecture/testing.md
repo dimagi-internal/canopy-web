@@ -128,14 +128,15 @@ fails with `Failed to spawn: pytest`.
 
 ```bash
 uv run --extra dev pytest -n 4 tests/test_agents.py           # the files you touched
-uv run --extra dev python scripts/guards.py                    # the guards (--part 1/4 … 4/4 on a busy machine, one after another: runs started together wait for each other)
+uv run --extra dev python scripts/guards.py                    # the guards (--part 1/4 … 4/4 on a busy machine, one after another: test runs on one machine wait for each other)
 uv run --extra dev pytest -n 4 -m advisory                     # the advisory checks (frontend: npm run test:advisory)
 uv run --extra dev pytest -n 4 -p randomly tests/test_x.py     # in a random order, as CI runs it
 PYTEST_SHARD=2/4 uv run --extra dev pytest -n 4 -p randomly --randomly-seed=<seed>  # replay a CI shard
 ```
 
 **A clone's first test run puts a check before each push** (`scripts/pre_push.py`, in `.git/hooks/pre-push`):
-the lint, the guards that take seconds and the docs' checks, 80 seconds at most. It is installed that way
+the lint, the guards that take seconds and the docs' checks, 80 seconds at most once another
+test run on the machine has ended (it waits 30 for that). It is installed that way
 because git takes no hooks from a repository. `git push --no-verify` goes past it.
 
 `--nomigrations` is the default (`addopts`): without it every worker would replay the migration
