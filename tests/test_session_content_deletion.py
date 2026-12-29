@@ -758,7 +758,7 @@ WORDS = {  # holds what was said: emptied (or dropped) by `content_deletion`
     "canopy_sessions.PageAction", "canopy_sessions.SessionSecret", "canopy_sessions.SessionKey",
     "canopy_sessions.SessionKeyWrap", "canopy_sessions.RunnerBinding", "canopy_sessions.TransferRequest",
     "canopy_sessions.SessionHandoff", "canopy_sessions.Session", "canopy_sessions.AppViewSubscription",
-    "canopy_sessions.ChatKey",
+    "canopy_sessions.ChatKey", "canopy_sessions.OwnChatNote",
     "agents.AgentSecretRequest", "harness.ActAsGrant", "harness.CallerToken", "harness.PendingMail",
     "harness.Turn", "harness.TurnEvent", "harness.TurnTranscript", "harness.FailureInvestigation",
     "admission.AdmissionNotice",

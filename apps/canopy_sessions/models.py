@@ -1528,3 +1528,30 @@ class PullRequestWatch(models.Model):
     def live_in_session(cls):
         """Under a Session queryset: it is waiting for a pull request."""
         return models.Exists(cls.objects.filter(session=models.OuterRef("pk"), ended_at__isnull=True))
+
+
+class OwnChatNote(models.Model):
+    """An automatic note one chat of an agent left in another chat of the same agent with the same person
+    (`own_chat_notes.py`, the only writer and reader). Never a `Message` and never a `Turn`: nothing that asks what a
+    person wrote, asked or approved reads this table, and it starts nothing."""
+
+    #: The chat it was left in, and the one it came from.
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="own_chat_notes")
+    from_session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="own_chat_notes_left")
+    from_turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    #: The one person both chats answered to when it was left. Asked again when it is shown.
+    person = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    #: Scrubbed of secrets before it is stored.
+    text = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    #: When the recipient's agent was first given it, and in which turn.
+    shown_at = models.DateTimeField(null=True, blank=True)
+    shown_turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        indexes = [models.Index(fields=["session", "created_at"], name="own_chat_note_to_idx"),
+                   models.Index(fields=["from_session", "created_at"], name="own_chat_note_from_idx")]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"own-chat-note:{self.from_session_id}->{self.session_id}"

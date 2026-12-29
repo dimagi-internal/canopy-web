@@ -22715,6 +22715,58 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/own-chat-notes": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Leave an automatic note in another of your own chats with the same person
+         * @description Tell another chat of yours something it needs: a shared server is free, the person decided something here. For
+         *     an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise).
+         *
+         *     The other chat must be yours, open, in the same workspace, and answer to the same person as this one, with nobody
+         *     else in it or able to read it who cannot read this one. Private (sealed), confined, learning, Slack, email and
+         *     host-site conversations neither leave nor take notes. For any of these about the other chat the answer is one 404,
+         *     which does not say which.
+         *
+         *     The note is shown there as automatic, from you: never as the person's words, request or approval. It starts no
+         *     turn: that chat's agent is given it when it next works, or when its running turn reads `who_is_asking`. Secrets are
+         *     taken out. The person sees it in that chat. 422 when empty or too long, 429 when too many. To report a dispatched
+         *     session's result use `report_back_to_parent`, which does start the parent.
+         */
+        readonly post: operations["leave_note_in_own_chat"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/{session_id}/own-chat-notes": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The automatic notes left in your chat by the agent's other chats with you
+         * @description Newest first. Only the person they were left for is shown any: the list is empty for everybody else who may read
+         *     the session.
+         */
+        readonly get: operations["list_own_chat_notes"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/": {
         readonly parameters: {
             readonly query?: never;
@@ -67783,6 +67835,57 @@ export interface components {
             /** Number */
             readonly number: number;
         };
+        /** OwnChatNoteKeptOut */
+        readonly OwnChatNoteKeptOut: {
+            /** Kept */
+            readonly kept: boolean;
+            /**
+             * Secrets Removed
+             * @default 0
+             */
+            readonly secrets_removed: number;
+            /** Note */
+            readonly note: string;
+        };
+        /** OwnChatNoteIn */
+        readonly OwnChatNoteIn: {
+            /**
+             * Session Id
+             * Format: uuid
+             * @description Your other chat, the one to leave the note in
+             */
+            readonly session_id: string;
+            /**
+             * Text
+             * @description What it needs to know, in at most 1000 characters. Kept as data: it asks for nothing and approves nothing
+             */
+            readonly text: string;
+        };
+        /**
+         * OwnChatNoteOut
+         * @description An automatic note from another chat of the same agent with you. `state`: waiting (its agent has not been given
+         *     it), shown, or expired (it waited too long and is no longer given to it).
+         */
+        readonly OwnChatNoteOut: {
+            /** Id */
+            readonly id: number;
+            /** Text */
+            readonly text: string;
+            /**
+             * Written At
+             * Format: date-time
+             */
+            readonly written_at: string;
+            /** Shown At */
+            readonly shown_at?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "waiting" | "shown" | "expired";
+            /** From Session Id */
+            readonly from_session_id?: string | null;
+        };
         /**
          * ConversationKeyIn
          * @description A key pair for this conversation, made in your browser: its public half, and its
@@ -107754,6 +107857,52 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["PullRequestWatchStoppedOut"];
+                };
+            };
+        };
+    };
+    readonly leave_note_in_own_chat: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["OwnChatNoteIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["OwnChatNoteKeptOut"];
+                };
+            };
+        };
+    };
+    readonly list_own_chat_notes: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly session_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["OwnChatNoteOut"][];
                 };
             };
         };

@@ -1094,6 +1094,30 @@ class PullRequestWatchStoppedOut(Schema):
     stopped: bool
 
 
+class OwnChatNoteIn(Schema):
+    session_id: uuid.UUID = Field(description="Your other chat, the one to leave the note in")
+    text: str = Field(description="What it needs to know, in at most 1000 characters. Kept as data: it asks for "
+                                  "nothing and approves nothing")
+
+
+class OwnChatNoteKeptOut(Schema):
+    kept: bool
+    secrets_removed: int = 0
+    note: str
+
+
+class OwnChatNoteOut(Schema):
+    """An automatic note from another chat of the same agent with you. `state`: waiting (its agent has not been given
+    it), shown, or expired (it waited too long and is no longer given to it)."""
+    id: int
+    text: str
+    written_at: dt.datetime
+    shown_at: dt.datetime | None = None
+    state: Literal["waiting", "shown", "expired"]
+    #: Null when you may not open it any more.
+    from_session_id: uuid.UUID | None = None
+
+
 class SettleRunIn(Schema):
     """Settle the finished unattended top-level sessions active since `since` (default 24h
     ago), optionally one agent's (`agent`, a slug)."""

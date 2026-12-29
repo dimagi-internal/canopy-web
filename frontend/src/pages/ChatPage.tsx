@@ -31,6 +31,7 @@ import {
   type JoinRequest,
 } from '@/api/chat'
 import { ChatSessionMenu } from '@/components/chat/ChatSessionMenu'
+import { OwnChatNotes } from '@/components/chat/OwnChatNotes'
 import { ParentSessionLink } from '@/components/chat/ParentSessionLink'
 import { OpenInSlackButton } from '@/components/chat/OpenInSlackButton'
 import { SlackReplyNote } from '@/components/chat/SlackReplyNote'
@@ -605,6 +606,9 @@ function ChatPageInner({
       )}
       <SessionAudienceLine audience={meta?.audience} href={meta?.slack?.app_url || undefined} className="px-4 pb-1" />
       <MoveNote move={meta?.move} onCancel={(requestId) => cancelMove(requestId).then(readMove)} />
+      {id && agentName && !meta?.sensitive && (
+        <OwnChatNotes sessionId={id} agent={agentName} refresh={turn.working} />
+      )}
       {meta?.sensitive && <PrivateConversationNote />}
       {meta?.sensitive && (
         <JoinRequests sessionId={id} actions={joinActions} live={liveJoinRequests}

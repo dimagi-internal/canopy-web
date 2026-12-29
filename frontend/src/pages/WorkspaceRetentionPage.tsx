@@ -31,6 +31,7 @@ const COUNT_LABELS: Record<string, string> = {
   chat_drafts: 'drafts',
   chat_page_actions: 'page actions',
   chat_transfer_briefs: 'transfer briefs',
+  chat_notes: 'automatic notes between chats',
   chats_closed: 'chats emptied + archived',
   chats_touched: 'chats touched',
 }
