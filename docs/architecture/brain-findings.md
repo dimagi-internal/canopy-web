@@ -109,8 +109,9 @@ is how a learner learns what people want from it. The next status replaces it; t
 that are one problem are merged (`POST /api/w/<ws>/brain/outputs/{id}/merge`, by the rule that sets a status, on both;
 `findings.merge`): the kept one takes the other's sightings, lineage and a `merged_from` note, the other becomes
 `duplicate` with `merged_into`, a repeat of its key folds into the kept one, and an `output.merged` event records it.
-Both are of one learner, workspace and subject; a system learner's findings about the workspace and about its agents
-merge with each other, because the same people read them (`findings._may_be_one`).
+Both are of one learner, workspace and subject, or a system learner's finding about one agent goes into its finding about
+the workspace, because the same people read both (`findings._may_be_one`). The agent's later runs are told of the kept
+one (`findings._known`); a repeat from them is a sighting and leaves its words as they are.
 An open or accepted finding no run re-saw within the fade window of its type is **faded** (`findings.faded`,
 computed, nothing deleted). The window is by its body's `type`, else its `signal` (`budget.fade_days_for`,
 `budget.FADE_BY_TYPE`, under the target's own settings).

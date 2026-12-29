@@ -10,6 +10,7 @@ from django.test import Client
 
 from apps.agents.models import Agent
 from apps.brain import audits, findings, progress, sources, targets
+from apps.brain.api_admin import _audit_out
 from apps.brain.models import BrainAudit, BrainOutput, BrainRun, BrainRunRead, OutputLineage
 from apps.canopy_sessions.models import Message, Session
 from apps.events import activity
@@ -287,3 +288,14 @@ def test_pulse_estimates_precision_recall_incidence_and_calibration_from_weighte
     assert m["audit_recall_pct"].value(c, None) == 50.0               # one of the two in the session Brain had read
     assert m["audit_incidence"].value(c, None) == 1.0                 # 8 weighted problems over 8 weighted sessions
     assert m["audit_brier"].value(c, None) == round((3 * 0.01 + 1 * 0.64) / 4, 3)
+
+
+def test_the_labeller_is_shown_no_quote_from_a_session_they_may_not_open(w, monkeypatch):
+    opened, private = _session(w), _session(w)
+    out = _finding(w, 1)
+    _cites(opened, out), _cites(private, out)
+    BrainOutput.objects.filter(pk=out.pk).update(body={"evidence": [
+        {"source": opened.pk, "quote": "open words"}, {"source": private.pk, "quote": "PRIVATE WORDS"}, {"quote": "whose?"}]})
+    _readable(monkeypatch, lambda sid: sid == opened.session_id)
+    a = _audit(w, kind="finding", output=BrainOutput.objects.get(pk=out.pk))
+    assert _audit_out(a)["evidence"] == ["open words"]

@@ -83,6 +83,17 @@ def _ours(run: BrainRun, workspace: str | None):
     return qs.filter(workspace_id=workspace) if workspace else qs
 
 
+def _known(run: BrainRun, workspace: str | None):
+    """`_ours`, and the findings of another subject that took one of them in (`merge`, `_may_be_one`): what a run is
+    told of and may repeat."""
+    ours = _ours(run, workspace)
+    took = BrainOutput.objects.filter(capability_id=run.capability_id, subject_type=run.subject_type, subject=run.subject,
+                                      status=DUPLICATE, state=BrainOutput.ACTIVE, merged_into__isnull=False)
+    if workspace:
+        took = took.filter(workspace_id=workspace)
+    return ours | BrainOutput.objects.filter(pk__in=took.values("merged_into"), state=BrainOutput.ACTIVE)
+
+
 def _cooldown_since(run: BrainRun, now=None):
     """The oldest dismissal that still takes repeats in, for `run`'s target."""
     return (now or timezone.now()) - dt.timedelta(days=budget.dismiss_cooldown_days(
@@ -118,7 +129,7 @@ def match(run: BrainRun, *, kind: str, key: str, workspace: str) -> BrainOutput 
     if not key:
         return None
     since = _cooldown_since(run)
-    rows = _ours(run, workspace).filter(kind=kind, key=key)
+    rows = _known(run, workspace).filter(kind=kind, key=key)
     found = rows.filter(status__in=FOLDS_INTO).order_by("-pk").first()
     if found is None:
         found = (rows.filter(status=DISMISSED).filter(Q(status_at__gte=since)
@@ -133,7 +144,7 @@ def match_id(run: BrainRun, output_id: int, *, kind: str, workspace: str) -> Bra
     """The output a run names as the one its finding repeats (`same_as`): one of its learner, subject and workspace
     and kind, still open or accepted or dismissed within the cooldown (a duplicate stands for what it was merged
     into). None if it is not."""
-    out = _ours(run, workspace).filter(pk=output_id, kind=kind).select_related("merged_into").first()
+    out = _known(run, workspace).filter(pk=output_id, kind=kind).select_related("merged_into").first()
     return _resolve(out, _cooldown_since(run))
 
 
@@ -206,7 +217,7 @@ def open_for(run: BrainRun, *, workspace: str | None, limit: int = MAX_OPEN_IN_C
     What the run is told, so it reuses a key for the same problem."""
     target = run.target if run.target_id else None
     since = timezone.now() - dt.timedelta(days=budget.longest_fade(target))
-    qs = (_ours(run, workspace).filter(status__in=FOLDS_INTO)
+    qs = (_known(run, workspace).filter(status__in=FOLDS_INTO)
           .filter(Q(last_seen_at__gte=since) | Q(last_seen_at__isnull=True, created_at__gte=since)))
     rows = _fresh(qs.order_by(F("last_seen_at").desc(nulls_last=True), "-pk").values(
         "pk", "kind", "key", "title", "seen", "last_seen_at", "created_at", "body", "status_why"), target)
@@ -219,7 +230,7 @@ def dismissed_for(run: BrainRun, *, workspace: str | None, limit: int | None = N
     recently dismissed first: how many, and the first `limit` by id, key and title. What the run is told not to raise
     again unless something changed (a repeat folds into the dismissed one and stays dismissed)."""
     since, limit = _cooldown_since(run), MAX_DISMISSED_IN_CONTEXT if limit is None else limit
-    qs = (_ours(run, workspace).filter(status=DISMISSED).exclude(key="")
+    qs = (_known(run, workspace).filter(status=DISMISSED).exclude(key="")
           .filter(Q(status_at__gte=since) | Q(status_at__isnull=True, created_at__gte=since)))
     rows = qs.order_by(F("status_at").desc(nulls_last=True), "-pk").values(
         "pk", "kind", "key", "title", "status_why", "status_at", "created_at")[:limit]
@@ -252,7 +263,8 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
     """Take a repeat into `out`: one more sighting, the newer words, and lineage to what this run read. Its status is
     left as it is (a dismissed one stays dismissed), and so is a prediction still waiting to be marked. The run that
     saw it last sending a new `link` only adds the link: no sighting, and the words stay. A `done` one keeps its words
-    and judgment whoever sends the repeat, and takes only the link and, from another run, the sighting."""
+    and judgment whoever sends the repeat, and takes only the link and, from another run, the sighting; so does one about another subject (the
+    workspace's, which took in this run's agent's): a run rewrites only what is about its own."""
     from . import reviewing  # noqa: PLC0415 — cycle: reviewing -> findings
     from .emit import write_lineage  # noqa: PLC0415 — cycle: emit -> findings
 
@@ -262,7 +274,7 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
             return locked                                        # withdrawn meanwhile: nothing to fold into
         last = locked.sightings[-1] if locked.sightings else {}
         link = (judged or {}).get("link")
-        finished = locked.status == DONE
+        finished = locked.status == DONE or (locked.subject_type, locked.subject) != (run.subject_type, run.subject)
         own_link = (bool(link) or finished) and last.get("run") == run.pk
         if not own_link:
             # this run saying it again with the link of its own fix is not another sighting
@@ -293,7 +305,7 @@ def add_link(run: BrainRun, output_id: int, link: str) -> BrainOutput | None:
 
     with transaction.atomic():
         found = (match_id(run, output_id, kind=FINDING, workspace=run.scope or None)
-                 or _ours(run, run.scope or None).filter(pk=output_id, kind=FINDING, status=DONE).first())
+                 or _known(run, run.scope or None).filter(pk=output_id, kind=FINDING, status=DONE).first())
         out = BrainOutput.objects.select_for_update().get(pk=found.pk) if found is not None else None
         last = out.sightings[-1] if out is not None and out.sightings else {}
         if out is None or out.state != BrainOutput.ACTIVE or last.get("run") != run.pk:
@@ -527,19 +539,16 @@ class MergeRefusedError(ValueError):
     """These two outputs cannot be merged (a 422 at the route), with why."""
 
 
-# What a system learner looks at: a workspace, or one agent in it. Its findings from either are read and set by the same
-# people (`outputs.visible_to`, `actor_may_set`: class, learner and workspace, never the subject), so a merge between
-# them shows nobody anything new. A person's, project's or group's finding is read by its subject: it never crosses.
-SYSTEM_SUBJECTS = frozenset({"system", "agent"})
-
-
-def _may_be_one(a: BrainOutput, b: BrainOutput) -> bool:
-    """Whether two outputs can be the same problem: one learner, one workspace, and one subject or two of a system
-    learner's (`SYSTEM_SUBJECTS`)."""
-    if (a.capability_id, a.workspace_id) != (b.capability_id, b.workspace_id):
+def _may_be_one(keep: BrainOutput, dup: BrainOutput) -> bool:
+    """Whether `dup` can be folded into `keep`: one learner, one workspace, and one subject. Or a system learner's
+    finding about one agent into its finding about the workspace, never the other way or between two agents: the same
+    people read and set both (`outputs.visible_to`, `actor_may_set`: class, learner and workspace, never the subject),
+    and a run about the workspace can read every session the agent's came from. A person's, project's or group's
+    finding is read by its subject, so it never crosses."""
+    if (keep.capability_id, keep.workspace_id) != (dup.capability_id, dup.workspace_id):
         return False
-    return ((a.subject_type, a.subject) == (b.subject_type, b.subject)
-            or (a.capability.purpose_class == SYSTEM and {a.subject_type, b.subject_type} <= SYSTEM_SUBJECTS))
+    return ((keep.subject_type, keep.subject) == (dup.subject_type, dup.subject)
+            or (keep.capability.purpose_class == SYSTEM and (keep.subject_type, dup.subject_type) == ("system", "agent")))
 
 
 def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None,
@@ -551,8 +560,8 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
     if keep.pk == dup.pk:
         raise MergeRefusedError("an output is not merged into itself")
     if not _may_be_one(keep, dup):
-        raise MergeRefusedError("only outputs of the same learner, workspace and subject merge (a system learner's "
-                                "findings about the workspace and about its agents count as one subject)")
+        raise MergeRefusedError("only outputs of the same learner, workspace and subject merge, or a system learner's "
+                                "finding about one agent into its finding about the workspace")
     from . import reviewing  # noqa: PLC0415 — cycle: reviewing -> findings
 
     with transaction.atomic():

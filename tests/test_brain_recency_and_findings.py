@@ -257,6 +257,26 @@ def test_an_agent_s_finding_and_the_workspace_s_merge_and_a_later_repeat_folds(w
     run.subject_type, run.subject = "agent", "77"
     assert findings.match(run, kind="finding", key="deploy:b", workspace=keep.workspace_id).pk == keep.pk
     assert findings.match_id(run, dup.pk, kind="finding", workspace=keep.workspace_id).pk == keep.pk
+    # It is told of the kept one, and a repeat is a sighting of it: the workspace's words and judgment stay.
+    assert [f["id"] for f in findings.open_for(run, workspace=keep.workspace_id)[1]] == [keep.pk]
+    keep.refresh_from_db()
+    folded = findings.fold(keep, run, title="other words", body={"what": "other"}, cited=[], judged={"confidence": 0.1})
+    assert (folded.title, folded.body, folded.judgment) == (keep.title, keep.body, keep.judgment)
+    run.subject = "78"                                       # another agent's run is not told of it
+    assert findings.open_for(run, workspace=keep.workspace_id) == (0, [])
+    assert findings.match(run, kind="finding", key="deploy:a", workspace=keep.workspace_id) is None
+
+
+def test_a_merge_goes_from_an_agent_to_its_workspace_only(w):
+    _chat(w["ws"], w["alice"], "one")
+    run = _start(w)
+    a, b = _found(w, run, key="a", title="one thing"), _found(w, run, key="b", title="other thing")
+    b.subject_type, b.subject = "agent", "77"
+    with pytest.raises(findings.MergeRefusedError):         # the workspace's into one agent's
+        findings.merge(b, a, by=w["owner"])
+    a.subject_type, a.subject = "agent", "78"
+    with pytest.raises(findings.MergeRefusedError):         # two agents'
+        findings.merge(a, b, by=w["owner"])
 
 
 @pytest.mark.parametrize("subject_type", ["person", "project", "group"])
