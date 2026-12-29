@@ -210,6 +210,8 @@ REPEATS = {
 NOT_A_REPEAT = {
     "apps/canopy_sessions/child_failed.py::_tell_parent": "canopy's own news, from canopy (`initiator.system`)",
     "apps/canopy_sessions/handoff.py::_initiator_from": "reads back what `_initiator_fields` kept, the writer included",
+    "apps/canopy_sessions/handoff.py::prompt": "names the asker in the new words of a waiting turn, which stays the same turn",
+    "apps/canopy_sessions/handoff.py::report_instead": "the same waiting turn, told to report only",
     "apps/canopy_sessions/lineage_api.py::report_back_to_parent": "a report, marked with the agent that wrote it",
     "apps/harness/api_turns.py::enqueue_turn": "a caller's payload, not a turn",
     "apps/harness/channels/email.py::arrive": "mail that has just come in",
@@ -225,6 +227,7 @@ WRITES_REF = {
     "apps/contacts/services.py::_scrub_contact_turns": "an erased contact's turns, with no words left to run",
     "apps/canopy_sessions/content_deletion.py::_scrub_turns": "a deleted conversation takes no more turns",
     "apps/canopy_sessions/faults.py::_resume": "adds a key", "apps/canopy_sessions/faults.py::retry": "adds a key",
+    "apps/canopy_sessions/handoff.py::report_instead": "adds a key inside `handoff`",
     "apps/harness/agent_report.py::upsert_turn": "the agent's keys, less NOT_THE_REPORTS",
     "apps/harness/channels/email.py::refused_email_turn": "a refused message, never run",
     "apps/harness/claim.py::claim_next_turn": "lowers the role",
