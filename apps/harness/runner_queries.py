@@ -135,8 +135,73 @@ def _runner_visibility_q(request: HttpRequest) -> Q:
     return wq & _runner_owned_q(request) & _FLEET_Q
 
 
+def listed_runners(request: HttpRequest, runners=None):
+    """The runners `GET /runners/` lists to this request, of `runners` (default: all). The list and every
+    refusal that says more than "not found" (`runner_refusal`) ask this one question."""
+    qs = (Runner.objects.all() if runners is None else runners).exclude(status=Runner.RETIRED)
+    qs = qs.filter(runner_read_q(request))
+    from apps.embedding import delegation  # noqa: PLC0415 — embedding imports harness
+
+    offered = delegation.offered_for(request)
+    if offered is not None:
+        # A site sees only the runners that serve its own agents — enough for a
+        # "continue on…" picker, and nothing about the rest of the fleet.
+        following = {r.pk for r in qs if routing.agents_following_runner(r) & set(offered)}
+        qs = qs.filter(Q(agent_assignments__agent_id__in=offered) | Q(pk__in=following)).distinct()
+    return qs
+
+
+#: What a runner refusal is about -> (what the caller may not do, who may).
+OWN, ADMINISTER, CHECK = "own", "administer", "check"
+_RUNNER_NEEDS = {
+    OWN: ("do this to it", "its owner"),
+    ADMINISTER: ("administer it", "its owner or one of its administrators"),
+    CHECK: ("run a readiness check on it or read its results", "its owner or one of its administrators"),
+}
+
+
+def runner_refusal(request: HttpRequest, runner_id, needs: str) -> HttpError:
+    """Why this caller may not do what `needs` names to a runner. One their own list shows them is a 403 saying
+    which role it takes and who gives it (the owner, whose address that list carries); any other is the 404 a
+    runner that does not exist gets."""
+    runner = listed_runners(request, Runner.objects.filter(pk=runner_id).select_related("owner")).first()
+    if runner is None:
+        return HttpError(404, "runner not found")
+    what, who = _RUNNER_NEEDS[needs]
+    if runner.owner_id == request.user.pk:
+        return _owner_elsewhere(request, runner)
+    owner = runner.owner.email if runner.owner_id else ""
+    if not owner:
+        return HttpError(403, f"you can see {runner.name} but not {what}: it has no owner, so nobody may")
+    # A fleet's admins check its own machines, never another organisation's runner on one of them.
+    of_fleet = needs == CHECK and runner.fleet_id and runner.fleet_tree_id is None
+    how = {
+        OWN: f"Ask {owner}, who owns it, to do it",
+        ADMINISTER: f"Ask {owner}, who owns it, to make you an administrator of it (MCP grant_runner_admin, "
+                    f"POST /api/harness/runners/{runner.pk}/admins), or to do it",
+    }.get(needs) or (f"Ask {owner}, who owns it, to run it, or to make you an administrator of it "
+                     f"(MCP grant_runner_admin, POST /api/harness/runners/{runner.pk}/admins)"
+                     + (", or an admin of its fleet, which allows checks but not administering it (MCP "
+                        f"grant_runner_fleet_admin, POST /api/harness/runner-fleets/{runner.fleet_id}/admins)"
+                        if of_fleet else ""))
+    return HttpError(403, f"you can see {runner.name} but not {what}: that takes {who}"
+                          f"{', or an admin of its fleet' if of_fleet else ''}. {how}")
+
+
+def _owner_elsewhere(request: HttpRequest, runner: Runner) -> HttpError:
+    """A runner's own owner, refused: they called through the address of a workspace it serves and does not live in
+    (`_runner_visibility_q`). The address that works, or "not found" when none does (they left its workspace)."""
+    if (getattr(request, "workspace_slug", None) and runner.workspace_id
+            and runner.workspace_id in wsvc.user_workspace_slugs(request.user)):
+        return HttpError(403, f"you own {runner.name}, but it belongs to the workspace {runner.workspace_id} and this "
+                              f"address is {request.workspace_slug}'s. Send the same request to "
+                              f"/api/w/{runner.workspace_id}/harness/runners/{runner.pk} (MCP: `workspace` "
+                              f"{runner.workspace_id}, or none)")
+    return HttpError(404, "runner not found")
+
+
 def runner_or_404(
-    request: HttpRequest, runner_id: uuid.UUID, *, include_retired: bool = False
+    request: HttpRequest, runner_id: uuid.UUID, *, include_retired: bool = False, say_who: bool = False
 ) -> Runner:
     """Resolve a live runner via _runner_visibility_q — the same predicate
     list_runners filters on, so a runner that is listed is always one you can
@@ -150,11 +215,15 @@ def runner_or_404(
     `include_retired` is for the ONE operation that must reach a retired runner:
     un-retiring it. Everything else keeps 404ing, so retirement still means
     "invisible and inert" everywhere it matters.
+
+    `say_who` is for the routes a person or an agent calls rather than the runner itself: a runner
+    they are listed is refused with who may (`runner_refusal`). The runner protocol keeps the 404,
+    which a box reads as "this runner is gone".
     """
     qs = Runner.objects.all() if include_retired else Runner.objects.exclude(status=Runner.RETIRED)
     runner = qs.filter(_runner_visibility_q(request)).filter(pk=runner_id).first()
     if runner is None:
-        raise HttpError(404, "runner not found")
+        raise runner_refusal(request, runner_id, OWN) if say_who else HttpError(404, "runner not found")
     return runner
 
 

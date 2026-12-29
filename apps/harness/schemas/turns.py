@@ -101,6 +101,7 @@ class TurnIn(OwnershipFields, ClosingFields):
     # ("build and deploy the labs data-space fixes"). Accepted only from an agent's login inside
     # a running turn that person started, verified, whose own yes approves this agent's outbound
     # (owner, admin, or a `write` line not manual-only); else 403 (`harness.dispatch_approval`).
+    # The canopy tools (MCP) cannot carry one: `canopy agent dispatch --approved` can.
     # The turn then records who approved, in which turn, the scope and when; its brief and caller
     # envelope say so; it runs `auto` when they may grant it, unless `turn_mode` asks manual; and
     # the parent session lists it.

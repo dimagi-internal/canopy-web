@@ -79,7 +79,7 @@ def test_a_host_that_is_not_a_hostname_is_refused(w, bad):
 
 
 def test_someone_who_does_not_administer_the_box_cannot(w):
-    assert _put(_browser(w["stranger"]), w["box"], locked=True).status_code == 404
+    assert _put(_browser(w["stranger"]), w["box"], locked=True).status_code == 403
 
 
 def test_a_sensitive_box_cannot_be_unlocked(w):

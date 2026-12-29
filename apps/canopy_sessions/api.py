@@ -103,7 +103,7 @@ def _session_or_404(request: HttpRequest, session_id: uuid.UUID, *, write: bool 
     if write and access.is_content_deleted(session):
         raise HttpError(409, access.CONTENT_DELETED_REFUSAL)
     if write and not access.can_write(request.user, session):
-        raise HttpError(403, refusals.cannot_write_message(session))
+        raise HttpError(403, refusals.cannot_write_message(session, request.user))
     return session
 
 

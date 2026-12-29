@@ -60,7 +60,18 @@ ATTR = "_canopy_on_behalf_of"
 
 
 class Refused(Exception):
-    """The request said it acts for someone, and it may not; the message says why."""
+    """The request said it acts for someone, and it may not; the message says why. `code` names the one condition
+    that failed, for a caller that says what to do about it (`dispatch_approval`)."""
+
+    def __init__(self, message: str, *, code: str = ""):
+        super().__init__(message)
+        self.code = code
+
+
+#: `Refused.code`: the login is not a turn's, was put in a lower role, or serves a turn that is over, confined,
+#: another agent's, started by no person, or started by one canopy cannot vouch for.
+NOT_A_TURN_LOGIN, LOWER_ROLE, TURN_OVER, CONFINED, OTHER_AGENT, NO_PERSON, NOT_VERIFIED = (
+    "not_a_turn_login", "lower_role", "turn_over", "confined", "other_agent", "no_person", "not_verified")
 
 
 @dataclass
@@ -195,27 +206,27 @@ def _serving(user, credential: dict | None, *, session_login_live: bool = False)
     kind = kinds.kind_of(cred)
     if kind is None or not kind.may_act_on_behalf or not cred.get("id"):
         raise Refused("acting on someone's behalf needs the login canopy-web issued for their "
-                      "turn; this request used another credential")
+                      "turn; this request used another credential", code=NOT_A_TURN_LOGIN)
     if role_cap.cap_of(user):
-        raise Refused("a request in a lower role (acts_as) cannot act on someone's behalf")
+        raise Refused("a request in a lower role (acts_as) cannot act on someone's behalf", code=LOWER_ROLE)
     grant = (TurnAgentToken.objects.select_related("turn", "turn__agent", "session")
              .filter(token_id=cred["id"], token__user_id=user.pk).first())
     if grant is None:
         raise Refused("acting on someone's behalf needs the login canopy-web issued for their "
-                      "turn; this is a stored token, not a turn's login")
+                      "turn; this is a stored token, not a turn's login", code=NOT_A_TURN_LOGIN)
     agent = turn_agent(grant.turn)
     if agent is None or not agent.is_own_login(user):
-        raise Refused("this login does not act as the agent its turn runs for")
+        raise Refused("this login does not act as the agent its turn runs for", code=OTHER_AGENT)
     current = _current_turn(grant)
     live = current is not None and (
         current.status in EXECUTING or (session_login_live and session_held(grant)))
     if not live:
-        raise Refused("the turn this login serves is no longer running, so it acts for no one")
+        raise Refused("the turn this login serves is no longer running, so it acts for no one", code=TURN_OVER)
     if current.capability:
-        raise Refused("a confined turn acts for no one but itself")
+        raise Refused("a confined turn acts for no one but itself", code=CONFINED)
     acting = turn_agent(current)
     if acting is None or acting.pk != agent.pk:
-        raise Refused("the turn this login serves now runs for another agent")
+        raise Refused("the turn this login serves now runs for another agent", code=OTHER_AGENT)
     return grant, current, agent
 
 
@@ -276,7 +287,7 @@ def _check(user, credential: dict | None, email: str | None, *,
     grant, current, agent = _serving(user, credential, session_login_live=session_login_live)
     person = _principal(current)
     if person is None:
-        raise Refused("the turn this login serves was not started by a person")
+        raise Refused("the turn this login serves was not started by a person", code=NO_PERSON)
     if email is not None and person.email.lower() != email:
         raise Refused(f"the turn this login serves was started by {person.email}, not {email}")
     acting_cap(current)  # their own turn's acts_as applies to them here too
@@ -291,7 +302,7 @@ def _principal(turn: Turn):
         person = turn.initiator_user
         if _is_person(person):
             if not is_verified(turn):
-                raise Refused(f"the turn's asker {person.email} is not verified")
+                raise Refused(f"the turn's asker {person.email} is not verified", code=NOT_VERIFIED)
             return person
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     carried = ref.get("on_behalf_of")
