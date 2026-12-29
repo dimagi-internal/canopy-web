@@ -132,6 +132,31 @@ def test_one_message_longer_than_an_answer_is_clipped():
     assert _len(got) <= list_answers.MAX_LIST_CHARS and len(got["messages"]) == 1
 
 
+@pytest.mark.parametrize("content", [
+    {"parts": [{"type": "text", "text": f"row {i} " + "z" * 60} for i in range(3000)]},
+    {"input": {"tasks": [{"title": f"t{i}", "body": "word " * 100} for i in range(80)]}},
+    {"input": {f"k{i}": "x" * 90 for i in range(400)}},
+])
+def test_a_tool_row_of_many_small_parts_is_short_too(content):
+    rows = [{"turn_index": i, "role": "tool_result", "plaintext": "", "content": content} for i in range(3)]
+    got = list_answers.shorten_turn_messages({"messages": rows, "truncated": False})
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and len(got["messages"]) == 3
+    assert _len(list_answers.shorten_messages({"messages": rows, "has_more_before": False})) <= list_answers.MAX_LIST_CHARS
+
+
+@pytest.mark.parametrize("char", ["\\", "\n", "é", "😀"])
+def test_one_message_that_grows_when_written_as_json_still_fits(char):
+    got = list_answers.shorten_turn_messages({"messages": [
+        {"turn_index": 0, "role": "user", "plaintext": char * 200_000, "content": {"text": char * 200_000}}], "truncated": False})
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and "this one message" in got["shortened"]
+
+
+def test_a_raw_line_is_cut_at_newlines_only():
+    line = json.dumps({"text": "a\u2028b\u0085c" * 300}, ensure_ascii=False)
+    for one in list_answers.shorten_raw("\n".join([line] * 100)).split("\n"):
+        json.loads(one)
+
+
 def test_a_raw_transcript_keeps_whole_lines_and_names_the_paged_read():
     line = json.dumps({"type": "assistant", "text": "x" * 5000})
     assert list_answers.shorten_raw(line) is None
@@ -179,7 +204,7 @@ def test_a_page_of_messages_that_fits_is_untouched():
 
 
 @pytest.mark.parametrize("name", ["read_turn_events", "get_session_info", "list_messages", "read_turn_messages", "list_machines",
-                                  "get_machine", "get_workspace_project", "get_autonomy", "set_autonomy"])
+                                  "get_machine", "get_workspace_project", "get_project", "get_autonomy", "set_autonomy"])
 def test_the_shortened_single_reads_are_real_tools(name):
     from apps.api.api import api
 

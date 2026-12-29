@@ -10,7 +10,7 @@ A session's transcript (`SESSION_TOOL`, its default tail and every whole-session
 (`shorten_session`): it starts later, says so and names the cursor for the rest. So are a
 page of its messages (`shorten_messages`), a turn's events and messages (`shorten_events`, `shorten_turn_messages`, which stop earlier), its raw transcript (`shorten_raw`)
 and a session's info (`shorten_info`).
-Machines (`shorten_machines`) keep their whole time range, in longer steps. A project's page
+Machines (`shorten_machines`) keep their whole time range, in longer steps. An app is told without its pages' code (`shorten_app`). A project's page
 (`shorten_parts`) holds several lists, each shortened as a list is.
 Any other tool that reads one thing, or the words of a conversation, answers in full.
 """
@@ -77,6 +77,23 @@ def _clip(value, keep: int):
     if isinstance(value, dict):
         return {k: _clip(v, keep) for k, v in value.items()}
     return value
+
+
+def _tool_row(row: dict) -> dict:
+    """A tool call's or result's row, short: its long text clipped, and of a long list inside it only the start, so a
+    result of a thousand small parts is as short as one long string."""
+    row = _clip(row, TOOL_ROW_CHARS)
+    for most in (20, 5, 1):
+        if _size(row) <= 6 * TOOL_ROW_CHARS:
+            return row
+        row = _starts(row, most)
+    return row if _size(row) <= 6 * TOOL_ROW_CHARS else _clip(row, 100)
+
+
+def _starts(value, most: int):
+    if isinstance(value, list):
+        return [_starts(v, most) for v in value[:most]] + ([f"… [+{len(value) - most} items]"] if len(value) > most else [])
+    return {k: _starts(v, most) for k, v in value.items()} if isinstance(value, dict) else value
 
 
 def _counted(row):
@@ -161,7 +178,7 @@ def _newest_that_fit(answer: dict) -> tuple[list, int]:
     """The newest `messages` that fit, tool rows clipped, and how many older ones do not. The newest always stays."""
     rows = answer["messages"]
     room = MAX_LIST_CHARS - _size({**answer, "messages": []}) - 500  # the note
-    clipped = [_clip(r, TOOL_ROW_CHARS) if r.get("role") in _TOOL_ROLES else r for r in rows]
+    clipped = [_tool_row(r) if r.get("role") in _TOOL_ROLES else r for r in rows]
     kept, used = [], 2
     for row in reversed(clipped):
         used += _size(row) + 2
@@ -190,7 +207,7 @@ def shorten_events(answer: dict) -> dict | None:
     if not isinstance(rows, list) or not rows or _size(answer) <= MAX_LIST_CHARS:
         return None
     room = MAX_LIST_CHARS - _size({**answer, "events": []}) - 500  # the note
-    kept = _leading([_clip(r, TOOL_ROW_CHARS) for r in rows], room)
+    kept = _leading([_tool_row(r) for r in rows], room)
     cut = len(rows) - len(kept)
     note = (f"These events were too long for one answer: text over {TOOL_ROW_CHARS} characters is clipped"
             f"{f', and {cut} later events are left out: read on with `after` ' + str(kept[-1]['seq']) if cut else ''}. "
@@ -205,11 +222,13 @@ def shorten_turn_messages(answer: dict) -> dict | None:
     if not isinstance(rows, list) or not rows or _size(answer) <= MAX_LIST_CHARS:
         return None
     room = MAX_LIST_CHARS - _size({**answer, "messages": []}) - 500  # the note
-    kept = _leading([_clip(r, TOOL_ROW_CHARS) if r.get("role") in _TOOL_ROLES else r for r in rows], room)
-    if _size(kept) > room:
-        kept = [_clip(kept[0], room // 3)]     # one row longer than an answer; its text is there twice at most
+    kept = _leading([_tool_row(r) if r.get("role") in _TOOL_ROLES else r for r in rows], room)
+    whole, part = kept[0], room // 2
+    while _size(kept) > room:                  # one message longer than an answer: its start
+        kept, part = [_clip(whole, part)], part // 2
     cut = len(rows) - len(kept)
     note = (f"These messages were too long for one answer: tool calls and results over {TOOL_ROW_CHARS} characters are clipped"
+            f"{', and so is this one message' if kept[0] is not whole else ''}"
             f"{f', and {cut} later messages are left out: read on with `after` ' + str(kept[-1]['turn_index']) if cut else ''}.")
     return {**answer, "messages": kept, "truncated": bool(cut) or bool(answer.get("truncated")), "shortened": note}
 
@@ -218,7 +237,7 @@ def shorten_raw(text: str) -> str | None:
     """A turn's raw transcript made to fit, or None when it already does: its first whole lines, after one that says so."""
     if len(text) <= MAX_LIST_CHARS:
         return None
-    lines = text.splitlines()
+    lines = text.rstrip("\n").split("\n")
     kept, used = [], 0
     for line in lines:
         used += len(line) + 1
@@ -278,6 +297,16 @@ def shorten_parts(answer: dict, did: tuple = ()) -> dict | None:
     return {**short, "shortened": _parts_note(said)}
 
 
+def shorten_app(answer: dict, code: str | None = None) -> dict | None:
+    """An installed app made to fit, or None when it already does or one page's `code` was asked for: what its pages are
+    made of goes first, since a page's own code can be asked for."""
+    if code is not None or _size(answer) <= MAX_LIST_CHARS:
+        return None
+    pages = [{**p, "code": "", "fills": {}, "code_left_out": True} if p.get("kind") != "bundle" else p for p in answer.get("pages") or []]
+    return shorten_parts({**answer, "pages": pages, "manifest": None}, (
+        "the code of its pages and its manifest are left out (one page's code: `code` with the page's slug)",))
+
+
 def _parts_note(did) -> str:
     return (f"This was too long for one answer: {'; '.join(did)}. A list's own tool, or a shorter time range where "
             "there is one, has the rest. Never write clipped text back.")
@@ -321,7 +350,9 @@ def shorten_machines(answer: dict) -> dict | None:
                          (f"every {every} steps of a machine's history are joined into one, which keeps their worst moment",))
 
 
+#: An installed app: its pages' code is most of it.
+APP_TOOL = "get_workspace_app"
 #: What is not one list and is still shortened, by tool.
 ONE_THING = {EVENTS_TOOL: shorten_events, TURN_MESSAGES_TOOL: shorten_turn_messages, INFO_TOOL: shorten_info, MESSAGES_TOOL: shorten_messages,
-             MACHINES_TOOL: shorten_machines, MACHINE_TOOL: shorten_machines, PROJECT_TOOL: shorten_parts,
+             MACHINES_TOOL: shorten_machines, MACHINE_TOOL: shorten_machines, PROJECT_TOOL: shorten_parts, "get_project": shorten_parts,
              **dict.fromkeys(AUTONOMY_TOOLS, shorten_parts)}

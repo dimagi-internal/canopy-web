@@ -4479,7 +4479,8 @@ export interface paths {
          * One installed app: its pages for you, your roles, its fields and settings
          * @description `draft=<id>` describes that draft's test copy instead (maintainers). `code=<page slug>` sends
          *     only that page's code (the app's first page's, when it names none of yours) and leaves the
-         *     manifest out: every other page is listed with `code_left_out`. Without it, everything is sent.
+         *     manifest out: every other page is listed with `code_left_out`. Without it, everything is sent; a tool's
+         *     answer too long to arrive leaves every page's code and the manifest out, and says so.
          */
         readonly get: operations["get_workspace_app"];
         readonly put?: never;
@@ -20563,7 +20564,8 @@ export interface paths {
         };
         /**
          * Raw retained JSONL for a turn
-         * @description The byte-for-byte raw transcript, streamed as plain JSONL bytes — a
+         * @description The byte-for-byte raw transcript, streamed as plain JSONL bytes (as a tool, its first lines
+         *     when it is long: `read_turn_messages` has all of what was said, in pages) — a
          *     turn with nothing ever appended reads as an empty 200, not a 404;
          *     absence of a transcript is not absence of a turn. No `response=` schema
          *     is declared so Ninja returns this StreamingHttpResponse verbatim instead
