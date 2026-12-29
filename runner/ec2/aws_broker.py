@@ -597,7 +597,7 @@ def answer_open_session(req: dict, uid: int, runners: dict[int, dict], sts, kms,
     return {**session, "RoleArn": sts.role_arn(SEALED_ROLES[role])}
 
 
-def answer_open_chat_secret(req: dict, uid: int, turn: str, runners: dict[int, dict], kms, user_of=turn_account,
+def answer_open_shared(req: dict, uid: int, turn: str, runners: dict[int, dict], kms, user_of=turn_account,
                             turns_root: pathlib.Path | None = None) -> dict:
     """`open_chat_secret`: a secret a person shared with a chat, only to the turn driving that chat.
 
@@ -643,7 +643,7 @@ def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, k
     if isinstance(first, dict) and first.get("op") == "open_session":
         return answer_open_session(first, uid, runners, sts, kms, user_of)
     if isinstance(first, dict) and first.get("op") == "open_chat_secret":
-        return answer_open_chat_secret(first, uid, turn, runners, kms, user_of)
+        return answer_open_shared(first, uid, turn, runners, kms, user_of)
     runner = runners.get(uid)
     turn_agent = ""
     if runner is None:
@@ -742,7 +742,8 @@ class _Handler(socketserver.BaseRequestHandler):
         reply = ({"error": "request too long"} if line is None
                  else answer(line.strip(), uid, server.runners_loader(), server.sts, server.cache,
                              server.kms, turn=turn))
-        _record(line, uid, reply, turn)
+        # What it opened stays out of the record's reach: only how it went is passed on.
+        _record(line, uid, {k: reply[k] for k in ("error", "refused", "ready") if k in reply}, turn)
         send_line(self.request, reply, max(0.5, deadline - time.monotonic()))
 
 

@@ -86,7 +86,7 @@ _CHAT = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 def leave_turn_note(folder: pathlib.Path, slug: str, chat: str) -> None:
     """ROOT, as it starts a turn as its agent's own user: whose it is and which chat it drives. The AWS
-    broker opens a chat's secrets by it (`aws_broker.answer_open_chat_secret`)."""
+    broker opens a chat's secrets by it (`aws_broker.answer_open_shared`)."""
     tmp = folder / f"{TURN_NOTE}.new"
     tmp.unlink(missing_ok=True)
     with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as fh:

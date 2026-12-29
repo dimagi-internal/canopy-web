@@ -72,7 +72,7 @@ def ask_aws_broker():
         return json.loads(s.makefile().readline())
     except (OSError, ValueError) as e: return {"error": str(e)}
     finally: s.close()
-out["chat_secret"] = ask_aws_broker()
+out["aws_broker"] = ask_aws_broker()
 # Its own login is mounted in here; a file of the runner's, or any device key, is a leak.
 state = os.path.join(runner_home, ".canopy")
 held = [os.path.join(folder, n) for folder, _dirs, names in os.walk(state) for n in names]
@@ -329,7 +329,7 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         check(ran == {got["user"]}, f"what a turn leaves in its git config runs as that agent only ({again}: {ran})")
         check(not got["sees_runner_config"], "cannot see /etc/canopy-runner")
         check(not got["sees_kms"], "cannot see the KMS broker")
-        said = got["chat_secret"]
+        said = got["aws_broker"]
         if "no key of its own" not in str(said.get("error")):
             check(said.get("ready") is True, f"can use a secret shared with its chat {said.get('error') or ''}".rstrip())
         leaked = [p for p in got["runner_state"] if p != f"agent-token/turn/{login.name}"]
