@@ -3,10 +3,24 @@ other agent's session. Only when canopy-web says it was deleted; anything less r
 from __future__ import annotations
 
 import json
+import pathlib
+import subprocess
+import sys
 import types
 import urllib.parse
 
 import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+PACKAGE = ROOT / "packages" / "canopy_agent_plugins"
+
+
+def _pass(box) -> list[str]:
+    """One pass, as the loop starts it. -> the agents whose plugin went."""
+    box.core._STATE.update(at=0.0, thread=None)
+    assert box.mod.maybe_remove_deleted_agents_plugins()
+    box.core._STATE["thread"].join(10)
+    return [line.split(":")[0].removeprefix("agent ") for line in box.log if "is off this machine" in line]
 
 
 @pytest.fixture
@@ -20,7 +34,11 @@ def box(cloud_runner, tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "_RUNNER_ID", "r-1")
     monkeypatch.setattr(mod, "_OWN_PLUGIN_TRIED", {"gone": 1.0})
     monkeypatch.setattr(mod, "_agents_at_work", lambda: set(b.at_work))
-    b = types.SimpleNamespace(mod=mod, root=root, answer=(200, ["gone"]), asked=[], ran=[], rc=0, at_work=[])
+    monkeypatch.syspath_prepend(str(PACKAGE))
+    import canopy_agent_plugins as core
+    log = []
+    monkeypatch.setattr(mod, "_log", lambda m, **_k: log.append(m))
+    b = types.SimpleNamespace(mod=mod, core=core, log=log, root=root, answer=(200, ["gone"]), asked=[], ran=[], rc=0, at_work=[])
     where = {"gone": root / "gone", "here": root / "here", "canopy": plugins / "marketplaces" / "canopy",
              "nova": plugins / "agent-deps" / "nova"}
     for name, loc in where.items():
@@ -40,12 +58,12 @@ def box(cloud_runner, tmp_path, monkeypatch):
         return types.SimpleNamespace(returncode=b.rc, stdout="", stderr="no")
 
     monkeypatch.setattr(mod, "_api", api)
-    monkeypatch.setattr(mod.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     return b
 
 
 def test_a_deleted_agents_plugin_is_uninstalled_and_its_clone_kept(box):
-    assert box.mod.remove_deleted_agents_plugins() == ["gone"]
+    assert _pass(box) == ["gone"]
     [cmd] = box.ran
     assert cmd == [box.mod.CLAUDE_BIN, "plugin", "uninstall", "--keep-data", "gone@gone"]
     assert (box.root / "gone" / ".git").is_dir()
@@ -54,7 +72,7 @@ def test_a_deleted_agents_plugin_is_uninstalled_and_its_clone_kept(box):
 
 
 def test_only_agents_are_asked_about(box):
-    box.mod.remove_deleted_agents_plugins()
+    _pass(box)
     [(method, path)] = box.asked
     url = urllib.parse.urlsplit(path)
     assert (method, url.path) == ("GET", "/runners/r-1/deleted-agents")
@@ -66,43 +84,43 @@ def test_only_agents_are_asked_about(box):
     (200, ["canopy", "nova", "stranger", 7, None])])
 def test_any_other_answer_removes_nothing(box, answer):
     box.answer = answer
-    assert box.mod.remove_deleted_agents_plugins() == []
+    assert _pass(box) == []
     assert box.ran == []
 
 
 def test_an_agent_at_work_keeps_its_plugin_until_a_later_pass(box):
     box.at_work.append("gone")
-    assert box.mod.remove_deleted_agents_plugins() == [] and box.ran == []
+    assert _pass(box) == [] and box.ran == []
     box.at_work.clear()
-    assert box.mod.remove_deleted_agents_plugins() == ["gone"]
+    assert _pass(box) == ["gone"]
 
 
 @pytest.mark.parametrize("entry", ["gone", {"name": "gone", "marketplace": "org/gone"}])
 def test_a_plugin_another_agent_here_requires_stays(box, entry):
     (box.root / "here" / "config" / "agent.json").write_text(json.dumps({"required_plugins": [entry]}))
-    assert box.mod.remove_deleted_agents_plugins() == [] and box.ran == []
+    assert _pass(box) == [] and box.ran == []
 
 
 def test_a_failed_uninstall_is_not_called_done(box):
     box.rc = 1
-    assert box.mod.remove_deleted_agents_plugins() == []
+    assert _pass(box) == []
 
 
 def test_unreadable_plugin_records_remove_nothing(box, tmp_path):
     (tmp_path / "home" / ".claude" / "plugins" / "known_marketplaces.json").write_text("{")
-    assert box.mod.remove_deleted_agents_plugins() == []
+    assert _pass(box) == []
     assert box.asked == [] and box.ran == []
 
 
 def test_it_runs_on_the_periodic_pass(box, monkeypatch):
-    mod, ran = box.mod, []
-    monkeypatch.setattr(mod, "_DELETED_AGENTS", {"at": 0.0, "thread": None})
-    monkeypatch.setattr(mod, "remove_deleted_agents_plugins", lambda: ran.append(1))
+    mod, state = box.mod, box.core._STATE
+    state.update(at=0.0, thread=None)
 
     def due(now):
-        started = mod.maybe_remove_deleted_agents_plugins(now=now)
+        monkeypatch.setattr(box.core.time, "time", lambda: now)
+        started = mod.maybe_remove_deleted_agents_plugins()
         if started:
-            mod._DELETED_AGENTS["thread"].join(5)
+            state["thread"].join(10)
         return started
 
     monkeypatch.setattr(mod, "bootstrap_running", lambda: True)   # it installs plugins itself
@@ -110,7 +128,7 @@ def test_it_runs_on_the_periodic_pass(box, monkeypatch):
     monkeypatch.setattr(mod, "bootstrap_running", lambda: False)
     assert due(10_000.0) and not due(10_000.0 + mod.HEALTH_SLOW_SECONDS - 1)
     assert due(10_000.0 + mod.HEALTH_SLOW_SECONDS)
-    assert ran == [1, 1]
+    assert len(box.asked) == 2
 
 
 @pytest.mark.parametrize("loop", ["run_over_rest", "run_over_ws"])
@@ -118,3 +136,21 @@ def test_both_loops_call_it(cloud_runner, loop):
     import inspect
 
     assert "maybe_remove_deleted_agents_plugins()" in inspect.getsource(getattr(cloud_runner, loop))
+
+
+def test_a_box_without_the_package_goes_on(cloud_runner, monkeypatch):
+    monkeypatch.setattr(cloud_runner, "_RUNNER_ID", "r-1")
+    monkeypatch.setitem(sys.modules, "canopy_agent_plugins", None)   # `import` -> ImportError
+    assert cloud_runner.maybe_remove_deleted_agents_plugins() is False
+
+
+def test_the_package_reaches_the_boxes(cloud_runner, monkeypatch):
+    """The box imports it from its clone, which moves only for a path on the lists (each held equal to
+    the deploy's by test_update_runner_sh.py and test_seed_roundtrip.py), and with nothing installed."""
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    cloud_runner._expose_repo_packages(ROOT)
+    assert str(PACKAGE) in sys.path
+    assert '"packages/canopy_agent_plugins"' in (ROOT / "runner/ec2/update_runner.sh").read_text()
+    assert " packages/canopy_agent_plugins " in (ROOT / ".github/workflows/deploy-labs.yml").read_text()
+    code = f"import sys; sys.path.insert(0, {str(PACKAGE)!r}); import canopy_agent_plugins"
+    subprocess.run([sys.executable, "-I", "-S", "-c", code], check=True, timeout=60)
