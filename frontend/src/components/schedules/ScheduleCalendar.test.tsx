@@ -21,6 +21,9 @@ vi.mock(import('@/api/schedules'), () => ({
   previewCron: vi.fn<typeof SchedulesApi.previewCron>(async () => []),
 }))
 vi.mock(import('@/api/triggers'), () => ({
+  listTriggers: vi.fn<typeof TriggersApi.listTriggers>(async () => partial([{ ...job, kind: 'cron', turn_mode: 'manual', job_access: { read_mail: ['help@example.com'], run_now: [] } }])),
+  listTriggerChoices: vi.fn<typeof TriggersApi.listTriggerChoices>(async () => partial({
+    addresses: ['help@example.com'], addresses_in_use: [], schedules: [], own_rules: { cron: 'manual', inbound_mail: 'manual', mailbox: 'manual' } })),
   createTrigger: vi.fn<typeof TriggersApi.createTrigger>(), updateTrigger: vi.fn<typeof TriggersApi.updateTrigger>(), deleteTrigger: vi.fn<typeof TriggersApi.deleteTrigger>(),
 }))
 let agent = async () => partial<AgentDetailOut>({ is_admin: true })
@@ -44,6 +47,11 @@ describe('ScheduleCalendar and a job', () => {
     await open()
     expect(await screen.findByLabelText(/which job/i)).toBeTruthy()
     expect(screen.queryByText(ONLY_ADMIN)).toBeNull()
+  })
+
+  it('opens the whole trigger, so what the week does not list is shown and kept', async () => {
+    await open()
+    expect(await screen.findByText('Read help@example.com')).toBeTruthy()
   })
 
   it('shows anyone else the job read-only', async () => {

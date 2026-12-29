@@ -12,9 +12,12 @@ export type TriggerKind = TriggerIn["kind"];
 export type JobAccess = components["schemas"]["JobAccess"];
 export type TriggerChoices = components["schemas"]["TriggerChoicesOut"];
 
-/** The addresses and schedules a trigger of the agent can name. */
-export async function listTriggerChoices(slug: string): Promise<TriggerChoices> {
-  const res = await apiV2.GET("/api/agents/{slug}/triggers/choices", { params: { path: { slug } } });
+/** The addresses and schedules a trigger of the agent can name, and what the agent's own rules do now
+ * (`sender`: for mail from that address). */
+export async function listTriggerChoices(slug: string, sender = ""): Promise<TriggerChoices> {
+  const res = await apiV2.GET("/api/agents/{slug}/triggers/choices", {
+    params: { path: { slug }, query: sender ? { sender } : {} },
+  });
   return unwrap(res, "Failed to load the agent's addresses") as TriggerChoices;
 }
 

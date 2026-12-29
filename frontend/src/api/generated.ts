@@ -10811,7 +10811,9 @@ export interface paths {
         /**
          * The addresses and schedules a trigger of the agent can name
          * @description `addresses`: the agent's own that canopy hosts, for a `mailbox` trigger or a job's `read_mail`.
-         *     `schedules`: the ones a job's `run_now` may name.
+         *     `schedules`: the ones a job's `run_now` may name. `own_rules`: per kind, what a trigger you set up with
+         *     `turn_mode` "" would do now, `manual` (asks a person first) or `auto`; `sender` is the address an
+         *     `inbound_mail` one would be bound to, as a rule may name it.
          */
         readonly get: operations["list_trigger_choices"];
         readonly put?: never;
@@ -47969,6 +47971,10 @@ export interface components {
              * @default 0
              */
             readonly mail_waiting: number;
+            /** Limit Until */
+            readonly limit_until?: string | null;
+            /** Next Turn At */
+            readonly next_turn_at?: string | null;
             /**
              * @default {
              *       "read_mail": [],
@@ -47981,6 +47987,18 @@ export interface components {
              * @default []
              */
             readonly job_may: readonly string[];
+            /**
+             * Next Mode
+             * @default
+             * @enum {string}
+             */
+            readonly next_mode: "" | "manual" | "auto";
+            /**
+             * Own Rules Mode
+             * @default
+             * @enum {string}
+             */
+            readonly own_rules_mode: "" | "manual" | "auto";
             /** Stopped */
             readonly stopped?: string | null;
             /** Updated By Email */
@@ -48111,14 +48129,38 @@ export interface components {
             readonly cli: "" | "claude-code" | "codex";
         };
         /**
+         * OwnRulesOut
+         * @description What a new trigger that names no `turn_mode` does now, per kind.
+         */
+        readonly OwnRulesOut: {
+            /**
+             * Cron
+             * @enum {string}
+             */
+            readonly cron: "manual" | "auto";
+            /**
+             * Inbound Mail
+             * @enum {string}
+             */
+            readonly inbound_mail: "manual" | "auto";
+            /**
+             * Mailbox
+             * @enum {string}
+             */
+            readonly mailbox: "manual" | "auto";
+        };
+        /**
          * TriggerChoicesOut
          * @description What a trigger's form offers: the agent's canopy-hosted addresses, and the schedules a job may start.
          */
         readonly TriggerChoicesOut: {
             /** Addresses */
             readonly addresses: readonly string[];
+            /** Addresses In Use */
+            readonly addresses_in_use: readonly string[];
             /** Schedules */
             readonly schedules: readonly components["schemas"]["TriggerScheduleChoice"][];
+            readonly own_rules: components["schemas"]["OwnRulesOut"];
         };
         /** TriggerScheduleChoice */
         readonly TriggerScheduleChoice: {
@@ -92728,7 +92770,9 @@ export interface operations {
     };
     readonly list_trigger_choices: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly sender?: string;
+            };
             readonly header?: never;
             readonly path: {
                 readonly slug: string;

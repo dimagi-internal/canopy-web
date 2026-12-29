@@ -319,7 +319,8 @@ its first kind's name), `apps/harness/triggers.py::KINDS`; routes in `api-turns-
 * **A `mailbox` trigger is bound to one of the agent's own addresses, not to a sender**
   (`apps/harness/mailbox_trigger.py`): anybody's mail there starts a turn, and nobody's mail there asks for one. A
   member who writes to it gets no email turn of their own either. The turn is told which threads hold new mail, never
-  who wrote or what, and that their words are data. It may not ask for `auto`, so the agent's own mode decides. What
+  who wrote or what, and that their words are data. It may not ask for `auto`: it is
+  `manual`, which the form preselects, or the agent's own mode decides, and the list warns where that acts unasked. What
   bounds it (one turn for mail close together, a limit per 24 hours, what starts nothing): [mail.md](mail.md) § Flows.
 * **A plain job's own login** (`apps/harness/job_access.py`): an agent admin can let one job read the mail of named
   addresses of the agent and press Run now on named schedules of it, and there is nothing else to give. The token is
