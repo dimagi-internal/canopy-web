@@ -199,6 +199,8 @@ resolve_roster() {  # -> comma-joined slugs; served first, registry, AGENT_SLUGS
 
 FAILED_AGENTS=()
 READY_AGENTS=()
+# Private repos this pass may not clone (it holds no agent's GitHub token): their first turn does.
+WAITING_AGENTS=()
 
 # This pass can run beside the runner's claim loop (cloud_runner.py,
 # start_bootstrap_beside_claims). These tell it what a starting turn must not meet: "tools"
@@ -382,7 +384,8 @@ step3_agents() {
   log "step 3: per-agent prepare (canopy agent prepare --runner)"
   ensure_plugin_runtime
   mkdir -p "$AGENT_ROOT"
-  local args=() slug
+  local args=() slug said
+  said="$(mktemp)"
   (( CREDENTIALS_ONLY )) && args+=(--credentials-only)
   local slugs=(); IFS=',' read -ra slugs <<<"$AGENT_SLUGS"
   for slug in "${slugs[@]}"; do
@@ -393,14 +396,19 @@ step3_agents() {
       FAILED_AGENTS+=("$slug"); continue
     fi
     hold_claims "agent:$slug"
-    AGENT_ROOT="$AGENT_ROOT" canopy agent prepare --runner --slug "$slug" "${args[@]}" \
+    AGENT_ROOT="$AGENT_ROOT" canopy agent prepare --runner --slug "$slug" "${args[@]}" 2>&1 | tee "$said" \
       || warn "$slug: canopy agent prepare reported problems (its readiness report says which)"
     if (( CREDENTIALS_ONLY )) || [[ -d "$AGENT_ROOT/$slug/.git" ]]; then
       READY_AGENTS+=("$slug")
+    elif grep -q "could not read Username for 'https://github.com'" "$said"; then
+      # Git asked for a login and there is none to give. Any other reason (no network, no such
+      # repo, a full disk) is a failure of this pass.
+      WAITING_AGENTS+=("$slug")
     else
       FAILED_AGENTS+=("$slug")
     fi
   done
+  rm -f "$said"
   # A box-wide pass is never given the agents' GitHub tokens (canopy-web hands
   # it only to a turn), so a private agent repo it cannot clone is NOT unprepared: its
   # first turn clones it with that turn's token (cloud_runner._ensure_agent_clone), and
@@ -590,13 +598,17 @@ step5_summary() {
   fi
   log "agents attempted: ${AGENT_SLUGS}"
   log "agents with a clone + provision pass: ${READY_AGENTS[*]:-(none)}"
+  if [[ ${#WAITING_AGENTS[@]} -gt 0 ]]; then
+    log "private agents their first turn clones: ${WAITING_AGENTS[*]}"
+  fi
   if [[ ${#FAILED_AGENTS[@]} -gt 0 ]]; then
     warn "agents that failed to clone: ${FAILED_AGENTS[*]}"
   fi
   # Fail loud only on TOTAL failure — a partial fleet still leaves the runner
   # serving whichever agents came up clean; readiness drills are the per-agent
-  # verdict, not this exit code.
-  if [[ ${#READY_AGENTS[@]} -eq 0 && -n "$AGENT_SLUGS" ]]; then
+  # verdict, not this exit code. A box whose only agents are private has none ready until
+  # their first turn, and nothing is wrong with it.
+  if [[ ${#READY_AGENTS[@]} -eq 0 && ${#FAILED_AGENTS[@]} -gt 0 ]]; then
     fail "no agent bootstrapped cleanly out of: ${AGENT_SLUGS}"
     return 1
   fi
