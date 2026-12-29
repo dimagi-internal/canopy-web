@@ -1162,6 +1162,8 @@ class BrainRunState(StrictModel):
     problems: list[BrainRunProblem] = Field(default_factory=list, description="What its own turn reported stopped it.")
     context: BrainRunContext | None = Field(None, description="What the run was told when it started, without the ids "
                                             "of the sessions due (their count stays).")
+    canopy_version: str = Field("", description="The canopy plugin its turn loaded, which holds the instructions it "
+                                "followed. Empty when the machine did not record it.")
 
 
 class BrainRunPageOut(StrictModel):

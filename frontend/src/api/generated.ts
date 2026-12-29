@@ -74149,6 +74149,12 @@ export interface components {
             readonly problems?: readonly components["schemas"]["BrainRunProblem"][];
             /** @description What the run was told when it started, without the ids of the sessions due (their count stays). */
             readonly context?: components["schemas"]["BrainRunContext"] | null;
+            /**
+             * Canopy Version
+             * @description The canopy plugin its turn loaded, which holds the instructions it followed. Empty when the machine did not record it.
+             * @default
+             */
+            readonly canopy_version: string;
         };
         /** BrainRunUnconfirmed */
         readonly BrainRunUnconfirmed: {

@@ -27,6 +27,7 @@ from apps.agents.models import Agent, AgentProject
 from apps.agents.services.projects import project_read_q
 from apps.canopy_sessions import access
 from apps.common import redact
+from apps.harness.models import Turn
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
@@ -265,6 +266,17 @@ def context_shown(run: BrainRun) -> dict | None:
             "predictions_due": []}
 
 
+def _canopy_versions(sessions) -> dict:
+    """The canopy plugin version each conversation's first recorded turn loaded, by session id."""
+    out: dict = {}
+    for sid, loaded in (Turn.objects.filter(chat_session_id__in={s for s in sessions if s})
+                        .exclude(loaded_plugins={}).order_by("created_at", "pk")
+                        .values_list("chat_session_id", "loaded_plugins")):
+        if version := (loaded.get("canopy@canopy") or {}).get("version"):
+            out.setdefault(sid, version)
+    return out
+
+
 def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
     """Runs, newest first, with what each read: the sessions the viewer reads by id and title, the rest a count."""
     limit = _limit(limit)
@@ -289,6 +301,7 @@ def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
         pk__in=[r.subject for r in rows if r.subject_type == "group"]).values_list("pk", "handle")}
     agents_named = {str(pk): slug for pk, slug in Agent.objects.filter(
         pk__in=[r.subject for r in rows if r.subject_type == "agent" and r.subject.isdecimal()]).values_list("pk", "slug")}
+    versions = _canopy_versions(r.session_id for r in rows)
     out = []
     for r in rows:
         got, went = reads.get(r.pk, []), health.of_run(r, counts)
@@ -307,5 +320,5 @@ def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
                                                      "triage_reason": verdicts[(r.pk, s.pk)][1]} for s in shown],
                     "hidden": len(got) - len(shown), "unreceived": went["unreceived"],
                     "unconfirmed": went["unconfirmed"], "health": went["health"], "problems": went["problems"],
-                    "context": context_shown(r)})
+                    "context": context_shown(r), "canopy_version": versions.get(r.session_id, "")})
     return {"runs": out, "next_before": rows[-1].pk if rows else 0, "done": len(page) <= limit}
