@@ -260,7 +260,7 @@ const CHECK_SAYS = {
 function CheckLine({ check }: { check: NonNullable<DefinitionRevisionSummaryOut['check']> }): JSX.Element {
   return (
     <div className="mt-1 text-[12px] text-muted-foreground" data-testid="definition-check">
-      {CHECK_SAYS[check.status]}
+      {check.status === 'running' && check.note ? 'Its tests have not run.' : CHECK_SAYS[check.status]}
       {check.note && <pre className="mt-1 whitespace-pre-wrap">{check.note}</pre>}
     </div>
   )

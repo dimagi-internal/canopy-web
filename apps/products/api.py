@@ -18,7 +18,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Count, Max, Prefetch
 from django.http import HttpRequest
 from django.utils import timezone
-from ninja import Router, Status
+from ninja import Query, Router, Status
 
 from apps.api.auth import session_auth
 from apps.api.errors import (TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError,
@@ -333,21 +333,44 @@ def _problems_out(rows) -> list[dict]:
     return [_problem_out(p, names) for p in rows]
 
 
-@router.get("/products/{slug}/problems", response={200: ProductProblemsOut, **refusals(404)},
+@router.get("/products/{slug}/problems", response={200: ProductProblemsOut, **refusals(404, 409)},
             summary="A product's problems: the errors it reports, one row each, and whether it is reporting")
 @gate("member")  # a member of the product's workspace: code locations and counts, never what an error said
 def list_product_problems(request: HttpRequest, slug: str,
-                          status: Literal["open", "fixed", "ignored"] = "open") -> dict:
+                          status: Literal["open", "fixed", "ignored"] = "open",
+                          since_release: str = Query("", max_length=64)) -> dict:
     """What is wrong with the product now: each kind of error it reported (its class, where in the code, how often, the
     trend, the code path of the latest time), who has it, and its state. `state` says whether canopy is hearing from the
     product at all: `never`, `reporting`, or `stopped`, which is not healthy however short the list; `parts` says it for
     its website and its background worker apart. canopy holds no
-    error's message. The latest 200, most recent first."""
+    error's message. The latest 200, most recent first.
+
+    After a deploy, `since_release` (the commit deployed, or its first 7 characters or more) answers what is wrong since
+    it: every error that happened since that release was first heard from, whatever its status, those canopy had never
+    seen first (`new_since_release`), and `since` counts them. canopy's own errors are product `canopy`: everything
+    canopy-web logs at ERROR or above. 409 `release_not_heard` while canopy has not heard from that release, so an empty
+    list with `since.running` is a clean one; a product reports every five minutes, errors or not."""
     p = _product(request, slug)
     feed = ErrorFeed.objects.filter(product=p).first()
     rows = ProductProblem.objects.filter(product=p)
     counts = dict(rows.values_list("status").annotate(n=Count("pk")).order_by())
-    shown = list(rows.filter(status=status).select_related("investigation__agent")[:200])
+    since = None
+    if since_release:
+        since = problems.release_heard(feed, since_release)
+        if since is None:
+            raise ProblemError(
+                409, f"{p.name} has not reported from release {since_release}", type_=TYPE_CONFLICT,
+                detail=f"The latest release it reported from is {feed.release if feed and feed.release else 'unknown'}. "
+                       "It reports every five minutes, so just after a deploy ask again in a few; otherwise that release "
+                       "is not running, or its name was cut too short to tell.",
+                members={"error": "release_not_heard"})
+        shown = problems.seen_since(p, *since)
+    else:
+        shown = list(rows.filter(status=status).select_related("investigation__agent")[:200])
+    listed = _problems_out(shown[:200])
+    if since:
+        for row, out in zip(shown, listed, strict=False):
+            out["new_since_release"] = problems.is_new_since(row, *since)
     agent = problem_work.responder(p)
     return {"product": p.slug, "name": p.name, "workspace": p.workspace_id, "may_manage": _may_manage(request, p),
             "state": problems.state_of(feed), "built_in": p.built_in, "parts": problems.parts_of(feed),
@@ -356,7 +379,10 @@ def list_product_problems(request: HttpRequest, slug: str,
             "responder": _agent_ref(agent), "responder_chosen": bool(agent and p.responder_id == agent.pk),
             "open": counts.get("open", 0), "fixed": counts.get("fixed", 0), "ignored": counts.get("ignored", 0),
             "full": not counts.get("fixed") and sum(counts.values()) >= problems.MOST_PROBLEMS,
-            "quiet_days": problems.shown_quiet_days(feed), "problems": _problems_out(shown)}
+            "quiet_days": problems.shown_quiet_days(feed), "problems": listed,
+            "since": since and {"release": since[0], "first_heard_at": since[1],
+                                "running": feed.release == since[0], "seen": len(shown),
+                                "new": sum(problems.is_new_since(row, *since) for row in shown)}}
 
 
 @router.post("/products/{slug}/problems/{problem_id}/decide",

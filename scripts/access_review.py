@@ -30,7 +30,10 @@ this script on the branch and by tests/test_access_review.py, which holds the st
 The review is a section of the pull request's text that carries a fingerprint of the changed rules as they are
 now. Change a rule again and the fingerprint moves, so a review of an earlier version does not count; a rebase
 or a change elsewhere leaves it alone. What its attempts tried names each changed rule, so a review of other rules
-does not count either. It cannot tell who did the review, or that the attempts were made again.
+does not count either. It also says whether the change widens access and, when it does, links the owner's yes: merged
+work goes live with anyone's next deploy, so that yes comes before the merge. A change that widens nothing says why
+not, and needs none. The check cannot tell who did the review, that the attempts were made again, or that what is said
+of the access is true.
 """
 from __future__ import annotations
 
@@ -547,6 +550,23 @@ def section(body: str, unseen: re.Pattern = UNSEEN) -> list[str]:
     return [m[2] for m in re.finditer(rf"^(#+)\s*{HEADING}\W*?$(.*?)(?=^(?!\1#)#+\s|\Z)", text, re.M | re.S | re.I)]
 
 
+#: Whether the change widens access, in the review: `Widens access: no: <why>`, `Widens access: yes: <who gains what> <link>`.
+WIDENS = "Widens access:"
+WIDENS_BLANK = "<no: why nobody gains anything, or yes: who gains what, and a link to the owner's yes>"
+_ID = r"(?=[\w-]*\d)\w[\w-]*"
+#: Where a yes can be read: the approval, the task or the chat it was given in on canopy, or a comment or review on this repo.
+YES_LINK = re.compile(
+    rf"(?<![\w/=?&#%.-])(?:https://canopy\.dimagi\.com/(?:approvals|ide|w/[\w-]+/(?:approvals|tasks|sessions|chat))/{_ID}"
+    r"/?(?![\w/%-]|\.[\w.])|https://github\.com/(?i:dimagi-internal/canopy-web)/(?:pull|issues)/[1-9]\d*"
+    r"(?:#(?:issuecomment-|pullrequestreview-|discussion_r)|/(?:files|changes|commits)(?:/[0-9a-f]+)?#r)\d+(?!\w))")
+#: One line that answers, whatever marks and bullet it wears; and a line that ends the answer above it. A link's address
+#: (`[x]: …`) answers nothing: no reader sees it.
+ANSWER = re.compile(rf"^(?! {{0,3}}\[[^\]]*\]:)(?:[^\w\n]|_|\d+[.)]\s|\[x\])*{WIDENS[:-1]}[\s*_`]*[:：]", re.I)
+_NEXT = re.compile(r"\s*(?:$|#|(?:[-*+]|\d+[.)])\s)|\W*(?:Tried|Gap|Reviewed by|Fingerprint)\W*:", re.I)
+#: What follows `no:` and is no reason, or takes the `no` back.
+NO_REASON = re.compile(r"(?:TODO|TBD|TBC|pending|unknown)\s*(?:$|[:,.;])|pending (?:the|an?|review|approval)\b|"
+                       r"to be (?:written|done|decided|confirmed|checked|filled)\b|not (?:yet )?(?:sure|known yet|checked|reviewed)\b|"
+                       r"except that\b|why nobody gains\b|(?:.*\.\s*|.*\bactually )?yes\s*[:,]", re.I | re.S)
 #: The template's own `<…>`: left in a line, that line was not filled in.
 BLANKS = ("<a fresh agent that did not write the change>", "<one way round the rule, as whom>",
           "<what came back>", "<another>", "<how, and the test that holds it>")
@@ -604,12 +624,42 @@ def _is_a_test(name: str) -> bool:
     return bool(_git("grep", "-lE", rf"def {name}\b", "--", "*.py", ok_missing=True))
 
 
+def _answers(text: str) -> list[str]:
+    """What the review says of who gains access, each with the lines that carry it on."""
+    said, inside = [], False
+    for line in text.split("\n"):
+        if found := ANSWER.match(line):
+            inside = True
+            said.append(line[found.end():])
+        elif inside := inside and not _NEXT.match(line):
+            said[-1] += "\n" + line
+    return said
+
+
 def _items(text: str) -> list[str]:
     return [" ".join(re.split(r"\n\n|\n#", item)[0].split()) for item in ITEM.split(text)[1:]]
 
 
 def _is_open(line: str) -> bool:
     return not any(map(_is_a_test, re.findall(r"\btest_\w+", line)))
+
+
+def _widening(text: str) -> list[str]:
+    """What is missing from what the review says of who gains access."""
+    said = _answers(text)
+    plain = re.sub(r"[*_`]", "", said[0]).strip() if len(said) == 1 else ""
+    answer = re.match(r"(yes|no)\b(?:\s*[:,.;(–—-]|\s+(?:because|since)\b|$)(.*)", plain, re.I | re.S)
+    if answer is None or re.search(rf"{WIDENS}\s*(?:yes|no)\b", plain, re.I):
+        return [f"the review does not say whether the change widens access: one line, `{WIDENS} no: <why nobody gains "
+                f"anything>` or `{WIDENS} yes: <who gains what>, <link to the owner's yes>`"]
+    words = re.sub(r"https?://\S+|<[^<>]*>|\bn/?a\b|\W", "", answer[2])
+    if answer[1].lower() == "no":
+        why = answer[2].strip()
+        return [] if len(words) >= 10 and not NO_REASON.match(why) else [f"`{WIDENS} no` does not say why it does not"]
+    return ([] if YES_LINK.search(said[0]) else [
+        "it widens access and does not link the owner's yes. Get it before the merge, since the next deploy ships "
+        "whatever is on main, and link the canopy approval, task or chat, or the comment on this repo, that holds it"
+    ]) + ([] if len(words) >= 10 else [f"`{WIDENS} yes` does not say who gains what"])
 
 
 def problems(body: str, rules: dict[str, str]) -> list[str]:
@@ -630,6 +680,7 @@ def problems(body: str, rules: dict[str, str]) -> list[str]:
     who = re.search(r"^\W*Reviewed by:(.*)$", text, re.M | re.I)
     if who is None or len(who[1].strip()) < 3 or NOBODY.search(who[1]) or any(b in who[1] for b in BLANKS):
         out.append("`Reviewed by:` does not say who, other than the author, tried to get round the rule")
+    out += _widening(text)
     tried: list[str] = []
     items = _items(text)
     # A block of code proves no attempt, but a gap told in one is still a gap.
@@ -638,6 +689,8 @@ def problems(body: str, rules: dict[str, str]) -> list[str]:
     for line in items:
         parts = re.match(r"Tried:(.+?)(?:→|->|=>)\W*(refused|gap)\b([^:]{0,40}):(.+)$", line, re.I)
         said = f"{line[:120]}"
+        if ANSWER.match(line) and not re.search(r"\bTried:|\bgap\b", line, re.I) and not NOT_RUN.search(line):
+            continue  # who gains access, given a bullet: no attempt, unless it tells of one
         if parts is None or len(parts[1].strip()) < 15 or len(re.sub(r"\W", "", parts[4])) < 6:
             out.append(f"this line is not `- Tried: <what> → refused: <what came back>` (or `→ gap: …`): {said}")
         elif any(b in line for b in BLANKS):
@@ -663,7 +716,7 @@ def problems(body: str, rules: dict[str, str]) -> list[str]:
 def template(rules: dict[str, str]) -> str:
     return "\n".join((
         f"## {HEADING}", f"Fingerprint: {fingerprint(rules)}",
-        "Reviewed by: <a fresh agent that did not write the change>",
+        "Reviewed by: <a fresh agent that did not write the change>", f"{WIDENS} {WIDENS_BLANK}",
         *["- Tried: <one way round the rule, as whom> → refused: <what came back>"] * (ATTEMPTS - 1),
         "- Tried: <another> → gap: <what came back>; fixed: <how, and the test that holds it>"))
 
@@ -678,6 +731,8 @@ What to do, before this merges:
   2. Fix what it finds, with a test for each gap. That moves the fingerprint: run this script again.
   3. Put this in the pull request's text, filled in, at least {ATTEMPTS} different attempts, which between them name
      {', '.join(' in '.join(names) for names in to_name(rules))}.
+     If anybody or any agent gains something they could not read or do before, say `{WIDENS} yes: …` and link the
+     owner's yes, given before the merge. If nobody does, `{WIDENS} no: …` and why; no yes is needed.
      This repo is public: name the kind of gap, never a working exploit or a person.
 
 {template(rules)}
@@ -720,7 +775,7 @@ def in_ci(event: dict) -> int:
     if not wrong:
         print("The review made before the merge is of these rules as they are now.")
         return 0
-    print("::error::This pull request changes an access rule and carries no adversarial review of it as it is now.")
+    print("::error::This pull request changes an access rule, and what its text says of that is missing something.")
     print("\n".join(f"  - {w}" for w in wrong))
     run = os.environ.get("GITHUB_RUN_ID", "<this run>")
     print(how(rules, f"Then `gh run rerun {run} --failed` (it reads the new text), or push."))
