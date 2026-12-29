@@ -13,8 +13,10 @@ A FLEET replaces its machine every day, so a count kept by the machine alone nev
 a check new on a member goes on from the count of a machine of its fleet that still said so
 `HANDED_ON_WITHIN` ago (`_fleet_since`). A machine that reports `ok` starts its own next time.
 
-A SPARE counts nothing. It is up only for the minutes of its first setup, when checks are still red
-because the setup is not over, and each new spare would go on from the last one's count.
+A fleet machine that is NOT IN SERVICE (`counts`) counts nothing and is told about to nobody. A spare is
+up only for the minutes of its first setup, when checks are still red because the setup is not over,
+and each new spare would go on from the last one's count. What it held before it was switched off is
+dropped as it comes into service (`fleets._set_power`): its first reports there repeat the old result.
 """
 from __future__ import annotations
 
@@ -38,6 +40,11 @@ class Failing:
     since: datetime
     seen: datetime
     detail: str
+
+
+def counts(runner) -> bool:
+    """False for a spare, one on its way into service, or a machine being deleted."""
+    return runner.fleet_id is None or runner.power not in (runner.POWER_STOPPED, runner.POWER_WAKING)
 
 
 def is_wrong(check: dict) -> bool:
@@ -74,8 +81,8 @@ def _fleet_since(runner, names: set[str], now) -> dict[str, datetime]:
 
 def stamp(runner, now) -> list[str]:
     """Called by the heartbeat when it carries a health report. Returns the fields it changed."""
-    if runner.fleet_id is not None and runner.power == runner.POWER_STOPPED:
-        return []                                               # a spare, or a machine being deleted
+    if not counts(runner):
+        return []
     held = _read(runner.checks_failing)
     kept = {n: f for n, f in held.items() if now - f.seen < FORGET_AFTER}
     checks = (runner.health or {}).get("checks") or []
@@ -97,5 +104,7 @@ def stamp(runner, now) -> list[str]:
 
 def lasting(runner, now, at_least: timedelta, *, seen_within: timedelta) -> list[Failing]:
     """The checks that have been wrong for `at_least` and were still wrong `seen_within` ago."""
+    if not counts(runner):
+        return []
     return sorted((f for f in _read(runner.checks_failing).values()
                    if now - f.since >= at_least and now - f.seen <= seen_within), key=lambda f: f.name)

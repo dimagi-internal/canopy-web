@@ -95,6 +95,7 @@ from . import (
     fleet_rsa,
     machine_names,
     mail_reading,
+    runner_checks,
 )
 from .claim_reach import _assignment_rows_for_turns, _coverage
 from .models import (
@@ -1437,8 +1438,12 @@ def facts(runners: list[Runner], now: dt.datetime) -> dict:
 def _set_power(r: Runner, power: str, now: dt.datetime | None = None, *, note: str | None = None) -> None:
     if r.power == power and note is None:
         return
+    was_counting = runner_checks.counts(r)
     r.power, r.power_changed_at = power, now or timezone.now()
     fields = ["power", "power_changed_at"]
+    if runner_checks.counts(r) and not was_counting and r.checks_failing:
+        r.checks_failing = {}                                   # what it held from before it was switched off
+        fields.append("checks_failing")
     if note is not None:
         # The box's own heartbeat overwrites it, so it reads only while the box is down.
         r.status_note = note[:255]
