@@ -14,11 +14,12 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.agents.models import Agent
 from apps.canopy_sessions.child_signals import caller_session
 from apps.workspaces import services as wsvc
 
 from . import asker, cards, delivery, kinds
-from .authority import approvers_of, may_approve, why_not_them, why_not_you  # noqa: F401 — re-exported: the one place callers ask
+from .authority import approvers_of, as_if_open, may_approve, why_not_them, why_not_you  # noqa: F401 — re-exported: the one place callers ask
 from .models import ApprovalEvent, ApprovalRequest
 
 logger = logging.getLogger(__name__)
@@ -56,14 +57,15 @@ def _evidence(items) -> list[dict]:
 def _why_nobody(k, p, d) -> str:
     """Why nobody can approve this, beyond the rule in `needs`: what those who meet the rule lack, that it is about the
     only one who does, or that their accounts are closed. "" when nobody meets it."""
-    members = [m.user for m in wsvc.effective_memberships(d.workspace)]
+    bots = set(Agent.objects.filter(user__isnull=False).values_list("user_id", flat=True))
+    members = [m.user for m in wsvc.effective_memberships(d.workspace) if m.user_id not in bots]
     people = [u for u in members if u.is_active]
     if why := next(filter(None, (k.lacks(u, p, d) for u in people)), ""):
         return why
     about = (d.about_email or "").lower()
     if about and any((u.email or "").lower() == about and k.could_otherwise(u, p, d) for u in people):
         return k.own_request(p, d)
-    if any(not u.is_active and k.could_otherwise(u, p, d) for u in members):
+    if any(k.could_otherwise(as_if_open(u), p, d) for u in members if not u.is_active):
         return "everybody who could has a closed canopy account"
     return ""
 
@@ -228,7 +230,8 @@ def _after_close(pk: int) -> None:
 
 
 def already_decided(req: ApprovalRequest) -> str:
-    return f"{DECIDED_ELSEWHERE} {cards.outcome_line(req)}"
+    said = cards.outcome_line(req)
+    return said if req.status == ApprovalRequest.EXPIRED else f"{DECIDED_ELSEWHERE} {said}"
 
 
 def cancel(request_id: int, user) -> ApprovalRequest:
@@ -303,15 +306,14 @@ def _lapsed(req: ApprovalRequest) -> str | None:
 
 
 def expire_due(now=None) -> int:
-    """Close every pending request past its time, or whose kind says it lapsed (`Kind.lapsed`).
+    """Close every pending request past its time, or that can no longer be done (`_lapsed`).
     Returns how many."""
     now = now or timezone.now()
     n = 0
     due: dict[int, str | None] = dict.fromkeys(
         ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, expires_at__lte=now)
         .values_list("pk", flat=True)[:100])
-    lapsing = [k.slug for k in kinds.all_kinds() if type(k).lapsed is not kinds.Kind.lapsed]
-    for r in ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, kind__in=lapsing).exclude(pk__in=due)[:100]:
+    for r in ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING).exclude(pk__in=due).iterator():
         why = _lapsed(r)
         if why is not None:
             due[r.pk] = why

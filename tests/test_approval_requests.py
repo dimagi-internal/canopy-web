@@ -763,3 +763,39 @@ def test_a_late_press_that_is_not_the_web_page_closes_it_too(world, pushes):
     with pytest.raises(services.ApprovalError, match="Expired"):
         services.decide(card["id"], world["admin"], "approve", via="slack")
     assert ApprovalRequest.objects.get(pk=card["id"]).status == "expired"
+
+
+def test_a_closed_owner_is_told_as_that_by_another_address_and_for_an_aws_role(world, monkeypatch):
+    from allauth.account.models import EmailAddress
+    from apps.approvals import authority
+    EmailAddress.objects.create(user=world["alice"], email="ali@home.example.org", verified=True, primary=False)
+    get_user_model().objects.filter(pk=world["alice"].pk).update(is_active=False)
+    outbound = {"kind": "agent.outbound", "params": {"agent": "hal", "action": "send", "what": "the weekly note"}}
+    assert "account is closed" in file(world, {**outbound, "for_email": "ali@home.example.org"}, expect=422)["detail"]
+    k = kinds.get("test_account.adopt" if "test_account.adopt" in kinds.REGISTRY else "agent.aws_role")
+    seen = []
+    monkeypatch.setattr(type(k), "may_approve", lambda self, user, p, d: seen.append(user) or user.is_active)
+    d = kinds.Described(workspace="dimagi", title="", summary="", plan=[], scopes=[])
+    assert authority.why_not_them(k, None, d, "alice@dimagi.com") == authority.CLOSED and seen
+    world["alice"].refresh_from_db()
+    assert world["alice"].is_active is False
+
+
+def test_an_agents_login_is_never_who_could_have_approved(world):
+    WorkspaceMembership.objects.filter(role=WorkspaceMembership.OWNER).update(role=WorkspaceMembership.EDITOR)
+    WorkspaceMembership.objects.filter(user=world["hal_login"], workspace=world["connect"]).update(role="owner")
+    wsvc.ensure_member(world["connect"], world["wouter"], WorkspaceMembership.EDITOR)
+    ask = {"kind": "workspace.member.set_role", "params": {
+        "workspace": "connect", "email": "hal@dimagi-ai.com", "role": "viewer"}}
+    assert "about them" not in file(world, ask, expect=422, as_user=world["wouter"])["detail"]
+    get_user_model().objects.filter(pk=world["hal_login"].pk).update(is_active=False)
+    other = {**ask, "params": {**ask["params"], "email": "ada.admin@dimagi.com"}}
+    assert "closed" not in file(world, other, expect=422, as_user=world["wouter"])["detail"]
+
+
+def test_a_request_whose_agent_is_gone_closes_with_nobody_pressing(world, pushes):
+    card = file(world, {"kind": "agent.outbound", "params": {"agent": "hal", "action": "send", "what": "a note"}})
+    assert services.expire_due() == 0
+    Agent.objects.filter(slug="hal").update(slug="hal-renamed")
+    assert services.expire_due() == 1
+    assert "no agent" in cards.outcome_line(ApprovalRequest.objects.get(pk=card["id"]))

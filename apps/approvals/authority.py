@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from django.contrib.auth import get_user_model
+from django.db.models import Q
 
 from apps.agents.models import Agent
 
@@ -24,8 +25,20 @@ def may_approve(req: ApprovalRequest, user) -> bool:
 CLOSED = "their canopy account is closed"
 
 
+def as_if_open(user):
+    """`user`, whose account is closed, to be judged as if it were not: some kinds refuse a closed account themselves.
+    Only to say why; never saved, never let in."""
+    user.is_active = True
+    return user
+
+
 def _closed_accounts(email: str) -> list:
-    return list(get_user_model().objects.filter(email__iexact=email, is_active=False)) if email else []
+    """The closed accounts `email` is a main or confirmed address of."""
+    if not email:
+        return []
+    return [as_if_open(u) for u in get_user_model().objects.filter(
+        Q(email__iexact=email) | Q(emailaddress__email__iexact=email, emailaddress__verified=True),
+        is_active=False).exclude(pk__in=Agent.objects.filter(user__isnull=False).values("user_id")).distinct()]
 
 
 def why_not_them(k, p, d, email: str) -> str:
