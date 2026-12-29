@@ -121,8 +121,8 @@ class TurnStatus:
     #: runner would take the turn without it (`Reach.blocked_by_requirements`).
     requires: tuple[str, ...] = ()
     #: For QUEUED_BEHIND: what holds it — "session" (the previous message in
-    #: this conversation, a transfer's turn included) or "transfer" (the session
-    #: is moving to another box and its source is still packing the work).
+    #: this conversation) or "transfer" (the session is moving to another box: its
+    #: source is still packing the work, or canopy's own turn is handing it over there).
     behind: str | None = None
     #: For WAITING_RUNNER: its runners are not asleep but PAUSED — somebody
     #: decided (`claim.Reach` PARKED). `held_until` is when the first resumes on
@@ -341,7 +341,7 @@ def derive(turn: Turn, *, reach=None, cloud=None, menu_pending: bool = False,
             runners = ((ahead.claimed_by.name,) if ahead is not None and ahead.claimed_by_id
                        else tuple(r.name for r in reach.runners))
             pinned = bool(turn.pinned_runner_id)
-            behind = "session" if ahead is not None else "transfer"
+            behind = "session" if ahead is not None and not _hands_over(ahead) else "transfer"
         elif turn.pinned_runner_id and reach is not None and reach.kind == claim.LIVE:
             state, runners, pinned = PICKING_UP, (turn.pinned_runner.name,), True
         elif reach is not None and reach.kind == claim.LIVE:
@@ -401,6 +401,13 @@ def derive(turn: Turn, *, reach=None, cloud=None, menu_pending: bool = False,
         last_progress_at=(max(t for t in (claimed_at, progress_at) if t is not None)
                           if state == WORKING and (claimed_at or progress_at) else None),
     )
+
+
+def _hands_over(ahead) -> bool:
+    """Is the turn ahead only the move itself: canopy's hand-over on the new box, which
+    nobody sent? One that carries cut-off work on (`continues_turn`) is a message's work."""
+    ref = getattr(ahead, "origin_ref", None) or {}
+    return bool(ref.get("transfer_from")) and not ref.get("continues_turn")
 
 
 def waiting_behind(turn: Turn) -> list[Turn]:
