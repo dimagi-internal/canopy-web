@@ -2,7 +2,7 @@ import type { JSX } from 'react'
 import type { TriggerKind } from '@/api/triggers'
 
 export type TurnMode = '' | 'manual' | 'auto'
-/** What the agent's own rules do now, as the server worked it out: undefined while it loads, null when it could not be read. */
+/** What the agent's own rules do now, as the server worked it out: undefined while it loads, null when it is not known. */
 export type OwnRules = 'manual' | 'auto' | null | undefined
 
 /** The agent's rules can differ by what starts a run, so "right now" says which it means. */
@@ -26,7 +26,7 @@ export function TriggerModeField({ agentName, value, onChange, ownRules, starts,
 }): JSX.Element {
   const now = ownRules === 'auto' ? `Right now, ${STARTS[starts]}: acts on its own, without asking.`
     : ownRules === 'manual' ? `Right now, ${STARTS[starts]}: asks first.`
-      : ownRules === null ? 'Could not check what they do now.' : 'Checking what they do now…'
+      : ownRules === null ? 'What they do now is not known here.' : 'Checking what they do now…'
   const options: { value: TurnMode; label: string; says: string }[] = [
     { value: 'manual', label: 'Ask a person first (manual)', says: 'It prepares the reply or action, then waits for a yes. You find it, and answer, in the run under Activity.' },
     { value: '', label: `Follow ${agentName}'s own rules`, says: `${now} You change them in Settings, under Turn mode.` },

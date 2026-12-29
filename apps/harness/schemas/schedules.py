@@ -300,7 +300,7 @@ class TriggerOut(ScheduleOut):
     # The same in plain words, one sentence each.
     job_may: list[str] = []
     # What its next turn does, `manual` (asks a person first) or `auto`, and what it would do with
-    # `turn_mode` "". Both "" for a plain job, which runs no agent.
+    # `turn_mode` "". Both "" for a plain job, which runs no agent, and a schedule another app fires.
     next_mode: Literal["", "manual", "auto"] = ""
     own_rules_mode: Literal["", "manual", "auto"] = ""
     # Why this trigger may not fire now (its creator lost the right to it), or null.

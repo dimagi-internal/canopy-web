@@ -524,14 +524,13 @@ def list_schedules(user, agent_slug: str, *, workspace_slug: str | None = None,
 
 def trigger_choices(user, agent_slug: str, *, sender: str = "", workspace_slug: str | None = None) -> dict:
     """What the trigger form offers to pick from, and what "follow the agent's own rules" means for a
-    trigger `user` would set up (the person asking, in an agent's turn: `_creator`)."""
+    trigger `user` would set up."""
     agent = _resolve_agent(user, agent_slug, workspace_slug=workspace_slug)
-    asked = turn_asker.asked_by(user)
-    modes, creator = trigger_modes.Modes(agent), asked.user if asked is not None else user
+    modes = trigger_modes.Modes(agent)
     return {"addresses": sorted(mailbox.hosted_addresses(agent)), "schedules": job_access.startable(agent),
             "addresses_in_use": sorted(agent.schedules.filter(kind=AgentSchedule.MAILBOX)
                                        .values_list("mailbox_address", flat=True)),
-            "own_rules": {kind: modes.own_rules(kind=kind, creator=creator,
+            "own_rules": {kind: modes.own_rules(kind=kind, creator=_creator(user, agent, {"kind": kind})[0],
                                                 sender=sender.strip().lower() if kind == triggers.INBOUND_MAIL else "")
                           for kind in triggers.KINDS}}
 

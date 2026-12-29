@@ -11,7 +11,7 @@ from __future__ import annotations
 from apps.admission import evaluate as admission
 
 from . import initiator as who
-from . import turn_mode, triggers
+from . import schedule_hooks, triggers, turn_mode
 from .models import AgentSchedule, Turn
 
 
@@ -32,8 +32,9 @@ class Modes:
         return self._own[key]
 
     def of(self, trigger: AgentSchedule) -> dict:
-        """What the trigger's row and form show. A plain job runs no agent, so it has no mode."""
-        if trigger.job:
+        """What the trigger's row and form show. None for a plain job, which runs no agent, nor for a schedule
+        another app fires (a check-in, a learning target): that app decides whose run it is, so not said here."""
+        if trigger.job or schedule_hooks.owns(trigger):
             return {"own_rules_mode": "", "next_mode": ""}
         creator = triggers.accountable(trigger)
         own = self.own_rules(kind=trigger.kind, creator=creator, sender=trigger.sender_address)

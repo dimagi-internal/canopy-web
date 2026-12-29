@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from apps.admission.models import AdmissionRule
 from apps.agents.models import Agent
-from apps.harness import mailbox_trigger, trigger_modes, turn_mode
+from apps.harness import mailbox_trigger, schedule_hooks, schedule_services, trigger_modes, turn_asker, turn_mode
 from apps.harness.models import AgentSchedule, MailboxArrival, Turn, TurnModeRule
 from apps.harness.schedule_turns import run_schedule_now
 from apps.workspaces.models import WorkspaceMembership as M
@@ -124,6 +124,22 @@ def test_an_admission_rule_that_may_raise_it_counts_as_acting(desk):
 def test_a_job_has_no_mode(desk):
     job = a_trigger(desk, AgentSchedule.CRON, job="sync", job_repo="acme/x")
     assert trigger_modes.Modes(desk).of(job) == {"own_rules_mode": "", "next_mode": ""}
+
+
+def test_a_schedule_another_app_fires_claims_no_mode(desk, monkeypatch):
+    """A check-in runs as whoever confirms it: "asks first" worked out from the schedule could be wrong."""
+    trigger = a_trigger(desk, AgentSchedule.CRON)
+    assert said(desk, trigger) == "manual"
+    monkeypatch.setattr(schedule_hooks, "owns", lambda schedule: schedule.pk == trigger.pk)
+    assert trigger_modes.Modes(desk).of(trigger) == {"own_rules_mode": "", "next_mode": ""}
+
+
+def test_the_form_answers_for_whoever_the_trigger_would_be_recorded_to(desk, monkeypatch):
+    """An agent asked by somebody who may not set one up makes it as itself, not as them."""
+    Agent.objects.filter(pk=desk.pk).update(turn_mode="auto")
+    viewer = a_member(workspace=desk.workspace, email="vi@example.com", role=M.VIEWER)
+    monkeypatch.setattr(turn_asker, "asked_by", lambda user: turn_asker.OnBehalf(user=viewer, agent=desk, turn=None))
+    assert schedule_services.trigger_choices(desk.owner, "desk")["own_rules"]["cron"] == "auto"
 
 
 def test_a_long_list_reads_the_rules_once(desk):
