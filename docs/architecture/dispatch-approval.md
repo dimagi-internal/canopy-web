@@ -7,7 +7,9 @@ another conversation. The agent's own say-so cannot fix this: a brief is machine
 let any agent mint approvals. So canopy-web carries the yes, and only from its own record.
 
 Code: `apps/harness/dispatch_approval.py` (module docstring: the rule), wired into `POST /api/harness/turns/`
-(`api_turns.enqueue_turn`, the `enqueue_turn` MCP tool), `canopy agent dispatch --approved "<scope>"` in the canopy CLI.
+(`api_turns.enqueue_turn`), `canopy agent dispatch --approved "<scope>"` in the canopy CLI. The `enqueue_turn` MCP tool
+carries no yes: an MCP call notes its login and attaches no person (`turn_asker.asked_by`), so `approved` there is always
+a 403. It names the command line only when the command line would take that yes; otherwise the condition that failed.
 
 ## The rule
 

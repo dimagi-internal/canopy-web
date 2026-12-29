@@ -149,7 +149,7 @@ def test_only_its_owner_or_an_administrator_may_ask(setup):
     WorkspaceMembership.objects.create(workspace=ws, user=member, role=WorkspaceMembership.EDITOR)
     c = Client()
     c.force_login(member)
-    assert _ask(c, box, agent="bailey").status_code == 404
+    assert _ask(c, box, agent="bailey").status_code == 403
     # A member who can see the runner reads the list, but may not ask.
     listing = c.get(f"/api/harness/runners/{box.id}/projects")
     assert listing.status_code == 200 and listing.json()["can_add"] is False

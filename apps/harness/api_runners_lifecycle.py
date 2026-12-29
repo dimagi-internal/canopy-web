@@ -91,7 +91,7 @@ def retire_runner(request: HttpRequest, runner_id: uuid.UUID, accept_loss: bool 
     409 `sole_holder`, changing nothing, while this runner alone can open a vault value or
     a lent token: `holdings` names them (`GET …/sole-holdings`). `accept_loss=true` retires
     it anyway; each has to be given again."""
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     lost = sole_holdings.refuse_loss(request.user, runner.name, [runner], accept_loss=accept_loss)
     # What it is dropped from, read first to say so below; then the one retirement
     # (`retirement.retire`): its routing, vault copies and attachments, tokens and pinned turns.
@@ -194,7 +194,7 @@ def pause_runner(request: HttpRequest, runner_id: uuid.UUID, payload: PauseIn):
     second cap only ever moves it later. A pause without `until` cancels any
     scheduled unpause — the operator outranks the clock.
     """
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     services.pause(runner, note=payload.note or "", until=payload.until, by=request.user)
     return _with_roots(request, runner)
 
@@ -213,7 +213,7 @@ def unpause_runner(request: HttpRequest, runner_id: uuid.UUID):
     it is, exactly as `unretire` restores DISCONNECTED rather than ONLINE. Liveness
     is observed, never asserted. Idempotent on an already-running runner.
     """
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     services.unpause(runner)
     return _with_roots(request, runner)
 
@@ -269,7 +269,7 @@ def leave_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerLeav
     administrators); 422 for one that cannot take sessions."""
     from apps.canopy_sessions import runner_leave, transfer_requests  # noqa: PLC0415 — canopy_sessions imports harness
 
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     target = None
     if payload.to_runner.strip():
         target = transfer_requests.resolve_runner(payload.to_runner)
@@ -297,7 +297,7 @@ def get_runner_leave(request: HttpRequest, runner_id: uuid.UUID):
     `leaving: false` when it is not leaving."""
     from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
 
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     leave = RunnerLeave.objects.select_related("runner", "to_runner", "started_by").filter(
         runner=runner).first()
     if leave is None:
@@ -313,7 +313,7 @@ def cancel_runner_leave(request: HttpRequest, runner_id: uuid.UUID):
     here. Idempotent."""
     from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
 
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     runner_leave.cancel(runner)
     return {"runner": runner.name, "leaving": False}
 
@@ -342,13 +342,15 @@ def retire_runner_into_fleet(request: HttpRequest, runner_id: uuid.UUID, payload
     organisation's tree is left in place and listed in `skipped`.
 
     For whoever administers the runner, owns the fleet (or the fleet's tree for this
-    organisation) and may decide routing at the tree's root. 404 for a fleet you
-    cannot see; 403 without the rest; 422 when the fleet serves none of the
+    organisation) and may decide routing at the tree's root. 404 for a fleet none of
+    whose machines you are listed; 403 without the rest; 422 when the fleet serves none of the
     organisations the runner serves."""
     from apps.canopy_sessions import runner_leave, transcript_read  # noqa: PLC0415 — canopy_sessions imports harness
     from apps.canopy_sessions.models import Session  # noqa: PLC0415 — canopy_sessions imports harness
 
-    runner = runner_or_404(request, runner_id)
+    from .api_runner_fleets import _fleet_refusal  # noqa: PLC0415 — the fleet routes are registered after these
+
+    runner = runner_or_404(request, runner_id, say_who=True)
     fleet = RunnerFleet.objects.select_related("owner").filter(pk=payload.fleet_id).first()
     if fleet is None:
         raise HttpError(404, "fleet not found")
@@ -356,13 +358,13 @@ def retire_runner_into_fleet(request: HttpRequest, runner_id: uuid.UUID, payload
         holder = fleet_retire.holder_for(fleet, runner)
     except fleet_retire.RetireRefusedError as exc:
         if request.user.pk != fleet.owner_id:
-            raise HttpError(404, "fleet not found") from exc
+            raise _fleet_refusal(request, fleet.pk, retire=True) from exc
         raise HttpError(422, str(exc)) from exc
     why = fleet_retire.may_retire(request.user, runner, fleet, holder)
     if why:
         if request.user.pk not in {fleet.owner_id, getattr(holder, "owner_id", None)} and not (
                 isinstance(holder, RunnerFleetTree) and fleets.is_tree_admin(request.user, holder)):
-            raise HttpError(404, "fleet not found")
+            raise _fleet_refusal(request, fleet.pk, retire=True)
         raise HttpError(403, why)
     try:
         plan = fleet_retire.plan(runner, fleet)

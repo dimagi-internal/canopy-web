@@ -126,17 +126,34 @@ def is_agents_own_chat(user, turn) -> bool:
     return session_access.turn_in_reach(user, turn)
 
 
-def refusal_reason(user, turn) -> str:
-    """Why `user` may not read this turn's content, and who could — for a 403 body.
+def refusal_reason(request, turn) -> str:
+    """Why this caller may not read this turn's content, and who could — for a 403 body.
     Names roles, never people or content."""
+    user = request.user
     if is_agents_own_chat(user, turn):
         return OWN_CHAT_REASON
     if sensitivity.is_sensitive(turn) and can_read_turn_log(user, turn):
         return ("this turn's content is sensitive: its words belong to its own conversation, "
                 "and no log route (including an admin's) serves them")
-    return ("a turn's content is a log: it is read by whoever started it, the agent's "
-            "owner or admins, the owner of the runner that ran it, or a workspace admin "
-            "(logs.read) - your role in this workspace does not include that")
+    return ("a turn's content is a log: it is read by whoever started it (for a scheduled turn, the person "
+            "who set the schedule up, not whoever pressed Run now), the agent's owner or admins, the owner of the "
+            "runner that ran it, or a workspace admin (logs.read) - your role in this workspace does not include "
+            f"that{_through_its_session(request, turn)}")
+
+
+def _through_its_session(request, turn) -> str:
+    """The way that works for whoever may open the session `turn` ran in (an agent whose managed child it is):
+    the session ACL already serves them the conversation. "" for anyone else, naming no session."""
+    session = turn.canopy_session if turn.canopy_session_id else None
+    if session is None or sensitivity.is_sensitive(turn) or sensitivity.is_sensitive(session):
+        return ""
+    from apps.canopy_sessions.api import readable_sessions  # noqa: PLC0415 — sessions import the harness
+
+    # The rule of the route it names, asked of this request: a host site reaches its own agents' sessions only.
+    if not readable_sessions(request).filter(pk=session.pk).exists():
+        return ""
+    return (f". You may read the session it ran in, which holds the same conversation: "
+            f"GET /api/canopy-sessions/{session.pk} (MCP canopy_sessions_get_session)")
 
 
 def _coach_reads_direct_turn(user, turn, memo: dict) -> bool:

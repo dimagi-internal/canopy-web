@@ -250,6 +250,8 @@ def _content_deleted(i: _In):
 
 def _cannot_write(i: _In):
     how = f"Have {i.session_owner} make {i.say.you} an editor of it, or {i.start_own}."
+    if i.facts.get("act_as"):
+        how = f"{i.facts['act_as']} {how}"
     return f"{i.say.you} can read this session but not act in it", how, i.session_owner_role
 
 
@@ -308,6 +310,40 @@ def make(code: str, *, agent=None, session=None, subject: str = "", **facts) -> 
                    _inputs=(agent, session, tuple(sorted(facts.items()))))
 
 
-def cannot_write_message(session) -> str:
-    """What every send path says to someone who may read `session` but not write in it."""
-    return make(Code.CANNOT_WRITE, agent=getattr(session, "agent", None), session=session).message
+def cannot_write_message(session, user=None) -> str:
+    """What every send path says to someone who may read `session` but not write in it. `user`: the request's, so
+    an agent working for someone who may write there is told how to do it as them (`_as_the_asker`)."""
+    return make(Code.CANNOT_WRITE, agent=getattr(session, "agent", None), session=session,
+                act_as=_as_the_asker(session, user)).message
+
+
+def cannot_move_message(session, user=None) -> str:
+    """What someone who may read `session` but not move it to another runner is told; `user` as in
+    `cannot_write_message`."""
+    from apps.canopy_sessions import access  # noqa: PLC0415 — canopy_sessions reads the agents' models
+
+    how = _as_the_asker(session, user, may=access.may_move)
+    return f"you can read this session but not move it{f'. {how}' if how else ''}"
+
+
+def _as_the_asker(session, user, *, may=None) -> str:
+    """The act-as-you permission as the way into `session`, for an agent in a running turn of someone who may write
+    there (`may`: who may, `access.can_write` unsaid); "" for anyone else. Says what is in the way when a request
+    would be refused now, by the rules that would refuse it (`harness.act_as.ask`)."""
+    from apps.canopy_sessions import access  # noqa: PLC0415 — canopy_sessions reads the agents' models
+    from apps.harness import act_as, turn_asker  # noqa: PLC0415 — as above
+    from apps.harness.models import ActAsGrant  # noqa: PLC0415 — as above
+    from apps.passkeys.models import Passkey  # noqa: PLC0415 — as above
+
+    ob = turn_asker.asked_by(user)
+    if ob is None or not (may or access.can_write)(ob.user, session):
+        return ""
+    who = ob.user.email
+    if (why := act_as.unreviewed_write_refusal(ob.turn, ActAsGrant.WRITE, person=ob.user, live=True)):
+        return f"{who} may act in it, but you cannot ask to act as them from here: {why}."
+    if not Passkey.objects.filter(user=ob.user).exists():
+        return (f"{who} may act in it, but has no passkey to approve you acting as them with; they add one in canopy "
+                "Settings → Passkeys.")
+    return (f"{who} may act in it, so ask to do it as them: `canopy act-as request --scope write --reason \"...\"` "
+            "(MCP create_act_as_request). Their one approval covers every session they may act in, for 30 minutes, "
+            "so ask once, before the first message, when there are several.")

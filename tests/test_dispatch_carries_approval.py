@@ -189,7 +189,7 @@ def test_refused_once_the_persons_turn_is_over(world):
     bearer = _login(world, parent)
     Turn.objects.filter(pk=parent.pk).update(status=Turn.DONE)
     r = _dispatch(bearer)
-    assert r.status_code == 403 and "running turn" in r.json()["detail"]
+    assert r.status_code == 403 and "no longer running" in r.json()["detail"]
 
 
 def test_refused_from_an_unverified_asker(world):

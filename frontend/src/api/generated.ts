@@ -682,8 +682,9 @@ export interface paths {
          * @description Set the classes of the connection's MCP tools that `agent`, which it is lent to, is given in its turns
          *     (`read`, `change`, `delete`, `reach`). Needs a viewer who may see the
          *     connection and administers that agent; no passkey, because the classes are a guardrail the agent's harness
-         *     enforces, not the limit (the connection's scopes are). 404 when it is not lent to `agent` or the viewer
-         *     may not see it or does not administer `agent`, 422 `bad_tool_classes`. Recorded `grant_tools_changed`.
+         *     enforces, not the limit (the connection's scopes are). 403, saying who may, when the viewer can see `agent`
+         *     and does not administer it, whatever the connection; 404 when it is not lent to `agent`, or the viewer
+         *     may not see the connection or `agent`; 422 `bad_tool_classes`. Recorded `grant_tools_changed`.
          */
         readonly put: operations["set_grant_tools"];
         readonly post?: never;
@@ -19310,8 +19311,8 @@ export interface paths {
          *     organisation's tree is left in place and listed in `skipped`.
          *
          *     For whoever administers the runner, owns the fleet (or the fleet's tree for this
-         *     organisation) and may decide routing at the tree's root. 404 for a fleet you
-         *     cannot see; 403 without the rest; 422 when the fleet serves none of the
+         *     organisation) and may decide routing at the tree's root. 404 for a fleet none of
+         *     whose machines you are listed; 403 without the rest; 422 when the fleet serves none of the
          *     organisations the runner serves.
          */
         readonly post: operations["retire_runner_into_fleet"];
@@ -66938,6 +66939,11 @@ export interface components {
              */
             readonly started_by_you: boolean;
             /**
+             * Started By You Is About
+             * @default
+             */
+            readonly started_by_you_is_about: string;
+            /**
              * Origin Resource
              * @default
              */
@@ -68937,6 +68943,11 @@ export interface components {
              */
             readonly started_by_you: boolean;
             /**
+             * Started By You Is About
+             * @default
+             */
+            readonly started_by_you_is_about: string;
+            /**
              * Origin Resource
              * @default
              */
@@ -69324,6 +69335,14 @@ export interface components {
         readonly SessionInfoOut: {
             readonly session: components["schemas"]["SessionOut"];
             /**
+             * @default {
+             *       "kind": "unknown",
+             *       "name": "",
+             *       "for_name": ""
+             *     }
+             */
+            readonly started_by: components["schemas"]["StartedByOut"];
+            /**
              * Metadata
              * @default {}
              */
@@ -69395,6 +69414,27 @@ export interface components {
              * @default []
              */
             readonly carried_approvals: readonly components["schemas"]["CarriedApprovalOut"][];
+        };
+        /**
+         * StartedByOut
+         * @description Who started a session, the same for every reader (`SessionOut.started_by_you` is about the reader).
+         */
+        readonly StartedByOut: {
+            /**
+             * Kind
+             * @default unknown
+             */
+            readonly kind: string;
+            /**
+             * Name
+             * @default
+             */
+            readonly name: string;
+            /**
+             * For Name
+             * @default
+             */
+            readonly for_name: string;
         };
         /** CredentialLineOut */
         readonly CredentialLineOut: {

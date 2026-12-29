@@ -96,12 +96,17 @@ def create_url(agent: Agent) -> str:
     return token_form_url(agent.slug, agent_repo(agent))
 
 
+def token_name(slug: str) -> str:
+    """What the filled-in form calls the token, so its owner can find it on GitHub again."""
+    return f"canopy {slug}"[:40]
+
+
 def token_form_url(slug: str, repo: str) -> str:
     """`create_url` for an agent that may not exist yet — the create page asks for
     this token before there is an `Agent` row, and the same token becomes its
     delegation."""
     params = {
-        "name": f"canopy {slug}"[:40],
+        "name": token_name(slug),
         "description": f"canopy-web agent '{slug}' acting as you on GitHub",
         "expires_in": "366",
         "contents": "write",

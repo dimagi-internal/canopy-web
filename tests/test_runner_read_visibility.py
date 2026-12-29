@@ -86,7 +86,7 @@ def test_workspace_member_sees_it_under_the_tenant_path_too(teammate, runner, wo
 def test_a_listed_runner_says_whether_the_caller_may_mutate_it(owner, teammate, runner):
     """The replacement for list/gate identity: the list no longer implies you can
     act, so it has to SAY so. Without this the teammate's only way to learn is a
-    404 from an action it was told to try."""
+    refusal from an action it was told to try."""
     assert _listed(owner)[0]["can_manage"] is True
     assert _listed(teammate)[0]["can_manage"] is False
 
@@ -99,7 +99,7 @@ def test_seeing_a_runner_does_not_confer_declaring_on_it(teammate, runner):
         {"capabilities": {"projects": ["canopy-web", "canopy"]}},
         content_type="application/json",
     )
-    assert resp.status_code == 404
+    assert resp.status_code == 403
     runner.refresh_from_db()
     assert runner.capabilities == {"projects": ["canopy-web"]}  # untouched
 
@@ -119,7 +119,7 @@ def test_seeing_a_runner_does_not_confer_heartbeating_as_it(teammate, runner):
 
 def test_seeing_a_runner_does_not_confer_retiring_it(teammate, runner):
     resp = _client(teammate).post(f"/api/harness/runners/{runner.id}/retire")
-    assert resp.status_code == 404
+    assert resp.status_code == 403
     runner.refresh_from_db()
     assert runner.status != Runner.RETIRED
 

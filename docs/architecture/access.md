@@ -362,8 +362,11 @@ either.
   list, retirement and the admins themselves stay with the owner, and an admin is not told which account lists or
   vaults hold the credentials.
 
-Anyone else, a workspace member of any role or a contact, gets the runner-admin routes' **404**, never a 403, so a
-runner's existence does not leak (`apps/harness/api.py::runner_admin_or_404`). A workspace admin of the runner's tenant may also READ its
+Anyone else is refused, and what the refusal says follows what they can already see
+(`apps/harness/runner_queries.py::runner_refusal`): a caller whose own runner list shows the machine gets a **403**
+naming the role it takes and its owner; everyone else, a contact included, gets the **404** of a machine that does not
+exist, so a runner's existence does not leak. A fleet answers the same way, by whether one of its machines is on the
+caller's list (`api_runner_fleets._fleet_refusal`). A workspace admin of the runner's tenant may also READ its
 drill results (`logs.read`), but not start one.
 
 ## Turn mode
