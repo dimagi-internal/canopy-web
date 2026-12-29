@@ -23132,6 +23132,9 @@ export interface paths {
          *     speaking from. `detail` says which. Pass `even_if_in_use` when its person asked for
          *     this very session to end.
          *
+         *     `reports`: when you close a child your own conversation manages, what it had reported and you had
+         *     not been given yet. Read them here: they no longer arrive as messages.
+         *
          *     There is deliberately no `unbound` refusal: a session with no binding has
          *     nothing on a box, which is the second branch rather than an error.
          */

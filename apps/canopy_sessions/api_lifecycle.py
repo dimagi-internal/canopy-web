@@ -13,7 +13,7 @@ from apps.agents import services as agent_services
 from apps.api.errors import refusals
 from apps.api.route_gates import gate
 from apps.embedding import delegation
-from apps.harness import acting_person, clis, sensitivity
+from apps.harness import acting_person, clis, sensitivity, turn_asker
 from apps.harness import initiator as who
 from apps.harness.models import Runner, Turn
 from apps.realtime import groups
@@ -603,6 +603,9 @@ def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: b
     speaking from. `detail` says which. Pass `even_if_in_use` when its person asked for
     this very session to end.
 
+    `reports`: when you close a child your own conversation manages, what it had reported and you had
+    not been given yet. Read them here: they no longer arrive as messages.
+
     There is deliberately no `unbound` refusal: a session with no binding has
     nothing on a box, which is the second branch rather than an error.
     """
@@ -611,9 +614,21 @@ def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: b
         return {"ok": False, "closing": False, "reason": still_in_use.IN_USE, "detail": why}
     outcome = control.close_session(session=session)
     ok = outcome in ("closing", "closed")
+    reports = []
     if ok:
         ownership.note_closed(session, request.user)
-    return {"ok": ok, "closing": outcome == "closing", "reason": "" if ok else outcome}
+        reports = child_signals.take_reports(session, _speaking_from(request))
+    return {"ok": ok, "closing": outcome == "closing", "reason": "" if ok else outcome,
+            **({"reports": reports} if reports else {})}
+
+
+def _speaking_from(request: HttpRequest) -> Session | None:
+    """The conversation of the agent's own running turn this request is made in, or None."""
+    served = turn_asker.serving(request.user, getattr(request, "auth_credential", None))
+    if served is None:
+        return None
+    turn, session_id = served
+    return Session.objects.filter(pk=session_id).first() if session_id else sensitivity.conversation_of(turn)
 
 
 @router.delete("/{session_id}/content", response=SessionContentDeletedOut,

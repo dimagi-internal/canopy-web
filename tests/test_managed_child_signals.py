@@ -32,7 +32,7 @@ from apps.harness.models import Turn
 from apps.harness.signals import session_menu_changed, transcript_rows_streamed
 from apps.harness.turn_close import close_turn
 from tests.fixtures.accounts import logged_in as _as
-from tests.token_helpers import pat_client
+from tests.token_helpers import agent_client, pat_client
 
 from .fixtures.session_ownership import _managed_child, w  # noqa: F401 — the fixture
 
@@ -160,6 +160,28 @@ def test_closing_the_child_withdraws_what_its_parent_has_not_started_on(w, djang
     assert [t.status for t in _told(w, child_signals.VIA_ASKED)] == [Turn.CANCELLED]
     left = _told(w, child_signals.VIA_IDLE).get(status=Turn.QUEUED)  # the other child's still arrives
     assert str(other.pk) in left.prompt
+
+
+def test_a_parent_that_closes_its_child_gets_the_unread_reports_in_the_answer(w):
+    """It had read the result, closed the child and said its closing words; the report then started it again."""
+    child, other = _managed_child(w), _managed_child(w)
+    decided = lineage_api.report_back(child, asker=w["jj"], summary="jj chose the past", kind="decided")
+    final = lineage_api.report_back(child, asker=w["jj"], summary="All three done", kind="final")
+    others = lineage_api.report_back(other, asker=w["jj"], summary="other work", kind="final")
+    body = agent_client(w["ada"], w["parent"]).post(f"/api/canopy-sessions/{child.pk}/close").json()
+    assert body["ok"] and len(body["reports"]) == 1 and "All three done" in body["reports"][0]
+    now = {t.pk: t.status for t in Turn.objects.filter(chat_session=w["parent"])}
+    assert [now[t.pk] for t in (decided, final, others)] == [Turn.QUEUED, Turn.CANCELLED, Turn.QUEUED]
+
+
+def test_a_child_somebody_else_closes_still_reports_to_its_parent(w):
+    elsewhere = Session.objects.create(workspace=w["ws"], agent=w["ada"], created_by=w["jj"], title="another chat")
+    for client in (_as(w["jj"]), agent_client(w["ada"], elsewhere)):
+        child = _managed_child(w)
+        final = lineage_api.report_back(child, asker=w["jj"], summary="All done", kind="final")
+        body = client.post(f"/api/canopy-sessions/{child.pk}/close").json()
+        final.refresh_from_db()
+        assert body["ok"] and "reports" not in body and final.status == Turn.QUEUED
 
 
 def test_a_managed_session_with_no_parent_going_quiet_tells_nobody(w):
