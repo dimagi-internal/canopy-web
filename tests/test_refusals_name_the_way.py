@@ -1,0 +1,290 @@
+"""A refusal, or an answer about "you", sends the agent that reads it the right way.
+
+Each test is one case where an agent was refused, or answered, with words it could not act on. Nobody may do
+more than before: beside each new sentence is a caller who may not know the thing exists and is told nothing.
+"""
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+
+from apps.agents.models import AgentCredential
+from apps.canopy_sessions import lineage_api
+from apps.canopy_sessions.models import RunnerBinding, Session, SessionParticipant
+from apps.harness.models import RunnerAccountList, RunnerAdmin, RunnerFleet, Turn
+from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.passkey_confirm import give_passkey
+from tests.fixtures.session_ownership import _managed_child, w  # noqa: F401 — the fixture
+from tests.fixtures.turns import agent_login, asked_turn
+from tests.token_helpers import bearer_client, pat_client
+
+pytestmark = pytest.mark.django_db
+User = get_user_model()
+_WORLD = w
+JSON = "application/json"
+
+
+def _outsider():
+    """Signed in, in an organisation of their own."""
+    user = User.objects.create_user("out", "out@else.org")
+    ws = Workspace.objects.create(slug="else", display_name="Else", created_by=user)
+    WorkspaceMembership.objects.create(workspace=ws, user=user, role=WorkspaceMembership.OWNER)
+    return pat_client(user)
+
+
+# ---- a turn's content, for the agent that started it -----------------------------------------------
+
+def _scheduled_run(w, session):  # noqa: F811
+    """Another agent's schedule, run now by Ada: canopy is its initiator, for the person who set it up."""
+    return Turn.objects.create(canopy_session=session, agent=w["hal"], origin=Turn.ORIGIN_CANOPY_SCHEDULER,
+                               prompt="the check", status=Turn.DONE, idempotency_key=uuid.uuid4().hex,
+                               initiator_kind="system", initiator_user=w["jj"])
+
+
+def test_a_turn_refusal_names_the_session_its_reader_can_open(w):  # noqa: F811
+    child = _managed_child(w)
+    turn = _scheduled_run(w, child)
+    ada = pat_client(w["ada_login"])
+
+    refused = ada.get(f"/api/harness/turns/{turn.pk}/messages")
+
+    assert refused.status_code == 403
+    said = refused.json()["detail"]
+    assert f"/api/canopy-sessions/{child.pk}" in said and "canopy_sessions_get_session" in said
+    assert ada.get(f"/api/canopy-sessions/{child.pk}").status_code == 200  # and it works
+
+
+def test_a_turn_refusal_names_no_session_its_reader_cannot_open(w):  # noqa: F811
+    theirs = Session.objects.create(workspace=w["ws"], agent=w["hal"], created_by=w["jj"], title="private")
+    turn = _scheduled_run(w, theirs)
+    refused = pat_client(w["ada_login"]).get(f"/api/harness/turns/{turn.pk}/messages")
+    assert refused.status_code == 403 and str(theirs.pk) not in refused.content.decode()
+    hidden = _outsider().get(f"/api/harness/turns/{turn.pk}/messages")
+    assert hidden.status_code == 404 and str(theirs.pk) not in hidden.content.decode()
+
+
+# ---- a machine the caller can see and may not manage -------------------------------------------------
+
+def _machine_calls(c, box):
+    base = f"/api/harness/runners/{box.pk}"
+    return {
+        "check": c.post(f"{base}/drill", data={}, content_type=JSON),
+        "checks": c.get(f"{base}/drills"),
+        "administer": c.get(f"{base}/admins"),
+        "pause": c.post(f"{base}/pause", data={"note": ""}, content_type=JSON),
+    }
+
+
+def test_a_listed_machine_is_refused_by_role_not_as_missing(w):  # noqa: F811
+    ada = pat_client(w["ada_login"])
+    assert [r["id"] for r in ada.get("/api/harness/runners/").json()] == [str(w["box"].pk)]
+    calls = _machine_calls(ada, w["box"])
+    for name, r in calls.items():
+        assert r.status_code == 403, (name, r.content)
+        assert "jj@dimagi.com" in r.json()["detail"], name  # its owner, as the list says
+    for name in ("check", "checks", "administer"):
+        assert "grant_runner_admin" in calls[name].json()["detail"], name
+    # What only the owner may do is not something a grant gives.
+    assert "grant_runner_admin" not in calls["pause"].json()["detail"]
+    # What the refusal names is what works.
+    RunnerAdmin.objects.create(runner=w["box"], user=w["ada_login"])
+    assert _machine_calls(ada, w["box"])["checks"].status_code == 200
+
+
+def test_a_machine_the_caller_cannot_see_is_still_not_found(w):  # noqa: F811
+    c = _outsider()
+    for name, r in _machine_calls(c, w["box"]).items():
+        assert r.status_code == 404 and w["box"].name not in r.content.decode(), name
+    # Word for word what a machine that does not exist gets.
+    missing = type(w["box"])(pk=uuid.uuid4())
+    for name, r in _machine_calls(c, missing).items():
+        assert r.json()["detail"] == _machine_calls(c, w["box"])[name].json()["detail"], name
+
+
+def test_a_retired_machine_is_not_found_even_to_a_member(w):  # noqa: F811
+    type(w["box"]).objects.filter(pk=w["box"].pk).update(status="retired")
+    for name, r in _machine_calls(pat_client(w["ada_login"]), w["box"]).items():
+        assert r.status_code == 404, name
+
+
+def test_a_fleet_whose_machine_is_listed_is_refused_by_role(w):  # noqa: F811
+    fleet = RunnerFleet.objects.create(
+        name="spot", owner=w["jj"], workspace=w["ws"], status=RunnerFleet.ACTIVE,
+        account_list=RunnerAccountList.objects.create(name="s", workspace=w["ws"], owner=w["jj"]))
+    url = f"/api/harness/runner-fleets/{fleet.pk}"
+    ada = pat_client(w["ada_login"])
+    # No machine of it is listed to her: nothing says the fleet exists.
+    assert ada.get(url).status_code == 404
+    type(w["box"]).objects.filter(pk=w["box"].pk).update(fleet=fleet)
+    refused = ada.get(url)
+    assert refused.status_code == 403
+    assert "jj@dimagi.com" in refused.json()["detail"] and "grant_runner_fleet_admin" in refused.json()["detail"]
+    check = _machine_calls(ada, w["box"])["check"].json()["detail"]
+    assert "grant_runner_fleet_admin" in check
+    size = ada.put(f"{url}/size", data={"min_members": 1, "max_members": 2}, content_type=JSON)
+    assert size.status_code == 403 and "grant_runner_fleet_admin" not in size.json()["detail"]
+    assert _outsider().get(url).status_code == 404
+
+
+# ---- whose view "started by you" is ------------------------------------------------------------------
+
+def test_started_by_you_says_who_you_is_and_the_info_says_who_started_it(w):  # noqa: F811
+    child = _managed_child(w)
+    Turn.objects.create(canopy_session=child, agent=w["hal"], origin=Turn.ORIGIN_API, prompt="x", status=Turn.DONE,
+                        idempotency_key=uuid.uuid4().hex, initiator_kind="user", initiator_user=w["ada_login"],
+                        origin_ref={"on_behalf_of": {"user_id": w["jj"].pk, "email": "jj@dimagi.com"}})
+    info = pat_client(w["ada_login"]).get(f"/api/canopy-sessions/{child.pk}/info").json()
+    assert info["session"]["started_by_you_is_about"] == "ada@dimagi-ai.com"
+    assert info["started_by"] == {"kind": "agent", "name": "Ada", "for_name": "jj@dimagi.com"}
+
+
+def test_a_check_canopy_started_is_not_said_to_be_its_accountable_persons(w):  # noqa: F811
+    s = Session.objects.create(workspace=w["ws"], agent=w["hal"], origin=Session.ORIGIN_RUNNER, title="check")
+    RunnerBinding.objects.create(session=s, runner=w["box"], session_key="k")
+    _scheduled_run(w, s)
+    info = pat_client(w["jj"]).get(f"/api/canopy-sessions/{s.pk}/info").json()
+    assert info["started_by"] == {"kind": "canopy", "name": "", "for_name": "jj@dimagi.com"}
+
+
+# ---- writing in a session of the person who asked ----------------------------------------------------
+
+def _persons_session(w, *, reader):  # noqa: F811
+    s = Session.objects.create(workspace=w["ws"], agent=w["hal"], created_by=w["jj"], title="mine")
+    SessionParticipant.objects.create(session=s, user=reader, role=SessionParticipant.VIEWER)
+    return s
+
+
+def _send(client, session):
+    return client.post(f"/api/canopy-sessions/{session.pk}/send", data={"text": "hello"}, content_type=JSON)
+
+
+def test_an_agent_refused_in_its_askers_session_is_told_to_ask_to_act_as_them(w):  # noqa: F811
+    give_passkey(w["jj"])
+    session = _persons_session(w, reader=w["ada_login"])
+    ada = agent_login(w["ada"], w["box"], by=w["jj"])
+    r = _send(ada, session)
+    assert r.status_code == 403, r.content
+    said = r.json()["detail"]
+    assert "ou can read this session but not act in it" in said
+    assert "canopy act-as request" in said and "--scope write" in said and "every session" in said
+    # And it is a request canopy takes.
+    asked = ada.post("/api/me/act-as-requests/", data={"reason": "send your message", "scope": "write"},
+                     content_type=JSON)
+    assert asked.status_code == 201, asked.content
+
+
+def test_act_as_is_not_named_where_it_would_not_work(w):  # noqa: F811
+    session = _persons_session(w, reader=w["ada_login"])
+    # A stored token acts for nobody.
+    assert "act-as" not in _send(pat_client(w["ada_login"]), session).json()["detail"]
+    # The person asking could not write there either.
+    assert "act-as" not in _send(agent_login(w["ada"], w["box"], by=w["mate"]), session).json()["detail"]
+    # They have no passkey to approve with: said, with what fixes it.
+    said = _send(agent_login(w["ada"], w["box"], by=w["jj"]), session).json()["detail"]
+    assert "canopy act-as request" not in said and "no passkey" in said
+
+
+def test_an_unattended_turn_is_told_why_act_as_is_closed_to_it(w):  # noqa: F811
+    from apps.harness import turn_agent_tokens
+
+    give_passkey(w["jj"])
+    session = _persons_session(w, reader=w["ada_login"])
+    turn = asked_turn(w["jj"], agent=w["ada"], prompt="x", status=Turn.RUNNING, claimed_by=w["box"], turn_mode="auto")
+    said = _send(bearer_client(turn_agent_tokens.issue(turn, w["box"])["token"]), session).json()["detail"]
+    assert "canopy act-as request" not in said and "unreviewed" in said
+
+
+def test_a_person_refused_in_a_session_hears_nothing_about_act_as(w):  # noqa: F811
+    session = _persons_session(w, reader=w["mate"])
+    assert "act-as" not in _send(pat_client(w["mate"]), session).json()["detail"]
+
+
+# ---- the report a parent conversation gets -----------------------------------------------------------
+
+@pytest.mark.parametrize("kind,short", [("progress", True), ("final", False), ("blocked", False), ("decided", False)])
+def test_only_an_interim_report_is_asked_to_be_short(w, kind, short):  # noqa: F811
+    child = _managed_child(w)
+    said = lineage_api.report_prompt(child, w["jj"], "Built the form. PR 3 is open.", kind=kind, agent=w["hal"])
+    assert ("two or three lines" in said) is short
+    assert ("keep every result" in said) is (not short)
+    assert f"/sessions/{child.pk}" in said and "Built the form. PR 3 is open." in said
+    if short:
+        assert "what changed" in said and "needed from the person" in said
+
+
+# ---- a lent GitHub token -------------------------------------------------------------------------------
+
+def _ask_secret(w, name):  # noqa: F811
+    return pat_client(w["ada_login"]).post("/api/agents/ada/secret-requests", data={"name": name, "reason": "leaked"},
+                                           content_type=JSON)
+
+
+@pytest.mark.parametrize("name", ["github-token", "GITHUB_TOKEN", "GH_TOKEN", "github-pat"])
+def test_asking_for_a_lent_github_token_names_how_it_is_replaced(w, name):  # noqa: F811
+    type(w["ada"]).objects.filter(pk=w["ada"].pk).update(repo_url="https://github.com/acme/ada", runtime_secrets=[])
+    r = _ask_secret(w, name)
+    assert r.status_code == 422 and r.json()["error"] == "not_declared"
+    said = r.json()["detail"]
+    assert "jj@dimagi.com" in said  # nobody lent one yet: its owner can
+    assert "https://github.com/settings/personal-access-tokens/new?" in said and "target_name=acme" in said
+    assert "/w/dimagi/agents/ada/settings/accounts#cred-github" in said
+    assert "https://github.com/settings/personal-access-tokens " in said and "canopy ada" in said  # the old one
+
+
+def test_another_lent_credential_names_who_lent_it(w):  # noqa: F811
+    AgentCredential.objects.create(agent=w["ada"], name="google-token", account="delegated", provider="google",
+                                   delegated_by=w["mate"], value_zk="zks1:x", kv=0)
+    said = _ask_secret(w, "google-token").json()["detail"]
+    assert "mate@dimagi.com" in said and "/agents/ada/settings/accounts" in said and "github.com" not in said
+
+
+def test_another_undeclared_name_is_told_what_it_was_told_before(w):  # noqa: F811
+    said = _ask_secret(w, "KINDORA_KEY").json()["detail"]
+    assert "Security tab" in said and "github.com" not in said
+
+
+def test_a_github_token_the_agent_does_declare_is_still_asked_for(w):  # noqa: F811
+    type(w["ada"]).objects.filter(pk=w["ada"].pk).update(runtime_secrets=["GITHUB_TOKEN"])
+    assert _ask_secret(w, "GITHUB_TOKEN").status_code == 200
+
+
+# ---- a person's yes that cannot travel ------------------------------------------------------------------
+
+def _dispatch(client):
+    return client.post("/api/harness/turns/", data={
+        "agent_slug": "ada", "origin": "api", "idempotency_key": uuid.uuid4().hex, "prompt": "release", "ownership":
+        "managed", "approved": "release the fixes"}, content_type=JSON)
+
+
+def _in_turn(w, *, after=None, **fields):  # noqa: F811
+    from apps.harness import turn_agent_tokens
+
+    turn = asked_turn(w["jj"], agent=w["ada"], prompt="x", status=Turn.RUNNING, claimed_by=w["box"], **fields)
+    client = bearer_client(turn_agent_tokens.issue(turn, w["box"])["token"])
+    if after:
+        Turn.objects.filter(pk=turn.pk).update(**after)
+    return client
+
+
+def test_a_yes_refused_for_the_login_says_only_that(w):  # noqa: F811
+    r = _dispatch(pat_client(w["ada_login"]))
+    assert r.status_code == 403
+    said = r.json()["detail"]
+    assert "stored token" in said and "canopy turn login-check" in said
+    assert "finished" not in said and "confined" not in said and "nobody asked" not in said
+
+
+@pytest.mark.parametrize("after,says,not_says", [
+    ({"status": "done", "finished_at": timezone.now()}, "no longer running", "stored token"),
+    ({"capability": "read"}, "confined", "stored token"),
+    ({"initiator_kind": "system", "initiator_assurance": "internal"}, "not started by a person", "no longer running"),
+    ({"initiator_assurance": "widget"}, "not verified", "no longer running"),
+])
+def test_a_yes_refused_for_the_turn_names_the_one_condition(w, after, says, not_says):  # noqa: F811
+    r = _dispatch(_in_turn(w, after=after))
+    assert r.status_code == 403, r.content
+    said = r.json()["detail"]
+    assert says in said and not_says not in said and "approved is refused" in said

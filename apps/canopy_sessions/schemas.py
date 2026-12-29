@@ -772,6 +772,10 @@ class SessionOut(Schema):
     #: box and is not an agent's own work (`access.sessions_of_q`), a schedule they set
     #: up fired it, an email they sent an agent started it, or an agent dispatched it from one of those (`access.started_by_you_among`).
     started_by_you: bool = False
+    #: Who "you" is in `started_by_you` and every other "you" here: the login that made this read, by email. An
+    #: agent reads as itself, so false says nothing about the person it works for; who started a session is
+    #: `started_by` on `GET /{id}/info`.
+    started_by_you_is_about: str = ""
     #: The page it was started on: the `resource` its page first declared, set once
     #: (`Session.origin_resource`). "" when it was not started on a page that names one.
     origin_resource: str = ""
@@ -1134,10 +1138,22 @@ class SessionClosingOut(Schema):
     now: str = ""
 
 
+class StartedByOut(Schema):
+    """Who started a session, the same for every reader (`SessionOut.started_by_you` is about the reader)."""
+    #: person | agent | visitor | canopy (a schedule, an alarm, a readiness check: nobody asked) | unknown.
+    kind: str = "unknown"
+    #: Their name; "" for canopy, or when nobody is recorded.
+    name: str = ""
+    #: Whom an agent was working for, or who set up what canopy started. They did not start it.
+    for_name: str = ""
+
+
 class SessionInfoOut(Schema):
     """Everything canopy stores about a session, in one read — for the Session
     info panel. `session` is the same shape the list and detail reads serve."""
     session: SessionOut
+    #: Who started it: read this, not `session.started_by_you`, to say so to someone else.
+    started_by: StartedByOut = StartedByOut()
     #: What started it and where it belongs (the host's linkage, e.g. {"opp_slug": ...}, the
     #: site, the requirements): `api.INFO_METADATA_KEYS`, never canopy's own bookkeeping.
     metadata: dict = {}

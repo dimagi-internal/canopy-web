@@ -368,7 +368,7 @@ def test_the_routes_refuse_a_target_you_do_not_administer_and_cancel(ctx):
     sc.force_login(stranger)
     assert sc.post(f"/api/harness/runners/{theirs.id}/leave", data={"to_runner": "cloud-new"},
                    content_type="application/json").status_code == 403
-    assert sc.post(url, data={}, content_type="application/json").status_code == 404
+    assert sc.post(url, data={}, content_type="application/json").status_code == 403
 
     _leave(ctx)
     assert ctx.c.get(url).json()["leaving"] is True

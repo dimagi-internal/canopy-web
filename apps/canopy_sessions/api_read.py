@@ -74,6 +74,7 @@ from .session_row import (
     mark_transferable,
     mark_people_in,
     mark_started_by_you,
+    started_by,
     mark_writable,
     prime_agents,
     prime_runners,
@@ -497,6 +498,8 @@ def get_session_info(request: HttpRequest, session_id: uuid.UUID):
     turn_access.redact(turns, request.user)
     return {
         "session": session_out(session, viewer=request.user),
+        "started_by": started_by(session, turns_qs.select_related("agent", "initiator_user", "initiator_contact")
+                                 .order_by("created_at").first()),
         "metadata": {k: v for k, v in (session.metadata or {}).items() if k in INFO_METADATA_KEYS},
         "contact": str(session.contact) if session.contact_id else None,
         "updated_at": session.updated_at,

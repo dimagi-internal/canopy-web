@@ -30,7 +30,8 @@
   look after it (`fleet_admins.py`).
 
 Only a fleet's owner changes it. Its admins read it, its machines, report and replacements,
-and replace a machine or stop that; to anyone else it is not found.
+and replace a machine or stop that. Anyone else is told who may, if their runner list shows
+them one of its machines; to everyone else it is not found.
 
 More workspace trees (`RunnerFleetTree`, a multi-tree fleet; `fleets.request_tree`):
 
@@ -84,10 +85,12 @@ from . import (
     fleet_replacements,
     fleet_rsa,
     fleets,
+    machine_names,
     sole_holdings,
 )
 from .api_runner_invitations import _may_invite_into, approve_url, fleet_out, fleet_tree_out, invitation_out
 from .models import Runner, RunnerAccountList, RunnerFleet, RunnerFleetReplacement, RunnerFleetTree
+from .runner_queries import listed_runners
 from .schemas import (
     FleetCharterIn,
     FleetCharterOfferOut,
@@ -121,9 +124,31 @@ router = Router(auth=session_auth, tags=["harness"])
 def _own_fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFleet:
     fleet = (RunnerFleet.objects.select_related("owner", "account_list")
              .filter(pk=fleet_id, owner=request.user).first())
-    if fleet is None:  # someone else's is "not found", as an invitation is
-        raise HttpError(404, "fleet not found")
+    if fleet is None:
+        raise _fleet_refusal(request, fleet_id, owner_only=True)
     return fleet
+
+
+def _fleet_refusal(request: HttpRequest, fleet_id: uuid.UUID, *, owner_only: bool = False,
+                   charter: bool = False) -> HttpError:
+    """Why this caller may not have a fleet. One with a machine their runner list shows them (each row names its
+    fleet and its fleet's id) is a 403 saying who may; any other is "not found", as one that does not exist."""
+    machine = listed_runners(request, Runner.objects.filter(fleet_id=fleet_id)
+                             .select_related("fleet__owner")).first()
+    if machine is None:
+        return HttpError(404, "fleet not found")
+    # Named as their list names it: another organisation's tree has its own name for it, and is not told whose it is.
+    name = machine_names.fleet_name(machine)
+    who = "its owner" if machine.fleet_tree_id is not None else f"its owner ({machine.fleet.owner.email})"
+    if charter:
+        return HttpError(403, f"you can see machines of the fleet {name} but not its approvals: they are for {who}, "
+                              "or whoever manages runners at the top of an organisation it serves. Ask one of them")
+    if owner_only:
+        return HttpError(403, f"you can see machines of the fleet {name} but not do this to it: only {who} may. "
+                              "Ask them to do it")
+    return HttpError(403, f"you can see machines of the fleet {name} but not read or run the fleet: that takes "
+                          f"{who} or one of its admins. Its owner can make you one if you are in its workspace (MCP "
+                          f"grant_runner_fleet_admin, POST /api/harness/runner-fleets/{fleet_id}/admins)")
 
 
 def _fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFleet:
@@ -131,7 +156,7 @@ def _fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFleet:
     its owner may do asks `_own_fleet_or_404`."""
     fleet = RunnerFleet.objects.select_related("owner", "account_list").filter(pk=fleet_id).first()
     if fleet is None or not fleet_admins.may_look_after(request.user, fleet):
-        raise HttpError(404, "fleet not found")
+        raise _fleet_refusal(request, fleet_id)
     return fleet
 
 
@@ -557,7 +582,7 @@ def list_runner_fleet_agents(request: HttpRequest, fleet_id: uuid.UUID):
 
 def _charter_fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFleet:
     """A fleet the caller may see the charters of: its owner, or an admin of the root of a
-    tree it serves (who may approve it for that organisation). Anyone else: not found."""
+    tree it serves (who may approve it for that organisation). Anyone else: `_fleet_refusal`."""
     fleet = RunnerFleet.objects.select_related("owner").filter(pk=fleet_id).first()
     if fleet is None:
         raise HttpError(404, "fleet not found")
@@ -566,7 +591,7 @@ def _charter_fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFl
     roots = {fleet_charters.tree_root_of(h) for h in fleets._holders(fleet)}
     if request.user.is_active and any(perms.can(request.user, r, perms.RUNNERS_ROUTE) for r in roots):
         return fleet
-    raise HttpError(404, "fleet not found")
+    raise _fleet_refusal(request, fleet_id, charter=True)
 
 
 @router.get("/{fleet_id}/charter", response=list[FleetCharterOfferOut],

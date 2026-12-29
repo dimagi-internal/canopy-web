@@ -220,7 +220,7 @@ def set_session_ownership(request: HttpRequest, session_id: uuid.UUID, payload: 
     session = session_api._session_or_404(request, session_id)
     handing_back = payload.ownership == ownership.MANAGED and session.handoff_to_id == request.user.pk
     if not handing_back and not access.can_write(request.user, session):
-        raise HttpError(403, refusals.cannot_write_message(session))
+        raise HttpError(403, refusals.cannot_write_message(session, request.user))
     ownership.transition(session, user=request.user, to=payload.ownership,
                          handoff_to=payload.handoff_to, reason=payload.reason)
     return session_out(session, viewer=request.user)
@@ -237,7 +237,7 @@ def set_close_when_finished(request: HttpRequest, session_id: uuid.UUID, payload
     session or a turn can set it there (`close_when_finished`). Closing keeps the history; writing in it reopens it."""
     session = session_api._session_or_404(request, session_id)
     if not access.can_write(request.user, session):
-        raise HttpError(403, refusals.cannot_write_message(session))
+        raise HttpError(403, refusals.cannot_write_message(session, request.user))
     close_policy.set_for(session, close_policy.Setting(payload.enabled))
     return session_out(session, viewer=request.user)
 
@@ -407,7 +407,7 @@ def _session_by(request: HttpRequest, *, turn_id: str, session_id: str):
     if session is None:
         raise HttpError(404, "no session you can open matches that")
     if not access.can_write(request.user, session):
-        raise HttpError(403, refusals.cannot_write_message(session))
+        raise HttpError(403, refusals.cannot_write_message(session, request.user))
     return session
 
 
@@ -506,6 +506,15 @@ _ASKS = ("Before you pass on anything the report asks for, check whether it need
          "the person only what is theirs to decide, in plain words: what it changes for them, and what you recommend.")
 
 
+#: What the parent's agent says of a report. Every kind but an interim one is passed on whole.
+_WHOLE = ("Reply in this conversation with the report below, as its outcome: you may tighten the wording, but keep "
+          "every result, decision and link.")
+#: An interim one is news, not the outcome: passed on whole, several bury what the person has to do.
+_INTERIM = ("Reply in this conversation with two or three lines, not the report: what changed since the last update, "
+            "what is needed from the person (say so when it is nothing), and a link to that session for the detail. "
+            "Leave out everything else: the final report carries every result.")
+
+
 def report_kind(kind: str = "", *, final: bool = True) -> str:
     """The kind a report is: `kind` when given, else `final` or `progress` from `final`."""
     return kind if kind in KINDS else (FINAL if final else PROGRESS)
@@ -539,8 +548,7 @@ def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, age
         state += (f" It replaces {replaces} earlier interim update(s) from that session which had not been read here: "
                   "what they said is in that session.")
     return (
-        f"{head}. {who_said} {state} Reply in this conversation with the report "
-        "below, as its outcome: you may tighten the wording, but keep every result, decision and link. "
+        f"{head}. {who_said} {state} {_INTERIM if kind == PROGRESS and not still_blocked else _WHOLE} "
         "The work stays with that session: do not redo it or take it over here unless someone asks you to. "
         f"{_ASKS}\n\n"
         f"<report from_session=\"{child.pk}\">\n{summary.strip()}\n</report>"

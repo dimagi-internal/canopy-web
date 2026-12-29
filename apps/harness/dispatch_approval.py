@@ -75,11 +75,7 @@ def check(request, payload, agent) -> dict | None:
 
     ob = turn_asker.of(request.user)
     if ob is None:
-        raise HttpError(403, (
-            "approved is refused: an approval travels only from inside a running turn a verified "
-            "person started, on the login canopy-web issued for that turn — not a stored token, a "
-            "finished or confined turn, or a turn nobody asked for. Dispatch without it, or ask "
-            "the person to approve the outbound action (an `agent.outbound` approval)"))
+        raise HttpError(403, f"approved is refused: {_why_nobody(request)}")
     parent = ob.turn
     if given_in_conversation(of_turn(parent)):
         raise HttpError(403, (
@@ -99,6 +95,42 @@ def check(request, payload, agent) -> dict | None:
             "not manual-only. Dispatch without it, or file an `agent.outbound` approval"))
     turn_asker.note(ob, f"carry {ob.user.email}'s approval into {agent.slug}'s turn: {scope}")
     return record(ob.user, parent_turn=parent.pk, dispatched_by=ob.agent.slug, scope=scope, auto=may_auto)
+
+
+#: The way on when no login or turn of this work can carry a yes.
+_ASK_THEM = ("Dispatch without `approved`, and have the person approve the outbound action itself "
+             "(an `agent.outbound` approval)")
+#: The one condition that failed (`turn_asker.Refused.code`) -> what it is, and the one step that works.
+_NOBODY = {
+    "not_a_turn_login": (
+        "this request came on a stored token or another login, not the one canopy-web issued for the turn the person "
+        "spoke in. Send the same dispatch from inside that turn, on its own login: `canopy turn login-check` says "
+        "which login this session has"),
+    "lower_role": ("this request asked to run in a lower role (acts_as), which carries nobody's yes. Send the same "
+                   "dispatch without acts_as"),
+    "turn_over": ("the turn this login serves is no longer running, so its person's yes went with it. Send the same "
+                  "dispatch from the turn their next message starts"),
+    "confined": f"this turn is confined to what its caller may ask, so it carries nobody's yes. {_ASK_THEM}",
+    "other_agent": ("the turn this login serves runs for another agent. Send the same dispatch on the login of the "
+                    "turn the person spoke in"),
+    "no_person": f"the turn this login serves was not started by a person, so there is no yes to carry. {_ASK_THEM}",
+    "not_verified": ("the person who started this turn is not verified there, so canopy cannot vouch that the yes is "
+                     f"theirs. {_ASK_THEM}"),
+}
+
+
+def _why_nobody(request) -> str:
+    """Which one condition kept this request from being made for a person, and what would work."""
+    from . import turn_asker  # noqa: PLC0415 — as `check`
+
+    user = request.user
+    cred = getattr(request, "auth_credential", None) or getattr(user, turn_asker.CREDENTIAL_ATTR, None)
+    try:
+        turn_asker.check(user, cred, session_login_live=True)
+    except turn_asker.Refused as exc:
+        if exc.code in _NOBODY:
+            return _NOBODY[exc.code]
+    return f"canopy-web could not tell which person this request is made for. {_ASK_THEM}"
 
 
 def record(person, *, parent_turn, dispatched_by: str, scope: str, auto: bool, given: str = "") -> dict:

@@ -37,11 +37,12 @@ from django.utils import timezone
 from apps.canopy_sessions import access
 from apps.canopy_sessions.models import Message
 from apps.harness import provenance
+from apps.workspaces import links
 from apps.workspaces import services as wsvc
 
 from .. import services
 from ..models import Agent, AgentCredential, AgentSecretRequest
-from . import zk
+from . import accounts, delegations, zk
 from .zk import ZkError
 from .zk_seal import is_sealed
 
@@ -64,6 +65,13 @@ def _declared(agent, name: str) -> str:
 
     name = (name or "").strip()
     declared = services.declared_credential_names(agent)
+    if name not in declared and _GITHUB_TOKEN.fullmatch(name):
+        raise RequestError(422, "not_declared", _lent_github(agent, name))
+    if name not in declared and (lent := accounts.delegated_entries(agent).filter(name=name).first()) is not None:
+        by = lent.delegated_by.email if lent.delegated_by_id else "whoever lent it"
+        raise RequestError(422, "not_declared",
+                           f"{name} is not a secret {agent.slug} declares in its vault: it is {by}'s own, lent to it, "
+                           f"and only they can replace it. Ask them to, at {_accounts_page(agent)}")
     if name not in declared:
         raise RequestError(422, "not_declared",
                            f"{name or '(empty)'} is not a secret {agent.slug} declares in its vault"
@@ -73,6 +81,28 @@ def _declared(agent, name: str) -> str:
                            "agent's Security tab. If you hold the value yourself, ask them to store it: "
                            f"`canopy agent cred request --agent {agent.slug} --set NAME=- --reason ...`")
     return name
+
+
+#: The names agents give the GitHub token their turns use (its vault entry is `accounts.GITHUB_ENTRY`).
+_GITHUB_TOKEN = re.compile(r"(github|gh)[-_]?(token|pat)", re.IGNORECASE)
+
+
+def _accounts_page(agent) -> str:
+    return links.scoped_url(agent.workspace_id, f"/agents/{agent.slug}/settings/accounts")
+
+
+def _lent_github(agent, name: str) -> str:
+    """Why `name` is not a vault secret to ask for, and how the person who lends it replaces it: the exact pages, so
+    an agent whose token leaked can pass them on. The same steps when nobody has lent one yet."""
+    lent = delegations.status(agent)
+    lender = lent["lent_by_email"] or lent["owner_email"] or f"an admin of {agent.slug}"
+    page = f"{_accounts_page(agent)}#cred-github"
+    return (f"{name} is not a secret {agent.slug} declares in its vault: the GitHub token its turns use is a person's "
+            f"own, lent to it, so no request card can fill it. To replace it (at once if it leaked), send {lender} "
+            f"these steps: 1. on https://github.com/settings/personal-access-tokens delete the old token (canopy's "
+            f"form names it \"{delegations.token_name(agent.slug)}\"), which stops it working everywhere; 2. make a "
+            f"new one with this filled-in form: {lent['create_url']} ; 3. paste it at {page} , where it replaces the "
+            "old one")
 
 
 def _session_of_caller(agent):

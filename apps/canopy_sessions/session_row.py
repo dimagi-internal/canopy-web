@@ -9,7 +9,7 @@ from django.db.models import Prefetch, prefetch_related_objects
 from apps.agents import app_entries
 from apps.agents.models import Agent
 from apps.common import redact
-from apps.harness import claim_payload, clis, machine_names, provenance, sensitivity, whose_machine
+from apps.harness import claim_payload, clis, initiator, machine_names, provenance, sensitivity, whose_machine
 from apps.harness import runner_requirements as rr
 from apps.harness.models import Runner, RunnerFleet
 
@@ -19,6 +19,7 @@ from . import (
     channel_bindings,
     control,
     feed,
+    ownership,
     serializers,
     session_state,
     staleness,
@@ -377,6 +378,7 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         "started_by_name": _started_by_name(session),
         "started_by_you": (session._started_by_you if hasattr(session, "_started_by_you")
                            else viewer is not None and session.pk in access.started_by_you_among(viewer, [session])),
+        "started_by_you_is_about": getattr(viewer, "email", "") or "",
         "runner_requirements": sorted(rr.requirements_of_session(session)),
         "last_reply": last_reply,
         "agent_spoke_last": agent_spoke_last,
@@ -434,6 +436,27 @@ def _brain_scrubbed(session, row: dict, viewer) -> dict:
         if key in row:
             row[key] = ""
     return row
+
+
+def started_by(session: Session, first_turn) -> dict:
+    """`StartedByOut`: who started `session`. Whoever created it, else the asker of the first turn that drove it
+    (what canopy recorded, as the info read's turn rows show it)."""
+    asked = initiator.describe(first_turn) if first_turn is not None else {}
+    by = session.created_by
+    if by is None and asked.get("kind") == initiator.SYSTEM:
+        return {"kind": "canopy", "for_name": (asked.get("user") or {}).get("name", "")}
+    if by is None and not session.contact_id and first_turn is not None:
+        by = first_turn.initiator_user
+    agent = ownership.agent_of_login(by)
+    if agent is not None or (by is None and asked.get("agent")):
+        behind = (asked.get("on_behalf_of") or {}).get("user") or {}
+        return {"kind": "agent", "name": agent.name if agent is not None else asked["agent"],
+                "for_name": behind.get("name", "")}
+    if by is not None:
+        return {"kind": "person", "name": control.person_name(by)}
+    if session.contact_id or asked.get("kind") == initiator.CONTACT:
+        return {"kind": "visitor", "name": "a visitor"}
+    return {}
 
 
 def _started_by_name(session: Session) -> str:
