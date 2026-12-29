@@ -16,10 +16,12 @@ from django.test import Client
 from apps.agents.models import Agent
 from apps.approvals import authority, cards
 from apps.approvals.models import ApprovalRequest
-from apps.canopy_sessions.models import SessionParticipant
+from apps.canopy_sessions import child_signals, lineage_api
+from apps.canopy_sessions.models import Session, SessionParticipant
 from apps.harness import caller_context, turn_mode
 from apps.harness.dispatch_marker import NOT_APPROVAL_SENTENCE
 from apps.harness.models import Turn
+from apps.harness.turn_close import close_turn
 from apps.tokens.models import PersonalToken
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership as M
@@ -243,3 +245,87 @@ def test_a_sensitive_conversations_words_stay_in_it(w, monkeypatch):
 def test_the_link_is_about_him_not_a_workspace(w):
     asked, *_ = _asked(w)
     assert cards.url(ApprovalRequest.objects.get(pk=asked["id"])) == f"/approvals/{asked['id']}"
+
+
+# -- the session it started, which bailey's login cannot open --------------------------------------
+
+
+@pytest.fixture
+def far(w, settings):
+    """ada's session for the approved work, managed by bailey, as its runner makes it: `(child, its turn, bearer)`."""
+    settings.CHAT_STUB_EXECUTOR = False
+    child, _asked_out, bearer, _parent = _started(w)
+    session = Session.objects.create(workspace=w["work"], agent=w["ada"], title="the work", origin="runner",
+                                     ownership="managed", owner_agent=w["bailey"], relation="dispatch",
+                                     parent_session=w["chat"], parent_turn=child.parent_turn)
+    Turn.objects.filter(pk=child.pk).update(canopy_session=session, status=Turn.RUNNING)
+    child.refresh_from_db()
+    return session, child, bearer
+
+
+CANNOT = "you cannot open it, write in it, answer it or close it"
+
+
+def _close(headers, session):
+    return Client().post(f"/api/canopy-sessions/{session.pk}/close?take_reports=true", **headers)
+
+
+def test_the_asking_agent_is_told_the_session_closes_itself(w, far):
+    session, _turn, bearer = far
+    r = _close(bearer_headers(bearer), session)
+    assert r.status_code == 200, r.content
+    assert (r.json()["ok"], r.json()["reason"]) == (False, "out_of_reach")
+    assert "do not ask the person" in r.json()["detail"]
+    session.refresh_from_db()
+    assert session.status == Session.ACTIVE     # nothing it may not do became possible
+    assert Client().get(f"/api/canopy-sessions/{session.pk}", **bearer_headers(bearer)).status_code == 404
+
+
+def test_every_other_agent_still_learns_nothing_of_it(w, far):
+    session, *_ = far
+    Session.objects.filter(pk=session.pk).update(owner_agent=w["ada"])
+    assert _close(bearer_headers(far[2]), session).status_code == 404
+
+
+@pytest.mark.parametrize("kind", lineage_api.KINDS)
+def test_its_reports_say_what_bailey_can_do_about_it(w, far, kind):
+    text = lineage_api.report_prompt(far[0], w["jj"], "It is live.", kind=kind, agent=w["ada"])
+    assert CANNOT in text and text.index(CANNOT) < text.index("<report ")
+
+
+def test_canopys_own_messages_about_it_say_so_too(w, far, django_capture_on_commit_callbacks):
+    session, turn, _ = far
+    child_signals.tell_asked(session.pk, {"question": "Which one?", "options": [{"number": 1, "label": "This"}]})
+    with django_capture_on_commit_callbacks(execute=True):
+        close_turn(turn, Turn.FAILED, "stopped", from_states=[Turn.RUNNING])
+    told = Turn.objects.filter(chat_session=w["chat"], initiator_via__in=["child_asked", "child_failed"])
+    assert sorted(t.initiator_via for t in told) == ["child_asked", "child_failed"]
+    assert all(CANNOT in t.prompt for t in told)
+
+
+def test_work_that_never_got_a_session_says_so_too(w, django_capture_on_commit_callbacks):
+    child, *_ = _started(w)
+    with django_capture_on_commit_callbacks(execute=True):
+        close_turn(child, Turn.FAILED, "no box", from_states=[Turn.QUEUED])
+    assert CANNOT in Turn.objects.get(chat_session=w["chat"], initiator_via="child_failed").prompt
+
+
+def test_the_envelope_marks_it(w, far):
+    listed = child_signals.children_of(w["chat"])
+    assert [CANNOT in c["note"] and f"/sessions/{far[0].pk}" in c["note"] for c in listed] == [True]
+    assert not child_signals.is_managing(w["chat"])     # so no tool to close or answer it is offered
+    do = caller_context._managed_children(Turn(chat_session=w["chat"]))["do"]
+    assert do.index("do not try to close it") < do.index("Close one as soon as")
+
+
+def test_closing_one_canopy_closed_already_says_that(w, far):
+    Session.objects.filter(pk=far[0].pk).update(status=Session.ARCHIVED)
+    assert _close(bearer_headers(far[2]), far[0]).json()["reason"] == "already_closed"
+
+
+def test_a_session_in_its_own_workspace_is_still_baileys_to_close(w, far):
+    session, *_ = far
+    near = Session.objects.create(workspace=w["home"], agent=w["bailey"], ownership="managed", owner_agent=w["bailey"],
+                                  parent_session=w["chat"], parent_turn=session.parent_turn)
+    assert CANNOT not in lineage_api.report_prompt(near, w["jj"], "Done.", agent=w["bailey"])
+    assert _close(bearer_headers(far[2]), near).json()["ok"]

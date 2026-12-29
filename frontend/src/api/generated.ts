@@ -23206,7 +23206,7 @@ export interface paths {
          *     `closing: true` means the close was relayed to a runner and the row is still
          *     listed: the runner deletes the task and its next report retires the session.
          *     `closing: false` with `ok: true` means it is already done. A refusal is a 200
-         *     with `ok:false` and a stable reason (`unavailable`, `already_closed`, `in_use`), never a
+         *     with `ok:false` and a stable reason (`unavailable`, `already_closed`, `in_use`, `out_of_reach`), never a
          *     4xx — same shape `answer-menu` and `reset` use, for the same reason.
          *
          *     `in_use` is for an AGENT only: the session is working now, or a person wrote in it in
@@ -23217,6 +23217,9 @@ export interface paths {
          *     Pass `take_reports` when you close a child your own conversation manages: `reports` is then what it
          *     had reported and you had not been given yet. Read them here: they no longer arrive as messages, each of
          *     which would start you again.
+         *
+         *     `out_of_reach` is for an AGENT too: it manages this session from outside its workspace, so canopy closes it,
+         *     not the agent. `detail` says so.
          *
          *     There is deliberately no `unbound` refusal: a session with no binding has
          *     nothing on a box, which is the second branch rather than an error.

@@ -129,6 +129,9 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
 * **The parent's envelope says where each child stands**: `managed_children`
   (`caller_context._managed_children`, `child_signals.state_of`), and the `managing` situation offers
   `answer_menu` and `close_session` beside every prompt (`harness.situations`).
+* **A child its managing agent cannot open** (work handed to an agent of a workspace it is not in,
+  `approvals.kinds.agent_work_request`) is canopy's to close. Its reports, canopy's messages about it and the envelope
+  say so (`apps/canopy_sessions/out_of_reach.py`), and the agent's own close is answered `out_of_reach`, not 404.
 * **A failed child tells its parent, once** (`apps/canopy_sessions/child_failed.py`). When a
   `managed` child's turn ends `failed` or `lost`, its open parent gets one message as a turn there:
   which child and how it ended, never its words. It is canopy's own message, accountable to the person

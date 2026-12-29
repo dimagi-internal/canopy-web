@@ -39,6 +39,7 @@ from . import (
     close_policy,
     housekeeping,
     lineage,
+    out_of_reach,
     ownership,
     ownership_stats,
     reaper,
@@ -586,7 +587,7 @@ def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, age
     return (
         f"{head}. {who_said} {state} {how} "
         "The work stays with that session: do not redo it or take it over here unless someone asks you to. "
-        f"{_ASKS}\n\n"
+        f"{_ASKS}{f' {far}' if (far := out_of_reach.note(child)) else ''}\n\n"
         f"<report from_session=\"{child.pk}\">\n{summary.strip()}\n</report>"
     )
 

@@ -58,7 +58,7 @@ from apps.harness.signals import session_menu_changed, sessions_closed, transcri
 from apps.harness.turn_close import close_turn
 from apps.workspaces import links
 
-from . import access, judging, lineage, ownership, reaper, send_paths, serializers, session_state, staleness
+from . import access, judging, lineage, out_of_reach, ownership, reaper, send_paths, serializers, session_state, staleness
 from .models import Message, Session
 
 logger = logging.getLogger(__name__)
@@ -112,7 +112,7 @@ def _tell(child: Session, *, via: str, key: str, text: str) -> Turn | None:
         "canopy", session=parent, user=person, runner_requirements=(), chat_surface=False,
         initiator=who.system(via=via, accountable=person), client_id=f"{via}-{key}",
         text=f"Automatic message from canopy about a session you are managing for this conversation "
-             f"({_page(child)}): {text}")
+             f"({_page(child)}): {text}" + (f" {far}" if (far := out_of_reach.note(child)) else ""))
     return turn
 
 
@@ -583,14 +583,17 @@ def state_of(child: Session) -> dict:
 
 
 def children_of(session: Session) -> list[dict]:
-    """The open managed children of `session`, newest first, each with `state_of`."""
+    """The open managed children of `session`, newest first, each with `state_of`, and a `note` on one the
+    managing agent cannot open (`out_of_reach`)."""
     rows = (Session.objects.filter(parent_session=session, ownership=ownership.MANAGED)
-            .exclude(status=Session.ARCHIVED).select_related("runner_binding", "agent")
+            .exclude(status=Session.ARCHIVED).select_related("runner_binding", "agent", "owner_agent__user")
             .order_by("-created_at")[:CHILDREN_SHOWN])
-    return [state_of(c) for c in rows]
+    return [{**state_of(c), **({"note": far} if (far := out_of_reach.note(c)) else {})} for c in rows]
 
 
 def is_managing(session: Session | None) -> bool:
-    """Whether `session` has an open managed child."""
-    return bool(session is not None and Session.objects.filter(
-        parent_session=session, ownership=ownership.MANAGED).exclude(status=Session.ARCHIVED).exists())
+    """Whether `session` has an open managed child its agent can act in (not one `out_of_reach`)."""
+    return session is not None and any(
+        not out_of_reach.is_out_of_reach(c) for c in
+        Session.objects.filter(parent_session=session, ownership=ownership.MANAGED)
+        .exclude(status=Session.ARCHIVED).select_related("owner_agent__user"))
