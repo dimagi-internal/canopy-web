@@ -103,7 +103,8 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   role (`kinds/agent_aws_role.py::already_held`). **What a role can never do is one list beside the roles**,
   `settings.CANOPY_AWS_ROLE_NEVER`, copied from the roles' own denies: the preview shows it, and a request whose
   `actions` name something on it is refused before anyone is asked (`aws_grants.refused`; the reason's prose is
-  never matched). A request filed with `delivery: sealed` (`aws_sealed.py`)
+  never matched). So is one AWS would refuse part way: a name AWS does not have, or a stack change whose keys could change
+  nothing in the stack (`aws_limits`). What a call often needs as well is only said, never added (`also_needs`). A request filed with `delivery: sealed` (`aws_sealed.py`)
   may be approved only by someone who also holds the role's sealed key (`may_approve` asks
   `aws_sealed.may_mint`); its card's `client_step` (`Kind.client_step`, `aws.sealed_session`) has
   the page make the session in the approver's browser on the approval's one passkey touch, which

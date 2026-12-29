@@ -15,12 +15,15 @@ call itself are refused here, before anybody is asked.
 """
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import unicodedata
 from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
+
+from . import aws_grants
 
 #: AWS's limit for a session policy, in characters. AWS packs it with the session's tags too, and that may still be
 #: too large (`PackedPolicyTooLarge`): the signer then makes no keys.
@@ -38,6 +41,30 @@ _ONE_OF = {"ssm:SendCommand": ("instance", "managed-instance"),
            "ssm:StartSession": ("instance", "managed-instance", "task")}
 #: What AWS checks too, though its reference does not say so: a launch from most images makes a volume.
 _ALSO = {"ec2:RunInstances": ("volume",)}
+#: Kinds of which a call has one: AWS's reference marks each as required, one row per kind.
+_ALTERNATIVES = {"dynamodb": ({"stream", "table"},), "iam": ({"group", "policy", "role", "user"},),
+                 "route53": ({"healthcheck", "healthchecksource", "hostedzone"},), "ssm": ({"instance", "managed-instance"},),
+                 "rds": ({"cluster", "db"},),
+                 "elasticloadbalancing": tuple({f"{kind}/{of}" for of in ("app", "net", "gwy")} for kind in (
+                     "listener", "listener-rule"))}
+#: Kinds marked as required that AWS checks only when the call makes one.
+_NOT_ALWAYS = {"rds:DeleteDBCluster": ("cluster-snapshot",)}
+#: API calls AWS checks under another name, where its reference lists several and the likely one is not first.
+_CHECKED_AS = {"s3:ListObjects": "s3:ListBucket", "s3:ListObjectsV2": "s3:ListBucket", "s3:DeleteObjects": "s3:DeleteObject",
+               "s3:HeadObject": "s3:GetObject", "s3:CopyObject": "s3:GetObject and s3:PutObject"}
+#: Calls that may hand a role over by AWS's reference, but usually do not. Stacks have their own rule (`check_stacks`).
+_SELDOM_A_ROLE = ("*:Remove*", "cloudformation:*", "rds:Create*", "rds:Modify*", "rds:Restore*", "secretsmanager:*", "sns:*",
+                  "ssm:SendCommand", "ssm:*Document", "ssm:UpdateServiceSetting")
+#: What a call needs of the key its data is under, when that is a customer-managed KMS key. AWS's reference does not say.
+_KEY_NEEDS = {**dict.fromkeys(("secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "s3:GetObject",
+                               "s3:GetObjectVersion", "ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath",
+                               "ssm:GetParameterHistory"), ("kms:Decrypt",)),
+              **dict.fromkeys(("secretsmanager:CreateSecret", "secretsmanager:PutSecretValue", "secretsmanager:UpdateSecret",
+                               "s3:PutObject"), ("kms:GenerateDataKey", "kms:Decrypt")),
+              "ssm:PutParameter": ("kms:Encrypt", "kms:GenerateDataKey")}
+#: Calls that make CloudFormation change a stack's resources, with the caller's keys unless the stack has its own role.
+_STACK_CHANGES = tuple(f"cloudformation:{call}" for call in ("CreateStack", "UpdateStack", "DeleteStack", "ExecuteChangeSet",
+                                                             "RollbackStack", "ContinueUpdateRollback"))
 #: Calls whose effect ends with what they are called on. Any other may set something off (a command, a task, a role) that
 #: has its own rights and not these limits, so the approver is told, an action canopy does not know included.
 _READS = tuple(f"*:{verb}*" for verb in ("Get", "BatchGet", "List", "Describe", "Head", "Lookup", "Filter", "Search", "Query",
@@ -75,9 +102,22 @@ def _known(action: str) -> tuple[str, dict[str, bool] | None, dict[str, str]]:
         return f"{service}:{name}", None, {}
     spelled = next((each for each in entry["actions"] if each.lower() == name.lower()), None)
     if spelled is None:
-        return f"{service}:{name}", None, {}
+        if newer := next((each for each in entry["newer"] if each.lower() == name.lower()), None):
+            return f"{service}:{newer}", None, {}
+        raise LimitError("no_such_action", _no_such_action(service, name, entry))
     kinds = {kind.rstrip("!"): kind.endswith("!") for kind in entry["actions"][spelled].split()}
     return f"{service}:{spelled}", kinds, {kind: arn for kind, arn in entry["arns"].items() if kind in kinds}
+
+
+def _no_such_action(service: str, name: str, entry: dict) -> str:
+    call = next((each for each in entry["calls"] if each.lower() == name.lower()), "")
+    checked = [f"{service}:{each}" for each in entry["calls"].get(call, "").split()[:3]]
+    if instead := _CHECKED_AS.get(f"{service}:{call}") or " or ".join(checked):
+        return f"{service}:{call} is an API call, not an action: AWS checks it as {instead}. Name that."
+    by_lower = {each.lower(): each for each in (*entry["actions"], *entry["newer"])}
+    near = [f"{service}:{by_lower[each]}" for each in difflib.get_close_matches(name.lower(), by_lower, 3, 0.75)]
+    return (f"AWS has no action {service}:{name}" + (f". Did you mean {' or '.join(near)}?" if near else
+            ", so it would allow nothing. Look its name up in AWS's Service Authorization Reference."))
 
 
 def _overlap(a: str, b: str) -> bool:
@@ -120,8 +160,14 @@ def _shapes(arns: dict[str, str], kinds) -> str:
     return "; ".join(f"{kind} ({arns[kind]})" for kind in kinds)
 
 
+_ODD_KEY = (" If an object's key has a space, a bracket, a comma, a quote or an accented letter, put ? in its place: ? stands "
+            "for any one character.")
 _OR_A_NAME = ("Or say it by name, with no ARN: the keys are then limited to the action but not to one target, and the "
               "approver reads that")
+
+
+def _alternatives(action: str) -> tuple[set[str], ...]:
+    return _ALTERNATIVES.get(action.split(":")[0], ())
 
 
 def _limit(action: str, on: str) -> dict:
@@ -139,12 +185,13 @@ def _limit(action: str, on: str) -> dict:
     given = [word for word in words if word.lower().startswith("arn:")]
     if not given:
         return out
+    odd = _ODD_KEY if any(arn.startswith("arn:aws:s3:") for arn in given) else ""
     if len(given) != len(words):
-        raise LimitError("on_is_mixed", f"{action}: give only ARNs, one or several with commas, and nothing else beside them. "
-                                        f"{_OR_A_NAME}.")
+        raise LimitError("on_is_mixed", f"{action}: give only ARNs, one or several with commas, and nothing else beside them."
+                                        f"{odd} {_OR_A_NAME}.")
     if bad := next((arn for arn in given if not _ARN.fullmatch(arn)), None):
-        raise LimitError("not_an_arn", f"{action}: {bad[:200]} is not a whole ARN (arn:aws:<service>:<region>:<account>:<what>). "
-                                       f"{_OR_A_NAME}.")
+        raise LimitError("not_an_arn", f"{action}: {bad[:200]} is not a whole ARN (arn:aws:<service>:<region>:<account>:<what>)."
+                                       f"{odd} {_OR_A_NAME}.")
     resources = [each for arn in given for each in _as_aws_checks(arn)]
     if kinds is not None:
         if stray := next((arn for arn in given if not any(_is_a(arn, shape) for shape in arns.values())), None):
@@ -166,6 +213,9 @@ def _limit(action: str, on: str) -> dict:
                 out["with"] = "its cluster" if all(tasks) or "cluster" in have else "any cluster"
             resources += clusters
             have.add("cluster")
+        for same in _alternatives(action):
+            have |= same if have & same else set()
+        have.update(_NOT_ALWAYS.get(action, ()))
         missing = [kind for kind in kinds if (kinds[kind] or kind in _ALSO.get(action, ())) and kind not in have]
         if action in _ONE_OF and not have & set(_ONE_OF[action]):
             missing += _ONE_OF[action][:1]
@@ -283,13 +333,57 @@ def _may_also_need(limit: dict) -> list[str]:
     if not limit["exact"] or action == "ssm:SendCommand":
         return []
     _, _, arns = _known(action)
-    kinds = [kind for kind, shape in arns.items() if kind not in _ONE_OF.get(action, ()) and "accesspoint" not in kind
-             and not any(_is_a(arn, shape) for arn in limit["resources"])]
+    have = {kind for kind, shape in arns.items() if any(_is_a(arn, shape) for arn in limit["resources"])}
+    for same in _alternatives(action):
+        have |= same if have & same else set()
+    kinds = [kind for kind in arns if kind not in _ONE_OF.get(action, ()) and "accesspoint" not in kind and kind not in have]
     return kinds if len(kinds) <= 5 else [*kinds[:5], "and others"]
+
+
+def check_stacks(limits: list[dict]) -> None:
+    """Refuse a stack change whose keys could change nothing in the stack: it would fail half way, and may leave the stack
+    in rollback. Naming anything another service would change says the asker has thought of it."""
+    stack = next((each["action"] for each in limits if each["action"] in _STACK_CHANGES), None)
+    if stack and not any(not each["action"].startswith("cloudformation:") and not _like(each["action"], _READS) for each in limits):
+        raise LimitError("stack_needs_more", f"{stack} changes each thing in the stack with these same keys, which could change "
+                         "none of them, so it would stop half way and may leave the stack in rollback. Also name the actions "
+                         "that change what is in it (ecs:UpdateService, iam:PassRole, ...), or name no actions to ask for the "
+                         "whole role (canopy aws request --whole-role). If the stack has its own service role, say so with "
+                         "stack_has_role (--stack-has-role).")
+
+
+def also_needs(role: str, limits: list[dict]) -> list[str]:
+    """What the named calls usually need besides, and the limits do not allow: advice for the asker, never added to the
+    limits. Nothing the role can never do."""
+    named = {each["action"] for each in limits}
+    out = []
+
+    def advise(needs: tuple[str, ...], when: str, calls: list[str]) -> None:
+        missing = [each for each in needs if each not in named and aws_grants.refused(role, [(each, "")]) is None]
+        if calls and missing:
+            out.append(f"{' and '.join(missing)} {when} ({', '.join(calls)})")
+
+    def passes_role(action: str) -> bool:
+        service, name = action.split(":", 1)
+        return (name in _reference().get(service, {}).get("passes_role", ()) and not _like(action, _READS)
+                and not _like(action, _SELDOM_A_ROLE))
+    advise(("iam:PassRole",), "on the role, when the call gives a task, function or machine a role, or a new version that has one",
+           [each["action"] for each in limits if passes_role(each["action"])])
+    for needs in dict.fromkeys(_KEY_NEEDS.values()):
+        advise(needs, "on the KMS key, when the data is under a customer-managed key",
+               [each["action"] for each in limits if _KEY_NEEDS.get(each["action"]) == needs])
+    for each in limits:
+        if each["action"] == "lambda:InvokeFunction" and each["exact"]:
+            allowed = each["resources"]
+            out += [f"the ARN {arn}:* too, when the function is called by a version or an alias (lambda:InvokeFunction)"
+                    for arn in allowed if re.fullmatch(r"[^*]+:function:[^:*]+", arn)
+                    and not any(other.startswith(arn + ":") for other in allowed)]
+    return out
 
 
 def tell_asker(role: str, limits: list[dict]) -> str:
     """What the request's answer says its keys will do."""
+    besides = also_needs(role, limits)
     if not limits:
         return f"These keys carry everything {role} can do. Name the AWS actions you will call to limit them."
     also = [f"{each['action']} ({', '.join(kinds)})" for each in limits if (kinds := _may_also_need(each))]
@@ -299,7 +393,8 @@ def tell_asker(role: str, limits: list[dict]) -> str:
             + (f" Not held to one target, because no ARN was given: {', '.join(dict.fromkeys(loose))}. To hold them to it, "
                "withdraw this and ask again with the ARN." if loose else "")
             + (f" For some calls AWS checks more kinds of thing, and then refuses these unless you name their ARNs too: "
-               f"{'; '.join(also)}." if also else ""))
+               f"{'; '.join(also)}." if also else "")
+            + (f" Often needed too, and not listed: {'; '.join(besides)}." if besides else ""))
 
 
 def grant_words(grant) -> str:
@@ -307,5 +402,5 @@ def grant_words(grant) -> str:
     return "; ".join(says(each) for each in grant.limits) or f"everything {grant.role} can do"
 
 
-__all__ = ["LimitError", "MAX_POLICY", "grant_words", "limits_for", "loosely_held", "reaches_further", "says", "session_policy",
+__all__ = ["LimitError", "MAX_POLICY", "also_needs", "check_stacks", "grant_words", "limits_for", "loosely_held", "reaches_further", "says", "session_policy",
            "short", "tell_asker"]

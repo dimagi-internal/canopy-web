@@ -142,7 +142,7 @@ def test_an_action_that_depends_on_its_target_must_name_one(w):
     (CONFIG, "secretsmanager:PutSecretValue", "labs-jj-app-stripe"),
     (CONFIG, "secretsmanager:PutSecretValue", "arn:aws:secretsmanager:us-east-1:1:secret:labs-jj-app-stripe-AbCdEf"),
     (RW, "rds:DeleteDBSnapshot", "labs-jj-agent-before-migration"),
-    (RW, "cloudformation:UpdateStack", "labs-jj-web"),
+    (RW, "cloudformation:CreateChangeSet", "labs-jj-web"),
     (CONFIG, "secretsmanager:PutSecretValue", "labs-jj-app-stripe in us-east-1"),
     (CONFIG, "secretsmanager:PutSecretValue", "Secret: labs-jj-app-stripe (version 2) for labs-jj-web"),
     (RW, "rds:DeleteDBSnapshot", "labs-jj-agent-copy (made 2026-12-01)"),

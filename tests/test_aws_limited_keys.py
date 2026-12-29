@@ -341,3 +341,99 @@ def test_a_whole_role_grant_delivered_the_other_way_is_said_too(w, sts, settings
 def test_a_long_list_reads_its_widest_target_first():
     (limit,) = aws_limits.limits_for([("s3:GetObject", f"arn:aws:s3:::pub/{'x' * 300}, arn:aws:s3:::*/*")])
     assert aws_limits.says(limit).startswith("s3:GetObject, on everything that matches arn:aws:s3:::*/* or ")
+
+
+# --- approved work AWS would refuse part way ------------------------------------------------------------
+
+
+def _advice(*actions, role="labs-readwrite"):
+    return " ".join(aws_limits.also_needs(role, aws_limits.limits_for(list(actions))))
+
+
+FUNCTION = f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:nightly"
+
+
+@pytest.mark.parametrize(("action", "on", "needs"), [
+    ("ecs:RunTask", "", "iam:PassRole"), ("ecs:RegisterTaskDefinition", "", "iam:PassRole"),
+    ("ecs:UpdateService", SERVICE, "iam:PassRole"), ("lambda:CreateFunction", FUNCTION, "iam:PassRole"),
+    ("secretsmanager:GetSecretValue", SECRET, "kms:Decrypt"), ("s3:GetObject", "arn:aws:s3:::a/b", "kms:Decrypt"),
+    ("ssm:GetParameter", "", "kms:Decrypt"), ("s3:PutObject", "arn:aws:s3:::a/b", "kms:GenerateDataKey"),
+    ("secretsmanager:PutSecretValue", SECRET, "kms:GenerateDataKey"), ("ssm:PutParameter", "", "kms:Encrypt"),
+    ("lambda:InvokeFunction", FUNCTION, FUNCTION + ":*")])
+def test_what_a_call_usually_needs_as_well_is_advice_and_never_in_the_policy(action, on, needs):
+    assert needs in _advice((action, on))
+    policy = aws_limits.session_policy(aws_limits.limits_for([(action, on)]))
+    assert needs not in policy
+
+
+@pytest.mark.parametrize("actions", [
+    [("ecs:RunTask", ""), ("iam:PassRole", "labs-web")], [("s3:GetObject", "arn:aws:s3:::a/b"), ("KMS:decrypt", "")],
+    [("lambda:InvokeFunction", FUNCTION + ":live")], [("lambda:InvokeFunction", "nightly")],
+    [("ssm:SendCommand", INSTANCE)], [("ec2:DescribeInstances", "")], [("logs:StartQuery", GROUP)]])
+def test_nothing_is_advised_that_is_listed_or_not_usual(actions):
+    assert _advice(*actions) == ""
+
+
+def test_what_the_role_can_never_do_is_not_advised(w, sts):
+    assert _advice(("s3:GetObject", "arn:aws:s3:::a/b"), role="labs-read") == ""
+
+
+def test_an_asker_who_wants_the_advice_first_gets_it_before_anybody_is_asked(w, sts):
+    a = w.talk()
+    first = _ask(a, ("ecs:RunTask", ""), advise_first=True)
+    assert first.status_code == 422 and first.json()["error"] == "also_needs", first.content
+    assert "iam:PassRole" in first.json()["detail"] and "nobody was asked" in first.json()["detail"]
+    assert "delivery" not in first.json()["detail"] and "sealed key" not in first.json()["detail"]   # the CLI reads these
+    assert not ApprovalRequest.objects.exists()
+    card = _ask(a, ("ecs:RunTask", ""))
+    assert card.status_code == 201 and "iam:PassRole" in card.json()["keys_can"]
+    assert "iam:PassRole" in " ".join(card.json()["also_needs"])
+    assert "iam:PassRole" not in "".join(ApprovalRequest.objects.get().plan)
+    assert _ask(a, ("ecs:RunTask", ""), advise_first=True).status_code == 200                       # already waiting
+    assert _ask(a, ("ssm:SendCommand", INSTANCE), advise_first=True).status_code == 201
+
+
+@pytest.mark.parametrize("action", ["CreateStack", "UpdateStack", "DeleteStack", "ExecuteChangeSet", "RollbackStack",
+                                    "ContinueUpdateRollback"])
+def test_a_stack_change_that_would_stop_half_way_is_refused_first(w, sts, action):
+    a = w.talk()
+    stack = (f"cloudformation:{action}", "labs-web")
+    for more in ([], [("cloudformation:DescribeStacks", "")], [("logs:GetLogEvents", "")]):
+        r = _ask(a, stack, *more)
+        assert r.status_code == 422 and r.json()["error"] == "stack_needs_more", r.content
+        assert "whole role" in r.json()["detail"] and "stack_has_role" in r.json()["detail"]
+    assert not ApprovalRequest.objects.exists()
+    assert _ask(a, stack, ("ecs:UpdateService", SERVICE)).status_code == 201
+    assert _ask(a, stack, stack_has_role=True).status_code == 201
+    assert _ask(a).status_code == 201
+
+
+@pytest.mark.parametrize(("action", "instead"), [
+    ("s3:HeadObject", "s3:GetObject"), ("s3:ListObjectsV2", "s3:ListBucket"), ("s3:listobjects", "s3:ListBucket"),
+    ("s3:ListBuckets", "s3:ListAllMyBuckets"), ("s3:DeleteObjects", "s3:DeleteObject"),
+    ("ssm:SendComand", "ssm:SendCommand"), ("ecs:Zzzzzz", "AWS has no action")])
+def test_a_name_aws_does_not_have_is_refused_naming_the_right_one(w, sts, action, instead):
+    r = _ask(w.talk(), (action, ""))
+    assert r.status_code == 422 and r.json()["error"] == "no_such_action" and instead in r.json()["detail"], r.content
+    assert not ApprovalRequest.objects.exists()
+
+
+def test_an_object_key_with_odd_characters_takes_a_question_mark():
+    for key in ("my file.csv", "a[1].csv", "caf\u00e9.csv"):
+        with pytest.raises(aws_limits.LimitError, match=r"put \? in its place"):
+            aws_limits.limits_for([("s3:GetObject", f"arn:aws:s3:::labs-exports/{key}")])
+    (limit,) = aws_limits.limits_for([("s3:GetObject", "arn:aws:s3:::labs-exports/my?file.csv")])
+    assert limit["resources"] == ["arn:aws:s3:::labs-exports/my?file.csv"]
+
+
+@pytest.mark.parametrize(("action", "arn"), [
+    ("elasticloadbalancing:ModifyListener", f"arn:aws:elasticloadbalancing:us-east-1:{ACCOUNT}:listener/app/labs/1/2"),
+    ("elasticloadbalancing:ModifyRule", f"arn:aws:elasticloadbalancing:us-east-1:{ACCOUNT}:listener-rule/app/labs/1/2/3"),
+    ("dynamodb:TagResource", f"arn:aws:dynamodb:us-east-1:{ACCOUNT}:table/labs"),
+    ("route53:ChangeTagsForResource", "arn:aws:route53:::hostedzone/Z1"),
+    ("iam:GenerateServiceLastAccessedDetails", f"arn:aws:iam::{ACCOUNT}:role/x"),
+    ("ssm:DescribeInstancePatches", INSTANCE),
+    ("rds:DeleteDBCluster", f"arn:aws:rds:us-east-1:{ACCOUNT}:cluster:labs-copy")])
+def test_one_of_several_alternatives_is_enough(action, arn):
+    (limit,) = aws_limits.limits_for([(action, arn)])
+    assert limit["resources"] == [arn] and limit["exact"]

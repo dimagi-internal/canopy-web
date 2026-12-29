@@ -10483,7 +10483,8 @@ export interface paths {
          *     answer say which); another call needs a new request. With none the keys carry the whole role. 422 with
          *     `error: role_can_never`, before anybody is asked, for one the role can never take, naming the route to
          *     use instead, or `error: say_on_what` where that depends on a target you did not name; and for an ARN the
-         *     action does not act on (`wrong_target`) or limits longer than AWS takes (`limits_too_long`). The
+         *     action does not act on (`wrong_target`), a name AWS has no action for (`no_such_action`), a stack change with nothing
+         *     to change it with (`stack_needs_more`) or limits longer than AWS takes (`limits_too_long`). The
          *     request and its grant belong to the conversation that asks, read from its login, or to the person whose own token
          *     asks; 422 for a login that proves neither. While this asker's request for the same role and the same actions is
          *     pending, asking again returns it (200).
@@ -47441,6 +47442,11 @@ export interface components {
              */
             readonly limits?: readonly components["schemas"]["AwsLimitOut"][];
             /**
+             * Also Needs
+             * @description What the named calls usually need besides, and these keys do not allow. Advice: nothing was added.
+             */
+            readonly also_needs?: readonly string[];
+            /**
              * Keys Can
              * @default
              */
@@ -47496,6 +47502,18 @@ export interface components {
              * @description The AWS actions you will call, and on what. They LIMIT the keys: AWS refuses every call not listed, reads included, until a new request naming it is approved. So list every call the work makes (`ssm:SendCommand` on one server's ARN, and `ssm:GetCommandInvocation` to read its output). With none the keys carry the whole role. One this role can never take is refused before anybody is asked.
              */
             readonly actions?: readonly components["schemas"]["AwsActionIn"][];
+            /**
+             * Stack Has Role
+             * @description Say true only when the CloudFormation stack you will change has its own service role. Without one CloudFormation uses your keys for every change, so naming only cloudformation actions is refused (`stack_needs_more`).
+             * @default false
+             */
+            readonly stack_has_role: boolean;
+            /**
+             * Advise First
+             * @description True: when the named calls usually need something you did not list (`iam:PassRole`, a KMS key), answer 422 `also_needs` instead of asking anybody. Add it, or ask again without this. Otherwise the answer's `also_needs` says it.
+             * @default false
+             */
+            readonly advise_first: boolean;
         };
         /**
          * AwsSealingOut

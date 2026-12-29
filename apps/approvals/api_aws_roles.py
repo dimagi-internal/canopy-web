@@ -66,6 +66,14 @@ class AwsRoleRequestIn(StrictModel):
                     "reads included, until a new request naming it is approved. So list every call the work makes "
                     "(`ssm:SendCommand` on one server's ARN, and `ssm:GetCommandInvocation` to read its output). With "
                     "none the keys carry the whole role. One this role can never take is refused before anybody is asked.")
+    stack_has_role: bool = Field(
+        default=False, description="Say true only when the CloudFormation stack you will change has its own service role. "
+                                   "Without one CloudFormation uses your keys for every change, so naming only "
+                                   "cloudformation actions is refused (`stack_needs_more`).")
+    advise_first: bool = Field(
+        default=False, description="True: when the named calls usually need something you did not list (`iam:PassRole`, a KMS "
+                                   "key), answer 422 `also_needs` instead of asking anybody. Add it, or ask again without "
+                                   "this. Otherwise the answer's `also_needs` says it.")
 
 
 class AwsLimitOut(StrictModel):
@@ -113,6 +121,8 @@ class AwsRoleRequestOut(StrictModel):
     role_never: list[str] = Field(default_factory=list)
     limits: list[AwsLimitOut] = Field(default_factory=list, description="The only AWS calls the keys can make; empty when "
                                                                         "the request named none: the whole role.")
+    also_needs: list[str] = Field(default_factory=list, description="What the named calls usually need besides, and these "
+                                                                    "keys do not allow. Advice: nothing was added.")
     #: What the keys will and will not do, and what to do about a call that is not listed, in words.
     keys_can: str = ""
 
@@ -140,7 +150,7 @@ def _out(row: AgentAwsRoleRequest) -> AwsRoleRequestOut:
         approved_by=_email(row.approved_by), approved_at=row.approved_at, expires_at=row.expires_at,
         revoked_by=_email(row.revoked_by), revoked_at=row.revoked_at, created_at=row.created_at,
         role_never=aws_grants.never(row.role), limits=_limits_out(row),
-        keys_can=aws_limits.tell_asker(row.role, row.limits))
+        also_needs=aws_limits.also_needs(row.role, row.limits), keys_can=aws_limits.tell_asker(row.role, row.limits))
 
 
 def _owner_or_superuser(user, agent) -> bool:
@@ -165,7 +175,8 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
     answer say which); another call needs a new request. With none the keys carry the whole role. 422 with
     `error: role_can_never`, before anybody is asked, for one the role can never take, naming the route to
     use instead, or `error: say_on_what` where that depends on a target you did not name; and for an ARN the
-    action does not act on (`wrong_target`) or limits longer than AWS takes (`limits_too_long`). The
+    action does not act on (`wrong_target`), a name AWS has no action for (`no_such_action`), a stack change with nothing
+    to change it with (`stack_needs_more`) or limits longer than AWS takes (`limits_too_long`). The
     request and its grant belong to the conversation that asks, read from its login, or to the person whose own token
     asks; 422 for a login that proves neither. While this asker's request for the same role and the same actions is
     pending, asking again returns it (200)."""
@@ -207,6 +218,8 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
                    f"on ({unsaid}=<name, id or ARN>).", members={"error": "say_on_what"})
     try:
         limits = aws_limits.limits_for([(each.action, each.on) for each in payload.actions])
+        if not payload.stack_has_role:
+            aws_limits.check_stacks(limits)
     except aws_limits.LimitError as exc:
         raise ProblemError(422, "The keys cannot be limited to that", detail=f"nobody was asked: {exc}",
                            members={"error": exc.error}) from exc
@@ -220,6 +233,11 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
         long_running=payload.long_running).select_related("approval", "agent") if each.limits == limits), None)
     if pending is not None and aws_grants.settle(pending).status == AgentAwsRoleRequest.PENDING:
         return Status(200, _out(pending))
+    if payload.advise_first and (besides := aws_limits.also_needs(payload.role, limits)):
+        raise ProblemError(
+            422, "These calls usually need more", detail=f"nobody was asked: often needed too, and not listed: "
+            f"{'; '.join(besides)}. Add what this work needs, or ask again as it is (canopy aws request --as-listed; over "
+            "the API, without advise_first).", members={"error": "also_needs"})
     own = agent.is_own_login(request.user)
     try:
         with transaction.atomic():
