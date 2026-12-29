@@ -256,6 +256,40 @@ def test_an_agent_with_no_person_behind_its_turn_manages_nothing(w):
     assert b"No person answers for this turn" in r.content     # told what to change, never who
 
 
+def test_a_turn_nobody_answers_for_is_told_why_it_sees_no_findings(w):
+    """The list and one finding say the reason and who can fix it, whether or not there is such a finding."""
+    token = _login(w, kind="agent", via="dispatch", assurance="internal")
+    url = "/api/w/connect/brain/outputs/"
+    for tail in ("", "?status=open", "?status=recheck", "?subject_type=system", str(w["finding"].pk), "987654"):
+        r = Client().get(url + tail, **bearer_headers(token))
+        assert r.status_code == 403, (tail, r.status_code, r.content[:300])
+        assert "No person answers for this turn" in r.json()["title"] and "owner or admin" in r.json()["detail"]
+
+
+def test_a_turn_nobody_answers_for_still_reads_what_its_login_may(w):
+    """Only a turn that could see NOTHING is refused: a filter that matches none of what it reads is an empty list."""
+    project = AgentProject.objects.create(agent=w["cee"], ext_id="P1", name="Supply", handle="supply")
+    learner = BrainCapability.objects.get(slug="project-learning")
+    out = BrainOutput.objects.create(capability=learner, kind="finding", workspace=w["connect"],
+                                     subject_type="project", subject=str(project.pk), title="a project finding")
+    headers = bearer_headers(_login(w, kind="agent", via="dispatch", assurance="internal"))
+    url = "/api/w/connect/brain/outputs/"
+    assert [o["id"] for o in Client().get(url, **headers).json()] == [out.pk]
+    assert Client().get(url + str(out.pk), **headers).status_code == 200
+    r = Client().get(url + "?subject_type=system", **headers)
+    assert r.status_code == 200 and r.json() == []
+
+
+@pytest.mark.parametrize("word", ["fixed", "Open", "active", "open,accepted"])
+def test_an_unknown_status_word_is_refused_with_the_words_there_are(w, word):
+    r = Client().get("/api/w/connect/brain/outputs/", {"status": word}, **bearer_headers(_login(w)))
+    assert r.status_code == 422, (r.status_code, r.content[:300])
+    for known in ("open", "accepted", "dismissed", "done", "duplicate", "live", "closed", "recheck"):
+        assert known in r.json()["detail"]
+        assert Client().get("/api/w/connect/brain/outputs/", {"status": known},
+                            **bearer_headers(_login(w))).status_code == 200
+
+
 def test_a_held_laptop_session_manages_between_the_persons_messages(w):
     """The person's message finished but their laptop session is still held: the agent still answers to them,
     sees what they see and manages; released, it does neither."""

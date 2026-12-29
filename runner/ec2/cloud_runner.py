@@ -12826,6 +12826,9 @@ def _rider_prompt(turn: dict) -> str:
     person = ini.get("user") or ini.get("contact") or {}
     who = " ".join(x for x in (person.get("name") or "",
                                f"<{person['email']}>" if person.get("email") else "") if x)
+    # Not that person's words, though the turn runs for them: an agent's report, or canopy's own news.
+    if by := (ini.get("written_by") or {}).get("name") or ("Canopy" if ini.get("kind") == "system" else ""):
+        who = f"{' '.join(str(by).split())} (automatic: no person wrote it)"
     who = who or str(ini.get("agent") or "") or "someone in this conversation"
     return (f"[canopy] A message from {who}, sent into this conversation while you were "
             f"working. Take it into account now:\n\n{turn.get('prompt', '')}"

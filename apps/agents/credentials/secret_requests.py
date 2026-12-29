@@ -8,8 +8,10 @@ value under it (`zk1`), so it enters the vault readable by every holder of the
 key (docs/architecture/vault.md § How a value enters a vault). Anyone else who
 may answer seals it in their browser to the agent's endorsed recipients
 (`zks1`, zk-v1 §6/§7). Only that ciphertext is sent. Nothing here — model,
-route or tool result — ever carries a value: a request has a name, a reason
-and a status.
+route or tool result — ever carries a value: a request has a name, a reason,
+what the value will be used for, what else it opens, and a status. The last two
+are the agent's own words, required and shown on the card (`_said`): canopy
+does not judge whether a narrower value exists.
 
 Who may answer (`may_answer`), the "secret writer" gate:
 
@@ -75,6 +77,16 @@ def _declared(agent, name: str) -> str:
     return name
 
 
+def _said(field: str, words: str, what: str) -> str:
+    """`words`, or a 422 when they say nothing (blank, or only punctuation)."""
+
+    words = " ".join((words or "").split())
+    if not re.search(r"\w", words):
+        raise RequestError(422, f"{field}_missing",
+                           f"`{field}` is empty: say {what}. The person deciding reads it on the card")
+    return words[:500]
+
+
 def _session_of_caller(agent):
     """The chat this request was asked from — the parent session canopy's MCP
     headers name (`X-Canopy-Parent-Session`/`-Turn`) — but only one of THIS
@@ -105,12 +117,17 @@ def has_value(agent, name: str) -> bool:
     return AgentCredential.objects.filter(agent=agent, name=name).exists()
 
 
-def create(agent, *, name: str, reason: str, user):
-    """Open (or return the open) request for `name` from this chat."""
+def create(agent, *, name: str, reason: str, used_for: str, also_opens: str, user):
+    """Open (or return the open) request for `name` from this chat. One already open that says something else
+    about what the value is for or opens is cancelled and replaced: the card shows what was said last, and the
+    record keeps what a person was shown."""
 
     if not (agent.is_admin(user) or agent.is_own_login(user)):
         raise RequestError(403, "forbidden", f"only {agent.slug} itself or its admins may ask for its secrets")
     name = _declared(agent, name)
+    used_for = _said("used_for", used_for, "what the value will be used for, exactly")
+    also_opens = _said("also_opens", also_opens,
+                       'what else this value opens beyond that use, or "nothing else" when that is so')
     session = _session_of_caller(agent)
     if session is not None and session.contact_id:
         owner = agent.owner.email if agent.owner_id else "its owner"
@@ -119,14 +136,19 @@ def create(agent, *, name: str, reason: str, user):
                            f"Don't ask for {name} in the conversation; tell them it isn't set up yet, "
                            f"and ask {owner} to store it from {agent.slug}'s Security tab")
     now = timezone.now()
-    existing = (AgentSecretRequest.objects
-                .filter(agent=agent, name=name, session=session, status=AgentSecretRequest.OPEN,
-                        expires_at__gt=now).first())
-    if existing is not None:
-        return existing
-    return AgentSecretRequest.objects.create(
-        agent=agent, name=name, reason=(reason or "").strip()[:300], session=session,
-        requested_by=user if getattr(user, "is_authenticated", False) else None, expires_at=now + TTL)
+    with transaction.atomic():
+        existing = (AgentSecretRequest.objects.select_for_update()
+                    .filter(agent=agent, name=name, session=session, status=AgentSecretRequest.OPEN,
+                            expires_at__gt=now).first())
+        if existing is not None:
+            if (existing.used_for, existing.also_opens) == (used_for, also_opens):
+                return existing
+            existing.status = existing.CANCELLED
+            existing.save(update_fields=["status"])
+        return AgentSecretRequest.objects.create(
+            agent=agent, name=name, reason=(reason or "").strip()[:300], used_for=used_for, also_opens=also_opens,
+            session=session, requested_by=user if getattr(user, "is_authenticated", False) else None,
+            expires_at=now + TTL)
 
 
 def may_read(req, user) -> bool:
@@ -192,6 +214,7 @@ class _Value:
 
 def out(req) -> dict:
     return {"id": str(req.id), "agent": req.agent.slug, "name": req.name, "reason": req.reason,
+            "used_for": req.used_for, "also_opens": req.also_opens,
             "status": req.status if req.status != req.OPEN or live(req) else "expired",
             "has_value": has_value(req.agent, req.name),
             "session_id": str(req.session_id) if req.session_id else None,

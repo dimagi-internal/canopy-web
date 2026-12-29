@@ -86,7 +86,7 @@ def check(request, payload, agent) -> dict | None:
             f"approved is refused: {ob.user.email} gave the yes this turn carries in a conversation with another "
             "agent, so it covers this turn's own work and goes no further. Dispatch without it, or ask them"))
     if (parent.initiator_kind != who.USER or parent.initiator_user_id != ob.user.pk
-            or not is_verified(parent)):
+            or who.by_canopy(parent) or not is_verified(parent)):
         raise HttpError(403, (
             f"approved is refused: {ob.user.email} did not ask in the turn this login serves (it "
             "was itself dispatched for them), so their yes was not given here. Only the turn the "

@@ -295,12 +295,13 @@ def enqueue_turn(
     if existing is not None:
         return _replay(existing, agent=agent, project=project, session=session,
                        workspace=workspace), False
+    from . import initiator as who  # noqa: PLC0415 — initiator imports agents, which imports this package
+
     if initiator is None:
         # A caller that says nothing gets `unknown`, not a guess from
         # `enqueued_by`: that field is the CALLER, which for a runner-posted turn
         # is the wrong person. `tests/test_turn_initiator.py` fails on any
         # production path that still lands here.
-        from . import initiator as who
         initiator = who.unknown(via=origin)
     # An agent's turn login working for a person (turn_asker): every turn it starts
     # carries them, whichever route it came through — a dispatch, a send into another
@@ -313,7 +314,9 @@ def enqueue_turn(
     # Server-written keys: a caller's copy is dropped, and these are written below from what canopy itself decided.
     origin_ref = {k: v for k, v in (origin_ref or {}).items()
                   if k not in (turn_asker.UNATTENDED_DISPATCH, turn_asker.READS_FOR, QUEUED_FOR, CONTINUES,
-                               DISPATCH_APPROVAL_KEY)}
+                               DISPATCH_APPROVAL_KEY, who.WRITTEN_BY)}
+    if initiator.written_by:
+        origin_ref[who.WRITTEN_BY] = dict(initiator.written_by)
     if dispatch_approval is not None:
         origin_ref[DISPATCH_APPROVAL_KEY] = dict(dispatch_approval)
     if continues is not None:

@@ -83,8 +83,10 @@ def _secret_request_out(req, message: str = "") -> SecretRequestOut:
 @gate("agent-login", "agent-admin", kind="request")
 def request_agent_secret(request: HttpRequest, slug: str, payload: SecretRequestIn) -> SecretRequestOut:
     """For the agent itself (its own login) or an admin. `name` must be declared
-    in the agent's vault (`runtime_secrets`), else 422 `not_declared`. The chat this is called from shows the person a
-    card that seals the value in their browser and stores ciphertext only — you
+    in the agent's vault (`runtime_secrets`), else 422 `not_declared`. Say what the value will be used for (`used_for`)
+    and what else it opens (`also_opens`): the card shows both, and a request without them is refused (422). Find out
+    what else it opens before you ask, not after. Asking again in other words replaces the open request, so the card
+    never shows words you have taken back. The chat this is called from shows the person a card that seals the value in their browser and stores ciphertext only — you
     never receive the value, and must not ask for it in the chat. Read the
     request back (`get_agent_secret_request`) for `status: fulfilled`, then
     resolve the secret the usual way. Refused in a contact's chat (409
@@ -92,7 +94,8 @@ def request_agent_secret(request: HttpRequest, slug: str, payload: SecretRequest
 
     agent = agent_for_read(request, slug)
     try:
-        req = secret_requests.create(agent, name=payload.name, reason=payload.reason, user=request.user)
+        req = secret_requests.create(agent, name=payload.name, reason=payload.reason, used_for=payload.used_for,
+                                     also_opens=payload.also_opens, user=request.user)
     except secret_requests.RequestError as exc:
         raise _secret_request_problem(exc) from exc
     where = ("in this chat" if req.session_id else

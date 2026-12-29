@@ -56,6 +56,11 @@ SLACK_LINKED = "slack_linked"  # a Slack user linked by signing in to canopy
 SLACK_EMAIL = "slack_email"    # a Slack member matched to a canopy user by profile email
 APPROVAL = "approval"          # a person approved an item whose work this is
 INTERNAL = "internal"          # canopy started it; see `accountable` for the human
+#: `Turn.origin_ref` key: who WROTE the turn's words when it was not the person it runs for, `{"name", "agent"}`
+#: (`agent` is a slug, or absent). Written by the server alone (`services.enqueue_turn` drops a caller's copy).
+#: It decides who a line is shown and announced as from, and never what the turn may do.
+WRITTEN_BY = "written_by"
+
 # Contacts carry their own grade from `Contact.AUTH_*` (dmarc, dkim, spf, none,
 # app_secret, app_signed, app_signed_origin) — the same ladder, not a copy.
 
@@ -70,6 +75,7 @@ class Initiator:
     user: Any = None       # the canopy user (kind=user), or the ACCOUNTABLE one (kind=system)
     contact: Any = None    # kind=contact
     agent_slug: str = ""   # kind=agent
+    written_by: dict | None = None  # who wrote the words, when not `user` (`by_agent`, `BY_CANOPY`)
 
     def fields(self) -> dict:
         """The `Turn` columns this initiator writes."""
@@ -114,6 +120,29 @@ def system(*, via: str, accountable=None) -> Initiator:
 
 def for_agent(agent_slug: str, *, via: str) -> Initiator:
     return Initiator(AGENT, via, INTERNAL, agent_slug=agent_slug)
+
+
+def by_agent(agent) -> dict:
+    """`Initiator.written_by` for words an agent's session wrote; with no agent in that session, the session's."""
+    return {"name": agent.name or agent.slug, "agent": agent.slug} if agent is not None else {"name": "A session"}
+
+
+#: `Initiator.written_by` for words canopy wrote on a turn that runs for a person.
+BY_CANOPY = {"name": "Canopy"}
+
+
+def written_by(turn) -> dict | None:
+    """Who wrote `turn`'s words when it was not the person it runs for (`WRITTEN_BY`), else None."""
+    ref = getattr(turn, "origin_ref", None)
+    by = ref.get(WRITTEN_BY) if isinstance(ref, dict) else None
+    if not isinstance(by, dict) or not by.get("name"):
+        return None
+    return {k: str(by[k]) for k in ("name", "agent") if by.get(k)}
+
+
+def by_canopy(turn) -> bool:
+    """canopy wrote `turn`'s words on a person's turn: nothing in it is a yes, or presence, of theirs."""
+    return written_by(turn) == BY_CANOPY
 
 
 def unknown(*, via: str) -> Initiator:
@@ -217,6 +246,8 @@ def describe(turn) -> dict:
         "kind": turn.initiator_kind or UNKNOWN,
         "via": turn.initiator_via,
         "assurance": turn.initiator_assurance,
+        # Not the words of `user` below, who the turn runs for: an agent's report, or canopy's own news.
+        "written_by": written_by(turn),
     }
     if user is not None:
         out["user"] = {

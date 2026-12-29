@@ -163,7 +163,7 @@ def as_run(turn: Turn) -> tuple[dict, dict]:
         "initiator": who.Initiator(
             turn.initiator_kind or who.UNKNOWN, turn.initiator_via or "transfer",
             turn.initiator_assurance, user=turn.initiator_user, contact=turn.initiator_contact,
-            agent_slug=turn.initiator_agent),
+            agent_slug=turn.initiator_agent, written_by=who.written_by(turn)),
     }
 
 

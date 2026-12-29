@@ -51,6 +51,14 @@ describe("MessageItem — a line no person typed", () => {
     expect(screen.queryByTestId("message-row")).toBeNull();
   });
 
+  it("names the agent whose session wrote it, and no person", () => {
+    render(<MessageItem currentUserId={3} message={{ ...automatic("REPORT BACK: the work is done."), author: { name: "Hal", agent: "hal" } }} />);
+    const row = screen.getByTestId("automatic-row");
+    expect(row.textContent).toContain("Sent automatically by Hal");
+    expect(row.textContent).toContain("not typed by a person");
+    expect(screen.queryByTestId("message-author")).toBeNull();
+  });
+
   it("shows a command a trigger ran as the command, not its raw tags", () => {
     render(<MessageItem message={automatic(
       "<command-message>ace:turn</command-message>\n<command-name>/ace:turn</command-name>\n<command-args>--thread 1a1f</command-args>",

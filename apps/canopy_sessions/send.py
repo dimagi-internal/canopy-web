@@ -287,8 +287,9 @@ def _send_message(
             resealed = ["plaintext", "content", "sealed"]
         # The ledger path writes its own row, so it records the author directly
         # rather than through the transcript marker.
-        canopys = turn is not None and authorship.is_canopys(turn)
-        if user is not None and getattr(user, "is_authenticated", False) and not canopys:
+        if turn is not None and authorship.is_automatic(turn):
+            message.author = authorship.author_of(turn)
+        elif user is not None and getattr(user, "is_authenticated", False):
             message.author = {"name": (user.get_full_name() or "").strip() or user.email,
                               "user_id": user.pk}
         if turn is not None:
@@ -345,7 +346,8 @@ def _enqueue_chat_turn(
         # idempotency key's suffix is `fallback_key` when there is none, and
         # `queued_messages` must not report that as a client_id.
         ref["client_id"] = client_id
-    attachments = claim_pending_attachments(session, message, user)
+    # Words canopy or an agent wrote on a person's turn take none of that person's unsent files with them.
+    attachments = [] if getattr(initiator, "written_by", None) else claim_pending_attachments(session, message, user)
     if attachments:
         ref["attachments"] = [*(ref.get("attachments") or []), *attachments]
     sealed = [a["id"] for a in attachments if a.get("sealed")]

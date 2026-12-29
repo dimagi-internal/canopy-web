@@ -132,7 +132,8 @@ def person_turn_q() -> Q:
     the conversation (that is the child talking, not the person)."""
     Turn = apps.get_model("harness", "Turn")
     return (Q(initiator_kind="user") & Q(initiator_user__agent_identity__isnull=True)
-            & ~Q(origin=Turn.ORIGIN_CANOPY_SCHEDULER) & ~Q(initiator_via__startswith="report_back"))
+            & ~Q(origin=Turn.ORIGIN_CANOPY_SCHEDULER) & ~Q(initiator_via__startswith="report_back")
+            & ~Q(origin_ref__has_key="written_by"))   # `harness.initiator.WRITTEN_BY`
 
 
 def ran_on_its_own(*, mode: str | None, origin: str | None, slack_thread: bool,

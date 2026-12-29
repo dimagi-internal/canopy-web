@@ -158,6 +158,15 @@ def _agent(request) -> tuple[Actor | None, str]:
     return Actor(user=user, person=accountable, agent=agent, turn=turn), ""
 
 
+def nobody_answers(what: str) -> ProblemError:
+    """The refusal for an agent's own turn that no person answers for: what it may not do, and who can start one
+    that may. It names no person."""
+    return ProblemError(403, f"No person answers for this turn, so it may not {what}", type_=TYPE_FORBIDDEN,
+                        detail=f"an agent may {what} only in a turn a person answers for: one a workspace "
+                               "owner or admin asked for, or a schedule they set up. A turn the agent started "
+                               "itself answers to no one; ask that person to start it")
+
+
 def of(request) -> Actor:
     """The actor behind `request`, else a 403. A learning run's own turn is told so, and so is an agent in its own turn
     that no person answers for (it can only be told what to change, never who); anyone else is told nothing."""
@@ -168,11 +177,7 @@ def of(request) -> Actor:
                                detail="a learning run's own turn cannot change what it reads, its budget, its targets "
                                       "or its findings, or run itself")
         if why == "no_accountable_person":
-            raise ProblemError(403, "No person answers for this turn, so it may not manage learning",
-                               type_=TYPE_FORBIDDEN,
-                               detail="an agent manages learning only in a turn a person answers for: one a workspace "
-                                      "owner or admin asked for, or a schedule they set up. A turn the agent started "
-                                      "itself answers to no one; ask that person to start it")
+            raise nobody_answers("manage learning")
         raise ProblemError(403, "Only a person as themselves, or an admin agent in its own turn, may do this",
                            type_=TYPE_FORBIDDEN)
     return actor

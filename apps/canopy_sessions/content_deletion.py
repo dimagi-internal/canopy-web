@@ -200,7 +200,7 @@ def _drop_words(session, *, binding, turn_ids, now) -> dict:
     HandoffArchive.objects.filter(handoff__session=session).delete()
     SessionHandoff.objects.filter(session=session).update(
         brief="", capture_note="", manifest=None, restore_report=None, close_error="")
-    AgentSecretRequest.objects.filter(session=session).update(reason="")
+    AgentSecretRequest.objects.filter(session=session).update(reason="", used_for="", also_opens="")
     # A coach asked to review this one session stops at once (the asked read in `api_read.py` also
     # refuses it). The chat that ask opened is its own conversation, and its own to delete.
     SessionReviewAsk.objects.filter(session=session, revoked_at__isnull=True).update(revoked_at=now)

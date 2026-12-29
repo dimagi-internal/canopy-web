@@ -41,10 +41,13 @@ by `tests/test_act_as_you_on_canopy.py`:
   request waits 30 minutes for the person whatever its turn does, and any later turn
   login of the same agent in that conversation for that person reads it, collects the
   token (once) and stops it (`agent_may`).
-* **Returned once.** The agent collects the token on its first status read after the
-  approval (`collect_token`); only its hash is kept, and later reads omit it.
+* **Returned once, by its own call.** After the approval the agent collects the token with
+  `POST …/{id}/collect` (`collect_token`); only its hash is kept. Reading the status hands out
+  nothing, so a poll never uses it up; the one exception is the canopy command line, whose
+  releases before that call store what the read returns (`collects_by_reading`).
 * **One list of what it never reaches** (`EXCLUDED_PREFIXES`, `EXCLUDED_PATTERNS`,
-  `PERSON_ONLY`, `EXCLUDED_TOOLS`): minting or rotating tokens, the person's memory switches and grants,
+  `PERSON_ONLY`, `EXCLUDED_TOOLS`), said in plain words before anyone is asked
+  (`NEVER_REACHES`: the ask's tool text, its answer, the approval page): minting or rotating tokens, the person's memory switches and grants,
   passkeys, vaults, keys and secrets, act-as and host-grant approvals, agent-login
   acceptance, and the runner protocol.
 * **One exception: a vault's STRUCTURE** (`VAULT_STRUCTURE`). Under `write` it may list a
@@ -100,7 +103,7 @@ LIFETIME = dt.timedelta(minutes=30)
 REQUEST_TTL = dt.timedelta(minutes=30)
 REASON_MAX = 500
 
-_RUNNER = "the runner protocol and its enrolment"
+_RUNNER = "pairing or enrolling a machine, and the calls a machine makes for itself"
 
 # --- what an act-as token never reaches -------------------------------------------------
 # ONE list, for both routes. Paths are FLAT (`/api/…`, the tenant prefix `/api/w/<ws>`
@@ -194,6 +197,25 @@ EXCLUDED_TOOLS: dict[str, str] = {
     "site_call": "a host site is reached only under that site's own act-as-you permission",
     "site_read": "a host site is reached only under that site's own act-as-you permission",
 }
+
+#: All of the above in plain words, short enough for a tool's text: what the agent reads before it asks
+#: and the person before they approve. A new exclusion belongs under one of these or adds one
+#: (`tests/test_act_as_you_on_canopy.py::test_every_reason_a_permission_refuses_is_in_the_plain_list`).
+NEVER_REACHES: tuple[str, ...] = (
+    "pairing, inviting or enrolling a machine (a runner), its logins and credentials",
+    "vault values, members and keys, an agent's credentials, an app's encryption key",
+    "making, rotating or listing tokens, share links and authorized apps, or a test person",
+    "passkeys",
+    "approvals, and permissions to act as someone or to use their accounts",
+    "memory settings, collections and grants",
+    "accepting an invitation to a workspace",
+    "a conversation's keys, secrets and sealed files, or deleting its words for good",
+    "host sites, their keys and anything on them",
+    "managing canopy learning",
+    "starting or ending a recording, deleting a meeting, asking for its follow-up",
+    "apps on the person's computer, and their account menu",
+    "anything canopy's own tools do not offer",
+)
 
 _TENANT_PATH = re.compile(r"^/api/w/[^/]+(?P<rest>/.*)$")
 _SAFE = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -596,7 +618,7 @@ def attended_by(turn, person, *, live: bool) -> bool:
 
     All of: the turn is a message the person typed in the canopy-web chat
     (`origin=canopy_web_chat`, asker kind `user` and that very person — not a chain on their
-    behalf, a schedule, an inbound email, Slack, a dispatch or another agent), it is not
+    behalf, a schedule, an inbound email, Slack, a dispatch, another agent, or canopy's own words), it is not
     a confined turn (read mode or a host site), the asker is verified, and it belongs to a chat
     session. `live` (asking) also needs the person present in that session right now
     (`presence.is_present`); approving does not, since the approval page is where they
@@ -604,7 +626,7 @@ def attended_by(turn, person, *, live: bool) -> bool:
     if person is None or turn is None:
         return False
     if (turn.origin != Turn.ORIGIN_CANOPY_WEB_CHAT or turn.initiator_kind != who.USER
-            or turn.initiator_user_id != person.pk or turn.capability
+            or turn.initiator_user_id != person.pk or turn.capability or who.by_canopy(turn)
             or not is_verified(turn) or not turn.chat_session_id):
         return False
     if live:
@@ -818,8 +840,27 @@ def stop(grant: ActAsGrant, *, by: str) -> ActAsGrant:
     return grant
 
 
+def token_ready(grant: ActAsGrant) -> bool:
+    """A live approval whose token nobody has collected yet."""
+    return not grant.token_hash and status_of(grant) == ActAsGrant.APPROVED
+
+
+#: The canopy command line's `X-Canopy-Client`.
+_CANOPY_CLI = "canopy-cli/"
+
+
+def collects_by_reading(request) -> bool:
+    """Whether a status read still hands this caller the token: only the canopy command line, over REST. Its
+    `canopy act-as status` stores the token the read returns, in every release so far, so none is lost there.
+    It decides nothing about access (the caller already may collect). Goes away once the releases in use
+    call `POST …/{id}/collect`."""
+    if getattr(request, "via_mcp", False):
+        return False
+    return (request.META.get("HTTP_X_CANOPY_CLIENT") or "").startswith(_CANOPY_CLI)
+
+
 def collect_token(grant: ActAsGrant) -> str | None:
-    """The token, the FIRST time the agent reads a live approval; None ever after. Only
+    """The token, the FIRST time the agent collects a live approval's; None ever after. Only
     its hash is stored."""
     with transaction.atomic():
         row = (ActAsGrant.objects.select_for_update(of=("self",)).select_related("turn", "person")

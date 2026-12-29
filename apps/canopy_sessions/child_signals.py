@@ -279,7 +279,7 @@ def _side_sends_since(child: Session, since) -> list[str]:
     return seen
 
 
-def _busy(child: Session) -> bool:
+def is_busy(child: Session) -> bool:
     """Still working or waiting: a turn queued or running, its engine running, or a dialog up."""
     binding = getattr(child, "runner_binding", None)
     return (serializers.pending_menu(child) is not None
@@ -305,7 +305,7 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     """`turn`, `child`'s newest, ended done. If the child is now idle and sent its parent no
     report during that turn, tell the parent (once per turn). If it reported finished and is
     clearly done, close it now. Returns the parent's new turn, "closed", or None."""
-    if child.ownership != ownership.MANAGED or child.status == Session.ARCHIVED or _busy(child):
+    if child.ownership != ownership.MANAGED or child.status == Session.ARCHIVED or is_busy(child):
         return None
     newest = staleness.driving_turns_of(child).order_by("-created_at").first()
     if newest is None or newest.pk != turn.pk or turn.status != Turn.DONE:
@@ -506,7 +506,7 @@ def state_of(child: Session) -> dict:
         out["state"] = WAITING
         if not sensitivity.is_sensitive(child):
             out["question"] = _clip(_questions(menu)[0].get("question") or menu.get("question") or "", 300)
-    elif _busy(child):
+    elif is_busy(child):
         out["state"] = WORKING
     else:
         turn = staleness.driving_turns_of(child).order_by("-created_at").first()

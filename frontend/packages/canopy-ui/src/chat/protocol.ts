@@ -26,12 +26,14 @@ export type MessageRole =
 // Session + message shapes (the `session.state` snapshot payload)
 // ---------------------------------------------------------------------------
 
-/** Who sent a human line — a canopy user or a contact, never both.
+/** Who sent a line: a canopy user or a contact, never both, or neither, when an
+ *  agent's session wrote it (`agent`, its slug; the line is `automatic`).
  * Mirrors `apps/canopy_sessions/authorship.py::parse`'s return shape. */
 export interface MessageAuthor {
   name: string;
   user_id?: number;
   contact_id?: number;
+  agent?: string;
 }
 
 export interface Message {

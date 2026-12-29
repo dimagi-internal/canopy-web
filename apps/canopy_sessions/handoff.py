@@ -412,6 +412,8 @@ def _speaker(m) -> str:
         return "Agent"
     if authorship.canopy_said(m):
         return authorship.CANOPY["name"]
+    if name := authorship.automatic_name(m.author):
+        return name
     flags = transcript_read.record_flags(m)
     if flags and not m.author and not transcript_read.typed_by_flags(flags):
         return "Automatic message"

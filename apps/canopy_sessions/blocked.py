@@ -23,11 +23,11 @@ _MOVES = ("transfer:", "handoff-restore:", "late-clones:")
 
 
 def _spoken(turns):
-    """Of `turns`, those somebody sent: not canopy's own news, nor the turns of a move."""
+    """Of `turns`, those somebody sent: not canopy's own news, an agent's report, nor the turns of a move."""
     moves = Q()
     for key in _MOVES:
         moves |= Q(idempotency_key__startswith=key)
-    return turns.exclude(initiator_kind=who.SYSTEM).exclude(moves)
+    return turns.exclude(initiator_kind=who.SYSTEM).exclude(origin_ref__has_key=who.WRITTEN_BY).exclude(moves)
 
 
 def unanswered_q() -> Q:

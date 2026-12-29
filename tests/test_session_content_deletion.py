@@ -731,6 +731,23 @@ def test_she_sees_the_empty_row_and_that_it_was_deleted(w):
     assert body["messages"] == []
 
 
+def test_what_a_secret_request_said_goes_with_the_words(w):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.agents.models import Agent, AgentSecretRequest
+
+    s = _lili_chat(w)
+    agent = Agent.objects.create(slug="asker", name="Asker", workspace=s.workspace, owner=w["lili"])
+    req = AgentSecretRequest.objects.create(
+        agent=agent, name="A_KEY", session=s, reason="said in the chat", used_for="said in the chat",
+        also_opens="said in the chat", expires_at=timezone.now() + timedelta(hours=1))
+    assert _delete(w["lili"], s).status_code == 200
+    req.refresh_from_db()
+    assert (req.name, req.reason, req.used_for, req.also_opens) == ("A_KEY", "", "", "")
+
+
 # ---------------------------------------------------------------- no table goes unplaced
 
 #: Every model pointing at a Session or a Turn, and what `delete_content` does about it.
