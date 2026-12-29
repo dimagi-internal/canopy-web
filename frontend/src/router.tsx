@@ -88,6 +88,7 @@ import { TriagePage } from './pages/work/TriagePage'
 import { ProjectOverviewRoute, ProjectPage } from './pages/work/ProjectPage'
 import { ProjectSettingsTab } from './pages/work/ProjectSettingsTab'
 import { ProjectIdeasTab, ProjectMeetingsTab, ProjectTasksTab, ProjectToolsTab, ProjectViewsTab } from './pages/work/ProjectTabs'
+import { ProjectLearningTab } from './pages/work/ProjectLearning'
 import { ProjectRefRedirect } from './pages/work/ProjectRefRedirect'
 import { HomePage } from './pages/home/HomePage'
 import { useAuth } from './auth/AuthProvider'
@@ -464,6 +465,7 @@ export const routeTable: RouteObject[] = [
         children: [
           { index: true, element: <ProjectOverviewRoute /> },
           { path: 'tasks', element: <ProjectTasksTab /> },
+          { path: 'learning', element: <ProjectLearningTab /> },
           { path: 'views', element: <ProjectViewsTab /> },
           { path: 'ideas', element: <ProjectIdeasTab /> },
           { path: 'meetings', element: <ProjectMeetingsTab /> },

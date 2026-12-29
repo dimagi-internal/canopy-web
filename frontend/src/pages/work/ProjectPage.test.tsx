@@ -11,6 +11,7 @@ import type * as DynamicViewsApi from '@/api/dynamicViews'
 import type * as MeetingsApi from '@/api/meetings'
 import type * as CheckinsApi from '@/api/checkins'
 import type * as AgentsApi from '@/api/agents'
+import type * as BrainApi from '@/api/brain'
 import type * as WorkspacesApi from '@/api/workspaces'
 import type { ProjectDetail, Task } from '@/api/work'
 import { openMenu as openTrigger } from '@/testing/interact'
@@ -82,6 +83,13 @@ vi.mock(import('@/api/checkins'), async (orig) => ({ ...(await orig()), listProj
 vi.mock(import('@/api/agents'), async (orig) => ({ ...(await orig()), getProjectTeam: held.getProjectTeam }))
 vi.mock(import('@/api/workspaces'), async (orig) => ({ ...(await orig()), listWorkspaces: vi.fn<typeof WorkspacesApi.listWorkspaces>(async () => []) }))
 vi.mock('@/lib/startSession', async (orig) => ({ ...(await orig<object>()), startSessionWith: held.startSessionWith }))
+
+// What Canopy Brain found has its own tests (`ProjectLearning.test.tsx`); these projects have none.
+vi.mock(import('@/api/brain'), async (orig) => ({
+  ...(await orig()),
+  getProjectLearning: vi.fn<typeof BrainApi.getProjectLearning>(async () => partial({ can_manage: false, targets: [] })),
+  listProjectFindings: vi.fn<typeof BrainApi.listProjectFindings>(async () => []),
+}))
 
 const { routeTable } = await import('@/router')
 

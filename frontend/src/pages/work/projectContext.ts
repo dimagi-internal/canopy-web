@@ -6,6 +6,7 @@ import { scopedPath } from '@/lib/scopedLinks'
 
 import type { ProjectContents } from './useProjectContents'
 import type { ProjectFilesState } from './useProjectFiles'
+import type { ProjectLearningState } from './useProjectLearning'
 
 export interface ProjectContext {
   detail: ProjectDetail
@@ -17,6 +18,7 @@ export interface ProjectContext {
   agentRef: string
   contents: ProjectContents
   files: ProjectFilesState
+  learning: ProjectLearningState
   /** Read the project again. */
   reload: () => void
   /** Change fields of the project; resolves to what went wrong, or null. */
@@ -25,7 +27,7 @@ export interface ProjectContext {
 
 export const useProject = (): ProjectContext => useOutletContext<ProjectContext>()
 
-export type ProjectTab = 'tasks' | 'views' | 'ideas' | 'meetings' | 'tools' | 'settings'
+export type ProjectTab = 'tasks' | 'views' | 'ideas' | 'learning' | 'meetings' | 'tools' | 'settings'
 
 /** The address of a project's page, or of one of its tabs. */
 export function projectPath(workspace: string, handle: string, tab?: ProjectTab): string {

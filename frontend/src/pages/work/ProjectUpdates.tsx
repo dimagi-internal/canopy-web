@@ -203,15 +203,17 @@ export function LeadAgentPublishes({
 const HEALTH_OPTIONS = HEALTHS.map((h) => ({ value: h.value, label: h.label }))
 
 /** Write an update: its health and a few words. */
-export function PostUpdateDialog({ open, onOpenChange, workspace, handle, onPosted }: {
+export function PostUpdateDialog({ open, onOpenChange, workspace, handle, onPosted, draft = '' }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   workspace: string
   handle: string
   onPosted: () => void
+  /** Words to start from. */
+  draft?: string
 }): JSX.Element {
   const [health, setHealth] = useState<Health>('on_track')
-  const [body, setBody] = useState('')
+  const [body, setBody] = useState(draft)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const submit = (e: FormEvent) => {

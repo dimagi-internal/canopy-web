@@ -3,6 +3,7 @@
 //
 //   Overview         — what needs a decision, how it is going, what is next, and its facts
 //   Tasks            — the workspace's Tasks list, pinned to it
+//   Learning         — what Canopy Brain found about it, to take on or let go, and what it reads
 //   Views, Ideas, Meetings, Files and tools — each only while it holds something (or is open)
 //   Settings         — its words, people, sharing, publishing, and what kind it is
 //
@@ -36,6 +37,7 @@ import { SuggestChange } from './SuggestChange'
 import { primaryLink, projectPath, tabForLink, useProject, type ProjectContext, type ProjectTab } from './projectContext'
 import { useProjectContents } from './useProjectContents'
 import { useProjectFiles } from './useProjectFiles'
+import { useProjectLearning } from './useProjectLearning'
 
 /** How long a burst of task changes waits before the page's counts re-read. */
 const REFRESH_DEBOUNCE_MS = 600
@@ -58,6 +60,7 @@ export function ProjectPage(): JSX.Element {
   const agentRef = detail?.ext_id || detail?.handle || ''
   const { contents, reload: reloadContents } = useProjectContents(detail, { workspace, handle, lead, agentRef })
   const files = useProjectFiles(workspace, handle)
+  const learning = useProjectLearning(detail, workspace, handle)
   const reload = useCallback(() => {
     reloadDetail()
     reloadContents()
@@ -96,8 +99,8 @@ export function ProjectPage(): JSX.Element {
   )
 
   const context = useMemo<(ProjectContext & PageDialogs) | null>(
-    () => (detail ? { detail, workspace, handle, lead, agentRef, contents, files, reload, save, openDialog: setDialog } : null),
-    [detail, workspace, handle, lead, agentRef, contents, files, reload, save],
+    () => (detail ? { detail, workspace, handle, lead, agentRef, contents, files, learning, reload, save, openDialog: setDialog } : null),
+    [detail, workspace, handle, lead, agentRef, contents, files, learning, reload, save],
   )
 
   const projects = scopedPath(workspace, '/projects')
@@ -206,7 +209,7 @@ export function ProjectOverviewRoute(): JSX.Element {
 
 /** The tabs this project gets: one for each thing it holds, and the one that is open. */
 export function projectTabs(
-  { detail, workspace, handle, contents, files }: Pick<ProjectContext, 'detail' | 'workspace' | 'handle' | 'contents' | 'files'>,
+  { detail, workspace, handle, contents, files, learning }: Pick<ProjectContext, 'detail' | 'workspace' | 'handle' | 'contents' | 'files' | 'learning'>,
   open: ProjectTab | null,
 ): ObjectTab[] {
   const to = (tab?: ProjectTab) => projectPath(workspace, handle, tab)
@@ -217,6 +220,7 @@ export function projectTabs(
   const some = (tab: ProjectTab, label: string, holds: boolean, count?: number) => {
     if (holds || open === tab) tabs.push({ to: to(tab), label, count: count || undefined })
   }
+  some('learning', 'Learning', learning.offered, learning.open.length)
   some('views', 'Views', contents.views > 0, contents.views)
   some('ideas', 'Ideas', contents.ideas > 0 || contents.standing > 0, contents.ideas)
   some('meetings', 'Meetings', contents.meetings + contents.checkins > 0 || Boolean(detail.meeting_instructions), contents.meetings)

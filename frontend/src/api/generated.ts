@@ -25909,7 +25909,9 @@ export interface paths {
          *     narrows to open, accepted, dismissed, done or duplicate (one merged into another, left out unless asked for), or
          *     to `live` (open or accepted), `closed` (done or dismissed) or `recheck` (live, and a month since it happened or was
          *     last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
-         *     a `subject_type` that is not person, project, group, agent or system. An agent that could see nothing here is
+         *     a `subject_type` that is not person, project, group, agent or system. `project` (`<workspace>/<handle>`) narrows to
+         *     what is about that project, with what spans it and others (the learning groups it is in). An agent that could see
+         *     nothing here is
          *     refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
          *     answers for, or one where it or that person is no owner or admin.
          *     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones.
@@ -26132,6 +26134,30 @@ export interface paths {
          *     twice). Yours by the rule that sets its status (`set_output_status`); recorded in its workspace's log.
          */
         readonly post: operations["add_output_fix_refs"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/outputs/{output_id}/task": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Put something learned about a project on that project's task list
+         * @description A next step, a risk or an idea about one project becomes a task there: its title and the way back to it, no more
+         *     of what learning saw. Asked again, the same task is returned. The finding is then `accepted`; when the task ends,
+         *     say so on the finding too (`set_output_status`). Yours by the rule that sets its status, where you may also add
+         *     tasks. Refused (422) for an update or a page, for a closed one, and where the project keeps what is learned to its
+         *     people, since everyone who sees a project sees its tasks.
+         */
+        readonly post: operations["add_output_task"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -55458,6 +55484,14 @@ export interface components {
             readonly fix_session?: string | null;
             /** @description The agent that conversation is with. */
             readonly fix_agent?: components["schemas"]["BrainOutputAgent"] | null;
+            /** @description The task of its project it became (`/task`), while it is still that project's. */
+            readonly task?: components["schemas"]["BrainOutputTask"] | null;
+            /**
+             * May Add Task
+             * @description Whether you may put it on its project's task list (`/task`).
+             * @default false
+             */
+            readonly may_add_task: boolean;
             /**
              * Fix Refs
              * @description What fixed it, as given when it was marked done or added after (`/refs`): pull requests, commits, tasks, regression tests, links.
@@ -55536,6 +55570,23 @@ export interface components {
              * @description The source id its body's evidence names (`evidence[].source`).
              */
             readonly source: number;
+        };
+        /** BrainOutputTask */
+        readonly BrainOutputTask: {
+            /** Key */
+            readonly key: string;
+            /**
+             * Url
+             * @description The task's page (`/w/<ws>/tasks/<key>`).
+             */
+            readonly url: string;
+            /** Status */
+            readonly status: string;
+            /**
+             * Category
+             * @description backlog | unstarted | started | completed | canceled | triage: where that status stands.
+             */
+            readonly category: string;
         };
         /** BrainRecord */
         readonly BrainRecord: {
@@ -72735,6 +72786,12 @@ export interface components {
              * Format: date-time
              */
             readonly started_at: string;
+            /**
+             * Yours
+             * @description You are in it, so you may say whether it belongs to the project.
+             * @default false
+             */
+            readonly yours: boolean;
         };
         /**
          * BrainReviewOut
@@ -73134,6 +73191,11 @@ export interface components {
              * @description The number the fix should move, put on the finding's body: `agent_failed_runs:<agent slug>`, `mcp_tool_errors:<tool, or prefix*>` or `area_metric:<product>/<area>:<metric>`.
              */
             readonly outcome_signal?: string | null;
+        };
+        /** BrainOutputTaskOut */
+        readonly BrainOutputTaskOut: {
+            readonly task: components["schemas"]["BrainOutputTask"];
+            readonly output: components["schemas"]["BrainOutputOut"];
         };
         /** BrainOutputAskable */
         readonly BrainOutputAskable: {
@@ -111832,6 +111894,7 @@ export interface operations {
                 readonly subject?: string;
                 readonly status?: string;
                 readonly limit?: number;
+                readonly project?: string;
             };
             readonly header?: never;
             readonly path?: never;
@@ -112155,6 +112218,55 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainOutputOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly add_output_task: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly output_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainOutputTaskOut"];
                 };
             };
             /** @description Forbidden */

@@ -69,6 +69,13 @@ read (`source_sessions`); `evidence_withheld` counts the rest. The same link ser
 **When it happened** (`apps/brain/happened.py`): `happened_at` is the time of the message its evidence quotes, read not
 stored; `last_seen_at` is when a run last read of it, often a day later. Compare a fix with the first, never the second.
 
+**On the project's task list** (`to_task.py`, `POST …/outputs/{id}/task`). A finding about a project (never an update or
+a page) becomes ONE task of that project, by whoever may set its status and work there. `BrainOutput.task` is the link
+and only the server writes it. The task gets the title and a link back, no more, since more people read a project's
+tasks than its learning; a removal that empties the finding takes the title off the task (`taken_back`). Where a project
+keeps its learning to its people no task is made. The task's end never settles the finding: the page offers "Mark done"
+to whoever may (`findings.actor_may_set`). `GET …/outputs/?project=<workspace>/<handle>` is one project's findings.
+
 **Reopened.** A done finding set back to `open` or `accepted` (`findings.set_status`) records `brain.finding.reopened`
 (`facts.reopened`): the people saying its fix did not do it.
 

@@ -345,6 +345,8 @@ class BrainOutput(models.Model):
     #: How that stops the problem and what was tried to show it (`proof`): {how, checked}. {} when a person marked it done
     #: and said neither.
     fix_proof = models.JSONField(default=dict, blank=True, db_default={})
+    #: The task of its project it became (`to_task.file`, the only writer).
+    task = models.ForeignKey("agents.AgentTask", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

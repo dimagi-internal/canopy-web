@@ -342,8 +342,9 @@ def create_tasks(agent: Agent | None, payloads: list[dict], *, workspace: str = 
     ONE outer transaction, so a batch that cannot route somebody's wait
     (`UnknownPersonError`) leaves nothing behind; each row keeps its own
     SAVEPOINT so a key two producers raced on replays instead of rolling the
-    batch back. A key already used by ANOTHER agent is refused rather than
-    replayed — handing back somebody else's task would cross a tenant line.
+    batch back. A key already used by ANOTHER agent, or in a workspace the
+    person filing cannot work in, is refused rather than replayed: handing back
+    somebody else's task would cross a tenant line.
     """
     via_agent = agent is not None and not workspace
     out = []
@@ -351,9 +352,11 @@ def create_tasks(agent: Agent | None, payloads: list[dict], *, workspace: str = 
         key = (p.get("idempotency_key") or "").strip()
         existing = AgentTask.objects.filter(idempotency_key=key).first() if key else None
         if existing is not None:
-            if (existing.created_by_agent_id != (agent.pk if agent else None)
+            elsewhere = (agent is None and existing.workspace_id != workspace
+                         and not (by_user and perms.can(by_user, existing.workspace_id, perms.AGENT_WORK)))
+            if (existing.created_by_agent_id != (agent.pk if agent else None) or elsewhere
                     or (existing.project_id and not may_use_project(existing.project, user=by_user, agent=agent))):
-                raise ValueError(f"idempotency_key {key!r} is already used by another agent")
+                raise ValueError(f"idempotency_key {key!r} is already used elsewhere")
             out.append(existing)
             continue
 

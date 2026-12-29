@@ -660,6 +660,12 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you want one project\'s tasks.',
   },
   {
+    path: '/w/:workspace/projects/:handle/learning',
+    home: '/w/:workspace/projects',
+    title: 'Project learning',
+    use: 'When you want what Canopy Brain found about one project, or to turn it on there.',
+  },
+  {
     path: '/w/:workspace/projects/:handle/views',
     home: '/w/:workspace/projects',
     title: 'Project views',

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from django.contrib.auth import get_user_model
+from django.db.models import Q
 from django.http import HttpRequest
 from django.utils import timezone
 from ninja import Router, Status
@@ -49,9 +50,20 @@ from . import (
     review,
     scope,
     targets,
+    to_task,
     uncount,
 )
-from .models import AGGREGATE, SUBJECT_TYPES, BrainAudit, BrainCapability, BrainOutput, OutputLineage, SourceLink
+from .models import (
+    AGGREGATE,
+    SUBJECT_TYPES,
+    BrainAudit,
+    BrainCapability,
+    BrainOutput,
+    LearningGroupMember,
+    OutputLineage,
+    SourceLink,
+    SourceParticipant,
+)
 from .schemas import (
     BrainAuditLabelIn,
     BrainAuditLabelOut,
@@ -65,6 +77,7 @@ from .schemas import (
     BrainOutputOut,
     BrainOutputRefsIn,
     BrainOutputStatusIn,
+    BrainOutputTaskOut,
     BrainProgressOut,
     BrainRestateIn,
     BrainReviewOut,
@@ -240,12 +253,16 @@ def list_project_sessions(request: HttpRequest, slug: str, handle: str, tiers: s
                                        tier__in=wanted, source__session__isnull=False)
              .select_related("source__session").order_by("-source__session__created_at"))[:2000]
     readable = access.readable_ids(request.user, [lnk.source.session_id for lnk in links], brain=True)
+    # Whose words are in it, as the declaring route asks (`api._my_session`): a box's owner alone is not in it.
+    yours = set(SourceParticipant.objects.filter(source__in=[lnk.source_id for lnk in links], user=request.user)
+                .exclude(how=SourceParticipant.BOX_OWNER).values_list("source_id", flat=True))
     out = []
     for link in links:
         s = link.source.session
         if s.pk in readable:
             out.append({"session_id": s.pk, "title": redact.redact_text(s.title or "")[0], "workspace": s.workspace_id,
-                        "tier": link.tier, "how": link.how, "confidence": link.confidence, "started_at": s.created_at})
+                        "tier": link.tier, "how": link.how, "confidence": link.confidence, "started_at": s.created_at,
+                        "yours": link.source_id in yours})
         if len(out) >= max(1, min(limit, 500)):
             break
     return out
@@ -278,11 +295,26 @@ def _refuse_if_closed_to_it(request: HttpRequest, readable, acting, why: str) ->
         raise refusal
 
 
+def _about_project(request: HttpRequest, address: str) -> Q:
+    """What is about the project at `address`, or about a learning group it is in now. One you do not read is a 422
+    that says no more than that."""
+    ws, _, handle = address.strip().lower().partition("/")
+    found = (AgentProject.objects.filter(workspace_id=ws, handle=handle).first()
+             if handle and ws in scope.of_request(request) else None)
+    if found is None or not may_read_project(request.user, found):
+        raise ProblemError(422, "No such project", type_=TYPE_VALIDATION,
+                           detail=f"`project` is the address of one you read, `<workspace>/<handle>`: {address[:99]!r}")
+    in_groups = LearningGroupMember.objects.filter(
+        project=found, left_at__isnull=True).values_list("group_id", flat=True)
+    return (Q(subject_type="project", subject=str(found.pk))
+            | Q(subject_type="group", subject__in=[str(pk) for pk in in_groups]))
+
+
 @router.get("/brain/outputs/", response={200: list[BrainOutputOut], **refusals(403, 422)},
             summary="What learning produced, for you")
 @gate("authenticated")  # visible_to: its class's audience, never wider
 def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = "", status: str = "",
-                 limit: int = 100) -> list[dict]:
+                 limit: int = 100, project: str = "") -> list[dict]:
     """The learning outputs you may read: about you, about people you coach or manage (outputs, never
     transcripts; the manager's only as yourself, never through an agent or a turn), about projects you may read, and
     canopy's system findings where you own or administer the workspace a run was started for (or one above it),
@@ -291,7 +323,9 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
     narrows to open, accepted, dismissed, done or duplicate (one merged into another, left out unless asked for), or
     to `live` (open or accepted), `closed` (done or dismissed) or `recheck` (live, and a month since it happened or was
     last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
-    a `subject_type` that is not person, project, group, agent or system. An agent that could see nothing here is
+    a `subject_type` that is not person, project, group, agent or system. `project` (`<workspace>/<handle>`) narrows to
+    what is about that project, with what spans it and others (the learning groups it is in). An agent that could see
+    nothing here is
     refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
     answers for, or one where it or that person is no owner or admin.
     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones."""
@@ -312,6 +346,8 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
         qs = qs.filter(subject_type=subject_type)
     if subject:
         qs = qs.filter(subject=subject)
+    if project:
+        qs = qs.filter(_about_project(request, project))
     if status == _RECHECK:
         return outputs_out(request.user, recheck.due_among(qs, max(1, min(limit, 500))), as_person=as_person, acting=acting)
     qs = qs.filter(status__in=_STATUS_SETS.get(status, (status,))) if status else qs.exclude(status=findings.DUPLICATE)
@@ -499,6 +535,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     faded = {o.pk: findings.faded(o, findings.fade_days_of(o, fades)) for o in rows}
     sure = {o.pk: judgment.sure_now(o, happened_at.get(o.pk), now) for o in rows}
     after, tried = opinions.after(rows, now), opinions.tried(rows)
+    filed, lists = to_task.tasks_of(user, rows), to_task.lists_of(rows)
     record = opinions.records(user, rows, as_person=as_person, acting=acting)
     memo_fixer: dict = {}
     fixer = {}
@@ -512,6 +549,14 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
         if acting is not None:
             return findings.actor_may_set(acting, o)
         return as_person and findings.acts_for(user, o, memo)
+
+    writes: dict = {}                    # may they do task work, once per workspace
+    def may_file(o) -> bool:
+        if o.task_id or o.pk not in lists or o.status not in findings.FOLDS_INTO or not may_set(o):
+            return False
+        if o.workspace_id not in writes:
+            writes[o.workspace_id] = perms.can(user, o.workspace_id, perms.AGENT_WORK)
+        return writes[o.workspace_id]
 
     return [{"id": o.pk, "learner": o.capability.slug, "kind": o.kind, "workspace": o.workspace_id,
              "subject_type": o.subject_type, "subject": o.subject, "title": o.title, "body": o.body,
@@ -534,6 +579,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "fix_session": asked.get(o.pk, {}).get("url"), "fix_agent": asked.get(o.pk, {}).get("agent"),
              "fix_refs": [r for r in (o.fix_refs or []) if isinstance(r, dict)],
              "fix_proof": o.fix_proof or None,
+             "task": filed.get(o.pk), "may_add_task": may_file(o),
              "tried": tried.get(o.pk, []),
              "outcome": moved.get(o.pk),
              "after": after.get(o.pk, ""), "record": record.get(o.pk),
@@ -640,6 +686,29 @@ def add_output_fix_refs(request: HttpRequest, output_id: int, payload: BrainOutp
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return outputs_out(actor.user, [out], as_person=not actor.is_agent, acting=actor if actor.is_agent else None)[0]
+
+
+@router.post("/brain/outputs/{output_id}/task", response={200: BrainOutputTaskOut, **refusals(403, 404, 422)},
+             summary="Put something learned about a project on that project's task list")
+# its audience's actors, as for its status (findings.actor_may_set), who may do task work there (perms.AGENT_WORK)
+@gate("brain.manage", "self", kind="action")
+def add_output_task(request: HttpRequest, output_id: int) -> dict:
+    """A next step, a risk or an idea about one project becomes a task there: its title and the way back to it, no more
+    of what learning saw. Asked again, the same task is returned. The finding is then `accepted`; when the task ends,
+    say so on the finding too (`set_output_status`). Yours by the rule that sets its status, where you may also add
+    tasks. Refused (422) for an update or a page, for a closed one, and where the project keeps what is learned to its
+    people, since everyone who sees a project sees its tasks."""
+    actor = actor_mod.of(request)
+    out = _settable_or_refuse(request, actor, output_id)
+    try:
+        task = to_task.file(out, by=actor.user, acting=actor.record() if actor.is_agent else None)
+    except PermissionError as e:
+        raise ProblemError(403, "You may not add tasks there", type_=TYPE_FORBIDDEN, detail=str(e)) from e
+    except ValueError as e:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
+    out.refresh_from_db()
+    row = outputs_out(actor.user, [out], as_person=not actor.is_agent, acting=actor if actor.is_agent else None)[0]
+    return {"task": row["task"] or to_task.shown(task), "output": row}
 
 
 def _fixable_or_404(request: HttpRequest, output_id: int) -> BrainOutput:

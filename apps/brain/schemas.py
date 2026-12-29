@@ -196,6 +196,14 @@ class BrainFixRef(StrictModel):
                      "when one was named, after `#`).")
 
 
+class BrainOutputTask(StrictModel):
+    key: str
+    url: str = Field(description="The task's page (`/w/<ws>/tasks/<key>`).")
+    status: str
+    category: str = Field(
+        description="backlog | unstarted | started | completed | canceled | triage: where that status stands.")
+
+
 class BrainFixProof(StrictModel):
     how: Literal["prevents", "catches", "corrects", "stopped"] = Field(description="How the fix stops the problem "
                                                                        "(`apps/brain/proof.py`).")
@@ -292,6 +300,9 @@ class BrainOutputOut(StrictModel):
     fix_session: str | None = Field(None, description="The address of the newest conversation asking an agent about it "
                                      "(`/fix`) that you read, if any.")
     fix_agent: BrainOutputAgent | None = Field(None, description="The agent that conversation is with.")
+    task: BrainOutputTask | None = Field(None, description="The task of its project it became (`/task`), while it is "
+                                         "still that project's.")
+    may_add_task: bool = Field(False, description="Whether you may put it on its project's task list (`/task`).")
     fix_refs: list[BrainFixRef] = Field(default_factory=list, description="What fixed it, as given when it was marked "
                                         "done or added after (`/refs`): pull requests, commits, tasks, regression "
                                         "tests, links.")
@@ -578,6 +589,7 @@ class ProjectSessionOut(StrictModel):
     how: str = Field(description="dispatched | signals | judged | declared.")
     confidence: float | None = None
     started_at: dt.datetime
+    yours: bool = Field(False, description="You are in it, so you may say whether it belongs to the project.")
 
 
 # ---- the relations graph ----------------------------------------------------------------------------------
@@ -1173,6 +1185,11 @@ class BrainRunPageOut(StrictModel):
     runs: list[BrainRunState]
     next_before: int
     done: bool
+
+
+class BrainOutputTaskOut(StrictModel):
+    task: BrainOutputTask
+    output: BrainOutputOut
 
 
 class BrainTargetIn(StrictModel):
