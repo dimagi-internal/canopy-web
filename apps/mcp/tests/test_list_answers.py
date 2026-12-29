@@ -338,10 +338,15 @@ def test_a_card_that_fits_is_untouched():
 @pytest.mark.parametrize("fields", [
     {"plan": "p" * 60_000, "ask_body": "a" * 60_000}, {"on_approve": [{"prompt": "x" * 90_000}]},
     {"subtasks": [{"key": f"DIM-{i}", "title": "t" * 200, "notes": "n" * 900} for i in range(200)]},
-    {"notes": "\u2028\"\\" * 20_000, "events": 0}])
+    {"notes": "\u2028\"\\" * 20_000, "events": 0},
+    {"notes": "\x01" * 60_000}, {"labels": [f"label-{i}" for i in range(3000)]},
+    {"links": [{"label": f"PR {i}", "url": "https://example.com/" + "u" * 90} for i in range(1000)]},
+    {"relations": [{"kind": "related", "task": {"key": f"DIM-{i}", "title": "t" * 90}} for i in range(400)]},
+    {"status_names": {f"k{i}": "v" * 100 for i in range(900)}}])
 def test_a_card_that_is_long_for_another_reason_fits_too(fields):
     got = list_answers.shorten_task(_card(**fields))
     assert _len(got) <= list_answers.MAX_LIST_CHARS and "too long for one answer" in got["shortened"]
+    assert got["title"] == "A card worked for months" and "0 of 0" not in got["shortened"]
 
 
 #: Pages that answer in full, and why.

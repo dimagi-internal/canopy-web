@@ -359,36 +359,45 @@ def shorten_machines(answer: dict) -> dict | None:
 TASK_TOOLS = ("get_task_by_key", "get_task")
 #: The most of a card's notes one answer holds: their end, where the newest are.
 NOTES_CHARS = 16_000
+#: What of a card is written oldest first, so that its end is what matters.
+NEWEST_LAST = ("notes", "events")
 
 
 def shorten_task(answer: dict) -> dict | None:
     """A card made to fit, or None when it already does: its own fields stay, of its notes only the end (the newest are
-    written last), and of its history the newest rows."""
+    written last), of its history the newest rows, and of whatever else is long the start."""
     if _size(answer) <= MAX_LIST_CHARS:
         return None
-    did, notes = [], answer.get("notes") or ""
-    short = {**answer, **{k: [_clip(_without_empty(r), 300) for r in answer[k]]
-                          for k in ("events", "actions", "subtasks", "relations") if isinstance(answer.get(k), list)}}
-    did.append("in its history and subtasks, empty fields are left out and text over 300 characters is clipped")
-    if len(notes) > NOTES_CHARS:
-        start = len(notes) - NOTES_CHARS
-        short["notes"] = f"[{start} earlier characters: `notes_to` {start}] …{notes[start:]}"
-        did.append(f"`notes` holds characters {start} to {len(notes)}; for the ones before, ask again with `notes_to` {start}")
-    # The history is oldest first; what was done to it (`actions`) newest first.
-    for key, newest_last in (("events", True), ("subtasks", False), ("actions", False)):
-        rows = short.get(key) or []
-        room = MAX_LIST_CHARS - 1500 - _size({**short, key: []})  # the note
-        if _size(rows) > max(room, 0):
-            kept = _leading(rows[::-1] if newest_last else rows, max(room, 4000))
-            short[key] = kept[::-1] if newest_last else kept
-            did.append(f"`{key}` has only {len(kept)} of {len(rows)}{', the newest' if key != 'subtasks' else ''}")
-    if _size(short) > MAX_LIST_CHARS:           # its own fields are what is long
-        whole = short
-        for keep in (4000, 1000, 300):
-            short = {k: v if k == "notes" else _clip(v, keep) for k, v in whole.items()}
-            if _size(short) <= MAX_LIST_CHARS - 1500:
-                break
-        did.append(f"every other text over {keep} characters is clipped")
+    short, cut = dict(answer), set()
+    for key in ("events", "actions", "subtasks", "relations"):
+        if isinstance(short.get(key), list):
+            short[key] = [_clip(_without_empty(r), 300) for r in short[key]]
+    if len(short.get("notes") or "") > NOTES_CHARS:
+        short["notes"] = short["notes"][-NOTES_CHARS:]
+        cut.add("notes")
+    while _size(short) > MAX_LIST_CHARS - 2000:  # the note
+        # The longest gives way first, by a tenth, so that what is kept fills the answer.
+        key = max(short, key=lambda k: _size(short[k]))
+        value, newest_last = short[key], key in NEWEST_LAST
+        cut.add(key)
+        if isinstance(value, (str, list)) and len(value) > 1:
+            keep = max(1, len(value) * 9 // 10)
+            short[key] = value[-keep:] if newest_last else value[:keep]
+        elif (clipped := _clip(value, 300)) != value:
+            short[key] = clipped
+        else:
+            short[key] = None if isinstance(value, str) else f"[{len(value)} not shown]"
+    did = ["in its history and subtasks, empty fields are left out and text over 300 characters is clipped"]
+    for key in sorted(cut):
+        whole, kept, end = answer[key], short[key], "last" if key in NEWEST_LAST else "first"
+        if key == "notes":
+            start = len(whole) - len(kept or "")
+            short[key] = f"[{start} earlier characters: `notes_to` {start}] …{kept}"
+            did.append(f"`notes` holds characters {start} to {len(whole)}; for the ones before, ask again with `notes_to` {start}")
+        elif isinstance(kept, (str, list)) and type(kept) is type(whole):
+            did.append(f"`{key}` has only its {end} {len(kept)} of {len(whole)}{' characters' if isinstance(whole, str) else ''}")
+        else:
+            did.append(f"`{key}` is not shown")
     note = f"This card was too long for one answer: {'; '.join(did)}. Never write clipped text back."
     return {**short, "shortened": note}
 
