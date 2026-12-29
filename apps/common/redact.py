@@ -98,11 +98,19 @@ def _is_secret(name: str, value: str) -> bool:
 
 #: What stands where a value would be: a type, a placeholder, nothing.
 _NO_VALUE = re.compile(r"<.*|\$[A-Za-z_{(].*|\{.*\}\W*|\W*|x+|your.*|‹.*|(?:str|string|bytes|text|number|int|any|none|null|nil|undefined|true"
-                       r"|false|required|optional|value)\W*", re.IGNORECASE)
+                       r"|false|required|optional|value|object|boolean|bool|integer|list|dict|uuid|key)\W*"
+                       r"|%(?:[-\d.]*[a-z]|\([^)]*\)?[a-z]?)\W*"
+                       # A word that says how the value stands.
+                       r"|\W*(?:(?:not|un|is|was)?[ _-]?(?:set|missing|configured|changed|rotated|redacted|present|defined)|absent|empty|hidden|masked"
+                       r"|removed|revoked|expired|invalid|not)\W*", re.IGNORECASE)
 #: Code that reads the value from somewhere: a call or an index, a name with dots, a constant.
 _CALL = re.compile(r"[A-Za-z_][\w.]*[(\[](?:.*[)\]][;,`]*)?")
 _ATTRIBUTE = re.compile(r"[A-Za-z_]\w*(?:\??\.[A-Za-z_]\w*)+")
 _CONSTANT = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
+#: A variable handed on: `my_key2`, `authKey`.
+_VARIABLE = re.compile(r"[a-z]+\d{0,2}(?:_[a-z]+\d{0,2})+|[a-z][A-Za-z]*(?:[Kk]ey|[Tt]oken|[Ss]ecret)[A-Za-z]*\d{0,2}")
+#: A class named as a type: `SecretStr`.
+_TYPE = re.compile(r"(?:[A-Z][a-z]+){2,}")
 _CODE_ROOT = re.compile(r"(?:self|this|settings|os|process|config|conf|env|args|options|request|django)\??\.")
 
 
@@ -120,16 +128,35 @@ def _is_auth_key(name: str, value: str) -> bool:
 
 def _is_bare_auth_key(m: re.Match) -> bool:
     """The same with no quotes around it, where it may be code: `auth_key=auth_key`, `authKey: string`, `AUTH_KEY = env(...)`."""
-    name, value, spaced = m["name"], m["value"], bool(re.search(r"\s", m["op"]))
-    if _NO_VALUE.fullmatch(value) or _CALL.fullmatch(value) or _ATTRIBUTE.fullmatch(value) and (spaced or _CODE_ROOT.match(value)) \
-            or spaced and _CONSTANT.fullmatch(value):
+    name, value, spaced = m["name"], m["value"].lstrip("[("), bool(re.search(r"\s", m["op"]))
+    after = m.string[m.end():m.end() + 200]
+    if _NO_VALUE.fullmatch(re.split(r"[,;](?=[\w.-]+=)", value)[0]) or _is_code(value, spaced):
         return False
-    if value.isalpha() and ":" in m["op"] and re.match(r"[ \t]+\w", m.string[m.end():m.end() + 20]):
+    if value.isalpha() and ":" in m["op"] and re.match(r"[ \t]+\w", after):
         return False                                             # a sentence: `AUTH_KEY: the key that ...`
-    before = m.string[max(0, m.start() - 8):m.start()]
-    if name.isupper() or re.search(r"[.-]", name) and not _CODE_ROOT.match(name) or not spaced and re.search(r"(?:\A|[\r\n?&]|\\[nrt]|export )\Z", before):
+    before = m.string[max(0, m.start() - 80):m.start()]
+    first = not spaced and bool(re.search(r"(?:\A|[\r\n?&]|\\[nrt]|export )\Z", before))
+    if (spaced or not first and not name.isupper()) and re.match(r"[A-Za-z_][\w.]*[(\[]", value) \
+            and re.match(r",\s|[)\]]", after):
+        return False                                             # a call, cut at its first space or its end
+    if name.isupper() or first or re.search(r"[.-]", name) and not _CODE_ROOT.match(name):
+        return True
+    if not spaced and _VARIABLE.fullmatch(value) and re.match(r"\s*[,)]", after):
+        return False                                             # an argument: `f(auth_key=my_key2)`
+    if _is_yaml(m["op"], before, name, after) and not _TYPE.fullmatch(value) and value != name:
         return True
     return len(value) >= 6 and _mixed(value)
+
+
+def _is_code(value: str, spaced: bool) -> bool:
+    return bool(_CALL.fullmatch(value) or _ATTRIBUTE.fullmatch(value) and (spaced or _CODE_ROOT.match(value)) or spaced and _CONSTANT.fullmatch(value))
+
+
+def _is_yaml(op: str, before: str, name: str, after: str) -> bool:
+    """`some_auth_key: word` alone on its line, perhaps after a line number or a diff's mark, or with a comment."""
+    return (name.islower() and bool(re.fullmatch(r"[ \t]*:[ \t]+", op))
+            and bool(re.search(r"(?:(?:\A|[\r\n]|\\[nr])[+>]?|\d[:\-\t→])[ \t]*(?:-[ \t]+)?\Z", before))
+            and bool(re.match(r"[ \t]*(?:\Z|[\r\n]|\\[nr]|\\{0,8}['\"]|[ \t]#)", after)))
 
 
 def _says_secret(name: str) -> bool:
@@ -215,7 +242,49 @@ _DEFAULT = r"(?P<default>[^\n()'\"]{0,100}?\bdefault\s*=\s*)?"
 #: Where such a name starts; also right after a line break written out, as in JSON (`\nAUTH_KEY=...`).
 _AUTH_START = r"(?:(?<![A-Za-z0-9_.-])(?!(?<=\\)[nrt])|(?<=\\[nrt]))"
 
+#: A bracket after an auth key's name, a line that goes on below it, or YAML's block below it.
+_AUTH_LIST = re.compile(_AUTH_START + "(?P<name>" + _AUTH_NAME + ")(?:" + _Q + r"(?:\s*\])?)?[ \t]*(?:(?::[ \t]*[\w.\[\]| ]{1,40})?=>?|(?P<colon>:))[ \t]*"
+                        r"(?:(?P<open>[(\[])|\\{1,8}(?:\r?\n|n)|(?(colon)(?P<block>[|>][-+]?)?[ \t]*(?=[\r\n]|\\[nr])|(?!)))", re.IGNORECASE)
+_LIST_GAP = re.compile(r"(?:[\s,]|\\{1,8}[nrt]|#[^\r\n\\]*+)*+")
+_LIST_QUOTED = re.compile("[bru]{0,2}" + _QUOTED + _Q, re.IGNORECASE)
+_LIST_BARE = re.compile(r"(?P<value>[^\s'\"\\‹,()\[\]{}#]++)(?=\s*(?:[,)\]#]|\Z)|[ \t]*(?:[\r\n]|\\[nr]))")
+_YAML_ITEM = re.compile(r"(?:\s|\\[nr])*+(?P<dash>-[ \t]+)?(?:" + _Q + r")?(?P<value>[^\s'\"\\‹,()\[\]{}#]++)(?:" + _Q + r")?(?=[ \t]*(?:\Z|[\r\n]|\\[nr]|[ \t]#[^\r\n]*))")
+
+
+def _hide_auth_lists(text: str) -> tuple[str, int]:
+    """Every value in a bracket after an auth key's name, or on the lines below it. It stops at the first thing that is no
+    value (a call, a name with dots), and goes on from there."""
+    out: list[str] = []
+    done = at = n = 0
+    while m := _AUTH_LIST.search(text, at):
+        at = m.end()
+        yaml = bool(m["colon"]) and not m["open"]
+        while True:
+            if yaml:
+                item = _YAML_ITEM.match(text, at)
+                if item is None or not (item["dash"] or m["block"]):
+                    break
+            else:
+                at = _LIST_GAP.match(text, at).end()
+                item = _LIST_QUOTED.match(text, at) or _LIST_BARE.match(text, at)
+                if item is None:
+                    break
+            value, bare = item["value"], not yaml and "q" not in item.groupdict()
+            hide = _is_auth_key(m["name"], value) and not _CONSTANT.fullmatch(value)
+            if bare:
+                plain = bool(m["colon"]) and (m["name"].islower() or m["name"].isupper())
+                hide = hide and not _is_code(value, True) and not _VARIABLE.fullmatch(value) and (plain or len(value) >= 6 and _mixed(value))
+            if hide:
+                out += [text[done:item.start("value")], _MARK.format(kind="secret")]
+                done, n = item.end("value"), n + 1
+            at = item.end()
+            if not (m["open"] or yaml and item["dash"]):
+                break
+    return ("".join([*out, text[done:]]), n) if n else (text, 0)
+
+
 _NAMED_RULES = [
+    _hide_auth_lists,
     # An auth key, in quotes and without.
     _hide_value(_AUTH_START + "(?P<name>" + _AUTH_NAME + ")(?:" + _Q + r"(?:\s*\])?)?\s*(?::[ \t]*[\w.\[\]| ]{1,40}=|=>|:=|[:=])\s*[bru]{0,2}"
                 + _QUOTED, lambda m: _is_auth_key(m["name"], m["value"])),
@@ -249,7 +318,8 @@ _NAMED_RULES = [
     _hide_value(_START + _NOT_SECRET_NAME + "(?P<name>" + _KEY_NAME + ")(?:" + _Q
                 + r")?\s*[:=]\s*(?P<q>" + _Q + "|)" + _MIXED
                 + r"(?P<value>[A-Za-z0-9+/=_.~!@#$%^&*-]{16,})(?P=q)",
-                lambda m: m["name"].isupper() or len(m["value"]) > 200 or m.string[m.end():m.end() + 1] != "("),
+                lambda m: m.string[m.end():m.end() + 1] != "(" or len(m["value"]) > 200
+                or m["name"].isupper() and not _ATTRIBUTE.fullmatch(m["value"])),
     # The fallback: `get("NAME", "value")`, `NAME = env("X", default="value")`, `NAME") or "value"`.
     _hide_value(r"(?<=\w)\(\s*" + _Q + "(?:" + _SECRET_NAME + "|" + _KEY_NAME + "|" + _SESSION_NAME + ")" + _Q
                 + r"\s*,\s*" + _DEFAULT + _QUOTED, _is_fallback),
@@ -556,6 +626,9 @@ def _redact_named(key: Any, item: Any) -> tuple[Any, int]:
             or (_KEY_WORD.fullmatch(key) and ":" not in item and _is_listed_secret(key, item))
             or (_SESSION_WORD.fullmatch(key) and _is_listed_secret(key, item))):
         return _MARK.format(kind="secret"), 1
+    if isinstance(item, list) and _AUTH_WORD.fullmatch(key):
+        pairs = [_redact_named(key, one) for one in item]
+        return [one for one, _n in pairs], sum(n for _one, n in pairs)
     return _redact_value(item)
 
 
