@@ -315,6 +315,22 @@ def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid
     if maker is not None:
         maker.wait(FARM_WAIT_SECONDS)
         return (farm / ".done").exists()
+    try:
+        return _copy_farm(farm, home, rels, uid, gid, run, runner_id)
+    finally:
+        with _FARMING_LOCK:
+            _FARMING.pop(str(farm)).set()
+
+
+def _plugins_left_out(tmp: pathlib.Path, home: pathlib.Path, rels: list) -> list[str]:
+    """The plugins the copied list says are installed, whose folder the runner has and the copy has not."""
+    cache = home / ".claude/plugins/cache"
+    return sorted(plugin for plugins in _installed_plugins(tmp, home, rels).values() for plugin, copied in plugins.items()
+                  if not copied.is_dir() and (cache / copied.relative_to(tmp).relative_to(copied.relative_to(tmp).parts[0])).is_dir())
+
+
+def _copy_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid: int, run,
+               runner_id: str, again: bool = True) -> bool:
     tmp = farm.with_name(f".{farm.name}.{os.getpid()}.{threading.get_ident()}")
     try:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -345,6 +361,13 @@ def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid
                 # the farm's own, unlike a file, so this leaves the runner's as it was.
                 run(["find", str(dest), "-type", "d", "!", "-perm", "-005", "-exec", "chmod", "go+rx", "{}", "+"],
                     user=uid, group=gid, extra_groups=[], capture_output=True, text=True, timeout=300)
+        if missing := _plugins_left_out(tmp, home, rels):
+            # Installed between the copy of the cache and that of the list: a turn would load neither the
+            # old nor the new one (canopy's is its rails), with no error.
+            _log(f"runner {runner_id}: {', '.join(missing)} installed while the plugins were copied; copying again")
+            if again:
+                return _copy_farm(farm, home, rels, uid, gid, run, runner_id, again=False)
+            return False
         rels = list(rels)
         _farm_manifests(tmp, home, rels, uid, gid, run, runner_id)
         (tmp / ".done").write_text("\n".join([*rels, FARM_LAYOUT]) + "\n")
@@ -358,8 +381,6 @@ def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid
         return False
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-        with _FARMING_LOCK:
-            _FARMING.pop(str(farm)).set()
 
 
 def _farm_layout(farm: pathlib.Path) -> set:
