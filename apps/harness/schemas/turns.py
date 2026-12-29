@@ -473,6 +473,15 @@ class LateClonesOut(Schema):
     paths: list[str]
 
 
+class ChatFileOut(Schema):
+    """A file the asker sent in this chat that a read-mode turn's agent may open."""
+
+    id: uuid.UUID
+    filename: str
+    # Sent with an earlier message of the chat, not this one.
+    earlier: bool = False
+
+
 class ClaimedTurnOut(TurnOut):
     """A turn as its CLAIMING runner receives it: everything `TurnOut` has, plus
     the caller envelope, so the runner can hand it to the agent without a second
@@ -521,6 +530,16 @@ class ClaimedTurnOut(TurnOut):
     # runner materializes and syncs it rather than cloning and pulling a GitHub
     # repo. Null for a repo agent and for a turn with no agent.
     definition: ClaimDefinitionOut | None = None
+
+    # For a turn in READ MODE: the files its agent may open (`canopy_sessions/chat_files.py`). The runner puts these,
+    # and no other, in the turn's own folder; any other file the turn names stays withheld. Empty for every other turn.
+    chat_files: list[ChatFileOut] = []
+
+    @staticmethod
+    def resolve_chat_files(obj) -> list[dict]:
+        from apps.canopy_sessions.chat_files import may_open  # noqa: PLC0415 — sessions import harness
+
+        return may_open(obj)
 
     @staticmethod
     def resolve_project_repo(obj) -> str:

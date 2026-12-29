@@ -104,6 +104,14 @@ class SessionContext:
         return getattr(binding, "runner_id", None)
 
     @cached_property
+    def opens_chat_files(self) -> bool:
+        """Whether this turn, in read mode, may open and search the files of its chat (`chat_files.may_open_files`). Never a
+        preview: only a claimed turn knows its runner."""
+        from apps.canopy_sessions import chat_files  # noqa: PLC0415 — it reads this app and the harness models
+
+        return self._turn is not None and chat_files.may_open_files(self._turn, self._agent)
+
+    @cached_property
     def sensitive_requirement(self) -> str:
         """The requirement that makes this conversation sensitive, "" when it is not."""
         from apps.harness import runner_requirements as rr  # noqa: PLC0415 — only a screen asks this

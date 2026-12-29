@@ -30,6 +30,7 @@ from typing import Any
 from django.contrib.auth import get_user_model
 
 from apps.agents.models import Agent
+from apps.common.views_debug import is_minted
 from apps.workspaces import request_memo
 
 # --- kind: WHAT asked --------------------------------------------------------
@@ -162,7 +163,8 @@ def for_request(request, *, via: str) -> Initiator:
     if contact is not None:
         return for_contact(contact, via=via)
     user = getattr(request, "user", None)
-    method = getattr(request, "auth_method", "") or SESSION
+    # A session a token opened is that token: its owner did not sign in and is not typing (`views_debug`).
+    method = getattr(request, "auth_method", "") or (PAT if is_minted(getattr(request, "session", None)) else SESSION)
     return for_user(user, via=via, assurance=method)
 
 

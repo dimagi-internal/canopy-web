@@ -1019,6 +1019,25 @@ def prompt_with_attachments(prompt: str, paths: list[pathlib.Path],
     return out + files_not_sent(prompt, len(paths) + len(missing))
 
 
+def prompt_with_files(client, runner_id: str, turn: dict, prompt: str) -> str:
+    """The message with its files, or, in a confined session, with why it has none: its guard
+    opens nothing under `ATTACHMENT_ROOT`, so they are not downloaded and the agent is not told
+    to read them. Same words as ec2/cloud_runner's `_with_attachments` for files it withholds."""
+    if caller.confined_profile(turn) is None:
+        return prompt_with_attachments(prompt, *fetch_attachments(client, runner_id, turn))
+    names = [_safe_name(r.get("filename", "")) for r in
+             (turn.get("origin_ref") or {}).get("attachments") or [] if r.get("id")]
+    if not names:
+        return prompt_with_attachments(prompt, [])
+    one = len(names) == 1
+    listed = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+    return (f"{prompt}\n\n{len(names)} attached file{'' if one else 's'} {'was' if one else 'were'} not given "
+            f"to you: {listed}. Nothing failed and sending {'it' if one else 'them'} again will not help: the "
+            "machine serving this chat does not open files in a restricted chat. Tell the user that, and ask "
+            "them to paste what you need as text, rather than answering as if you had seen "
+            f"{'it' if one else 'them'}.{files_not_sent(prompt, len(names))}")
+
+
 # How much of an unreadable frame a COMPOSER_NOT_VISIBLE failure records: the
 # bottom of the pane is where the composer (or whatever replaced it) is drawn.
 SCREEN_TAIL_ROWS = 25
@@ -1183,7 +1202,7 @@ def execute_chat_turn(cfg, client, runner_id: str, turn: dict, cancel_check=None
         # A caller's words never reach Claude Code with a live file mention: it
         # would read the file into the prompt with no tool call to confine.
         prompt = caller.neutralise_mentions(prompt)
-    prompt = prompt_with_attachments(prompt, *fetch_attachments(client, runner_id, turn))
+    prompt = prompt_with_files(client, runner_id, turn, prompt)
     # The envelope lands on disk for `who_is_asking` and the agent's skills; the
     # prompt itself is the person's words and stays as they wrote it (a caller's,
     # with its file mentions made inert).

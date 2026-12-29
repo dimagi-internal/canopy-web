@@ -7351,7 +7351,7 @@ def _unlink_or_rmtree(path: pathlib.Path) -> None:
         else:
             path.unlink(missing_ok=True)
     except OSError as exc:
-        _log(f"warn: sensitive-data mode: could not delete {path}: {exc}")
+        _log(f"warn: could not delete {path}: {type(exc).__name__}")
 
 
 def _sensitive_data_box_wide() -> list[pathlib.Path]:
@@ -10073,14 +10073,35 @@ def _sensitive_attachment_dir(cwd: pathlib.Path, turn_id: str) -> pathlib.Path:
     return pathlib.Path(cwd) / SENSITIVE_ATTACHMENT_DIRNAME / str(turn_id)
 
 
+#: A read-mode chat's files, `<this>/<turn id>/` (`canopy_runner.chat_files`). By runner: two may share a WORK_DIR.
+CHAT_FILES_ROOT = ATTACHMENT_DIR / "read-mode" / _attachment_name(RUNNER_NAME)
+
+
+def sweep_chat_files() -> None:
+    """At start: what a dead process's turns left goes. A turn this one adopted keeps its files (`_adopted_cleanup`)."""
+    root = CHAT_FILES_ROOT
+    for left in [root] if root.is_symlink() else list(root.glob("*")):
+        if left.name not in _ADOPTED:
+            _unlink_or_rmtree(left)
+
+
+def _save_private(dest: pathlib.Path, prefix: str, body: bytes, served_name: str) -> pathlib.Path:
+    """One downloaded file into `dest`, a turn's own owner-only directory."""
+    dest.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(dest, 0o700)
+    path = dest / f"{prefix}-{_attachment_name(served_name)}"
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as fh:
+        fh.write(body)
+    return path
+
+
 _DISPOSITION_NAME = re.compile(r'filename="([^"]*)"')
 
 
 def _download_attachment(runner_id: str, turn_id: str, aid: str) -> tuple[bytes, str]:
     """One attachment's bytes, and the name canopy-web gave it (Content-Disposition),
     fetched through the turn this box holds."""
-    url = (f"{BASE_URL}/api/harness/runners/{runner_id}/turns/{turn_id}"
-           f"/attachments/{aid}/content")
+    url = f"{BASE_URL}/api/harness/runners/{runner_id}/turns/{turn_id}/attachments/{aid}/content"
     req = urllib.request.Request(url, method="GET")
     req.add_header("Authorization", f"Bearer {_bearer()}")
     req.add_header("X-Canopy-Client", "canopy-cloud-runner")
@@ -10091,77 +10112,53 @@ def _download_attachment(runner_id: str, turn_id: str, aid: str) -> tuple[bytes,
     return body, (m.group(1) if m else "")
 
 
-def _fetch_sensitive_attachments(runner_id: str, turn: dict,
-                                 dest: pathlib.Path) -> tuple[list[pathlib.Path], list[str]]:
-    """A private conversation's files for this turn (`origin_ref.attachments`, ids
-    only), into `dest` — the turn's own directory, owner-only. canopy-web serves each
-    ONCE, to the box holding the turn, and deletes it as it does; the name comes with
-    the bytes and is never logged (a failure is logged by id). Returns (paths that
-    arrived, placeholders for those that did not)."""
-    refs = (turn.get("origin_ref") or {}).get("attachments") or []
-    turn_id = str(turn.get("id", ""))
+def _fetch_each(turn: dict, put, called) -> tuple[list[pathlib.Path], list[str]]:
+    """Every file `turn` names (`origin_ref.attachments`), numbered by its place, best effort: (what `put(n, ref)`
+    returned, `called(n, ref)` for each it could not). A failure is logged by the file's id, never its name."""
     paths: list[pathlib.Path] = []
     missing: list[str] = []
-    for n, ref in enumerate(refs, start=1):
-        aid = ref.get("id")
-        if not aid:
+    for n, ref in enumerate((turn.get("origin_ref") or {}).get("attachments") or [], start=1):
+        if not ref.get("id"):
             continue
         try:
-            body, served_name = _download_attachment(runner_id, turn_id, str(aid))
-            dest.mkdir(parents=True, exist_ok=True, mode=0o700)
-            os.chmod(dest, 0o700)
-            path = dest / f"{n}-{_attachment_name(served_name)}"
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(body)
+            paths.append(put(n, ref))
         except Exception as exc:  # noqa: BLE001 — one file must never crash the turn's worker
-            _log(f"turn {turn_id[:8]}: attachment {aid} could not be fetched "
-                 f"({type(exc).__name__}); continuing without it")
-            missing.append(f"attachment {n}")
-            continue
-        paths.append(path)
+            _log(f"turn {str(turn.get('id', ''))[:8]}: attachment {ref['id']} could not be fetched "
+                 f"({type(exc).__name__} {getattr(exc, 'code', '')}); continuing without it")
+            missing.append(called(n, ref))
     return paths, missing
+
+
+def _fetch_sensitive_attachments(runner_id: str, turn: dict, dest: pathlib.Path) -> tuple[list[pathlib.Path], list[str]]:
+    """A private conversation's files for this turn (`origin_ref.attachments`, ids
+    only), into `dest` — the turn's own directory, owner-only. canopy-web serves each
+    ONCE, to the box holding the turn, and deletes it as it does, so this needs nothing the clone
+    might lack. Returns (paths that arrived, placeholders for those that did not)."""
+    return _fetch_each(turn, lambda n, ref: _save_private(
+        dest, str(n), *_download_attachment(runner_id, str(turn.get("id", "")), str(ref["id"]))),
+        lambda n, _ref: f"attachment {n}")
 
 
 def _fetch_attachments(runner_id: str, turn: dict) -> tuple[list[pathlib.Path], list[str]]:
     """Download the files a person sent with this turn: (paths that arrived,
-    names that did not). The same contract as canopy_runner.execute.
-    fetch_attachments — this box used to ignore attachments altogether, so a
-    screenshot sent to a cloud-served chat simply never reached the agent.
-
-    Fetched through the turn (`/runners/{rid}/turns/{tid}/attachments/…`):
-    canopy-web serves them because this box holds the turn, not because its
-    owner can read the chat. Best-effort per file; a failure is named, never
-    silent."""
-    refs = (turn.get("origin_ref") or {}).get("attachments") or []
+    names that did not). The same contract as canopy_runner.execute.fetch_attachments.
+    Fetched through the turn: canopy-web serves them because this box holds the turn,
+    not because its owner can read the chat."""
     turn_id = str(turn.get("id", ""))
-    paths: list[pathlib.Path] = []
-    missing: list[str] = []
-    for n, ref in enumerate(refs, start=1):
-        aid = ref.get("id")
-        if not aid:
-            continue
+
+    def called(n: int, ref: dict) -> str:
         # Numbered by position, as canopy_runner.execute.fetch_attachments: two
         # pasted screenshots are both "image.png" and overwrote each other.
-        name = f"{n}-{_attachment_name(ref.get('filename', ''))}"
-        dest = ATTACHMENT_DIR / turn_id / name
-        url = (f"{BASE_URL}/api/harness/runners/{runner_id}/turns/{turn_id}"
-               f"/attachments/{aid}/content")
-        try:
-            req = urllib.request.Request(url, method="GET")
-            req.add_header("Authorization", f"Bearer {_bearer()}")
-            req.add_header("X-Canopy-Client", "canopy-cloud-runner")
-            req.add_header("User-Agent", f"canopy-cloud-runner host={socket.gethostname()}")
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                body = resp.read()
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(body)
-        except Exception as exc:  # noqa: BLE001 — one file must never crash the turn's worker
-            _log(f"turn {turn_id[:8]}: attachment {aid} could not be fetched ({exc}); continuing without it")
-            missing.append(name)
-            continue
-        paths.append(dest)
-    return paths, missing
+        return f"{n}-{_attachment_name(ref.get('filename', ''))}"
+
+    def put(n: int, ref: dict) -> pathlib.Path:
+        dest = ATTACHMENT_DIR / turn_id / called(n, ref)
+        body, _served_name = _download_attachment(runner_id, turn_id, str(ref["id"]))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(body)
+        return dest
+
+    return _fetch_each(turn, put, called)
 
 
 _ATTACHMENT_PLACEHOLDER = re.compile(r"\[(?:Image|File) #(\d+)\]")
@@ -10171,12 +10168,8 @@ def _attachment_lines(prompt: str, paths: list[pathlib.Path]) -> tuple[str, bool
     """Mirrors canopy_runner.execute.attachment_lines: each path led by the
     composer's "[Image #N]" when the message has one; the message is untouched."""
     placed = {m.group(1): m.group(0) for m in _ATTACHMENT_PLACEHOLDER.finditer(prompt or "")}
-    lines, any_placed = [], False
-    for p in paths:
-        token = placed.get(p.name.split("-", 1)[0])
-        any_placed = any_placed or bool(token)
-        lines.append(f"- {token} {p}" if token else f"- {p}")
-    return "\n".join(lines), any_placed
+    tokens = [placed.get(p.name.split("-", 1)[0]) for p in paths]
+    return "\n".join(f"- {t} {p}" if t else f"- {p}" for t, p in zip(tokens, paths)), any(tokens)
 
 
 def _files_not_sent(prompt: str, came: int) -> str:
@@ -10197,10 +10190,8 @@ def _files_not_sent(prompt: str, came: int) -> str:
 #: Why a confined turn's files were not handed over, for the agent to pass on. A
 #: turn that withholds files must not say they "could not be downloaded": that
 #: reads as a glitch worth retrying, so people re-sent the same CSVs over and over.
-WITHHELD_IN_THIS_CHAT = ("this kind of chat runs with restricted file access, so the files "
-                         "were not opened for you")
-WITHHELD_BY_THIS_BOX = ("the machine serving this chat cannot yet open files in a private "
-                        "conversation")
+WITHHELD_IN_THIS_CHAT = "this kind of chat runs with restricted file access, so the files were not opened for you"
+WITHHELD_BY_THIS_BOX = "the machine serving this chat cannot yet open files in a private conversation"
 
 
 def _with_attachments(prompt: str, paths: list[pathlib.Path], missing: list[str],
@@ -10212,27 +10203,39 @@ def _with_attachments(prompt: str, paths: list[pathlib.Path], missing: list[str]
     out = prompt
     if paths:
         lines, placed = _attachment_lines(prompt, paths)
-        noun = "file" if len(paths) == 1 else "files"
-        out = (f"{out}\n\nThe user attached the following {noun}. "
-               f"Read {'it' if len(paths) == 1 else 'them'} with the Read tool before replying:\n{lines}")
+        noun, them = ("file", "it") if len(paths) == 1 else ("files", "them")
+        out = f"{out}\n\nThe user attached the following {noun}. Read {them} with the Read tool before replying:\n{lines}"
         if placed:
             out += "\n([Image #N] in the message marks where the user placed that file.)"
     if missing:
+        one = len(missing) == 1
         names = ", ".join(missing[:10]) + (f" and {len(missing) - 10} more" if len(missing) > 10 else "")
-        out = (f"{out}\n\n{len(missing)} attached file{'' if len(missing) == 1 else 's'} could not be "
-               f"downloaded and {'is' if len(missing) == 1 else 'are'} not available to you: {names}. "
-               "Tell the user, rather than answering as if you had seen "
-               f"{'it' if len(missing) == 1 else 'them'}.")
+        out = (f"{out}\n\n{len(missing)} attached file{'' if one else 's'} could not be downloaded and "
+               f"{'is' if one else 'are'} not available to you: {names}. Tell the user, rather than answering "
+               f"as if you had seen {'it' if one else 'them'}.")
     if withheld:
         one = len(withheld) == 1
         names = ", ".join(withheld[:10]) + (f" and {len(withheld) - 10} more" if len(withheld) > 10 else "")
-        out = (f"{out}\n\n{len(withheld)} attached file{'' if one else 's'} "
-               f"{'was' if one else 'were'} not given to you: {names}. Nothing failed and "
-               f"sending {'it' if one else 'them'} again will not help: {why}. Tell the user "
-               "that, and ask them to paste what you need as text (a CSV's rows can be "
-               "pasted straight into the message), rather than answering as if you had seen "
-               f"{'it' if one else 'them'}.")
+        out = (f"{out}\n\n{len(withheld)} attached file{'' if one else 's'} {'was' if one else 'were'} not given to "
+               f"you: {names}. Nothing failed and sending {'it' if one else 'them'} again will not help: {why}. Tell "
+               "the user that, and ask them to paste what you need as text (a CSV's rows can be pasted straight "
+               f"into the message), rather than answering as if you had seen {'it' if one else 'them'}.")
     return out + _files_not_sent(prompt, len(paths) + len(missing) + len(withheld))
+
+
+def _confined_files(runner_id: str, turn: dict, prompt: str) -> tuple[str, list[pathlib.Path]]:
+    """A confined turn's prompt and the folder of files it may Read. It reads only its profile's paths, so files
+    are NAMED as withheld, never silently lost, but for those canopy-web lets a read-mode chat open."""
+    folder, refs = CHAT_FILES_ROOT / str(turn["id"]), (turn.get("origin_ref") or {}).get("attachments") or []
+    try:
+        from canopy_runner import chat_files  # noqa: PLC0415 — the clone's, as `native_permissions`
+    except ImportError:   # an older clone
+        return _with_attachments(prompt, [], [], [_attachment_name(r.get("filename", "")) for r in refs if r.get("id")]), []
+    return chat_files.hand_over(
+        {**turn, "chat_files": []} if SENSITIVE_DATA_MODE else turn, prompt, folder,
+        guard_opens=profiles_supported() >= ATTACHMENT_DIRS_GUARD_VERSION, name=_attachment_name, say=_with_attachments,
+        fetch=lambda aid, prefix: _save_private(folder, prefix, *_download_attachment(runner_id, str(turn["id"]), aid)),
+        forget=_unlink_or_rmtree, log=_log)
 
 
 def _chat_session_id(turn: dict) -> str:
@@ -18036,8 +18039,8 @@ def _confine(turn: dict, read_dirs=()) -> tuple[dict, str]:
     `answer-caller` skill reads first (`--caller <path>`), and the profile names
     it so the guard allows reading exactly that one file. `read_dirs` are where a
     private conversation's files for this turn were put: named as the profile's
-    `attachment_dirs`, which the guard lets Read open and nothing else — the
-    profile's own tools and read_paths are unchanged."""
+    `attachment_dirs`, which the guard lets Read open and nothing else (a read-mode chat's, `_confined_files`,
+    the same way) — the profile's own tools and read_paths are unchanged."""
     turn_id = str(turn["id"])
     cap = _confined_profile(turn)
     caller_path = CALLER_ROOT / f"{turn_id}.json"
@@ -18152,12 +18155,13 @@ def _lineage_env(turn: dict) -> dict:
     return out
 
 
-def _native_settings(turn: dict, cwd: pathlib.Path, caller_path: str) -> str | None:
+def _native_settings(turn: dict, cwd: pathlib.Path, caller_path: str, read_dirs=()) -> str | None:
     """A confined turn's profile as Claude Code's OWN permission rules, passed
     with `--settings` — the second layer under profile_guard (canopy_runner's
     `native_permissions` holds the translation and the reasoning). Best-effort:
     profile_guard is the fail-closed layer, so a missing module or an unwritable
-    file costs the second layer, never the turn — and says so."""
+    file costs the second layer, never the turn — and says so. `read_dirs`: the turn's own
+    folder of sent files, which `Read` may open too (`_confine`)."""
     try:
         from canopy_runner import native_permissions  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001
@@ -18173,6 +18177,7 @@ def _native_settings(turn: dict, cwd: pathlib.Path, caller_path: str) -> str | N
             cap, cwd=str(cwd), caller_path=caller_path, thread_id=tid,
             claude_projects=os.path.realpath(str(CLAUDE_PROJECTS_HOME)),
             caller_dir=os.path.realpath(str(CALLER_ROOT)))
+        doc["permissions"]["allow"] += [_abs_read_rule(d, "/**") for d in read_dirs]
         _write_private(path, doc)
     except Exception as exc:  # noqa: BLE001
         _log(f"warn: could not write the native permission layer ({exc}); profile_guard "
@@ -20284,6 +20289,7 @@ def _adopted_cleanup(turn_id: str, state: dict, *, keep_state: bool = False, ses
     remove_turn_env(str(turn_id))
     _remove_agent_token(str(turn_id))
     _remove_scoped_token(str(turn_id))
+    _unlink_or_rmtree(CHAT_FILES_ROOT / str(turn_id))
     if not keep_state:
         _drop_turn_state(turn_id)
 
@@ -20750,6 +20756,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
             try:
                 prompt = _confined_prompt(turn)
                 attachment_paths: list[pathlib.Path] = []
+                chat_dirs: list[pathlib.Path] = []
                 if conversation and cwd is not None and profiles_supported() < ATTACHMENT_DIRS_GUARD_VERSION:
                     # The installed guard cannot let the turn read them without widening
                     # its profile, so they are not fetched: named as not available.
@@ -20768,17 +20775,14 @@ def _run_turn(runner_id: str, turn: dict) -> None:
                     if attachment_paths:
                         _TURN_ENV.attachment_dir = att_dir
                 else:
-                    # Any other confined session reads only its profile's paths, so
-                    # the files are not fetched — but they are NAMED, never silently lost.
-                    withheld = [_attachment_name(r.get("filename", "")) for r in
-                                (turn.get("origin_ref") or {}).get("attachments") or [] if r.get("id")]
-                    prompt = _neutralise_mentions(_with_attachments(prompt, [], [], withheld))
+                    prompt, chat_dirs = _confined_files(runner_id, turn, prompt)
+                    prompt = _neutralise_mentions(prompt)
                 confine_env, caller_path = _confine(
-                    turn, read_dirs=[_sensitive_attachment_dir(cwd, str(turn_id))] if attachment_paths else ())
+                    turn, read_dirs=[_sensitive_attachment_dir(cwd, str(turn_id))] if attachment_paths else chat_dirs)
                 _TURN_ENV.extra = {**per_turn, **confine_env}
                 _TURN_ENV.settings = _native_settings(
                     turn, cwd if cwd is not None else pathlib.Path(WORK_DIR) / turn_id[:8],
-                    caller_path)
+                    caller_path, **({"read_dirs": chat_dirs} if chat_dirs else {}))
                 if prompt.startswith("/"):
                     first, sep, rest = prompt.partition("\n")
                     prompt = f"{first} --caller {caller_path}{sep}{rest}"
@@ -21034,6 +21038,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
                 gone, forget["confined"], keep=forget["keep"], attachments=forget["attachments"])
         except Exception as exc:  # noqa: BLE001 — the secrets below must still go
             _log(f"warn: sensitive-data cleanup for {str(turn_id)[:8]} failed: {exc}")
+        _unlink_or_rmtree(CHAT_FILES_ROOT / str(turn_id))
         try:
             # A learning run's turn keeps nothing of what it read on this box (canopy-web `harness.isolation`).
             _isolated_forget_turn(turn, forget["cwd"], gone)
@@ -21806,6 +21811,7 @@ def main() -> None:
         _log(f"sensitive-data mode: kept-conversation sweep failed at start ({exc})")
     _KEPT_STATE["at"] = time.time()
     sensitive_data_sweep_leftovers()
+    sweep_chat_files()
     if RUNNER_INSTANCE:
         # This runner's key was registered by canopy-pair; it has no instance role to enroll.
         enrollment = threading.Thread(target=lambda: None, daemon=True)

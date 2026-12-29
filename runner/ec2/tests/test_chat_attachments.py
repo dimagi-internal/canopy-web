@@ -36,6 +36,8 @@ class _Net:
 
 
 class _Resp(io.BytesIO):
+    headers: dict = {}
+
     def __enter__(self):
         return self
 

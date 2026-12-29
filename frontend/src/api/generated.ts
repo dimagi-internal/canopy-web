@@ -61846,6 +61846,24 @@ export interface components {
             readonly days?: readonly components["schemas"]["UsageDayIn"][];
         };
         /**
+         * ChatFileOut
+         * @description A file the asker sent in this chat that a read-mode turn's agent may open.
+         */
+        readonly ChatFileOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Filename */
+            readonly filename: string;
+            /**
+             * Earlier
+             * @default false
+             */
+            readonly earlier: boolean;
+        };
+        /**
          * ClaimDefinitionOut
          * @description Where the turn's agent definition lives (`harness.stored_agents`).
          */
@@ -62109,6 +62127,11 @@ export interface components {
              */
             readonly isolated: boolean;
             readonly definition?: components["schemas"]["ClaimDefinitionOut"] | null;
+            /**
+             * Chat Files
+             * @default []
+             */
+            readonly chat_files: readonly components["schemas"]["ChatFileOut"][];
             /**
              * Late Clones
              * @default []
