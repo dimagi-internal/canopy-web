@@ -11,9 +11,18 @@ import pytest
 
 from ._source import iter_app_sources
 
-LINKS = {"chat_session": "session", "canopy_session": "session",
-         "chat_session_id": "id", "canopy_session_id": "id"}
+LINKS = {"chat_session", "canopy_session", "chat_session_id", "canopy_session_id"}
 HOME = "apps/harness/models/turn.py"   # the property itself
+
+
+def _link(node) -> tuple[str, str] | None:
+    """`(whose, which)` when `node` reads one of a turn's two links: `x.chat_session`, `getattr(x, "chat_session", None)`."""
+    if isinstance(node, ast.Attribute) and node.attr in LINKS:
+        return ast.dump(node.value), node.attr
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr"
+            and len(node.args) > 1 and isinstance(node.args[1], ast.Constant) and node.args[1].value in LINKS):
+        return ast.dump(node.args[0]), node.args[1].value
+    return None
 
 
 def picks_by_hand(tree) -> list[int]:
@@ -27,7 +36,7 @@ def picks_by_hand(tree) -> list[int]:
             sides = [node.body, node.orelse]
         else:
             continue
-        found = {(ast.dump(s.value), s.attr) for s in sides if isinstance(s, ast.Attribute) and s.attr in LINKS}
+        found = {link for s in sides if (link := _link(s)) is not None}
         for owner in {o for o, _ in found}:
             attrs = {a.removesuffix("_id") for o, a in found if o == owner}
             if len(attrs) == 2:
@@ -40,6 +49,7 @@ def picks_by_hand(tree) -> list[int]:
     ("s = t.canopy_session_id or t.chat_session_id", True),
     ("s = t.chat_session if t.chat_session_id else t.canopy_session", True),
     ("s = t.canopy_session_id if t.canopy_session_id in wanted else t.chat_session_id", False),
+    ('s = getattr(t, "chat_session", None) or getattr(t, "canopy_session", None)', True),
     ("s = t.home_session", False),
     ("s = t.chat_session or other.canopy_session", False),
 ])

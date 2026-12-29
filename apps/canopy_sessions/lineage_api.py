@@ -199,7 +199,7 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
     """
     session = None
     if payload.turn_id:
-        if access.own_turn_awaits_session(request.user, payload.turn_id):
+        if not payload.session_id and access.own_turn_awaits_session(request.user, payload.turn_id):
             raise HttpError(409, NOT_LINKED_YET)
         session = access.own_handback_session(request.user, payload.turn_id)
     if session is None:
@@ -455,7 +455,8 @@ def _managed_child_of(user, *, turn_id: str, session_id: str):
         if child is None or child.ownership != ownership.MANAGED:
             return None
         runs_as = turn.acting_agent
-        if not ((runs_as is not None and runs_as.pk == agent.pk) or child.owner_agent_id == agent.pk):
+        works_it = runs_as is not None and runs_as.pk == agent.pk and child.agent_id in (None, agent.pk)
+        if not (works_it or child.owner_agent_id == agent.pk):
             return None
     elif session_id:
         try:

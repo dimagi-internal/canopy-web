@@ -307,8 +307,11 @@ def close_quiet(*, dry_run: bool, session_ids=None, workspace_slugs=None, actor=
 def candidates_q() -> Q:
     """An open session, not yet decided (or settled once and reopened since), not bound to a Slack thread and not a
     learning run's own conversation nor one waiting for a pull request (`pr_watches`), that either answers to nobody and
-    was unattended or is mail its agent finished answering, or is set to close when finished (`close_policy`). One settle handed to a person is a candidate again only once it was set anew after that."""
-    unattended = answers_to_nobody_q() & (staleness.unattended_q() | staleness.answered_mail_q())
+    was unattended or is mail its agent finished answering, or is set to close when finished (`close_policy`).
+    Not one somebody reopened after a settle, until a turn has run in it. One settle handed to a person is a candidate again only once it was set anew after that."""
+    ran_since = Exists(staleness.driving_turns().filter(created_at__gt=OuterRef("reaped_at")))
+    unattended = (answers_to_nobody_q() & (staleness.unattended_q() | staleness.answered_mail_q())
+                  & (Q(reaped_at__isnull=True) | Q(ran_since)))
     set_anew = Q(ownership=ownership.HANDOFF) & Q(reaped_at__lt=F("close_when_finished_at"))
     closes = Q(close_when_finished=True) & (Q(ownership__in=("", ownership.OWN)) | set_anew)
     return (~Q(status=Session.ARCHIVED) & ~blocked.unanswered_q() & (Q(reap_state="") | Q(reap_state=ownership.SETTLED))
@@ -334,6 +337,8 @@ def _why_not(session: Session) -> str:
         return "waiting for a pull request: canopy starts its next turn when that is over"
     if session.reap_state:
         return f"already decided: {session.reap_state}"
+    if session.reaped_at and not staleness.driving_turns_of(session).filter(created_at__gt=session.reaped_at).exists():
+        return "reopened since it was settled, and no turn has run in it"
     return ("not unattended: a person's conversation or work, or not run in auto mode (mail closes once its agent "
             "answered it in auto mode and said `finished`, unless a person has written in the session)")
 

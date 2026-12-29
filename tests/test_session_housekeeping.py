@@ -433,7 +433,7 @@ def test_new_mail_reopens_a_settled_work_session(w):
     housekeeping.settle(dry_run=False)
     s.refresh_from_db()
     assert s.status == Session.ARCHIVED
-    mail = Turn.objects.create(agent=w["hal"], origin=Turn.ORIGIN_EMAIL, prompt="re:", status=Turn.RUNNING,
+    mail = Turn.objects.create(agent=w["hal"], canopy_session=s, origin=Turn.ORIGIN_EMAIL, prompt="re:", status=Turn.RUNNING,
                                idempotency_key=uuid.uuid4().hex)
     session_sync._reopen_for_mail(mail, s)
     s.refresh_from_db()

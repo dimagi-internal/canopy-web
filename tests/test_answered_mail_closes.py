@@ -14,7 +14,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.canopy_sessions import housekeeping, ownership
+from apps.canopy_sessions import control, housekeeping, ownership
 from apps.canopy_sessions.models import Message, Session
 from apps.harness import mail_anchor, session_sync
 from apps.harness.models import Runner, Turn
@@ -31,6 +31,10 @@ def _settle_on(settings):
     settings.SESSION_SETTLE_ENABLED = True
 
 THREAD = "1a2c32b76bdb2426"
+PROMPT = f"/ada:turn --thread {THREAD}"
+#: That prompt as Claude Code writes it in the transcript.
+AS_LOGGED = ("<command-message>ada:turn</command-message>\n<command-name>/ada:turn</command-name>\n"
+             f"<command-args>--thread {THREAD}</command-args>")
 HANDBACK = "/api/canopy-sessions/lineage/handback"
 
 
@@ -55,11 +59,11 @@ def mail():
     return w
 
 
-def _turn(w, name="m1", *, mode="auto"):
-    return Turn.objects.create(
-        chat_session=w.anchor, origin=Turn.ORIGIN_EMAIL, idempotency_key=name, status=Turn.RUNNING, turn_mode=mode,
+def _turn(w, name="m1", *, mode="auto", **fields):
+    return Turn.objects.create(**{**dict(
+        chat_session=w.anchor, origin=Turn.ORIGIN_EMAIL, idempotency_key=name, prompt=PROMPT, status=Turn.RUNNING, turn_mode=mode,
         claimed_by=w.box, claimed_at=timezone.now(), initiator_kind="user", initiator_user=w.jj,
-        origin_ref={"thread_id": THREAD})
+        origin_ref={"thread_id": THREAD}), **fields})
 
 
 def _record(w, turn):
@@ -75,8 +79,15 @@ def _say(w, turn, kind="finished"):
 
 def _reply(work, text="Live and sent."):
     at = work.messages.count()
-    Message.objects.create(session=work, role=Message.USER, plaintext="/ada:turn", turn_index=at)
+    Message.objects.create(session=work, role=Message.USER, plaintext=AS_LOGGED, typed=True, turn_index=at)
     Message.objects.create(session=work, role=Message.ASSISTANT, plaintext=text, turn_index=at + 1)
+
+
+def _verdict(w, session):
+    c = Client()
+    c.force_login(w.jj)
+    [row] = [r for r in c.get("/api/canopy-sessions/", {"reply": "true"}).json() if r["id"] == str(session.pk)]
+    return row["attention"]
 
 
 def _end(capture, turn):
@@ -120,9 +131,32 @@ def test_new_mail_reopens_it_and_the_old_finished_does_not_close_it_again(mail, 
     second = _turn(mail, "m2")
     assert _record(mail, second).pk == work.pk
     assert _status(work) == Session.ACTIVE
-    _reply(work, "Looked again.")
-    _end(django_capture_on_commit_callbacks, second)     # said nothing this time
+    assert _say(mail, second, "asks").status_code == 200
+    _reply(work, "Which of the two boxes do you mean?")
+    _end(django_capture_on_commit_callbacks, second)
     assert _status(work) == Session.ACTIVE
+    # The settle of the first email says nothing of this one: its question is the person's to see.
+    verdict = _verdict(mail, work)
+    assert (verdict["move"], verdict["qualifier"]) == ("yours", "asks")
+
+
+def test_a_session_its_person_reopened_stays_open_until_it_is_worked_in_again(mail, django_capture_on_commit_callbacks):
+    first = _turn(mail)
+    work = _record(mail, first)
+    _say(mail, first)
+    _reply(work)
+    _end(django_capture_on_commit_callbacks, first)
+    work.refresh_from_db()
+    assert control.unarchive_session(work, user=mail.jj)
+    assert housekeeping.settle_tick() == [] and _status(work) == Session.ACTIVE
+    assert _verdict(mail, work)["move"] == "yours"
+
+    second = _turn(mail, "m2")
+    _record(mail, second)
+    _say(mail, second)
+    _reply(work)
+    _end(django_capture_on_commit_callbacks, second)
+    assert _status(work) == Session.ARCHIVED
 
 
 def test_a_mark_before_the_session_is_known_is_told_to_try_again(mail):
@@ -154,6 +188,16 @@ def _child(w, work, turn):
                            ownership=ownership.MANAGED)
 
 
+def _typed(w, work, turn):
+    Message.objects.create(session=work, role=Message.USER, plaintext="also look at the other box", typed=True,
+                           turn_index=50)
+    Message.objects.create(session=work, role=Message.ASSISTANT, plaintext="Looked: it is fine.", turn_index=51)
+
+
+def _more_mail(w, work, turn):
+    _turn(w, "waiting", status=Turn.QUEUED, claimed_by=None, claimed_at=None)
+
+
 def _keep_open(w, work, turn):
     Session.objects.filter(pk=work.pk).update(close_when_finished=False)
 
@@ -164,9 +208,12 @@ def _keep_open(w, work, turn):
     ("finished", "Live and sent. Shall I roll it out everywhere?", "auto", None),
     ("finished", "The draft is ready.", "manual", None),
     ("finished", "Live and sent.", "auto", _chatted),
+    ("finished", "Live and sent.", "auto", _typed),
+    ("finished", "Live and sent.", "auto", _more_mail),
     ("finished", "Live and sent.", "auto", _child),
     ("finished", "Live and sent.", "auto", _keep_open),
-], ids=["said-nothing", "asks", "finished-with-a-question", "manual", "person-chatted", "child-at-work", "set-open"])
+], ids=["said-nothing", "asks", "finished-with-a-question", "manual", "person-chatted", "person-typed", "more-mail",
+        "child-at-work", "set-open"])
 def test_what_keeps_an_emailed_session_open(mail, django_capture_on_commit_callbacks, said, words, mode, also):
     turn = _turn(mail, mode=mode)
     work = _record(mail, turn)
