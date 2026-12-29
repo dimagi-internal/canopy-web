@@ -493,7 +493,8 @@ def get_workspace_app(request: HttpRequest, workspace: str, key: str, draft: int
                       practice: int | None = None, code: str | None = None) -> InstallationOut:
     """`draft=<id>` describes that draft's test copy instead (maintainers). `code=<page slug>` sends
     only that page's code (the app's first page's, when it names none of yours) and leaves the
-    manifest out: every other page is listed with `code_left_out`. Without it, everything is sent."""
+    manifest out: every other page is listed with `code_left_out`. Without it, everything is sent; a tool's
+    answer too long to arrive leaves every page's code and the manifest out, and says so."""
     inst = _installation(request, workspace, key, guest_ok=True)
     try:
         app = _out(request, inst, _space(request, inst, draft, practice))

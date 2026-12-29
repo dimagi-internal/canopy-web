@@ -722,8 +722,7 @@ class TurnMessageOut(Schema):
 
 class TurnMessagesOut(Schema):
     messages: list[TurnMessageOut]
-    #: The view stopped at services.TRANSCRIPT_VIEW_MAX_MESSAGES; the raw
-    #: transcript route has the rest.
+    #: The view stopped at services.TRANSCRIPT_VIEW_MAX_MESSAGES: `after` the last `turn_index` reads on.
     truncated: bool
     #: Why `messages` is empty and where to read instead; "" when it is not.
     note: str = ""
