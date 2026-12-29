@@ -182,7 +182,7 @@ def doc_readers(files: Iterable[str]) -> dict[str, list[str]]:
 
 def _packages(files: Iterable[str]) -> list[re.Pattern[str]]:
     """How code imports each shared package whose own code changed."""
-    names = {m[1] for f in files if (m := re.match(r"(?:packages|sdk)/(?:[^/]+/)(?:src/)?(\w+)/(?!.*(?:^|/)tests/).+\.py$", f))}
+    names = {m[1] for f in files if (m := re.match(r"(?:packages|sdk|runner)/(?:[^/]+/)(?:src/)?(\w+)/(?!.*(?:^|/)tests/).+\.py$", f))}
     return [re.compile(rf"^\s*(?:from|import) {name}\b", re.M) for name in sorted(names - {"tests"})]
 
 
@@ -226,11 +226,11 @@ def about(files: Iterable[str]) -> dict[str, float]:
         if is_doc(f) or "/migrations/" in f or re.search(r"(^|/)tests/", f):
             continue
         name = f.rpartition("/")[2]
-        groups = [[t for t in tests if name in _text(t) and _reads(t, f)]]
+        own = "/".join(f.split("/")[:2]) + "/tests/"
+        groups = [[t for t in tests if name in _text(t) and _reads(t, f)], [t for t in tests if t.startswith(own)]]
         if re.fullmatch(r"(?:apps|config)/.+\.py", f):
             module = f.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
-            own = "/".join(f.split("/")[:2]) + "/tests/"
-            groups += [[t for t in tests if module in _modules(t)], [t for t in tests if t.startswith(own)],
+            groups += [[t for t in tests if module in _modules(t)],
                        *([t for t in tests if route.search(_text(t))] for route in _routes(f))]
         for group in groups:
             for test in group:

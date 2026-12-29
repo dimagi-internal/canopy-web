@@ -156,12 +156,16 @@ def test_a_shared_package_also_runs_the_suites_and_tests_that_import_it():
     assert {"packages/canopy_transcript", "runner/canopy_runner", "runner/ec2"} <= set(ci_scope.suites_of(changed))
     assert "tests/test_runner_signed_out.py" in ci_scope.about(changed)
     assert ci_scope.suites_of(["packages/canopy_transcript/tests/test_x.py"]) == ["packages/canopy_transcript"]
+    # The runner's own parts are shared too.
+    assert "runner/ec2" in ci_scope.suites_of(["runner/canopy_acp/canopy_acp/client.py"])
+    assert "tests/test_slash_commands.py" in ci_scope.about(["runner/canopy_runner/canopy_runner/slash_commands.py"])
 
 
 @pytest.mark.parametrize("changed, test", [
     ("apps/harness/sole_holdings.py", "tests/test_sole_holdings.py"),
     ("apps/workspace_apps/services.py", "apps/workspace_apps/tests/test_workspace_apps_setup.py"),
     ("frontend/src/guide/surfaces.ts", "apps/products/tests/test_canopy.py"),
+    ("apps/tokens/templates/tokens/cli_authorize.html", "apps/tokens/tests/test_cli_authorize.py"),
 ])
 def test_a_test_is_about_the_module_the_app_or_the_file_it_names(changed, test):
     assert test in ci_scope.about([changed])
