@@ -73,6 +73,11 @@ def _turns(inv: FailureInvestigation) -> list[Turn]:
     return [by_id[i] for i in ids if i in by_id]
 
 
+def written_by_canopy(inv: FailureInvestigation) -> bool:
+    """`sample_note` is canopy's or a product's own words, so it quotes no conversation."""
+    return inv.is_product or (inv.normalized_note or "").startswith(tuple(_TROUBLED))
+
+
 def _kind(inv: FailureInvestigation, turns: list[Turn]) -> tuple[str, str]:
     if inv.is_product:
         return "product", inv.sample_note

@@ -121,17 +121,25 @@ def test_an_agent_that_would_not_answer_the_person_whole_is_not_offered(w):
         fixes.chosen(w["finding"], w["alice"], "otto")
 
 
-def test_asking_an_agent_gives_it_no_say_over_the_finding(w):
-    """One that manages learning there is told to close the finding; any other is told to report, and cannot."""
+def test_an_agent_asked_to_fix_it_closes_it_and_one_asked_to_check_only_if_it_manages_learning(w):
+    """otto manages no learning: sent to fix it, it is told to mark it done and nothing more; asked to check, to report."""
     _agent(w, "otto", w["ws"])
     _agent(w, "root", w["ws"], WorkspaceMembership.ADMIN)
     otto, root = (_as(w["owner"]).get(_url(w, f"?agent={s}")).json() for s in ("otto", "root"))
-    for words in (otto["brief"], otto["check"]["brief"]):
-        assert "set_output_status" not in words and "to mark it done" in words
-    for words in (otto["what_happens"], otto["check"]["what_happens"]):
-        assert "so you can mark it done" in words
-    assert f"set finding {w['finding'].pk} to `done`" in root["brief"]
-    assert "set_output_status" in root["check"]["brief"] and "marks this finding done" in root["what_happens"]
+    for asked in (otto, root):
+        assert f"set finding {w['finding'].pk} to `done`" in asked["brief"]
+        assert "marks this finding done" in asked["what_happens"]
+    assert "change nothing else about it" in otto["brief"] and "evidence included" in root["brief"]
+    assert "set_output_status" not in otto["check"]["brief"] and "to mark it done" in otto["check"]["brief"]
+    assert "so you can mark it done" in otto["check"]["what_happens"]
+    assert "set_output_status" in root["check"]["brief"]
+
+
+def test_an_agent_outside_the_findings_workspace_reports_back(w):
+    team = Workspace.objects.create(slug="acme-team", display_name="Team", parent=w["ws"], created_by=w["owner"])
+    _agent(w, "otto", team)
+    otto = _as(w["owner"]).get(_url(w, "?agent=otto")).json()
+    assert "set_output_status" not in otto["brief"] and "so you can mark it done" in otto["what_happens"]
 
 
 def test_a_check_changes_nothing_and_leaves_the_finding_open(w):

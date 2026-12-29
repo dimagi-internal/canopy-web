@@ -61,6 +61,13 @@ class ClosingFields(Schema):
     close_when_finished: bool | None = None
 
 
+class FixesIn(Schema):
+    """The one record a dispatch is sent to fix (apps/harness/sent_to_fix.py)."""
+
+    kind: Literal["finding", "investigation"]
+    id: int = Field(ge=1)
+
+
 class TurnIn(OwnershipFields, ClosingFields):
     # Exactly one of agent_slug / project. Enforced in the view (422) rather than
     # by a validator so the error matches the rest of the harness's shape.
@@ -106,6 +113,8 @@ class TurnIn(OwnershipFields, ClosingFields):
     # envelope say so; it runs `auto` when they may grant it, unless `turn_mode` asks manual; and
     # the parent session lists it.
     approved: str | None = Field(default=None, max_length=300)
+    # The record this turn is sent to fix. The caller must be able to manage it (else 403 or 404).
+    fixes: FixesIn | None = None
 
     _norm_origin = field_validator("origin")(staticmethod(normalize_origin))
 

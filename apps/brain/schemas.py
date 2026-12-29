@@ -282,6 +282,9 @@ class BrainOutputOut(StrictModel):
     about: str = Field("", description="The name of the project, learning group or agent it is about; empty for canopy "
                        "as a whole.")
     may_set_status: bool = Field(False, description="Whether you may change its status, or restate it.")
+    sent_to_fix: bool = Field(False, description="You are the agent sent to fix it, in this turn: you may set it `done` "
+                              "with its proof, and nothing else. `body.evidence` then holds only quotes from sessions "
+                              "you may read, and `body.evidence_withheld` counts the rest.")
     fixer: BrainOutputAgent | None = Field(None, description="The agent asked unless you choose another: its "
                                            "learner's operator.")
     may_request_fix: bool = Field(False, description="Whether you may ask an agent to fix or check it (`/fix`): the "

@@ -1,0 +1,29 @@
+"""The record a turn was dispatched to fix."""
+from __future__ import annotations
+
+from django.conf import settings
+from django.db import models
+
+from .turn import Turn
+
+
+class SentToFix(models.Model):
+    """`turn` was dispatched to fix ONE record, by someone who may manage it. Written by canopy as the turn is made
+    (`sent_to_fix.check`, `services.enqueue_turn`) and by nothing else; what it opens is `sent_to_fix`'s docstring."""
+
+    FINDING, INVESTIGATION = "finding", "investigation"
+    KINDS = [(FINDING, "A learning finding"), (INVESTIGATION, "A failure investigation")]
+
+    turn = models.OneToOneField(Turn, on_delete=models.CASCADE, related_name="sent_to_fix")
+    kind = models.CharField(max_length=16, choices=KINDS)
+    #: The finding's or the investigation's id. Not a foreign key: findings live in an app above this one.
+    record_id = models.PositiveBigIntegerField()
+    #: The login that dispatched it, a person's or an agent's: it must still be able to manage the record at each use.
+    sent_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    #: The person who answers for the dispatch, when one does (a finding's always has one).
+    answers_for = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE,
+                                    related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"sent-to-fix:{self.kind}:{self.record_id}"

@@ -177,6 +177,7 @@ def enqueue_turn(
     closing=None,
     continues: Turn | None = None,
     dispatch_approval: dict | None = None,
+    fixes=None,
 ) -> tuple[Turn, bool]:
     """Queued turns stack freely — the executing-turn index never blocks intake
     (new turns are born `queued`, which the index does not cover).
@@ -205,6 +206,9 @@ def enqueue_turn(
 
     `dispatch_approval`: the person's yes this dispatch carries, already checked by the
     caller (`dispatch_approval.check`). Never taken from `origin_ref`.
+
+    `fixes` (`sent_to_fix.Assignment`): the one record this dispatch is sent to fix, already checked by the
+    caller (`sent_to_fix.check`).
 
     `ownership` (`session_ownership.Declared`) is what the session a runner makes for it is
     born with (`canopy_sessions.ownership.adopt_from_turn`). Every caller whose turn opens a
@@ -403,6 +407,8 @@ def enqueue_turn(
                 # (`clis.refusal`); blank lets the claim pick from the agent's list.
                 requested_cli=requested_cli,
             )
+            if fixes is not None:
+                fixes.record(turn)
             if session is not None:
                 # A turn started from a sensitive turn or conversation makes the
                 # conversation it joins sensitive before anything of it lands

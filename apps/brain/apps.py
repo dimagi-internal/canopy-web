@@ -33,6 +33,12 @@ class BrainConfig(AppConfig):
         from . import fix_done  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
 
         close_policy.register(fix_done.WORK, fix_done.outcome)
+        # A dispatch may name the finding its agent is sent to fix.
+        from apps.harness import sent_to_fix  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        from . import fixer  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        sent_to_fix.register("finding", fixer.sender)
         # A person's record of what was read of their words, and of what they agreed to, outlives the event log's
         # pruning: the disclosure summary is recomputed from the reads, and the cascade asks who ever agreed.
         from apps.events import services as events  # noqa: PLC0415 — ready(): wiring after the app registry is loaded

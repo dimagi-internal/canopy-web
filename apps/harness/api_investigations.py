@@ -12,7 +12,8 @@ alert to them, the one notification). Every route is an MCP tool by generation
 
 Who: the workspace's log readers (admins and up — it is turn content), the
 debugger agent's admins, and the debugger's own canopy login
-(`auto_debug.can_handle`). Anyone else gets the uniform 404.
+(`auto_debug.can_handle`). An agent one of them dispatched to fix one investigation reads and resolves that one, inside
+that turn (`investigation_fixer`). Anyone else gets the uniform 404.
 """
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ from apps.canopy_sessions import faults
 from apps.canopy_sessions.models import Session
 from apps.workspaces import services as wsvc
 
-from . import auto_debug, own_release
+from . import auto_debug, investigation_fixer, own_release
 from .alerts import left_over
 from . import investigation_view as investigation_view_mod
 from .models import FailureInvestigation, Turn
@@ -64,6 +65,17 @@ def _investigation_or_404(request: HttpRequest, investigation_id: int) -> Failur
     return inv
 
 
+def _readable_or_404(request: HttpRequest, investigation_id: int) -> tuple[FailureInvestigation, bool]:
+    """The investigation, and whether the caller has it only as the agent sent to fix it."""
+    try:
+        return _investigation_or_404(request, investigation_id), False
+    except HttpError:
+        inv = FailureInvestigation.objects.filter(pk=investigation_id).first()
+        if not investigation_fixer.was_sent(request, inv):
+            raise
+        return inv, True
+
+
 @router.get("/", response=Page[FailureInvestigationOut],
             summary="List failure investigations")
 @gate("logs.read", "agent-admin")  # log readers, the debugger agent's admins, or the debugger's own login (Agent.user)
@@ -83,7 +95,7 @@ def list_failure_investigations(request: HttpRequest, status: InvestigationStatu
 
 @router.get("/{investigation_id}", response=FailureInvestigationDetailOut,
             summary="Get one failure investigation")
-@gate("logs.read", "agent-admin")
+@gate("logs.read", "agent-admin")  # or the agent sent to fix it, in that turn (investigation_fixer)
 def get_failure_investigation(request: HttpRequest, investigation_id: int):
     """One investigation: the normalized failure, its latest raw note, the recent
     failed turns, the agents and runners it hit, and its debug turn.
@@ -92,10 +104,13 @@ def get_failure_investigation(request: HttpRequest, investigation_id: int):
     caller, profile, mode and runner it was: metadata, never content. Those turns'
     own routes stay behind the chat ACL (a private chat is its people's), so this
     is how the people who debug a failure can still tell one kind of turn from
-    another."""
-    inv = _investigation_or_404(request, investigation_id)
+    another.
+
+    An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) reads it inside that turn; `sample_note`, the raw
+    note, is withheld from it unless it may read the turn it came from."""
+    inv, sent = _readable_or_404(request, investigation_id)
     inv.failed_turns = _failed_turns(inv)
-    return inv
+    return investigation_fixer.shown(request.user, inv) if sent else inv
 
 
 @router.get("/{investigation_id}/view", response=InvestigationViewOut,
@@ -184,7 +199,7 @@ def _refuse_not_live(resolved: list[FailureInvestigation], number: str) -> None:
 
 @router.post("/{investigation_id}/resolve", response=FailureInvestigationOut,
              summary="Resolve a failure investigation")
-@gate("logs.read", "agent-admin", kind="content")
+@gate("logs.read", "agent-admin", kind="content")  # or the agent sent to fix it, in that turn (investigation_fixer)
 def resolve_failure_investigation(request: HttpRequest, investigation_id: int,
                                   payload: ResolveInvestigationIn):
     """Mark the failure fixed, saying what was wrong and what changed. That closes
@@ -200,8 +215,14 @@ def resolve_failure_investigation(request: HttpRequest, investigation_id: int,
     An agent also says what the fix leaves broken for someone in `still_broken` ("" for nothing): that person gets it
     as an alert of their own, and the failure is still resolved. It may not resolve with a `pr` that is not merged
     (409): merge it and put it live first, or hand it off. For canopy-web's own `pr`, live is checked: 409 while what is
-    running does not have it (a runner fix with its `fix_commit` is kept as pending deploy instead)."""
-    same_cause = [_investigation_or_404(request, pk) for pk in dict.fromkeys([investigation_id, *payload.also])]
+    running does not have it (a runner fix with its `fix_commit` is kept as pending deploy instead).
+
+    An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) resolves it inside that turn by the same rules, while
+    it is not resolved yet (409), and never another in `also` (404)."""
+    found = [_readable_or_404(request, pk) for pk in dict.fromkeys([investigation_id, *payload.also])]
+    same_cause, sent = [inv for inv, _ in found], found[0][1]
+    if sent and same_cause[0].status in (FailureInvestigation.RESOLVED, FailureInvestigation.PENDING_DEPLOY):
+        raise HttpError(409, f"investigation {investigation_id} is already resolved")
     left = (payload.still_broken or "").strip()
     try:
         not_live = ""
@@ -218,7 +239,7 @@ def resolve_failure_investigation(request: HttpRequest, investigation_id: int,
                                            fix_committed_at=payload.fix_committed_at,
                                            pr=payload.pr, merged=payload.merged) for inv in same_cause]
             _refuse_not_live(resolved, not_live)
-            return resolved[0]
+            return investigation_fixer.shown(request.user, resolved[0]) if sent else resolved[0]
     except ValueError as exc:
         raise HttpError(409, str(exc)) from exc
 

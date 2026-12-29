@@ -20374,6 +20374,11 @@ export interface paths {
          *     line is not manual-only); anything else is a 403 saying why. The turn records it,
          *     its brief and caller envelope state it, and it runs `auto` when they may grant that.
          *
+         *     `fixes` names the one record this turn is sent to fix, `{"kind": "finding" | "investigation", "id": n}`: inside
+         *     that turn the agent may open it (`get_output`, `get_failure_investigation`) and mark it fixed (`set_output_status`
+         *     with `done`, `resolve_failure_investigation`), with the proof asked of any agent, and nothing else. You must be able
+         *     to manage the record yourself (else 403 or 404), and the agent must be a member of its workspace (422).
+         *
          *     `also_open` in the answer lists this agent's open work on the same pull request, issue
          *     or board task that you may read: send to that session instead and cancel this turn
          *     (`POST /turns/{id}/cancel`), or tell each of the other.
@@ -20938,6 +20943,9 @@ export interface paths {
          *     own routes stay behind the chat ACL (a private chat is its people's), so this
          *     is how the people who debug a failure can still tell one kind of turn from
          *     another.
+         *
+         *     An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) reads it inside that turn; `sample_note`, the raw
+         *     note, is withheld from it unless it may read the turn it came from.
          */
         readonly get: operations["get_failure_investigation"];
         readonly put?: never;
@@ -21000,6 +21008,9 @@ export interface paths {
          *     as an alert of their own, and the failure is still resolved. It may not resolve with a `pr` that is not merged
          *     (409): merge it and put it live first, or hand it off. For canopy-web's own `pr`, live is checked: 409 while what is
          *     running does not have it (a runner fix with its `fix_commit` is kept as pending deploy instead).
+         *
+         *     An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) resolves it inside that turn by the same rules, while
+         *     it is not resolved yet (409), and never another in `also` (404).
          */
         readonly post: operations["resolve_failure_investigation"];
         readonly delete?: never;
@@ -25907,7 +25918,9 @@ export interface paths {
          * One thing learning produced, whole
          * @description One learning output you may read, evidence included, by the rule of the list (`list_outputs`). Not for a
          *     learning run's own turn, which works from what its context gives of each finding (403), nor for an agent that
-         *     could see nothing, which is told why (403), as in the list.
+         *     could see nothing, which is told why (403), as in the list. An agent sent to fix this one finding (`enqueue_turn`'s
+         *     `fixes`, or a person's `ask_output_fix`) reads it inside that turn (`sent_to_fix`), with only the quotes from
+         *     sessions it may read.
          */
         readonly get: operations["get_output"];
         readonly put?: never;
@@ -26076,6 +26089,8 @@ export interface paths {
          *     back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
          *     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
          *     Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`).
+         *     An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
+         *     from open or accepted, inside that turn, with the same proof; any other status is refused (403).
          */
         readonly post: operations["set_output_status"];
         readonly delete?: never;
@@ -55355,6 +55370,12 @@ export interface components {
              * @default false
              */
             readonly may_set_status: boolean;
+            /**
+             * Sent To Fix
+             * @description You are the agent sent to fix it, in this turn: you may set it `done` with its proof, and nothing else. `body.evidence` then holds only quotes from sessions you may read, and `body.evidence_withheld` counts the rest.
+             * @default false
+             */
+            readonly sent_to_fix: boolean;
             /** @description The agent asked unless you choose another: its learner's operator. */
             readonly fixer?: components["schemas"]["BrainOutputAgent"] | null;
             /**
@@ -63754,6 +63775,19 @@ export interface components {
              */
             readonly also_open: readonly components["schemas"]["AlsoOpenOut"][];
         };
+        /**
+         * FixesIn
+         * @description The one record a dispatch is sent to fix (apps/harness/sent_to_fix.py).
+         */
+        readonly FixesIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "finding" | "investigation";
+            /** Id */
+            readonly id: number;
+        };
         /** TurnIn */
         readonly TurnIn: {
             /** Close When Finished */
@@ -63812,6 +63846,7 @@ export interface components {
             readonly reads_for?: string | null;
             /** Approved */
             readonly approved?: string | null;
+            readonly fixes?: components["schemas"]["FixesIn"] | null;
         };
         /** TurnOut */
         readonly TurnOut: {

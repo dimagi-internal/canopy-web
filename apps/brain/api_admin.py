@@ -25,6 +25,7 @@ from apps.workspaces.gates import require as require_role
 from apps.workspaces.links import scoped_url
 
 from . import actor as actor_mod
+from . import fixer as fixer_mod
 from . import (
     audits,
     autonomy,
@@ -320,11 +321,13 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
 
 @router.get("/brain/outputs/{output_id}", response={200: BrainOutputOut, **refusals(403, 404)},
             summary="One thing learning produced, whole")
-@gate("authenticated")  # visible_to: its class's audience, never wider
+@gate("authenticated")  # visible_to: its class's audience; or the agent sent to fix it, in that turn (fixer.sent)
 def get_output(request: HttpRequest, output_id: int) -> dict:
     """One learning output you may read, evidence included, by the rule of the list (`list_outputs`). Not for a
     learning run's own turn, which works from what its context gives of each finding (403), nor for an agent that
-    could see nothing, which is told why (403), as in the list."""
+    could see nothing, which is told why (403), as in the list. An agent sent to fix this one finding (`enqueue_turn`'s
+    `fixes`, or a person's `ask_output_fix`) reads it inside that turn (`sent_to_fix`), with only the quotes from
+    sessions it may read."""
     as_person = manager_leg_open(request)
     acting, why = (None, "") if as_person else actor_mod.resolve(request)
     acting = acting if acting is not None and acting.is_agent else None
@@ -336,6 +339,8 @@ def get_output(request: HttpRequest, output_id: int) -> dict:
                            detail="a run learns from the sessions it is given, never from what other runs concluded: "
                                   "use the id, key, title and `why` of its `open_findings` (who_is_asking, "
                                   "`brain_run`), and fold a repeat with that key or `same_as`")
+    if out is None and (sent := fixer_mod.sent(request, output_id)) is not None:
+        return fixer_mod.shown(outputs_out(request.user, [sent.out], as_person=False, acting=sent.actor)[0])
     if out is None:
         _refuse_if_closed_to_it(request, readable, acting, why)
         raise ProblemError(404, "No such output", type_=TYPE_NOT_FOUND)
@@ -546,9 +551,14 @@ _UNTRACEABLE = {"sessions": [], "hidden_sessions": 0, "source_sessions": [], "si
 
 
 def _settable_or_refuse(request: HttpRequest, actor, output_id: int) -> BrainOutput:
-    """An output `actor` sees and acts for: a 404 for one they do not see, a 403 for one that is not theirs to set."""
+    return settable_or_refuse(actor, output_id, wsvc.request_member_slugs(request))
+
+
+def settable_or_refuse(actor, output_id: int, slugs) -> BrainOutput:
+    """An output in `slugs` that `actor` sees and acts for: a 404 for one they do not see, a 403 for one that is not
+    theirs to set."""
     out = (BrainOutput.objects.select_related("capability", "status_by")
-           .filter(pk=output_id, state=BrainOutput.ACTIVE, workspace_id__in=wsvc.request_member_slugs(request))
+           .filter(pk=output_id, state=BrainOutput.ACTIVE, workspace_id__in=slugs)
            .first())
     if out is None or not outputs.visible_to(actor.user, as_person=not actor.is_agent,
                                              acting=actor if actor.is_agent else None).filter(pk=out.pk).exists():
@@ -560,7 +570,8 @@ def _settable_or_refuse(request: HttpRequest, actor, output_id: int) -> BrainOut
 
 @router.post("/brain/outputs/{output_id}/status", response={200: BrainOutputOut, **refusals(403, 404, 422)},
              summary="Say where a finding stands: open, accepted, dismissed or done")
-@gate("brain.manage", "self", kind="action")  # its audience's actors (findings.actor_may_set, actor.of)
+# its audience's actors (findings.actor_may_set, actor.of), or the agent sent to fix it, in that turn (fixer.sent)
+@gate("brain.manage", "self", kind="action")
 def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutputStatusIn) -> dict:
     """Your call on something learning produced: `accepted` (someone takes it up), `dismissed` (not worth acting on),
     `done` (acted on) or back to `open`. Yours only if you see it and act for its audience: a system finding's
@@ -572,11 +583,22 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
     back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
-    Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`)."""
-    actor = actor_mod.of(request)
+    Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`).
+    An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
+    from open or accepted, inside that turn, with the same proof; any other status is refused (403)."""
+    sent = fixer_mod.sent(request, output_id)
+    if sent is not None:
+        actor, out = sent.actor, sent.out
+        if payload.status != findings.DONE or out.status not in findings.FOLDS_INTO:
+            raise ProblemError(403, "You were sent to fix this finding, nothing else", type_=TYPE_FORBIDDEN,
+                               detail=f"you may set it `done`, with its proof, while it is open or accepted; it is "
+                                      f"{out.status}. For anything else, report back to whoever sent you")
+    else:
+        actor = actor_mod.of(request)
+        out = _settable_or_refuse(request, actor, output_id)
     user = actor.user
     acting = actor if actor.is_agent else None
-    out = _settable_or_refuse(request, actor, output_id)
+    said_by = sent.record() if sent is not None else actor.record() if actor.is_agent else None
     try:
         refs = evidence.normalize(payload.refs, user=user)
         signal = outcomes.check_signal(payload.outcome_signal) if payload.outcome_signal else ""
@@ -588,13 +610,14 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
             if payload.status != findings.DONE:
                 raise ValueError("`how` and `checked` go with `done`")
             shown = proof.check(payload.how or "", payload.checked or "", refs or out.fix_refs)
-        out = findings.set_status(out, payload.status, by=user, acting=actor.record() if actor.is_agent else None,
+        out = findings.set_status(out, payload.status, by=user, acting=said_by,
                                   refs=refs, initiative=actor.initiative, signal=signal, proof=shown,
                                   worth_knowing=" ".join((payload.worth_knowing or "").split()),
                                   why=" ".join((payload.why or "").split()))
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
-    return outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
+    row = outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
+    return fixer_mod.shown(row) if sent is not None else row
 
 
 @router.post("/brain/outputs/{output_id}/refs", response={200: BrainOutputOut, **refusals(403, 404, 422)},
