@@ -28,6 +28,7 @@ from . import clis as cli_vocab
 from . import (
     drills,
     mail_coalesce,
+    mail_reading,
     runner_behind,
     runner_checks,
     runner_refresh,
@@ -595,6 +596,7 @@ def heartbeat(
     code_version: str = "", code_sha: str = "", code_committed_at: int = 0,
     projects: list[str] | None = None, profiles: int = 0,
     health: dict | None = None, mailboxes_readable: list[str] | None = None,
+    mailboxes_unreadable: list[str] | None = None,
     envelope: int = 0, midturn: int = 0, isolated: int = 0, stored_projects: int = 0,
     sync: int = 0, pack_check: int = 0, agents_unprepared: list[str] | None = None,
     data_mode: str = "", data_mode_hash: str = "", claude_model: str = "",
@@ -625,7 +627,9 @@ def heartbeat(
     still read by older paths; replacing the whole dict would unwire both.
 
     `mailboxes_readable` follows the same None-is-not-[] rule: None leaves the
-    stored list (and its `mailboxes_checked_at`) alone. So does
+    stored list (and its `mailboxes_checked_at`) alone, and with it what the box
+    may not read (`mailboxes_unreadable`: a beat with the first list and not the
+    second says there is none). So does
     `agents_unprepared` (`capabilities["unprepared"]`, read by
     `routing.cannot_serve`).
     """
@@ -688,6 +692,12 @@ def heartbeat(
         )
         runner.mailboxes_checked_at = now
         fields += ["mailboxes_readable", "mailboxes_checked_at"]
+        unreadable = sorted({a.strip().lower() for a in mailboxes_unreadable or [] if a and a.strip()}
+                            - set(runner.mailboxes_readable))
+        if unreadable != (runner.capabilities.get(mail_reading.UNREADABLE) or []):
+            runner.capabilities = {**runner.capabilities, mail_reading.UNREADABLE: unreadable}
+            if "capabilities" not in fields:
+                fields.append("capabilities")
     if int(runner.capabilities.get("profiles") or 0) != int(profiles or 0):
         runner.capabilities = {**runner.capabilities, "profiles": int(profiles or 0)}
         if "capabilities" not in fields:

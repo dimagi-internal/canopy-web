@@ -25,7 +25,7 @@ from apps.harness import clis
 from apps.harness import runner_requirements as rr
 from apps.workspaces import services as wsvc
 
-from . import isolation, turn_snapshot
+from . import isolation, mail_reading, turn_snapshot
 from .claim_reach import (  # noqa: F401  (the diagnostics live in claim_reach; callers still say `claim.X`)
     LIVE,
     OFFLINE,
@@ -418,6 +418,8 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
     holders = thread_holders(candidates)
     admins: dict = {}
     now = timezone.now()
+    # {mailbox: whether this box leaves its email to a current fleet member that can read it}, asked once each.
+    leaves_mail: dict = {}
     my_flags = rr.in_force(runner)
     # At most one job at a time per box (they share a Unix user): asked once, if a job
     # turn is among the candidates.
@@ -445,6 +447,10 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
             continue
         # A repo's turn on a box that cannot have that repo's files.
         if (why := project_repo_refusal(runner, turn)) is not None:
+            skips[turn.pk] = why
+            continue
+        # An email of a mailbox this box says it cannot read: the turn would fail on its first look at the mail.
+        if (why := mail_reading.refusal(runner, turn)) is not None:
             skips[turn.pk] = why
             continue
         # A learning run's turn keeps nothing on the box for later turns (`isolation.is_isolated`): only a box whose
@@ -500,7 +506,14 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                 if yields is None:
                     from . import fleets  # noqa: PLC0415 — fleets reaches AWS and placement; only a member asks
                     yields = fleets.yields_to_current(runner)
-                if yields:
+                leaves = yields
+                if yields and (box := mail_reading.mailbox_of(turn)):
+                    # An email is left only to a member that can read its mailbox.
+                    if box not in leaves_mail:
+                        from . import fleets  # noqa: PLC0415 — as above
+                        leaves_mail[box] = fleets.yields_to_current(runner, mailbox=box)
+                    leaves = leaves_mail[box]
+                if leaves:
                     skips[turn.pk] = ("this fleet machine is behind the deployed code, and a current machine "
                                       "of its tree is in service to take it")
                     continue

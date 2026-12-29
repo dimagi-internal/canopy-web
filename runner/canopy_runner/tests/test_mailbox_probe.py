@@ -116,6 +116,80 @@ def test_a_keyring_failure_reports_not_readable_and_never_raises(caplog):
     assert gog.searches() == [], "no point searching with a keyring we cannot open"
 
 
+# ── what the box says it may NOT read (`mailboxes_unreadable`) ───────────────
+
+
+def _probed(says=None, tokens=((("canopy", ACE),)), works=(), **gog):
+    """What the box names after one probe in which every search of ACE fails with `says`."""
+    fake = Gog(tokens=tokens, works=works, **gog)
+
+    def runner(argv, **kw):
+        out = fake(argv, **kw)
+        return subprocess.CompletedProcess(argv, 1, "", says) if says and argv[1] == "gmail" else out
+
+    mailbox_probe.maybe_probe(_cfg(), FakeClient([{"address": ACE, "agent_slug": "ace"}]), now_fn=lambda: 0, runner=runner)
+    return mailbox_probe.unreadable(now=0)
+
+
+@pytest.mark.parametrize("says", [
+    "No auth for gmail ace@dimagi-ai.com", 'oauth2: "invalid_grant" "Token has been expired or revoked."',
+    "googleapi: Error 401: Invalid Credentials, authError"])
+def test_a_sign_in_google_refused_is_named(says):
+    assert _probed(says) == [ACE]
+
+
+@pytest.mark.parametrize("says", [
+    "dial tcp: lookup gmail.googleapis.com: no such host", "googleapi: Error 429: rateLimitExceeded",
+    "googleapi: Error 503: backendError", "context deadline exceeded", "authentication service unavailable, try again"])
+def test_a_mailbox_it_merely_failed_to_reach_is_not_named(says):
+    assert _probed(says) == [] and mailbox_probe.readable() == []
+
+
+def test_no_token_and_no_gog_are_named_and_a_list_that_timed_out_is_not():
+    assert _probed(tokens=()) == [ACE]
+    mailbox_probe.reset()
+    assert _probed(tokens_rc=1, tokens_err="no TTY available for keyring") == [ACE]
+    mailbox_probe.reset()
+
+    def slow(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 30)
+
+    mailbox_probe.maybe_probe(_cfg(), FakeClient(), now_fn=lambda: 0, runner=slow)
+    assert mailbox_probe.unreadable(now=0) == []
+
+
+def test_one_client_that_was_not_refused_leaves_it_unnamed():
+    """A dead token beside one whose search merely timed out proves nothing about the mailbox."""
+    def runner(argv, **kw):
+        if argv[1] == "auth":
+            return Gog(tokens=[("canopy", ACE), ("ace", ACE)])(argv, **kw)
+        if "canopy" in argv:
+            return subprocess.CompletedProcess(argv, 1, "", "No auth")
+        raise subprocess.TimeoutExpired(argv, 45)
+
+    mailbox_probe.maybe_probe(_cfg(), FakeClient([{"address": ACE, "agent_slug": "ace"}]), now_fn=lambda: 0, runner=runner)
+    assert mailbox_probe.unreadable(now=0) == []
+
+
+def test_it_stops_saying_so_once_it_reads_it_or_has_not_looked_for_long():
+    assert _probed("No auth") == [ACE]
+    assert mailbox_probe.unreadable(now=mailbox_probe.NAMED_SECONDS + 1) == []
+    mailbox_probe.probe_soon()
+    assert _probed(works=[("canopy", ACE)]) == [] and mailbox_probe.readable() == [ACE]
+
+
+def test_the_heartbeat_names_them_beside_the_readable_list():
+    from canopy_runner.client import Client
+
+    c = Client("https://x", "t")
+    assert _probed("No auth") == [ACE]
+    mailbox_probe._state["probed_at"] = __import__("time").time()
+    assert c.heartbeat_body([], mailboxes_readable=[])["mailboxes_unreadable"] == [ACE]
+    assert "mailboxes_unreadable" not in c.heartbeat_body([]), "a beat that says nothing of mail says nothing of this"
+    mailbox_probe.reset()
+    assert "mailboxes_unreadable" not in c.heartbeat_body([], mailboxes_readable=[])
+
+
 def test_gog_missing_is_not_a_crash():
     def runner(argv, **kw):
         raise FileNotFoundError("gog")

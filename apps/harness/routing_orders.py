@@ -17,6 +17,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import MAX_DEPTH, Workspace
 
+from . import mail_reading
 from .models import (
     Runner,
     RunnerAssignment,
@@ -278,7 +279,7 @@ def inherited_orders(agent_ids) -> dict:
 
 def assignment_rows_for(
     agent_id, origin: str, actor: str, defaults: dict, priorities: dict,
-    *, requires: frozenset = frozenset(), serves=None,
+    *, requires: frozenset = frozenset(), serves=None, mailbox: str = "",
 ) -> list:
     """THE ordered runner list for one (agent, source, actor) triple — what the
     availability cascade then walks. Pure: no queries, no clock.
@@ -295,14 +296,16 @@ def assignment_rows_for(
 
     `serves` is the agent (or its slug): a runner that reports it cannot run that agent
     (`cannot_serve`) is dropped the same way, so it neither claims a turn only to
-    fail it nor counts as a better-ranked blocker. Empty: not asked.
+    fail it nor counts as a better-ranked blocker. Empty: not asked. `mailbox` is the
+    Google mailbox an email turn came from (`mail_reading.mailbox_of`): a runner that
+    reports it cannot read it is dropped the same way.
 
     A directed-only box (`Runner.directed_only`) is always dropped, after the
     strict truncation: it takes no routed work, so a strict rule naming only it
     leaves the turn waiting, visibly.
     """
     return list(enumerate(r for r, _rung in labelled_assignment_rows(
-        agent_id, origin, actor, defaults, priorities, requires=requires, serves=serves)))
+        agent_id, origin, actor, defaults, priorities, requires=requires, serves=serves, mailbox=mailbox)))
 
 
 #: Which rung of the ladder put a runner in an agent's composed list.
@@ -311,7 +314,7 @@ RUNG_PERSON, RUNG_SOURCE, RUNG_DEFAULT = "person", "source", "default"
 
 def labelled_assignment_rows(
     agent_id, origin: str, actor: str, defaults: dict, priorities: dict,
-    *, requires: frozenset = frozenset(), serves=None,
+    *, requires: frozenset = frozenset(), serves=None, mailbox: str = "",
 ) -> list:
     """`assignment_rows_for` with each runner's rung — `RUNG_PERSON` (the actor
     rule), `RUNG_SOURCE` (the source rule) or `RUNG_DEFAULT` (the default order,
@@ -358,6 +361,8 @@ def labelled_assignment_rows(
         # and the turn waits (visibly: `unclaimable_queued_turns`), never falls
         # through to boxes the rule exists to exclude.
         out = [(r, g) for r, g in out if not cannot_serve(r, serves)]
+    if mailbox:
+        out = [(r, g) for r, g in out if not mail_reading.cannot_read(r, mailbox)]
     return out
 
 
@@ -530,6 +535,7 @@ def assignment_allows_for_agent(runner: Runner, agent_id, turn: Turn,
     rows = assignment_rows_for(
         agent_id, turn.origin, actors.actor_of(turn), defaults, priorities,
         requires=rr.requirements_of(turn), serves=routed_agent(turn, agent_id),
+        mailbox=mail_reading.mailbox_of(turn),
     )
     listed = [r for _rank, r in rows]
     return any(r.id == runner.id for r in listed) and _held_for(runner, listed, turn, now) is None
@@ -542,6 +548,7 @@ def in_agent_order(runner: Runner, agent_id, turn: Turn, defaults: dict, priorit
     rows = assignment_rows_for(
         agent_id, turn.origin, actors.actor_of(turn), defaults, priorities,
         requires=rr.requirements_of(turn), serves=routed_agent(turn, agent_id),
+        mailbox=mail_reading.mailbox_of(turn),
     )
     return any(r.id == runner.id for _rank, r in rows)
 

@@ -41933,7 +41933,8 @@ export interface components {
          *     `enabled=False` means the row is kept (rank preserved, shown greyed) but
          *     never routes — a toggle, not a removal. `cannot_run` says why the box can
          *     never take this agent's work and who can change that (`routing.why_cannot_run`),
-         *     "" when nothing stops it.
+         *     "" when nothing stops it. `warning` says what will fail there though the box may
+         *     take the work: it lacks the agent's Google sign-in (`google_sign_in.py`).
          */
         readonly AgentRunnerOut: {
             /**
@@ -41961,6 +41962,11 @@ export interface components {
              * @default
              */
             readonly cannot_run: string;
+            /**
+             * Warning
+             * @default
+             */
+            readonly warning: string;
         };
         /**
          * AgentRunnerRowIn
@@ -42180,6 +42186,11 @@ export interface components {
              * @default 0
              */
             readonly queued_count: number;
+            /**
+             * Warning
+             * @default
+             */
+            readonly warning: string;
         };
         /**
          * AgentRunnerRuleIn
@@ -42279,6 +42290,11 @@ export interface components {
              * @default true
              */
             readonly enabled: boolean;
+            /**
+             * Warning
+             * @default
+             */
+            readonly warning: string;
         };
         /**
          * AgentActorRouteIn
@@ -61424,6 +61440,8 @@ export interface components {
             readonly health?: components["schemas"]["RunnerHealthIn"] | null;
             /** Mailboxes Readable */
             readonly mailboxes_readable?: readonly string[] | null;
+            /** Mailboxes Unreadable */
+            readonly mailboxes_unreadable?: readonly string[] | null;
             /** Agents Unprepared */
             readonly agents_unprepared?: readonly string[] | null;
         };
