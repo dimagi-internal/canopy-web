@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('canopy_sessions', '0097_closed_work_and_blocked'),
-        ('harness', '0198_fleet_keeps_what_it_saw'),
+        ('harness', '0199_fleet_keeps_what_it_saw'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

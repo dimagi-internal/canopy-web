@@ -17,6 +17,7 @@ import dataclasses
 
 from apps.agents import turn_context
 from apps.common import redact
+from apps.harness import initiator as who
 from apps.harness import repeat, triggers
 from apps.harness import services as harness_services
 from apps.harness.models import Turn
