@@ -242,6 +242,8 @@ def deliver(route, parsed, raw_key: str, *, verdicts: dict | None = None, raw_si
     # Redelivery: heal a crash between commit and enqueue.
     if existing.direction != MailMessage.IN or _quiet(route, parsed):
         return "duplicate"
+    if not MailThread.objects.filter(pk=existing.thread_id, **threads.held(route)).exists():
+        return "duplicate"  # delivered to whoever held the address then
     agent = route.agent
     key = _turn_key(agent, existing.thread, existing)
     if mailbox_trigger.knows(agent, key):
