@@ -88,9 +88,19 @@ def started_today(trigger: AgentSchedule, now=None) -> int:
 def standing(trigger: AgentSchedule) -> dict:
     """What its row shows of the limit."""
     if trigger.kind != AgentSchedule.MAILBOX:
-        return {"turns_today": 0, "mail_waiting": 0}
-    return {"turns_today": started_today(trigger),
-            "mail_waiting": trigger.arrivals.filter(turn__isnull=True).count()}
+        return {"turns_today": 0, "mail_waiting": 0, "limit_until": None, "next_turn_at": None}
+    now = timezone.now()
+    started = list(_turns(trigger).filter(created_at__gt=now - DAY).order_by("-created_at")
+                   .values_list("created_at", flat=True))
+    # The limit lifts when the oldest of the last `daily_limit` turns is 24 hours old.
+    until = started[trigger.daily_limit - 1] + DAY if len(started) >= trigger.daily_limit else None
+    waiting = trigger.arrivals.filter(turn__isnull=True)
+    first = waiting.filter(attempts__lt=TRIES).order_by("arrived_at").first()
+    starts = None
+    if first is not None and trigger.enabled and triggers.refusal(trigger) is None:
+        starts = max(filter(None, (now, until, first.arrived_at + dt.timedelta(minutes=trigger.mail_quiet_minutes))))
+    return {"turns_today": len(started), "mail_waiting": waiting.count(), "limit_until": until,
+            "next_turn_at": starts}
 
 
 def take_back(trigger: AgentSchedule) -> None:

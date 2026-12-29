@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type * as TriggersApi from '@/api/triggers'
 import type * as SchedulesApi from '@/api/schedules'
 import { partial } from '@/testing/partial'
@@ -13,7 +13,7 @@ vi.mock(import('@/api/triggers'), () => ({
   updateTrigger,
   createTrigger: vi.fn<typeof TriggersApi.createTrigger>(),
   deleteTrigger: vi.fn<typeof TriggersApi.deleteTrigger>(),
-  listTriggerChoices: vi.fn<typeof TriggersApi.listTriggerChoices>(async () => ({ addresses: [], schedules: [] })),
+  listTriggerChoices: vi.fn<typeof TriggersApi.listTriggerChoices>(async () => (partial({ addresses: [], addresses_in_use: [], schedules: [], own_rules: { cron: 'manual', inbound_mail: 'manual', mailbox: 'manual' } }))),
 }))
 vi.mock(import('@/api/schedules'), () => ({ previewCron: vi.fn<typeof SchedulesApi.previewCron>(async () => []) }))
 
@@ -55,12 +55,53 @@ describe('TriggersSection who set it up', () => {
 })
 
 describe('TriggersSection mail to an address', () => {
-  it('says which address, the runs used and the mail waiting', async () => {
-    listTriggers.mockResolvedValueOnce(partial([
-      row({ kind: 'mailbox', mailbox_address: 'help@example.com', daily_limit: 5, turns_today: 5, mail_waiting: 2 })]))
+  const mailbox = (over: Record<string, unknown> = {}) => row({
+    kind: 'mailbox', mailbox_address: 'help@example.com', daily_limit: 5, turns_today: 2, mail_waiting: 0,
+    limit_until: null, next_turn_at: null, turn_mode: 'manual', next_mode: 'manual', ...over })
+  const show = async (...rows: Record<string, unknown>[]) => {
+    listTriggers.mockResolvedValueOnce(partial(rows))
     render(<TriggersSection />)
-    expect(await screen.findByText('Any mail to help@example.com')).toBeTruthy()
-    expect(screen.getByText('5 of 5 runs used in 24 hours · 2 waiting')).toBeTruthy()
+    await screen.findAllByText('Any mail to help@example.com')
+  }
+
+  it('says the runs used, and when it next starts, in words', async () => {
+    await show(mailbox({ mail_waiting: 1 }))
+    expect(screen.getByText('2 of 5 runs used in the last 24 hours · 1 message waiting')).toBeTruthy()
+    expect(screen.getByText('when mail arrives')).toBeTruthy()
+    expect(screen.getByText('Asks first (manual)')).toBeTruthy()
+  })
+
+  it('says a limit that is reached as a warning, with the next run', async () => {
+    const at = new Date()
+    at.setHours(14, 20, 0, 0)
+    const time = at.toLocaleString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    await show(mailbox({ turns_today: 5, mail_waiting: 3, limit_until: at.toISOString(), next_turn_at: at.toISOString(), last_status: 'done' }),
+      mailbox({ id: 2, turns_today: 5, limit_until: at.toISOString() }))
+    const line = screen.getByText(`Limit reached. 3 messages waiting, next run about ${time}`)
+    expect(line.className).toContain('text-warning')
+    expect(screen.getByText(`Limit reached: 5 of 5 runs used in the last 24 hours. New mail waits until about ${time}`)).toBeTruthy()
+  })
+
+  it("warns in words of one that answers strangers' mail unasked, and only of that", async () => {
+    await show(mailbox({ turn_mode: '', next_mode: 'auto' }), row({ id: 2, name: 'Weekly', next_mode: 'auto' }))
+    expect(screen.getByText("Warning: answers anybody's mail without asking first, by Hal's own rules")).toBeTruthy()
+    expect(screen.getByText('Acts on its own (auto)').className).not.toContain('warning')
+  })
+})
+
+describe('TriggersSection on a phone', () => {
+  it('shows each trigger as a card, with its buttons', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    try {
+      listTriggers.mockResolvedValueOnce(partial([row({ name: 'Weekly', prompt: '/hal:turn', last_status: 'done' })]))
+      render(<TriggersSection />)
+      const card = within((await screen.findByRole('heading', { name: 'Weekly' })).closest('li')!)
+      expect(screen.queryByRole('table')).toBeNull()
+      for (const name of ['Run now: Weekly', 'Pause: Weekly', 'Edit: Weekly']) expect(card.getByRole('button', { name })).toBeTruthy()
+      expect(card.getByText('Done')).toBeTruthy()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 
@@ -111,7 +152,7 @@ describe('TriggersSection plain jobs', () => {
     listTriggers.mockResolvedValueOnce(partial([row({ name: 'Weekly', prompt: '/hal:turn' })]))
     render(<TriggersSection />)
     fireEvent.click(await screen.findByText('Edit'))
-    await waitFor(() => expect(screen.getByPlaceholderText('/echo:manager-report')).toBeTruthy())
+    await waitFor(() => expect(screen.getByLabelText('What should Hal do?')).toBeTruthy())
     expect(screen.queryByText('Only an admin of hal can change a job.')).toBeNull()
     expect(screen.queryByText('Run a job (no AI)')).toBeNull()
   })

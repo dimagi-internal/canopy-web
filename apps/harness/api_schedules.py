@@ -28,6 +28,7 @@ from apps.api.route_gates import gate
 from apps.workspaces import services as wsvc
 
 from . import schedule_services as ss
+from . import trigger_modes
 from .schemas import (
     OwnershipFields,
     ScheduledFireOut,
@@ -272,18 +273,22 @@ def list_triggers(request: HttpRequest, slug: str, limit: int = 100) -> Page[Tri
         rows = ss.list_schedules(request.user, slug, workspace_slug=_pin(request), kind=None)
     except ss.ScheduleNotFound as exc:
         raise _not_found(exc) from None
+    modes = trigger_modes.Modes(rows[0].agent) if rows else None
     return paginate(rows, offset=0, limit=clamp_limit(limit),
-                    map=lambda t: TriggerOut(**ss.serialize_trigger(t)))
+                    map=lambda t: TriggerOut(**ss.serialize_trigger(t, modes=modes)))
 
 
 @router.get("/{slug}/triggers/choices", response=TriggerChoicesOut,
             summary="The addresses and schedules a trigger of the agent can name")
 @gate("member")
-def list_trigger_choices(request: HttpRequest, slug: str) -> TriggerChoicesOut:
+def list_trigger_choices(request: HttpRequest, slug: str, sender: str = "") -> TriggerChoicesOut:
     """`addresses`: the agent's own that canopy hosts, for a `mailbox` trigger or a job's `read_mail`.
-    `schedules`: the ones a job's `run_now` may name."""
+    `schedules`: the ones a job's `run_now` may name. `own_rules`: per kind, what a trigger you set up with
+    `turn_mode` "" would do now, `manual` (asks a person first) or `auto`; `sender` is the address an
+    `inbound_mail` one would be bound to, as a rule may name it."""
     try:
-        return TriggerChoicesOut(**ss.trigger_choices(request.user, slug, workspace_slug=_pin(request)))
+        return TriggerChoicesOut(**ss.trigger_choices(request.user, slug, sender=sender,
+                                                      workspace_slug=_pin(request)))
     except ss.ScheduleNotFound as exc:
         raise _not_found(exc) from None
 

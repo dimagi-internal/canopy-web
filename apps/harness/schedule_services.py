@@ -26,7 +26,7 @@ from apps.agents.models import Agent
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import clis, job_access, job_repos, mailbox_trigger, schedule_hooks, schedule_turns, triggers, turn_asker
+from . import clis, job_access, job_repos, mailbox_trigger, schedule_hooks, schedule_turns, trigger_modes, triggers, turn_asker
 from .models import AgentSchedule, Turn
 from .schedule_turns import fire_after_of
 from .session_ownership import Declared, own
@@ -490,9 +490,10 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
     }
 
 
-def serialize_trigger(trigger: AgentSchedule) -> dict:
+def serialize_trigger(trigger: AgentSchedule, *, modes: trigger_modes.Modes | None = None) -> dict:
     """`serialize_schedule` plus what only a trigger list shows: its kind, its
-    sender binding, its own turn mode, and why it is stopped (or None)."""
+    sender binding, its own turn mode, and why it is stopped (or None). A list passes `modes`,
+    so the agent's rules are read once for all of its rows."""
     return {
         **serialize_schedule(trigger),
         "kind": trigger.kind,
@@ -505,6 +506,7 @@ def serialize_trigger(trigger: AgentSchedule) -> dict:
         **mailbox_trigger.standing(trigger),
         "job_access": job_access.shape(trigger),
         "job_may": job_access.says(trigger),
+        **(modes or trigger_modes.Modes(trigger.agent)).of(trigger),
         "stopped": triggers.refusal(trigger) if trigger.enabled else None,
         "updated_by_email": trigger.updated_by.email if trigger.updated_by_id else None,
     }
@@ -520,10 +522,18 @@ def list_schedules(user, agent_slug: str, *, workspace_slug: str | None = None,
     return list(qs.filter(kind=kind) if kind else qs.all())
 
 
-def trigger_choices(user, agent_slug: str, *, workspace_slug: str | None = None) -> dict:
-    """What the trigger form offers to pick from."""
+def trigger_choices(user, agent_slug: str, *, sender: str = "", workspace_slug: str | None = None) -> dict:
+    """What the trigger form offers to pick from, and what "follow the agent's own rules" means for a
+    trigger `user` would set up (the person asking, in an agent's turn: `_creator`)."""
     agent = _resolve_agent(user, agent_slug, workspace_slug=workspace_slug)
-    return {"addresses": sorted(mailbox.hosted_addresses(agent)), "schedules": job_access.startable(agent)}
+    asked = turn_asker.asked_by(user)
+    modes, creator = trigger_modes.Modes(agent), asked.user if asked is not None else user
+    return {"addresses": sorted(mailbox.hosted_addresses(agent)), "schedules": job_access.startable(agent),
+            "addresses_in_use": sorted(agent.schedules.filter(kind=AgentSchedule.MAILBOX)
+                                       .values_list("mailbox_address", flat=True)),
+            "own_rules": {kind: modes.own_rules(kind=kind, creator=creator,
+                                                sender=sender.strip().lower() if kind == triggers.INBOUND_MAIL else "")
+                          for kind in triggers.KINDS}}
 
 
 #: What an agent is told when the trigger it just made has no person behind it.

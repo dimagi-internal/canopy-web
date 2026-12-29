@@ -175,11 +175,22 @@ class TriggerScheduleChoice(Schema):
     name: str
 
 
+class OwnRulesOut(Schema):
+    """What a new trigger that names no `turn_mode` does now, per kind."""
+
+    cron: Literal["manual", "auto"]
+    inbound_mail: Literal["manual", "auto"]
+    mailbox: Literal["manual", "auto"]
+
+
 class TriggerChoicesOut(Schema):
     """What a trigger's form offers: the agent's canopy-hosted addresses, and the schedules a job may start."""
 
     addresses: list[str]
+    # Of those, the ones that have a mailbox trigger already: an address has one.
+    addresses_in_use: list[str]
     schedules: list[TriggerScheduleChoice]
+    own_rules: OwnRulesOut
 
 
 MAILBOX_ADDRESS = ("mailbox: one of the agent's own canopy-hosted addresses. New mail to it, whoever wrote it, starts "
@@ -281,9 +292,17 @@ class TriggerOut(ScheduleOut):
     # mailbox: turns it started in the last 24 hours, and messages waiting for the next one.
     turns_today: int = 0
     mail_waiting: int = 0
+    # mailbox: when its limit allows another turn (null while it does), and about when its waiting mail
+    # starts one (null when none waits, or nothing but new mail or a person will start it).
+    limit_until: dt.datetime | None = None
+    next_turn_at: dt.datetime | None = None
     job_access: JobAccess = JobAccess()
     # The same in plain words, one sentence each.
     job_may: list[str] = []
+    # What its next turn does, `manual` (asks a person first) or `auto`, and what it would do with
+    # `turn_mode` "". Both "" for a plain job, which runs no agent.
+    next_mode: Literal["", "manual", "auto"] = ""
+    own_rules_mode: Literal["", "manual", "auto"] = ""
     # Why this trigger may not fire now (its creator lost the right to it), or null.
     stopped: str | None = None
     updated_by_email: str | None = None

@@ -126,7 +126,12 @@ def test_an_address_has_one_and_a_schedule_has_none(w, trigger):
 
 def test_the_form_is_offered_the_agents_own_addresses(w):
     got = browser(w.editor).get(f"{URL}choices").json()
-    assert got == {"addresses": ["desk@example.com", "help@example.com"], "schedules": []}
+    assert (got["addresses"], got["addresses_in_use"], got["schedules"]) == (
+        ["desk@example.com", "help@example.com"], [], [])
+
+
+def test_the_form_is_told_which_address_has_one_already(w, trigger):
+    assert browser(w.owner).get(f"{URL}choices").json()["addresses_in_use"] == ["help@example.com"]
 
 
 # ---- one turn, and nothing for the sender ------------------------------------------------------
@@ -225,11 +230,25 @@ def test_over_the_limit_mail_waits_with_an_alert_and_the_next_day_takes_it(w, tr
     assert mailbox_trigger.start_due(later()) == 0 and turns().count() == 2
     row = browser(w.owner).get(URL).json()["items"][0]
     assert (row["turns_today"], row["mail_waiting"]) == (2, 2)
+    first = turns().first().created_at + dt.timedelta(hours=24)     # when the older of the two stops counting
+    assert dt.datetime.fromisoformat(row["limit_until"]) == dt.datetime.fromisoformat(row["next_turn_at"]) == first
     alert, = mailbox_waiting.reconcile(timezone.now())
     assert "help@example.com" in alert.title and "example.org" not in alert.title + alert.body
     assert mailbox_trigger.start_due(later(0, hours=25)) == 1
     assert MailboxArrival.objects.filter(turn=turns().last()).count() == 2
     assert mailbox_waiting.reconcile(timezone.now()) == []
+
+
+def test_under_the_limit_the_row_says_when_waiting_mail_starts_a_turn(w, trigger):
+    row = browser(w.owner).get(URL).json()["items"][0]
+    assert (row["limit_until"], row["next_turn_at"]) == (None, None)
+    mail(w, 1)
+    row = browser(w.owner).get(URL).json()["items"][0]
+    assert row["limit_until"] is None
+    assert dt.datetime.fromisoformat(row["next_turn_at"]) == (
+        MailboxArrival.objects.get().arrived_at + dt.timedelta(minutes=10))
+    AgentSchedule.objects.update(enabled=False)                     # switched off, nothing will start
+    assert browser(w.owner).get(URL).json()["items"][0]["next_turn_at"] is None
 
 
 def test_raising_the_limit_lets_it_go(w, trigger):
