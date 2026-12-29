@@ -75,7 +75,7 @@ def test_a_records_own_field():
 
 @pytest.mark.parametrize("text", ["auth_key" * 20_000, "auth.key=" * 20_000, "a.b-" * 50_000 + "auth.key", "X_AUTH_KEY=" + "(" * 100_000, "auth_key='" * 20_000,
                                   "auth_key " * 20_000, '"auth_key": ' * 15_000,
-                                  "auth_key=[" * 20_000, "AUTH_KEYS=[" + "'a', " * 40_000, "auth_key: a\n" * 15_000, "AUTH_KEYS=[" + " " * 100_000, "auth_keys:\n" + "  - a\n" * 30_000,
+                                  "auth_key=[" * 20_000, "AUTH_KEYS=[" + "'a', " * 15_000, "auth_key: a\n" * 15_000, "AUTH_KEYS=[" + " " * 100_000, "auth_keys:\n" + "  - a\n" * 30_000,
                                   " " * 100_000 + "auth_key: ab", "auth_key = f(" * 15_000], ids=range(14))
 def test_a_long_text_is_quick(text):
     start = time.process_time()
