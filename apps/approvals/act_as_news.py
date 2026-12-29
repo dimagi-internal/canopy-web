@@ -123,7 +123,7 @@ def _heard_or_stopped(grant: ActAsGrant) -> bool:
                 and last.finished_at >= grant.approved_at)
 
 
-def _may(grant: ActAsGrant) -> str:
+def _terms(grant: ActAsGrant) -> str:
     may = (f"only this: {act_as.describe_bound(grant.bound_actions)}" if grant.bound_actions
            else "read and write" if grant.scope == ActAsGrant.WRITE else "read only")
     return f"({may}), until {grant.expires_at.astimezone(dt.UTC):%H:%M} UTC"
@@ -134,12 +134,12 @@ def _text(grants: list[ActAsGrant]) -> str:
     if len(grants) == 1:
         return (
             f"Automatic message from canopy: {person} approved the act-as-you permission you asked for here "
-            f"{_may(grants[0])}. Collect its token once, with "
+            f"{_terms(grants[0])}. Collect its token once, with "
             f"`canopy act-as status` or `POST {_collect(grants[0])}`, and go on with what "
             "was waiting for it.")
     return (f"Automatic message from canopy: {person} approved {len(grants)} act-as-you permissions you asked for here. "
             "Collect each one's token once, and go on with what was waiting for it:\n\n"
-            + "\n".join(f"- {_may(g)}: `POST {_collect(g)}`" for g in grants))
+            + "\n".join(f"- {_terms(g)}: `POST {_collect(g)}`" for g in grants))
 
 
 def _collect(grant: ActAsGrant) -> str:
