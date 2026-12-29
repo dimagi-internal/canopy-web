@@ -15,7 +15,7 @@ import re
 from django.utils import timezone
 from pydantic import Field, ValidationError
 
-from apps.agents import aws_askers, aws_grants, aws_sealed
+from apps.agents import aws_askers, aws_grants, aws_limits, aws_sealed
 from apps.agents.credentials import zk_endorse
 from apps.agents.models import Agent, AgentAwsRoleRequest
 from apps.agents.schemas.vault import ZkEndorsementIn
@@ -102,16 +102,47 @@ def asked_by(row: AgentAwsRoleRequest) -> str:
 
 def already_held(row: AgentAwsRoleRequest) -> str:
     """The plan's line when whoever asks held a live grant for the same role as they asked, or "": what a second
-    approval adds is then only time, whatever its reason says."""
+    approval adds is then only time, unless what they held is limited to other calls."""
     session = aws_askers.session_of(row)
     asker = aws_askers.Asker(row.asked_from, session_id=getattr(session, "pk", None), turn=row.turn,
                              user=row.requested_by)
-    held = aws_grants.live_grant(row.agent, row.role, asker, delivery=row.delivery)
-    if held is None or held.pk == row.pk:
+    grants = [each for each in aws_grants.live_grants(row.agent, row.role, asker, delivery=row.delivery)
+              if each.pk != row.pk]
+    if not grants:
         return ""
-    return (f"When this was asked, whoever asked already held {row.role}, until "
-            f"{held.expires_at.astimezone(dt.UTC):%d %b %H:%M} UTC: approving adds time, not access, and "
-            "declining does not take that away")
+    held = next((each for each in grants if not each.limits or each.limits == row.limits), None)
+    if held is not None:
+        limited = " limited to these same calls" if held.limits else ""
+        return (f"When this was asked, whoever asked already held {row.role}{limited}, until "
+                f"{held.expires_at.astimezone(dt.UTC):%d %b %H:%M} UTC: approving adds time, not access, and "
+                "declining does not take that away")
+    return (f"When this was asked, whoever asked already held {row.role} for other calls: "
+            + " / ".join(f"{aws_limits.grant_words(each)} (until {each.expires_at.astimezone(dt.UTC):%d %b %H:%M} UTC)"
+                         for each in grants)
+            + ". Approving adds what this request lists, and declining does not take those away")
+
+
+def _calls(row: AgentAwsRoleRequest) -> str:
+    """What the title calls the named actions."""
+    names = list(dict.fromkeys(each["action"] for each in row.limits))
+    return names[0] if len(names) == 1 else f"{len(names)} named AWS actions"
+
+
+def keys_can(row: AgentAwsRoleRequest, what: str) -> list[str]:
+    """The plan's lines on what the keys can do: the calls they are held to, or everything the role can."""
+    if not row.limits:
+        never = aws_grants.never(row.role)
+        return [f"What {row.role} can do: {what}",
+                *([f"What {row.role} can never do, so approving it for one of these gives nothing: "
+                   + "; ".join(never)] if never else []),
+                "AWS allows everything the role can do, not only what the reason describes: the reason is a "
+                "promise, and nothing enforces it"]
+    further = aws_limits.reaches_further(row.limits)
+    return ["The keys can do only this, and AWS refuses everything else:",
+            *(aws_limits.says(each) for each in row.limits),
+            *([f"What {', '.join(further)} sets off is not held to this list: a command or task it runs has the rights of "
+               "the machine or role it runs as, and a role or secret it opens has its own"] if further else []),
+            f"{row.role} itself can do much more; these keys cannot. The reason is a promise, but this list is enforced"]
 
 
 def is_agent_login(user) -> bool:
@@ -125,7 +156,8 @@ class AgentAwsRole(Kind):
     params_model = Params
     needs = ("an owner or superuser of the agent's workspace, or a canopy superuser who is a member of it, "
              "with a passkey confirmation")
-    does = ("Lets the one conversation of the agent that asked take the named AWS role for the minutes asked, "
+    does = ("Lets the one conversation of the agent that asked take the named AWS role for the minutes asked, held to the "
+            "AWS actions its request names when it names any, "
             "from the moment "
             "it is approved. Each set of keys lasts at most an hour (two when the request says the work is long-running) and never past the grant, and AWS "
             "names the agent on every call. The approver, a workspace owner or the conversation itself can end it early.")
@@ -145,19 +177,17 @@ class AgentAwsRole(Kind):
                f"to {name}'s machines: canopy-web never holds a usable key"
                if sealed else "canopy-web makes the keys with its own AWS role")
         held = already_held(row)
-        never = aws_grants.never(row.role)
         return Described(
             workspace=agent.workspace_id,
-            title=f"Let {name} take the AWS role {row.role} for {lasts}",
-            summary=f"One conversation of {name} could use the AWS role {row.role} for {lasts} from your approval. {what}",
+            title=(f"Let {name} call {_calls(row)} with the AWS role {row.role} for {lasts}" if row.limits
+                   else f"Let {name} take the AWS role {row.role} for {lasts}"),
+            summary=(f"One conversation of {name} could make only the AWS calls listed below, for {lasts} from your "
+                     "approval. AWS refuses every other call." if row.limits else
+                     f"One conversation of {name} could use the AWS role {row.role} for {lasts} from your approval. {what}"),
             plan=[f"The agent {name} ({agent.workspace_id}) may take the AWS role {row.role}"
                   + (f" ({arn})" if arn else ""),
                   asked_by(row),
-                  f"What {row.role} can do: {what}",
-                  *([f"What {row.role} can never do, so approving it for one of these gives nothing: "
-                     + "; ".join(never)] if never else []),
-                  "AWS allows everything the role can do, not only what the reason describes: the reason is a "
-                  "promise, and nothing enforces it",
+                  *keys_can(row, what),
                   *([held] if held else []),
                   (f"For {lasts} from your approval; each set of keys your browser makes lasts at most {keys_last} "
                    "(a longer grant gets new keys from this page) and never past that"

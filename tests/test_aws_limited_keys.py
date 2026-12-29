@@ -1,0 +1,261 @@
+"""Keys an agent gets for named AWS actions carry an STS session policy that refuses every other call
+(`apps/agents/aws_limits.py`), whoever makes them."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+
+import pytest
+from django.utils import timezone
+
+from apps.agents import aws_limits
+from apps.agents.models import AgentAwsRoleRequest
+from apps.approvals.models import ApprovalRequest
+from tests.fixtures.passkey_confirm import approve_approval
+from tests.test_aws_grant_conversations import _creds, sts, w  # noqa: F401 — the world and the fake STS
+
+pytestmark = pytest.mark.django_db
+
+INSTANCE = "arn:aws:ec2:us-east-1:858923557655:instance/i-0abc1234def567890"
+
+
+def _ask(c, *actions, **kw):
+    body = {"role": "labs-readwrite", "reason": "restart the worker",
+            "actions": [{"action": a, "on": on} for a, on in actions]} | kw
+    return c.post("/api/agents/ace/aws-role-requests", json.dumps(body), content_type="application/json")
+
+
+def _granted(w, c, *actions, **kw):
+    r = _ask(c, *actions, **kw)
+    assert r.status_code == 201, r.content
+    done = approve_approval(w.owner, r.json()["approval_id"])
+    assert done.status_code == 200 and done.json()["status"] == "done", done.content
+    return r.json()
+
+
+def _policy(call):
+    return json.loads(call["Policy"])["Statement"]
+
+
+def test_keys_for_one_command_on_one_server_can_do_nothing_else(w, sts):
+    a = w.talk()
+    _granted(w, a, ("ssm:SendCommand", INSTANCE))
+    assert _creds(a).status_code == 200
+    (call,) = sts.calls
+    assert _policy(call) == [{"Effect": "Allow", "Action": ["ssm:SendCommand"],
+                              "Resource": [INSTANCE, "arn:aws:ssm:*:*:document/*"]}]
+
+
+# --- the policy ----------------------------------------------------------------------------------
+
+ACCOUNT = "858923557655"
+DOCUMENT = f"arn:aws:ssm:us-east-1:{ACCOUNT}:document/restart"
+DOCUMENTS = "arn:aws:ssm:*:*:document/*"
+SERVICE = f"arn:aws:ecs:us-east-1:{ACCOUNT}:service/labs-jj-cluster/labs-jj-web"
+TASK = f"arn:aws:ecs:us-east-1:{ACCOUNT}:task/labs-jj-cluster/0abc"
+SECRET = f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:labs-jj-app-stripe"
+GROUP = f"arn:aws:logs:us-east-1:{ACCOUNT}:log-group:/labs/web"
+
+
+@pytest.mark.parametrize(("action", "on", "resources", "exact"), [
+    ("ssm:SendCommand", INSTANCE, [INSTANCE, DOCUMENTS], True),
+    ("SSM:sendcommand", f"{INSTANCE}, {DOCUMENT}", [INSTANCE, DOCUMENT], True),
+    ("ec2:StopInstances", "i-0abc1234def567890", ["arn:aws:ec2:*:*:instance/i-0abc1234def567890"], True),
+    ("ecs:UpdateService", SERVICE, [SERVICE], True),
+    ("ecs:ExecuteCommand", TASK, [TASK, f"arn:aws:ecs:us-east-1:{ACCOUNT}:cluster/labs-jj-cluster"], True),
+    ("secretsmanager:PutSecretValue", SECRET, [SECRET, SECRET + "-??????"], True),
+    ("logs:PutRetentionPolicy", GROUP, [GROUP, GROUP + ":*"], True),
+    ("s3:GetObject", "arn:aws:s3:::labs-exports/2026/*", ["arn:aws:s3:::labs-exports/2026/*"], True),
+    ("newservice:DoThing", "arn:aws:newservice:us-east-1:1:thing/x", ["arn:aws:newservice:us-east-1:1:thing/x"], True),
+    ("ecs:UpdateService", "labs-jj-web", ["*"], False),          # a name is not an ARN
+    ("ecs:UpdateService", "", ["*"], False),
+    ("ec2:DescribeInstances", INSTANCE, ["*"], False),           # AWS cannot limit it, so the ARN would refuse it
+    ("ssm:GetCommandInvocation", "", ["*"], False),
+])
+def test_what_each_action_is_held_to(action, on, resources, exact):
+    (limit,) = aws_limits.limits_for([(action, on)])
+    assert (limit["resources"], limit["exact"]) == (resources, exact)
+    assert ("anything in the account" in aws_limits.says(limit)) is not exact
+
+
+@pytest.mark.parametrize(("action", "on", "error"), [
+    ("ssm:SendCommand", DOCUMENT, "say_on_what"),                       # which server?
+    ("ec2:AttachVolume", INSTANCE, "say_on_what"),                      # which volume?
+    ("ecs:UpdateService", INSTANCE, "wrong_target"),
+    ("s3:ListBucket", "arn:aws:s3:::labs-exports/*", "wrong_target"),
+    ("s3:GetObject", "arn:aws:s3:::labs-exports", "wrong_target"),
+    ("ecs:UpdateService", f"{SERVICE} and labs-jj-worker", "on_is_mixed"),
+    ("ec2:StopInstances", "i-0abc1234def567890, the web box", "on_is_mixed"),
+    ("ecs:UpdateService", "arn:aws:*:*:*:*", "not_an_arn"),
+    ("ecs:UpdateService", "arn:*", "not_an_arn"),
+    ("iam:PassRole", "arn:aws:iam::1:role/${aws:username}", "on_is_mixed"),
+    ("s3:GetObject", "arn:aws:s3:::labs-exports/$", None),
+])
+def test_an_arn_aws_would_refuse_the_call_for_is_refused_first(action, on, error):
+    if error is None:
+        assert aws_limits.limits_for([(action, on)])
+        return
+    with pytest.raises(aws_limits.LimitError) as refused:
+        aws_limits.limits_for([(action, on)])
+    assert refused.value.error == error
+
+
+def test_no_arn_is_ever_widened_to_everything():
+    """Every action AWS can limit, given one ARN of a kind it takes: held to it or refused, never allowed on anything."""
+    for service, entry in aws_limits._reference().items():
+        for action, kinds in entry["actions"].items():
+            for kind in kinds.replace("!", "").split():
+                if kind not in entry["arns"]:
+                    continue
+                arn = entry["arns"][kind].replace("*", "7")
+                try:
+                    (limit,) = aws_limits.limits_for([(f"{service}:{action}", arn)])
+                except aws_limits.LimitError:
+                    continue
+                assert limit["exact"] and "*" not in limit["resources"] and arn in limit["resources"], (service, action)
+
+
+def test_actions_on_the_same_targets_share_a_statement_and_order_does_not_matter():
+    a, b, c = ("ecs:UpdateService", SERVICE), ("ecs:DescribeServices", SERVICE), ("ssm:SendCommand", INSTANCE)
+    limits = aws_limits.limits_for([a, b, c, a])
+    assert limits == aws_limits.limits_for([c, b, a])
+    assert json.loads(aws_limits.session_policy(limits))["Statement"] == [
+        {"Effect": "Allow", "Action": ["ecs:DescribeServices", "ecs:UpdateService"], "Resource": [SERVICE]},
+        {"Effect": "Allow", "Action": ["ssm:SendCommand"], "Resource": [INSTANCE, DOCUMENTS]}]
+    assert aws_limits.session_policy([]) == ""
+
+
+# --- asking ---------------------------------------------------------------------------------------
+
+
+def test_limits_too_long_for_aws_are_refused_before_anybody_is_asked(w, sts):
+    a = w.talk()
+    r = _ask(a, *[("ecs:UpdateService", f"{SERVICE}-{'x' * 60}-{n}") for n in range(20)])
+    assert r.status_code == 422 and r.json()["error"] == "limits_too_long", r.content
+    assert "2048" in r.json()["detail"] and "two requests" in r.json()["detail"]
+    r = _ask(a, ("ecs:UpdateService", INSTANCE))
+    assert r.status_code == 422 and r.json()["error"] == "wrong_target" and "service (arn:aws:ecs" in r.json()["detail"]
+    assert not AgentAwsRoleRequest.objects.exists() and not ApprovalRequest.objects.exists()
+
+
+def test_the_answer_says_what_the_keys_can_do(w, sts):
+    card = _ask(w.talk(), ("ssm:SendCommand", INSTANCE), ("ecs:UpdateService", "labs-jj-web")).json()
+    assert [(each["action"], each["exact"]) for each in card["limits"]] == [("ecs:UpdateService", False), ("ssm:SendCommand", True)]
+    assert "new request" in card["keys_can"] and "no ARN was given: ecs:UpdateService." in card["keys_can"]
+    none = _ask(w.talk(title="Another")).json()
+    assert none["limits"] == [] and "everything labs-readwrite can do" in none["keys_can"]
+
+
+def test_asking_for_other_actions_is_another_request(w, sts):
+    a = w.talk()
+    first = _ask(a, ("ssm:SendCommand", INSTANCE), ("ssm:GetCommandInvocation", ""))
+    same = _ask(a, ("ssm:GetCommandInvocation", ""), ("ssm:SendCommand", INSTANCE))
+    assert (first.status_code, same.status_code) == (201, 200) and same.json()["id"] == first.json()["id"]
+    others = [_ask(a, ("ecs:UpdateService", SERVICE)), _ask(a)]
+    assert [r.status_code for r in others] == [201, 201]
+    assert len({first.json()["id"], *(r.json()["id"] for r in others)}) == 3
+
+
+# --- which grant answers ----------------------------------------------------------------------------
+
+
+def _actions(call):
+    return [action for each in _policy(call) for action in each["Action"]] if "Policy" in call else None
+
+
+def test_two_narrow_grants_are_never_added_together(w, sts):
+    a = w.talk()
+    first = _granted(w, a, ("ssm:SendCommand", INSTANCE), minutes=480)   # ends last
+    second = _granted(w, a, ("ecs:UpdateService", SERVICE))
+    r = _creds(a).json()
+    assert r["grant"] == second["id"] and _actions(sts.calls[-1]) == ["ecs:UpdateService"]
+    assert r["limits"] == [f"ecs:UpdateService, only on {SERVICE}"]
+    # The other by its number, and only while it is this conversation's and live.
+    def pick(c, grant):
+        return c.post("/api/agents/ace/aws-credentials", json.dumps({"role": "labs-readwrite", "grant": grant}),
+                      content_type="application/json")
+    assert pick(a, first["id"]).status_code == 200 and _actions(sts.calls[-1]) == ["ssm:SendCommand"]
+    assert pick(w.talk(title="Another"), first["id"]).status_code == 403
+    a.delete(f"/api/agents/ace/aws-role-requests/{second['id']}")
+    refused = pick(a, second["id"])
+    assert refused.status_code == 403 and f"#{second['id']}" in refused.json()["detail"]
+    assert _creds(a).json()["grant"] == first["id"]
+
+
+def test_a_whole_role_grant_answers_first_and_ends_with_itself(w, sts):
+    a = w.talk()
+    whole = _granted(w, a)
+    narrow = _granted(w, a, ("ecs:UpdateService", SERVICE), minutes=480)
+    assert _creds(a).json()["grant"] == whole["id"] and "Policy" not in sts.calls[-1]
+    # Too little left for keys: the narrow one answers, with its own limits.
+    AgentAwsRoleRequest.objects.filter(pk=whole["id"]).update(expires_at=timezone.now() + dt.timedelta(minutes=5))
+    assert _creds(a).json()["grant"] == narrow["id"] and _actions(sts.calls[-1]) == ["ecs:UpdateService"]
+
+
+def test_every_new_set_of_keys_carries_the_same_limits(w, sts):
+    a = w.talk()
+    _granted(w, a, ("ssm:SendCommand", INSTANCE))
+    assert _creds(a).status_code == _creds(a).status_code == 200
+    assert len(sts.calls) == 2 and sts.calls[0]["Policy"] == sts.calls[1]["Policy"]
+
+
+def test_a_request_that_names_no_action_is_the_whole_role_as_before(w, sts):
+    a = w.talk()
+    card = _granted(w, a)
+    assert _creds(a).json()["limits"] == [] and "Policy" not in sts.calls[-1]
+    page = ApprovalRequest.objects.get(pk=card["approval_id"])
+    assert page.title == "Let ACE take the AWS role labs-readwrite for 1 hour"
+    assert any("nothing enforces it" in line for line in page.plan)
+
+
+@pytest.mark.parametrize("code", ["PackedPolicyTooLarge", "MalformedPolicyDocument"])
+def test_limits_aws_cannot_take_make_no_keys(w, sts, monkeypatch, code):
+    a = w.talk()
+    _granted(w, a, ("ssm:SendCommand", INSTANCE))
+
+    def refuse(**kw):
+        sts.calls.append(kw)
+        raise RuntimeError(f"An error occurred ({code}) when calling the AssumeRole operation: no")
+    monkeypatch.setattr(sts, "assume_role", refuse)
+    r = _creds(a)
+    assert r.status_code == 502 and "no keys were made" in r.json()["detail"]
+    assert len(sts.calls) == 1 and "Policy" in sts.calls[0]
+
+
+# --- what the approver reads ------------------------------------------------------------------------
+
+
+def test_the_approver_reads_exactly_what_the_keys_can_do(w, sts):
+    card = _ask(w.talk(), ("ssm:SendCommand", INSTANCE), ("ecs:UpdateService", "labs-jj-web"),
+                ("ec2:DescribeInstances", "")).json()
+    page = ApprovalRequest.objects.get(pk=card["approval_id"])
+    assert page.title == "Let ACE call 3 named AWS actions with the AWS role labs-readwrite for 1 hour"
+    at = page.plan.index("The keys can do only this, and AWS refuses everything else:")
+    assert page.plan[at + 1:at + 4] == [
+        "ec2:DescribeInstances, on anything in the account: AWS cannot limit this action to one thing",
+        "ecs:UpdateService, on anything in the account: the agent says it is for “labs-jj-web”, but gave no ARN, so AWS "
+        "will not hold it to that",
+        f"ssm:SendCommand, only on {INSTANCE}, with any command document"]
+    assert "ssm:SendCommand" in page.plan[at + 4] and "is not held to this list" in page.plan[at + 4]
+    words = "\n".join([page.title, page.summary, *page.plan])
+    assert "nothing enforces it" not in words and "change or delete nearly anything" not in words
+
+
+def test_a_target_cannot_pose_as_canopys_words_and_a_pattern_is_named_as_one(w, sts):
+    card = _ask(w.talk(), ("ecs:UpdateService", "web”\nOnly on one server. https://x.example/y " + "z" * 200),
+                ("ec2:StopInstances", f"arn:aws:ec2:us-east-1:{ACCOUNT}:instance/i-0*")).json()
+    plan = "\n".join(ApprovalRequest.objects.get(pk=card["approval_id"]).plan)
+    assert "web”\n" not in plan and "https://x.example" not in plan and "z" * 90 not in plan
+    assert "ec2:StopInstances, on everything that matches" in plan
+
+
+def test_a_second_ask_says_what_was_already_held(w, sts):
+    a = w.talk()
+    _granted(w, a, ("ssm:SendCommand", INSTANCE))
+    def line(*actions):
+        card = _ask(a, *actions).json()
+        return next(x for x in ApprovalRequest.objects.get(pk=card["approval_id"]).plan if x.startswith("When this was asked"))
+    other = line(("ecs:UpdateService", SERVICE))
+    assert "for other calls: ssm:SendCommand, only on" in other and "adds time" not in other
+    assert "adds time" not in line()                                             # the whole role is more
+    assert "limited to these same calls" in line(("ssm:SendCommand", INSTANCE))

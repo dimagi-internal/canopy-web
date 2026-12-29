@@ -34,10 +34,13 @@ another conversation of the same agent is refused and asks for its own. `apps/ag
 conversation is known, and what a caller with none gets:
 
 1. The agent (its own login or turn, or a member who may work it) asks:
-   `POST /api/agents/{slug}/aws-role-requests {role, reason, minutes}` (15 to 480 minutes,
+   `POST /api/agents/{slug}/aws-role-requests {role, reason, minutes, actions}` (15 to 480 minutes,
    default 60; `apps/approvals/api_aws_roles.py`, `canopy aws request`). An agent standing for
    the role is refused there, since it needs no approval; so is one whose named `actions` the role
-   can never take (`settings.CANOPY_AWS_ROLE_NEVER`).
+   can never take (`settings.CANOPY_AWS_ROLE_NEVER`). When it names its AWS `actions`, every set of keys
+   made under the grant carries an STS session policy that refuses every other call (`aws_limits.py`); when it
+   names none the keys carry the whole role. Two grants of one conversation are never added together: which one
+   answers is `aws_grants.live_grant`.
 2. That files an approval of kind `agent.aws_role` (`apps/approvals/kinds/agent_aws_role.py`,
    `step_up`): its preview names the agent, the role and its ARN, the role's summary line and
    the duration, beside the reason as the requester's own words. It waits 24 hours.
@@ -84,6 +87,7 @@ from django.http import HttpRequest
 from django.utils import timezone
 from ninja import Router, Schema
 from ninja.errors import HttpError
+from pydantic import Field
 
 from apps.api.auth import session_auth
 from apps.api.errors import ProblemError
@@ -91,7 +95,7 @@ from apps.api.route_gates import gate
 from apps.events import services as events
 from apps.passkeys import stepup
 
-from . import aws_askers, aws_grants, aws_sealed
+from . import aws_askers, aws_grants, aws_limits, aws_sealed
 from .models import AgentAwsRoleRequest
 from .gates import agent_for_work
 
@@ -103,12 +107,14 @@ router = Router(auth=session_auth, tags=["agents"])
 EVENT_SOURCE = "agents.aws"
 #: STS's own limit for a role-chained session, and the role's MaxSessionDuration.
 SESSION_SECONDS = 3600
-#: STS's shortest session: a grant with less left than this vends nothing.
-MIN_SESSION_SECONDS = 900
+MIN_SESSION_SECONDS = aws_grants.MIN_SESSION_SECONDS
 
 
 class AwsCredentialsIn(Schema):
     role: str
+    grant: int | None = Field(default=None, description="Only this grant's keys (a request's id), when you hold several "
+                                                        "for the role; 403 when it is not a live grant of yours. A role "
+                                                        "you stand for needs no grant and ignores it.")
 
 
 class AwsCredentialsOut(Schema):
@@ -125,6 +131,8 @@ class AwsCredentialsOut(Schema):
     #: The grant these keys came under, null for a role the agent stands for. The CLI keeps only the latter on
     #: disk: the cache is one agent's, and a grant is one conversation's.
     grant: int | None = None
+    #: The only calls these keys can make, in words; empty when they carry the whole role.
+    limits: list[str] = []
 
 
 def sts_client():
@@ -171,22 +179,27 @@ def agent_aws_credentials(request: HttpRequest, slug: str, payload: AwsCredentia
     duration, grant = SESSION_SECONDS, None
     only = aws_grants.standing(payload.role)
     if only is not None and agent.slug not in only:
-        grant = aws_grants.live_grant(agent, payload.role, aws_askers.of_request(request))
+        grant = aws_grants.live_grant(agent, payload.role, aws_askers.of_request(request), only=payload.grant)
         left = int((grant.expires_at - timezone.now()).total_seconds()) if grant else 0
         if left < MIN_SESSION_SECONDS:
-            raise aws_grants.needs_approval(agent, payload.role, ending=grant is not None)
+            raise aws_grants.needs_approval(agent, payload.role, ending=grant is not None, only=payload.grant)
         duration = min(SESSION_SECONDS, left)
     caller = "agent-login" if agent.is_own_login(request.user) else f"user-{request.user.pk}"
-    stamp = aws_sealed.sts_request(agent, payload.role, caller=caller, seconds=duration,
+    stamp = aws_sealed.sts_request(agent, payload.role, grant=grant, caller=caller, seconds=duration,
                                    delivery=AgentAwsRoleRequest.CUSTODIAL)
     try:
         out = sts_client().assume_role(
             RoleArn=role_arn, RoleSessionName=stamp["role_session_name"], DurationSeconds=duration,
-            SourceIdentity=stamp["source_identity"], Tags=stamp["tags"])
+            SourceIdentity=stamp["source_identity"], Tags=stamp["tags"],
+            **({"Policy": stamp["policy"]} if "policy" in stamp else {}))
     except Exception as exc:  # noqa: BLE001 — botocore's errors; the message is safe to show
+        # Never asked again without the policy: keys wider than the approver read are worse than none.
+        too_much = "policy" in stamp and any(code in str(exc) for code in ("PackedPolicyTooLarge", "MalformedPolicyDocument"))
         logger.warning("aws-credentials: assume_role %s for %s failed: %s", role_arn, agent.slug, exc)
         raise ProblemError(502, "AWS refused the role",
-                           detail=f"sts:AssumeRole on {role_arn} failed: {str(exc)[:300]}") from exc
+                           detail=f"sts:AssumeRole on {role_arn} failed: {str(exc)[:300]}"
+                                  + (". AWS could not take the limits this grant was approved with, so no keys were made: "
+                                     "ask again for fewer actions or shorter ARNs" if too_much else "")) from exc
     creds = out["Credentials"]
     expiration = creds["Expiration"]
     if isinstance(expiration, dt.datetime):
@@ -202,7 +215,8 @@ def agent_aws_credentials(request: HttpRequest, slug: str, payload: AwsCredentia
                            + (f" (grant {grant.pk})" if grant else ""),
                 "payload": {"agent": agent.slug, "role": payload.role, "role_arn": role_arn,
                             "caller": caller, "expires": str(expiration), "seconds": duration,
-                            "grant": grant.pk if grant else None},
+                            "grant": grant.pk if grant else None,
+                            "only": [each["action"] for each in grant.limits] if grant else []},
             }],
             workspace=agent.workspace,
         )
@@ -210,4 +224,5 @@ def agent_aws_credentials(request: HttpRequest, slug: str, payload: AwsCredentia
         logger.exception("aws keys for agent %s were handed out with no audit record", agent.slug)
     return AwsCredentialsOut(AccessKeyId=creds["AccessKeyId"], SecretAccessKey=creds["SecretAccessKey"],
                              SessionToken=creds["SessionToken"], Expiration=str(expiration),
-                             RoleArn=role_arn, grant=grant.pk if grant else None)
+                             RoleArn=role_arn, grant=grant.pk if grant else None,
+                             limits=[aws_limits.says(each) for each in grant.limits] if grant else [])

@@ -16,7 +16,7 @@ from ninja import Router, Status
 from ninja.errors import HttpError
 from pydantic import Field
 
-from apps.agents import aws_askers, aws_grants, aws_sealed
+from apps.agents import aws_askers, aws_grants, aws_limits, aws_sealed
 from apps.agents.gates import agent_for_read, agent_for_work
 from apps.agents.models import AgentAwsRoleRequest
 from apps.api.auth import session_auth
@@ -41,7 +41,9 @@ class AwsActionIn(StrictModel):
     action: str = Field(max_length=128, pattern=r"^[A-Za-z0-9-]+:[A-Za-z0-9]+$",
                         description="One AWS action by its exact name, e.g. `ssm:SendCommand`.")
     on: str = Field(default="", max_length=2048,
-                    description="What on: its name, ARN or instance id, e.g. `labs-jj-web`.")
+                    description="What on. Give its full ARN (several with commas), or an EC2 instance id: AWS then refuses "
+                                "the action on anything else. A name (`labs-jj-web`) or nothing limits only the action, "
+                                "which may then be used on anything, and the approver reads that.")
 
 
 class AwsRoleRequestIn(StrictModel):
@@ -60,8 +62,24 @@ class AwsRoleRequestIn(StrictModel):
                                    "up to 2 hours instead of 1. The approver is told. Sealed delivery only.")
     actions: list[AwsActionIn] = Field(
         default_factory=list, max_length=50,
-        description="The AWS actions you will call, and on what. One this role can never take is refused before "
-                    "anybody is asked. It limits nothing: the grant is the whole role.")
+        description="The AWS actions you will call, and on what. They LIMIT the keys: AWS refuses every call not listed, "
+                    "reads included, until a new request naming it is approved. So list every call the work makes "
+                    "(`ssm:SendCommand` on one server's ARN, and `ssm:GetCommandInvocation` to read its output). With "
+                    "none the keys carry the whole role. One this role can never take is refused before anybody is asked.")
+
+
+class AwsLimitOut(StrictModel):
+    """One AWS action a request's keys may call, and on what."""
+
+    action: str
+    #: What the request said it is for.
+    on: str = ""
+    #: The resources the session policy allows it on: ARNs, or `*` for anything.
+    resources: list[str]
+    #: Held to the ARNs given. False: allowed on anything, whatever `on` says.
+    exact: bool
+    #: The same in words, as the approver reads it.
+    says: str
 
 
 class AwsRoleRequestOut(StrictModel):
@@ -93,10 +111,19 @@ class AwsRoleRequestOut(StrictModel):
     session_url: str = ""
     #: What the role can never do, so what this grant will not help with (`settings.CANOPY_AWS_ROLE_NEVER`).
     role_never: list[str] = Field(default_factory=list)
+    limits: list[AwsLimitOut] = Field(default_factory=list, description="The only AWS calls the keys can make; empty when "
+                                                                        "the request named none: the whole role.")
+    #: What the keys will and will not do, and what to do about a call that is not listed, in words.
+    keys_can: str = ""
 
 
 def _email(user) -> str:
     return (getattr(user, "email", "") or "") if user is not None else ""
+
+
+def _limits_out(row: AgentAwsRoleRequest) -> list[AwsLimitOut]:
+    return [AwsLimitOut(action=each["action"], on=each["on"], resources=each["resources"], exact=each["exact"],
+                        says=aws_limits.says(each)) for each in row.limits]
 
 
 def _out(row: AgentAwsRoleRequest) -> AwsRoleRequestOut:
@@ -112,7 +139,8 @@ def _out(row: AgentAwsRoleRequest) -> AwsRoleRequestOut:
         requested_by=_email(row.requested_by) or f"{row.agent.slug} (its own login)",
         approved_by=_email(row.approved_by), approved_at=row.approved_at, expires_at=row.expires_at,
         revoked_by=_email(row.revoked_by), revoked_at=row.revoked_at, created_at=row.created_at,
-        role_never=aws_grants.never(row.role))
+        role_never=aws_grants.never(row.role), limits=_limits_out(row),
+        keys_can=aws_limits.tell_asker(row.role, row.limits))
 
 
 def _owner_or_superuser(user, agent) -> bool:
@@ -132,12 +160,15 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
     the agent's workspace or a canopy superuser approves on its page (`approval_url`) with a passkey;
     then `POST aws-credentials` vends the role to this conversation of the agent until the grant ends. 404 for a role
     canopy-web does not vend; 422 for a role vended on ask (none today: every role is fenced) or one
-    this agent already gets with no approval. Name the AWS actions you will call in `actions`: 422 with
+    this agent already gets with no approval. Name the AWS actions you will call in `actions`, each with the
+    ARN it is for: the keys can then make only those calls and AWS refuses every other (`limits` and `keys_can` in the
+    answer say which); another call needs a new request. With none the keys carry the whole role. 422 with
     `error: role_can_never`, before anybody is asked, for one the role can never take, naming the route to
-    use instead, or `error: say_on_what` where that depends on a target you did not name. The
+    use instead, or `error: say_on_what` where that depends on a target you did not name; and for an ARN the
+    action does not act on (`wrong_target`) or limits longer than AWS takes (`limits_too_long`). The
     request and its grant belong to the conversation that asks, read from its login, or to the person whose own token
-    asks; 422 for a login that proves neither. While this asker's request for the same role is pending, asking again
-    returns it (200)."""
+    asks; 422 for a login that proves neither. While this asker's request for the same role and the same actions is
+    pending, asking again returns it (200)."""
     agent = agent_for_work(request, slug, allow_own_login=True,
                            forbidden=f"asking for an AWS role for {slug} needs the editor role or above, "
                                      "or the agent's own login")
@@ -174,14 +205,19 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
             422, "Say what this is to act on",
             detail=f"nobody was asked: {payload.role} may take {unsaid} on some things and never on others, so name what "
                    f"on ({unsaid}=<name, id or ARN>).", members={"error": "say_on_what"})
+    try:
+        limits = aws_limits.limits_for([(each.action, each.on) for each in payload.actions])
+    except aws_limits.LimitError as exc:
+        raise ProblemError(422, "The keys cannot be limited to that", detail=f"nobody was asked: {exc}",
+                           members={"error": exc.error}) from exc
     asker = aws_askers.of_request(request)
     mine = asker.rows()
     if mine is None:
         raise HttpError(422, aws_askers.NO_CONVERSATION)
-    pending = (AgentAwsRoleRequest.objects.filter(mine, agent=agent, role=payload.role,
-                                                  status=AgentAwsRoleRequest.PENDING,
-                                                  delivery=payload.delivery, long_running=payload.long_running)
-               .select_related("approval", "agent").first())
+    # Only a request for the same calls is the same request: another would get keys that refuse this work.
+    pending = next((each for each in AgentAwsRoleRequest.objects.filter(
+        mine, agent=agent, role=payload.role, status=AgentAwsRoleRequest.PENDING, delivery=payload.delivery,
+        long_running=payload.long_running).select_related("approval", "agent") if each.limits == limits), None)
     if pending is not None and aws_grants.settle(pending).status == AgentAwsRoleRequest.PENDING:
         return Status(200, _out(pending))
     own = agent.is_own_login(request.user)
@@ -189,7 +225,7 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
         with transaction.atomic():
             row = AgentAwsRoleRequest.objects.create(
                 agent=agent, role=payload.role, reason=payload.reason.strip(), minutes=payload.minutes,
-                delivery=payload.delivery, long_running=payload.long_running, requested_by=None if own else request.user, **asker.fields())
+                delivery=payload.delivery, long_running=payload.long_running, limits=limits, requested_by=None if own else request.user, **asker.fields())
             approval, _ = services.create(
                 kind=SLUG, params={"request": row.pk}, requested_by_agent=agent if own else None,
                 requested_by_user=None if own else request.user, reason=row.reason,
@@ -285,8 +321,11 @@ class AwsSealingOut(StrictModel):
     key_binding: str
     key_name: str
     kv: int = 0
-    #: What to ask STS (`AssumeRole`), stamped with the agent.
+    #: What to ask STS (`AssumeRole`), stamped with the agent. Its `policy`, when there is one, is the session
+    #: policy that holds the keys to the calls the request named: send it as `Policy`, or make no keys.
     sts: dict
+    #: The only calls the keys may make, in words; empty when they carry the whole role. Not empty: `sts` has a `policy`.
+    limits: list[str]
     #: The agent's machines and who vouched for each key (`ZkRecipientsOut`).
     machines: dict
     session_binding: str
@@ -328,20 +367,26 @@ def _may_seal(user, row: AgentAwsRoleRequest) -> bool:
             summary="What your browser needs to make a sealed grant's AWS session")
 # the grant's approver (or who may approve it) who holds the role's sealed key, in a browser
 @gate("own", "superuser", "self")
-def get_aws_sealing(request: HttpRequest, slug: str, request_id: int) -> AwsSealingOut:
+def get_aws_sealing(request: HttpRequest, slug: str, request_id: int, sends_policy: bool = False) -> AwsSealingOut:
     """For whoever may approve this sealed request (or approved it) AND holds the role's sealed key:
     the key sealed to you, what to ask STS, and the agent's machines with who vouched for each.
-    A browser only. 403 when you do not hold the role's key."""
+    A browser only. 403 when you do not hold the role's key. `sends_policy`: say that you send `sts.policy` to AWS;
+    409 `page_out_of_date` without it when the request's keys are limited to the calls it named."""
     row = _sealed_grant(request, slug, request_id)
     if not _may_seal(request.user, row):
         raise HttpError(403, "only an approver of this request who holds the role's sealed key can make its session")
+    # A page opened before canopy could limit keys would drop the policy and make keys for the whole role.
+    if row.limits and not sends_policy:
+        raise ProblemError(409, "Reload this page", detail="this page is from before canopy could limit AWS keys to the "
+                           "calls a request names; reload it, then approve", members={"error": "page_out_of_date"})
     key = aws_sealed.holders_key(row.role)
     left = (row.expires_at - timezone.now()).total_seconds() if row.expires_at else row.minutes * 60
     return AwsSealingOut(
         grant=row.pk, role=row.role, key_value_zk=key.value_zk, key_binding=aws_sealed.key_binding(row.role),
         key_name=aws_sealed.KEY_NAME,
-        sts=aws_sealed.sts_request(row.agent, row.role, caller=f"user-{request.user.pk}", seconds=int(left),
+        sts=aws_sealed.sts_request(row.agent, row.role, grant=row, caller=f"user-{request.user.pk}", seconds=int(left),
                                    at_most=row.keys_minutes * 60),
+        limits=[aws_limits.says(each) for each in row.limits],
         machines=aws_sealed.agent_devices(row.agent), session_binding=aws_sealed.session_binding(row),
         session_name=aws_sealed.SESSION_NAME, grant_expires_at=row.expires_at)
 

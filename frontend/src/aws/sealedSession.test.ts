@@ -12,7 +12,7 @@ const OK = `<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>ASIA
 
 // Real keys: the approver's vault key, a machine's key they vouched for (or someone else did), the
 // role key sealed to the approver. The passkey and the network are the only fakes.
-async function world(opts: { endorsedBy?: 'me' | 'stranger' | 'nobody'; prf?: boolean } = {}) {
+async function world(opts: { endorsedBy?: 'me' | 'stranger' | 'nobody'; prf?: boolean; limits?: string[] | null; policy?: string } = {}) {
   const me = await generateKeyPair()
   const stranger = await generateKeyPair()
   const machine = await generateKeyPair()
@@ -31,9 +31,10 @@ async function world(opts: { endorsedBy?: 'me' | 'stranger' | 'nobody'; prf?: bo
   const sealing = {
     grant: 5, role: 'labs-readwrite', key_value_zk: key, key_binding: 'aws-role:labs-readwrite', key_name: 'AWS_ACCESS_KEY',
     kv: 0, session_binding: 'aws-grant:5', session_name: 'AWS_SESSION', grant_expires_at: null,
+    ...(opts.limits === null ? {} : { limits: opts.limits ?? [] }),
     sts: { role_arn: 'arn:aws:iam::1:role/labs-jj-agent-readwrite', role_session_name: 'canopy-ace',
            source_identity: 'canopy-agent-ace', tags: [{ Key: 'agent', Value: 'ace' }], duration_seconds: 3600,
-           region: 'us-east-1' },
+           region: 'us-east-1', ...(opts.policy ? { policy: opts.policy } : {}) },
     machines: { agent: 'ace', agent_id: agentId, kv: 0, declared: [], stored: [], endorsements,
                 recipients: [{ kind: 'device', target: machineJkt, label: 'box', public_jwk: machine.publicJwk,
                                key_jkt: machineJkt }] },
@@ -111,5 +112,30 @@ describe('approving a sealed AWS grant', () => {
     expect(w.order).toEqual(['begin', 'touch', 'unlock', 'passphrase', 'begin', 'touch', 'sts', 'finish'])
     const credential = vi.mocked(w.deps.finish!).mock.calls[0][1]
     expect(credential.challenge).toBe('c5')   // the second challenge's assertion
+  })
+
+  it('limited keys: STS gets the policy canopy sent', async () => {
+    const w = await world({ limits: ['ssm:SendCommand, only on i-0abc'], policy: '{"Statement":[]}' })
+    expect((await approveSealedGrant(9, '', new Set(), w.deps)).kind).toBe('approved')
+    const init = (w.fetcher.mock.calls[0] as unknown[])[1] as RequestInit
+    expect(new URLSearchParams(init.body as string).get('Policy')).toBe('{"Statement":[]}')
+  })
+
+  it.each([
+    ['limits named and no policy', { limits: ['ssm:SendCommand, only on i-0abc'] }],
+    ['a canopy-web too old to say', { limits: null }],
+  ])('%s: no touch, no keys, no approval', async (_name, opts) => {
+    const w = await world(opts)
+    await expect(approveSealedGrant(9, '', new Set(), w.deps)).rejects.toThrow(/No keys were made/)
+    expect(w.order).toEqual([])
+    expect(w.fetcher).not.toHaveBeenCalled()
+  })
+
+  it('limits AWS cannot take: the approval is not sent', async () => {
+    const w = await world({ limits: ['x'], policy: '{"Statement":[]}' })
+    w.fetcher.mockImplementation(async () => new Response('<ErrorResponse><Error><Code>PackedPolicyTooLarge</Code><Message>m</Message></Error></ErrorResponse>'))
+    await expect(approveSealedGrant(9, '', new Set(), w.deps)).rejects.toThrow(/too long for AWS/)
+    expect(w.fetcher).toHaveBeenCalledTimes(1)
+    expect(w.deps.finish).not.toHaveBeenCalled()
   })
 })

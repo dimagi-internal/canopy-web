@@ -29,6 +29,8 @@ export interface StsRequest {
   tags: { Key: string; Value: string }[]
   duration_seconds: number
   region: string
+  /** The session policy that holds the keys to the calls the request named. Sent whenever it is here. */
+  policy?: string
 }
 
 export const STS_HOST = 'sts.amazonaws.com'
@@ -58,6 +60,11 @@ export function assumeRoleBody(req: StsRequest, seconds: number): string {
     ['RoleSessionName', req.role_session_name], ['DurationSeconds', String(seconds)],
     ['SourceIdentity', req.source_identity],
   ]
+  if ('policy' in req) {
+    // Never sent without it: the keys would carry the whole role, which nobody approved.
+    if (typeof req.policy !== 'string' || !req.policy) throw new StsError('NoPolicy', 'the limits on these keys are missing')
+    params.push(['Policy', req.policy])
+  }
   req.tags.forEach((t, i) => {
     params.push([`Tags.member.${i + 1}.Key`, t.Key], [`Tags.member.${i + 1}.Value`, t.Value])
   })
@@ -90,10 +97,19 @@ export async function signedHeaders(key: AwsKey, body: string, when: Date, regio
   return out
 }
 
+/** AWS's codes for a session policy it cannot take, though canopy-web checked its length. */
+const POLICY_REFUSED: Record<string, string> = {
+  PackedPolicyTooLarge: 'the list of calls this request names is too long for AWS',
+  MalformedPolicyDocument: 'AWS cannot read the list of calls this request names',
+}
+
 export class StsError extends Error {
   code: string
   constructor(code: string, message: string) {
-    super(`AWS refused: ${code}${message ? ` — ${message}` : ''}`)
+    super(code in POLICY_REFUSED
+      ? `No keys were made: ${POLICY_REFUSED[code]} (${code}${message ? `: ${message}` : ''}). `
+        + 'The agent has to ask again, naming fewer calls or giving shorter ARNs.'
+      : `AWS refused: ${code}${message ? ` — ${message}` : ''}`)
     this.code = code
   }
 }
@@ -117,7 +133,8 @@ export function parseAssumeRole(xml: string): AwsSession {
 
 /**
  * `AssumeRole` as the agent, with `key`. Asks for `req.duration_seconds`; when the role allows
- * less (its MaxSessionDuration), asks again for an hour, the longest every role allows.
+ * less (its MaxSessionDuration), asks again for an hour, the longest every role allows. Both times with
+ * `req.policy`; a policy AWS refuses is an error, never a reason to ask without it.
  */
 export async function assumeRole(key: AwsKey, req: StsRequest, fetcher: typeof fetch = fetch.bind(globalThis),
                                  now: () => Date = () => new Date()): Promise<AwsSession> {

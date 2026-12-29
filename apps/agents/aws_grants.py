@@ -143,28 +143,55 @@ def settle(row: AgentAwsRoleRequest, now=None) -> AgentAwsRoleRequest:
     return row
 
 
-def live_grant(agent, role: str, asker: Asker, delivery: str = AgentAwsRoleRequest.CUSTODIAL,
-               now=None) -> AgentAwsRoleRequest | None:
-    """The approved, unrevoked grant for `role` that ends last, live now, among those that are `asker`'s
-    (`aws_askers`): never another conversation's of the same agent. Of one `delivery`: a sealed grant is never
-    vended by canopy-web's task role."""
+#: STS's shortest session: a custodial grant with less left than this vends nothing.
+MIN_SESSION_SECONDS = 900
+
+
+def live_grants(agent, role: str, asker: Asker, delivery: str = AgentAwsRoleRequest.CUSTODIAL,
+                now=None) -> list[AgentAwsRoleRequest]:
+    """The approved, unrevoked grants for `role` live now that are `asker`'s (`aws_askers`), the one that ends last
+    first: never another conversation's of the same agent. Of one `delivery`: a sealed grant is never vended by
+    canopy-web's task role."""
     mine = asker.rows()
     if mine is None:
-        return None
-    return (AgentAwsRoleRequest.objects.filter(mine, agent=agent, role=role, status=AgentAwsRoleRequest.APPROVED,
-                                               delivery=delivery, revoked_at__isnull=True,
-                                               expires_at__gt=now or timezone.now())
-            .order_by("-expires_at").first())
+        return []
+    return list(AgentAwsRoleRequest.objects.filter(mine, agent=agent, role=role, status=AgentAwsRoleRequest.APPROVED,
+                                                   delivery=delivery, revoked_at__isnull=True,
+                                                   expires_at__gt=now or timezone.now())
+                .order_by("-expires_at"))
 
 
-def needs_approval(agent, role: str, *, ending: bool = False) -> ProblemError:
+def _has_keys(grant: AgentAwsRoleRequest, now) -> bool:
+    """Would `grant` give keys now?"""
+    if grant.delivery == grant.SEALED:
+        return bool(grant.sealed_session and grant.sealed_session_expires_at and grant.sealed_session_expires_at > now)
+    return (grant.expires_at - now).total_seconds() >= MIN_SESSION_SECONDS
+
+
+def live_grant(agent, role: str, asker: Asker, delivery: str = AgentAwsRoleRequest.CUSTODIAL,
+               now=None, only: int | None = None) -> AgentAwsRoleRequest | None:
+    """The ONE grant keys for `role` come from now; grants are never added together. With `only`, that grant or
+    none. Else the whole-role grant that ends last, which allows whatever any other does; else, of those held to
+    named actions, the one approved last, since that is the work now being done. One that has keys to give comes
+    before one that has none."""
+    now = now or timezone.now()
+    grants = live_grants(agent, role, asker, delivery, now)
+    if only is not None:
+        return next((each for each in grants if each.pk == only), None)
+    held = sorted((each for each in grants if each.limits), key=lambda each: (each.approved_at, each.pk), reverse=True)
+    choices = [each for each in grants if not each.limits][:1] + held
+    return next((each for each in choices if _has_keys(each, now)), choices[0] if choices else None)
+
+
+def needs_approval(agent, role: str, *, ending: bool = False, only: int | None = None) -> ProblemError:
     """The 403 for a fenced role this caller holds no live grant for, saying how to ask."""
     request_with = f"POST /api/agents/{agent.slug}/aws-role-requests"
     return ProblemError(
         403, "This AWS role needs a person's approval",
-        detail=(f"{agent.slug} holds no live grant for {role} in this conversation"
+        detail=(f"{agent.slug} holds no live grant" + (f" #{only}" if only is not None else "") + f" for {role} in this conversation"
                 + (" (the grant ends in under 15 minutes)" if ending else "")
                 + f". A grant answers only the conversation that asked for it. Ask with {request_with} "
-                f"{{role, reason, minutes}} (canopy aws request --role {role} --reason ...); an owner of "
+                f"{{role, reason, minutes, actions}} (canopy aws request --role {role} --action <service:Action=ARN> "
+                f"--reason ...); an owner of "
                 f"{agent.workspace_id} approves it with a passkey."),
         members={"error": "approval_required", "request_with": request_with})

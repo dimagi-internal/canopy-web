@@ -69,6 +69,9 @@ class AgentAwsRoleRequest(models.Model):
     #: The asker said one step of the work runs past an hour, so each set of keys may last `LONG_KEYS_MINUTES`. The
     #: approver reads it (`kinds/agent_aws_role.py`); only a sealed grant may have it.
     long_running = models.BooleanField(default=False, db_default=False)
+    #: The AWS calls its keys are held to, made from the actions the request named (`aws_limits.limits_for`): the approver
+    #: reads them, and every set of keys carries them as an STS session policy. [] is none named: the whole role.
+    limits = models.JSONField(default=list, blank=True, db_default=[])
     #: A sealed grant's AWS session (`zks1`, sealed in the approver's browser to the agent's
     #: machines, binding `aws_sealed.session_binding`): ciphertext canopy-web cannot open.
     sealed_session = models.TextField(blank=True, default="")
