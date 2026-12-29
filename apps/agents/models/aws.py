@@ -38,6 +38,8 @@ class AgentAwsRoleRequest(models.Model):
     DEFAULT_MINUTES = 60
     MIN_MINUTES = 15  # STS's shortest session: a grant that ends sooner could not be vended in full
     MAX_MINUTES = 8 * 60
+    #: How long one set of keys lasts at most: an hour, or two when the request says the work is long-running.
+    KEYS_MINUTES, LONG_KEYS_MINUTES = 60, 120
 
     agent = models.ForeignKey(Agent, on_delete=models.CASCADE, related_name="aws_role_requests")
     role = models.CharField(max_length=64)
@@ -64,6 +66,9 @@ class AgentAwsRoleRequest(models.Model):
     revoked_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     delivery = models.CharField(max_length=10, default=CUSTODIAL)
+    #: The asker said one step of the work runs past an hour, so each set of keys may last `LONG_KEYS_MINUTES`. The
+    #: approver reads it (`kinds/agent_aws_role.py`); only a sealed grant may have it.
+    long_running = models.BooleanField(default=False, db_default=False)
     #: A sealed grant's AWS session (`zks1`, sealed in the approver's browser to the agent's
     #: machines, binding `aws_sealed.session_binding`): ciphertext canopy-web cannot open.
     sealed_session = models.TextField(blank=True, default="")
@@ -73,6 +78,10 @@ class AgentAwsRoleRequest(models.Model):
     class Meta:
         ordering = ["-created_at", "-id"]
         indexes = [models.Index(fields=["agent", "role", "status"])]
+
+    @property
+    def keys_minutes(self) -> int:
+        return self.LONG_KEYS_MINUTES if self.long_running else self.KEYS_MINUTES
 
     def is_live(self, now=None) -> bool:
         """An approved grant that has not ended and was not revoked."""

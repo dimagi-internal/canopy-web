@@ -868,10 +868,14 @@ def _chat_turn(w, session, *, by=None, status=Turn.RUNNING):
     return _turn(w, chat_session=session, by=by, status=status)
 
 
-def test_a_request_waits_thirty_minutes(w):
+def test_a_request_waits_four_hours_and_the_permission_stays_thirty_minutes(w):
     gid = _ask(_login(w, _turn(w))).json()["id"]
     grant = ActAsGrant.objects.get(pk=gid)
-    assert grant.request_expires_at - grant.created_at >= dt.timedelta(minutes=29, seconds=59)
+    waits = grant.request_expires_at - grant.created_at
+    assert dt.timedelta(hours=3, minutes=59) < waits <= dt.timedelta(hours=4)
+    approval = ApprovalRequest.objects.get(idempotency_key=f"agent.act_as:{grant.pk}")
+    assert approval.expires_at - approval.created_at > dt.timedelta(hours=3, minutes=59)
+    assert act_as.LIFETIME == dt.timedelta(minutes=30)
 
 
 def test_in_a_chat_the_request_outlives_the_turn_and_a_later_turn_collects_it_once(w):

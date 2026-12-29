@@ -55,6 +55,9 @@ class AwsRoleRequestIn(StrictModel):
         default="custodial", description="`sealed`: the approver's browser makes the keys from the role's sealed "
                                          "key and seals them to this agent's machines, so canopy-web never holds "
                                          "them (`POST aws-credentials/sealed`); needs the role's sealed key.")
+    long_running: bool = Field(
+        default=False, description="True only when one step of the work runs past an hour: each set of keys then lasts "
+                                   "up to 2 hours instead of 1. The approver is told. Sealed delivery only.")
     actions: list[AwsActionIn] = Field(
         default_factory=list, max_length=50,
         description="The AWS actions you will call, and on what. One this role can never take is refused before "
@@ -69,6 +72,8 @@ class AwsRoleRequestOut(StrictModel):
     minutes: int
     status: str = Field(description="pending | approved | declined | cancelled | expired | revoked")
     delivery: str = "custodial"
+    #: Asked for as long-running: each set of keys lasts up to 2 hours instead of 1.
+    long_running: bool = False
     #: A sealed grant: whether its approver's browser has handed over a live session, and until when.
     sealed_session_expires_at: dt.datetime | None = None
     approval_id: int | None = None
@@ -101,7 +106,7 @@ def _out(row: AgentAwsRoleRequest) -> AwsRoleRequestOut:
         asked_from=row.asked_from, session_id=str(session.pk) if session is not None else None,
         session_url=session_url(session),
         id=row.pk, agent=row.agent.slug, role=row.role, reason=row.reason, minutes=row.minutes, status=row.status,
-        delivery=row.delivery,
+        delivery=row.delivery, long_running=row.long_running,
         sealed_session_expires_at=row.sealed_session_expires_at if aws_sealed.session_ok(row) else None,
         approval_id=row.approval_id, approval_url=cards.page_url(row.approval) if row.approval_id else "",
         requested_by=_email(row.requested_by) or f"{row.agent.slug} (its own login)",
@@ -151,6 +156,8 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
         raise HttpError(422, f"{payload.role} is delivered sealed only: canopy-web cannot assume it itself. "
                              f"Ask with delivery sealed (canopy aws request --role {payload.role} --reason ...); "
                              "the approver's browser makes the keys with a passkey touch")
+    if payload.long_running and payload.delivery != AgentAwsRoleRequest.SEALED:
+        raise HttpError(422, "long_running needs delivery sealed: AWS ends keys canopy-web makes itself after an hour")
     if payload.delivery == AgentAwsRoleRequest.SEALED and aws_sealed.holders_key(payload.role) is None:
         raise HttpError(422, f"{payload.role} has no sealed key yet, so it can only be delivered by canopy-web "
                              "(delivery custodial); a superuser registers one on the System page")
@@ -173,7 +180,7 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
         raise HttpError(422, aws_askers.NO_CONVERSATION)
     pending = (AgentAwsRoleRequest.objects.filter(mine, agent=agent, role=payload.role,
                                                   status=AgentAwsRoleRequest.PENDING,
-                                                  delivery=payload.delivery)
+                                                  delivery=payload.delivery, long_running=payload.long_running)
                .select_related("approval", "agent").first())
     if pending is not None and aws_grants.settle(pending).status == AgentAwsRoleRequest.PENDING:
         return Status(200, _out(pending))
@@ -182,7 +189,7 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
         with transaction.atomic():
             row = AgentAwsRoleRequest.objects.create(
                 agent=agent, role=payload.role, reason=payload.reason.strip(), minutes=payload.minutes,
-                delivery=payload.delivery, requested_by=None if own else request.user, **asker.fields())
+                delivery=payload.delivery, long_running=payload.long_running, requested_by=None if own else request.user, **asker.fields())
             approval, _ = services.create(
                 kind=SLUG, params={"request": row.pk}, requested_by_agent=agent if own else None,
                 requested_by_user=None if own else request.user, reason=row.reason,
@@ -222,7 +229,7 @@ def list_aws_role_requests(request: HttpRequest, slug: str, role: str = "") -> l
       "pending request; anyone else gets 403")
 def revoke_aws_role_request(request: HttpRequest, slug: str, request_id: int) -> AwsRoleRequestOut:
     """An approved grant: ended at once, so `aws-credentials` refuses the role from now (keys already
-    handed out last until their own expiry, at most an hour). By whoever holds it (the conversation
+    handed out last until their own expiry, at most an hour, or two for a long-running grant). By whoever holds it (the conversation
     that asked, with the agent's login there, or the person whose own token asked), so an agent that has
     finished hands it back; by the person who approved it, an owner of the agent's workspace, or a
     canopy superuser. Another conversation of the agent gets 403. `revoked_by` says who ended it.
@@ -333,7 +340,8 @@ def get_aws_sealing(request: HttpRequest, slug: str, request_id: int) -> AwsSeal
     return AwsSealingOut(
         grant=row.pk, role=row.role, key_value_zk=key.value_zk, key_binding=aws_sealed.key_binding(row.role),
         key_name=aws_sealed.KEY_NAME,
-        sts=aws_sealed.sts_request(row.agent, row.role, caller=f"user-{request.user.pk}", seconds=int(left)),
+        sts=aws_sealed.sts_request(row.agent, row.role, caller=f"user-{request.user.pk}", seconds=int(left),
+                                   at_most=row.keys_minutes * 60),
         machines=aws_sealed.agent_devices(row.agent), session_binding=aws_sealed.session_binding(row),
         session_name=aws_sealed.SESSION_NAME, grant_expires_at=row.expires_at)
 

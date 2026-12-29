@@ -127,7 +127,7 @@ class AgentAwsRole(Kind):
              "with a passkey confirmation")
     does = ("Lets the one conversation of the agent that asked take the named AWS role for the minutes asked, "
             "from the moment "
-            "it is approved. Each set of keys lasts at most an hour and never past the grant, and AWS "
+            "it is approved. Each set of keys lasts at most an hour (two when the request says the work is long-running) and never past the grant, and AWS "
             "names the agent on every call. The approver, a workspace owner or the conversation itself can end it early.")
     step_up = True
 
@@ -138,6 +138,8 @@ class AgentAwsRole(Kind):
         arn = aws_grants.roles().get(row.role, "")
         what = aws_grants.summary(row.role) or "(canopy has no summary for this role)"
         lasts = duration_words(row.minutes)
+        keys_last = duration_words(row.keys_minutes) + (
+            " instead of the usual hour, because the agent says one step of this work runs longer" if row.long_running else "")
         sealed = row.delivery == AgentAwsRoleRequest.SEALED
         how = ("Your browser makes the keys with the role's sealed key, after your passkey touch, and seals them "
                f"to {name}'s machines: canopy-web never holds a usable key"
@@ -157,10 +159,10 @@ class AgentAwsRole(Kind):
                   "AWS allows everything the role can do, not only what the reason describes: the reason is a "
                   "promise, and nothing enforces it",
                   *([held] if held else []),
-                  (f"For {lasts} from your approval; each set of keys your browser makes lasts at most an hour "
+                  (f"For {lasts} from your approval; each set of keys your browser makes lasts at most {keys_last} "
                    "(a longer grant gets new keys from this page) and never past that"
                    if sealed else
-                   f"For {lasts} from your approval; each set of keys lasts at most an hour and never past that"),
+                   f"For {lasts} from your approval; each set of keys lasts at most {keys_last} and never past that"),
                   how,
                   f"AWS records every call as canopy-agent-{agent.slug}",
                   "You or an owner of the workspace can revoke it at any time; keys already handed out "

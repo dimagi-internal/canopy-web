@@ -38,7 +38,7 @@ by `tests/test_act_as_you_on_canopy.py`:
   a laptop's session-scoped login), that conversation still active with its newest turn
   still the person's. A chat reply carrying the approve link reaches the person only when
   the asking turn ends, and each later message is a new turn with a new login, so a
-  request waits 30 minutes for the person whatever its turn does, and any later turn
+  request waits 4 hours (`REQUEST_TTL`) for the person whatever its turn does, and any later turn
   login of the same agent in that conversation for that person reads it, collects the
   token (once) and stops it (`agent_may`).
 * **Returned once, by its own call.** After the approval the agent collects the token with
@@ -98,9 +98,9 @@ logger = logging.getLogger(__name__)
 PREFIX = "cact_"
 #: How long an approval lasts, from the passkey touch. Never extended.
 LIFETIME = dt.timedelta(minutes=30)
-#: How long a request waits for the person before it lapses. Long enough for a chat reply
-#: carrying the link to reach them after the asking turn ends, and for the push.
-REQUEST_TTL = dt.timedelta(minutes=30)
+#: How long a request waits for the person before it lapses (the owner's choice): they are often in a
+#: meeting or away when it is asked. Waiting gives nothing: `LIFETIME` starts at their touch.
+REQUEST_TTL = dt.timedelta(hours=4)
 REASON_MAX = 500
 
 _RUNNER = "pairing or enrolling a machine, and the calls a machine makes for itself"

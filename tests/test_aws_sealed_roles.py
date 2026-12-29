@@ -198,11 +198,11 @@ def test_a_standing_agents_machine_gets_its_key_sealed_to_it_and_what_to_ask_sts
 # --- a sealed grant -----------------------------------------------------------------------------
 
 
-def _ask(w, delivery="sealed", minutes=60):
+def _ask(w, delivery="sealed", minutes=60, **more):
     return agent_client(w.ace).post(
         "/api/agents/ace/aws-role-requests",
         json.dumps({"role": "labs-readwrite", "reason": "resize the labs RDS", "minutes": minutes,
-                    "delivery": delivery}), content_type=J)
+                    "delivery": delivery, **more}), content_type=J)
 
 
 def test_a_sealed_request_needs_the_roles_key_and_only_a_holder_may_approve_it(w):
@@ -383,6 +383,9 @@ def test_an_expired_session_waits_for_the_approver_to_renew_it(w):
     AgentAwsRoleRequest.objects.filter(pk=row.pk).update(sealed_session_expires_at=timezone.now())
     pending = _sealed_creds(agent_client(w.ace), "ace", "labs-readwrite")
     assert pending.status_code == 409 and pending.json()["error"] == "session_pending"
+    said = pending.json()["detail"]
+    assert "ran out at" in said and "Make new keys" in said and "long_running" in said
+    assert "has not handed over" not in said
 
 
 def test_a_revoked_sealed_grant_hands_out_nothing(w):
@@ -405,6 +408,27 @@ def test_a_sealed_session_is_asked_for_an_hour_at_most_whatever_the_grant(w):
     sealing = _browser(w.owner).get(f"/api/agents/ace/aws-role-requests/{gid}/sealing").json()
     assert sealing["sts"]["duration_seconds"] == 3600
     assert aws_sealed.sts_request(w.ace, "labs-readwrite", caller="x", seconds=60)["duration_seconds"] == 900
+
+
+def test_long_running_work_gets_two_hours_of_keys_and_the_approver_reads_so(w):
+    _register(_browser(w.owner), "labs-readwrite", _seal_to_jj(w))
+    usual = _ask(w, minutes=480).json()
+    card = _ask(w, minutes=480, long_running=True).json()
+    assert card["id"] != usual["id"] and card["long_running"] is True and usual["long_running"] is False
+    browser = _browser(w.owner)
+    sts = browser.get(f"/api/agents/ace/aws-role-requests/{card['id']}/sealing").json()["sts"]
+    assert sts["duration_seconds"] == 7200
+    page = browser.get(f"/api/approvals/{card['approval_id']}").json()
+    assert "2 hours instead of the usual hour" in " ".join(page["plan"])
+    page = browser.get(f"/api/approvals/{usual['approval_id']}").json()
+    assert "lasts at most 1 hour " in " ".join(page["plan"])
+    # Never past the grant, and never for keys canopy-web makes itself.
+    short = _ask(w, minutes=90, long_running=True).json()
+    assert short["id"] == card["id"]                       # the same ask, still waiting
+    AgentAwsRoleRequest.objects.filter(pk=card["id"]).update(minutes=90)
+    sts = browser.get(f"/api/agents/ace/aws-role-requests/{card['id']}/sealing").json()["sts"]
+    assert sts["duration_seconds"] == 5400
+    assert _ask(w, delivery="custodial", long_running=True).status_code == 422
 
 
 # --- registering under an act-as-you permission ---------------------------------------------------
