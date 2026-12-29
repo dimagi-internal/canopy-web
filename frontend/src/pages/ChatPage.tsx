@@ -158,8 +158,13 @@ function ChatPageInner({
     setRefusedSends((n) => n + 1)
   }, [returnWords])
 
-  const readMove = useCallback(() => getSession(id)
-    .then((m) => setMeta((prev) => (prev ? { ...prev, move: m.move } : prev))), [id, setMeta])
+  const moveReads = useRef(0)
+  const readMove = useCallback(() => {
+    const mine = ++moveReads.current   // two reads may answer out of order: the last asked counts
+    return getSession(id).then((m) => {
+      if (mine === moveReads.current) setMeta((prev) => (prev ? { ...prev, move: m.move } : prev))
+    })
+  }, [id, setMeta])
   // AG-UI on the wire, canopy frames in memory: `fromAgui` turns the protocol
   // back into the same `WsEvent`s the reducer has always consumed, and
   // `agui.test.ts` proves the reducer reaches identical state either way.

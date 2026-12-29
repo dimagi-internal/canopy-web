@@ -16,8 +16,8 @@ A move that needs nobody's yes still cannot happen while a turn runs, and an age
 asked in chat to move that very chat always asks from inside one. Its ask is kept
 (`AFTER_TURN`) and made when the turn ends (`after_turn`, called by the harness's
 close of the turn; `tick` is the backstop), with every right checked again then. Stop
-drops it (`stopped`), and the person whose chat it is may cancel it. A move that was not
-made says so in the chat, with the reason, until a person writes again (`shown_in_chat`).
+drops it (`stopped`). A move that was not made says so in the chat, with the reason, to
+those who may move the chat themselves, until a person writes again (`shown_in_chat`).
 
 Notifications ride `transfer_request_changed` (fired after commit), so this framework
 module never imports Slack or push; their receivers post to the session's Slack
@@ -312,13 +312,8 @@ def decline(*, req: TransferRequest, user, note: str = ""):
 
 
 def may_cancel(user, req: TransferRequest) -> bool:
-    """Whoever asked; and, for a move kept until a turn ends, the person whose chat it is (an agent asks for those,
-    on its own login) while they may still write in it."""
-    if not getattr(user, "is_authenticated", False):
-        return False
-    return req.requested_by_id == user.pk or (
-        req.status == TransferRequest.AFTER_TURN and access.owns_words(user, req.session)
-        and access.can_write(user, req.session))
+    """Whoever asked for it. Anybody who may stop the conversation drops a kept move with Stop (`stopped`)."""
+    return getattr(user, "is_authenticated", False) and req.requested_by_id == user.pk
 
 
 def cancel(*, req: TransferRequest, user):
@@ -360,8 +355,8 @@ def shown_in_chat(session: Session, user) -> dict | None:
     """What the chat says about moving: that a move waits for this answer to end (and whether `user` may cancel it),
     or that the last one asked for was not made, and why, until a person writes again. None otherwise."""
     req = _newest(session.pk)
-    if req is None:
-        return None
+    if req is None or not (req.requested_by_id == user.pk or access.may_move(user, session)):
+        return None   # a move names a machine: only for whoever could make one here
     to = req.to_runner.name
     if req.status == TransferRequest.AFTER_TURN:
         return {"state": "waiting", "text": f"This conversation moves to {to} when this answer is finished.",

@@ -90,7 +90,8 @@ describe('a move to another machine, in the chat page', () => {
     getSession.mockResolvedValue({ ...SESSION, move: null })
     page()
     await waitFor(() => expect(getSession).toHaveBeenCalled())
-    expect(screen.queryByTestId('move-note')).toBeNull()
+    // The page may paint its cached copy first.
+    await waitFor(() => expect(screen.queryByTestId('move-note')).toBeNull())
     getSession.mockResolvedValue({ ...SESSION, move: STOPPED })
     act(() => socketOpts.onUnknownEvent?.({ event: 'session.move' }))
     expect((await screen.findByTestId('move-note')).textContent).toContain('was not moved')

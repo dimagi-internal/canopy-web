@@ -9,7 +9,7 @@ export const MOVE_EVENT = 'session.move'
 
 /**
  * What the chat says about moving to another machine: a move waiting for this answer to end,
- * which the person whose chat it is can cancel, or that the last one asked for was not made, and why.
+ * which whoever asked for it can cancel (Stop drops it too), or that the last one asked for was not made, and why.
  */
 export function MoveNote({ move, onCancel }: {
   move: SessionMove | null | undefined

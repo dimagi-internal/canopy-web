@@ -302,18 +302,17 @@ def test_stop_drops_the_kept_move_and_the_chat_says_so(kept, django_capture_on_c
     assert _move(w) is None      # said until a person writes again
 
 
-def test_the_person_whose_chat_it_is_may_cancel_the_agents_kept_move(kept):
+def test_only_who_asked_cancels_and_only_who_may_move_the_chat_hears_of_it(kept):
     w = kept
-    assert _move(w)["can_cancel"] and _move(w)["request_id"] == w["req"]
-    r = _as(w["jj"]).post(f"/api/canopy-sessions/transfer-requests/{w['req']}/cancel")
-    assert r.status_code == 200, r.content
-    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
-    assert transfer_requests.tick() == 0 and _bound_to(w["session"]) == "jj-mbp-cdp"
-    assert "cancelled by" in _move(w)["text"]
+    SessionParticipant.objects.get_or_create(session=w["session"], user=w["bystander"],
+                                             defaults={"role": SessionParticipant.VIEWER})
+    assert _move(w)["state"] == "waiting" and not _move(w)["can_cancel"]
+    assert _move(w, "login")["can_cancel"]
+    assert _move(w, "bystander") is None      # it names a machine
 
 
 @pytest.mark.parametrize("case", ["editor", "bystander", "deleted", "pending"])
-def test_nobody_else_may_and_only_a_kept_one(kept, case):
+def test_nobody_but_who_asked_may_cancel(kept, case):
     w = kept
     as_ = w["jj"]
     if case == "editor":
@@ -370,4 +369,4 @@ def test_what_an_administrator_wrote_when_declining_is_for_whoever_asked(world):
                               data={"note": "on leave"}, content_type="application/json")
     assert r.status_code == 200, r.content
     assert "on leave" in _move(world)["text"]
-    assert "on leave" not in _move(world, "bystander")["text"] and "declined" in _move(world, "bystander")["text"]
+    assert _move(world, "bystander") is None or "on leave" not in _move(world, "bystander")["text"]
