@@ -289,7 +289,7 @@ def test_pinned_playwright_versions_are_read_as_versions_only(se, tmp_path):
     pkg.write_text(json.dumps({"version": "1.59.1"}))
     other = home / ".claude/plugins/data/x/node-deps/h/node_modules/playwright-core/package.json"
     other.parent.mkdir(parents=True)
-    other.write_text(json.dumps({"version": "1.59.1; rm -rf /"}))
+    other.write_text(json.dumps({"version": "1.59.1; touch planted"}))
     secret = tmp_path / "secret"
     secret.write_text("not json")
     planted = home / ".npm/_npx/z/node_modules/playwright-core/package.json"
@@ -316,7 +316,7 @@ def test_the_browsers_the_checked_out_repos_test_with_are_installed_too(se, tmp_
     _checkout(home, "labs/ada-2", "requirements/dev.txt", "pytest==8\nplaywright==1.63.0\npytest-playwright==0.3.0\n")
     _checkout(home, "ada-3/tool", "package-lock.json", _lock("1.9.1"))
     _checkout(home, "ada-4/old", "package-lock.json", _lock("1.8.0"))       # past the newest three
-    _checkout(home, "ada-5/planted", "package-lock.json", _lock("1.70.0; rm -rf /"))
+    _checkout(home, "ada-5/planted", "package-lock.json", _lock("1.70.0; touch planted"))
     assert se.repo_playwright_versions(str(tmp_path / "home" / "cu-*")) == {"1.63.0", "1.61.0", "1.9.1"}
 
 
@@ -711,7 +711,41 @@ def test_a_turn_user_sees_the_runners_plugins_through_a_farm_root_owns(tb, tmp_p
     assert farm.stat().st_mtime > 1 and all(d.is_dir() for d in olds)
 
 
-def test_changed_plugins_start_on_the_last_farm_while_the_new_one_is_made(tb, tmp_path):
+def test_a_turn_gets_the_plugins_installed_just_before_it(tb, tmp_path):
+    """Its own claim installs an agent's or canopy's newest release: a turn started to try it must have it."""
+    home = _runner_home(tmp_path)
+    runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
+    first = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
+    newer = home / ".claude/plugins/cache/ace/ace/2.0"
+    newer.mkdir()
+    (newer / "plugin.json").write_text("{}")
+    os.utime(home / ".claude/plugins/installed_plugins.json", ns=(1, 1))
+    binds = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
+    assert binds != first and (pathlib.Path(binds[0][0]) / "ace/ace/2.0/plugin.json").exists()
+
+
+def test_a_plugin_installed_while_the_farm_is_made_is_in_it(tb, tmp_path):
+    """The cache is copied before the list of what is installed: an install between the two gave a turn a
+    list naming a version its copy lacked, so it ran without canopy's rails and with no error."""
+    home = _runner_home(tmp_path)
+    runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
+    listed = home / ".claude/plugins/installed_plugins.json"
+    copy, installs = _cp_as_runner([]), ["2.0"]
+
+    def run(argv, **kw):
+        if argv[0] == "cp" and str(listed) in argv and installs:
+            new = home / ".claude/plugins/cache/canopy/canopy" / installs.pop()
+            new.mkdir(parents=True)
+            (new / "plugin.json").write_text("{}")
+            listed.write_text(json.dumps({"version": 2, "plugins": {"canopy@canopy": [{"installPath": str(new)}]}}))
+        return copy(argv, **kw)
+    binds = dict((d, s) for s, d in tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=run))
+    assert not installs
+    assert (pathlib.Path(binds[str(home / ".claude/plugins/cache")]) / "canopy/canopy/2.0/plugin.json").exists()
+
+
+def test_changed_plugins_start_on_the_last_farm_when_the_new_one_is_slow(tb, tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[tb.plugin_share.__module__], "FARM_FRESH_SECONDS", 0.1)
     home = _runner_home(tmp_path)
     runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
     first = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
@@ -725,7 +759,7 @@ def test_changed_plugins_start_on_the_last_farm_while_the_new_one_is_made(tb, tm
     def slow(argv, **kw):
         gate.wait(10)
         return subprocess.run(argv, capture_output=True, text=True)
-    assert tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=slow) == first   # not waited for
+    assert tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=slow) == first   # not waited for any longer
     gate.set()
     for t in __import__("threading").enumerate():
         if t.name == "farm-dimagi":

@@ -2283,13 +2283,13 @@ PLUGIN_REFRESH_GRACE_SECONDS = int(os.environ.get("PLUGIN_REFRESH_GRACE_SECONDS"
 PLUGIN_REFRESH_TIMEOUT = int(os.environ.get("PLUGIN_REFRESH_TIMEOUT", "240"))
 
 
-def _canopy_fleet_updater() -> pathlib.Path | None:
-    """The installed canopy plugin's fleet updater, or None when it has no `--refresh`: an
-    older one ignores the flag and runs a whole-fleet update, which would hold the claim."""
+def _canopy_fleet_updater(can: str = "def refresh_plugin(") -> pathlib.Path | None:
+    """The installed canopy plugin's fleet updater, or None when it has no `--refresh` (or not what `can`
+    names): an older one ignores the flag and runs a whole-fleet update, which would hold the claim."""
     root = _canopy_plugin_root()
     script = root / "hooks" / "fleet_session_start_update.py" if root else None
     try:
-        return script if script and "def refresh_plugin(" in script.read_text() else None
+        return script if script and can in script.read_text() else None
     except OSError:
         return None
 
@@ -2318,6 +2318,17 @@ def _refresh_agent_plugin(slug: str, clone: pathlib.Path) -> None:
              "the turn runs the version already installed")
     elif "up-to-date" not in said:
         _log(f"plugin: {said}")
+
+
+def _refresh_canopy_plugin() -> None:
+    """canopy's newest release, before a turn starts (`canopy_agent_plugins.install_release`)."""
+    root = _canopy_plugin_root()
+    core = root and _canopy_fleet_updater("def refresh_canopy_cli(") and _lazy_import(
+        "canopy_agent_plugins", _import_agent_plugins, "a canopy release waits for the next bootstrap")
+    if core:
+        core.install_release(pathlib.Path.home() / ".claude" / "plugins" / "marketplaces" / "canopy", fetch=_fetch_clone,
+                             installed=lambda: _version_tuple((_canopy_plugin_root() or root).name), log=_log,
+                             released=lambda: _version_tuple(_marketplace_canopy_version()), install=_refresh_agent_plugin)
 
 
 def _clone_moved_at(loc: str) -> float:
@@ -12255,6 +12266,7 @@ def _turn_cwd(turn: dict, turn_id: str, env: dict | None = None) -> pathlib.Path
             # fails leaves it on the agent's old skills. Never put in the turn's env.
             fetch_env = _clone_refresh_env(slug, env)
             _fetch_clone(clone, fetch_env, pull=True)
+            _refresh_canopy_plugin()
             _refresh_agent_plugin(slug, clone)
             if own_user:
                 _ready_as_agent(slug, path)
@@ -12268,6 +12280,7 @@ def _turn_cwd(turn: dict, turn_id: str, env: dict | None = None) -> pathlib.Path
         if (agent_dir / ".git").is_dir() and _safe_session_dirname(slug) == slug:
             # The clone is still pulled: the agent's plugin is installed from it.
             _fetch_clone(agent_dir, _clone_refresh_env(slug, env), pull=True)
+            _refresh_canopy_plugin()
             _refresh_agent_plugin(slug, agent_dir)
             return _agent_turn_worktree(slug, agent_dir, turn_id, env=env)
         if getattr(_TURN_ENV, "own_user", False):

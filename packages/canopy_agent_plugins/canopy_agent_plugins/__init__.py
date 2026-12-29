@@ -8,6 +8,9 @@ and an agent made again under the slug is prepared again at its first turn
 Stdlib only: the box imports it from its clone, with nothing installed. `cloud_runner.
 maybe_remove_deleted_agents_plugins` calls it and hands it what it needs of the runner. Tests:
 runner/ec2/tests/test_deleted_agent_plugins.py.
+
+And installs canopy's own newest release when a turn is claimed (`install_release`; tests:
+runner/ec2/tests/test_plugins_drift_check.py).
 """
 from __future__ import annotations
 
@@ -116,3 +119,36 @@ def _uninstall(key: str, claude: str, env: dict, log) -> bool:
     if r.returncode != 0:
         log(f"warn: could not uninstall {key}, whose agent was deleted: {(r.stderr or r.stdout).strip()[-300:]}")
     return r.returncode == 0
+
+
+#: Seconds until a claim fetches canopy's clone again: after a fetch that worked, and after one that did not.
+FETCH_SECONDS, FETCH_RETRY_SECONDS = 10, 600
+#: How long a claim waits for another one that is installing, before its turn runs what is installed.
+WAIT_SECONDS = 30
+_RELEASE: dict = {"fetch_at": 0.0, "tried": ()}
+_RELEASE_LOCK = threading.Lock()
+
+
+def install_release(clone: pathlib.Path, *, fetch, installed, released, install, log) -> None:
+    """Install canopy's newest release before a turn starts, as a claim does the agent's own plugin. A re-bootstrap
+    brings it too, but up to half an hour later, so a turn started to try a merged rail ran without it.
+
+    Only a higher version than the installed one: a commit after a release keeps its version, and would be swapped
+    into the folder running turns use. A running turn keeps the version it loaded. Each release is tried once and a
+    failed fetch is left alone for a while, so what hangs holds up one claim and not each; the re-bootstrap repairs
+    it. The caller sees to it that the updater brings the CLI too, since skills name its options."""
+    if not (clone / ".git").exists():
+        return
+    if not _RELEASE_LOCK.acquire(timeout=WAIT_SECONDS):
+        log("warn: another turn is still installing canopy's release; this one runs what is installed")
+        return
+    try:
+        if time.time() >= _RELEASE["fetch_at"]:
+            took = fetch(clone, pull=True)
+            _RELEASE["fetch_at"] = time.time() + (FETCH_SECONDS if took else FETCH_RETRY_SECONDS)
+        want = released()
+        if () < installed() < want and _RELEASE["tried"] != want:
+            _RELEASE["tried"] = want
+            install("canopy", clone)
+    finally:
+        _RELEASE_LOCK.release()
