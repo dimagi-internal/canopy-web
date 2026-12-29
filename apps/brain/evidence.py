@@ -23,9 +23,10 @@ MAX_REFS = 10
 MAX_URL = 500
 _PR = re.compile(r"^https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<number>\d+)(?:[/?#].*)?$")
 _COMMIT = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/commit/[0-9a-f]{7,40}(?:[/?#].*)?$")
-#: How a regression test is named: the repository, the file's path in it, and optionally the test in the file.
+#: How a regression test is named: the repository, the file's path in it, and optionally the test in the file, whose
+#: name may be a sentence (a frontend test's is).
 TEST_FORM = "test:<owner>/<repo>:<path>[::<test id>]"
-_TEST = re.compile(r"^test:(?P<repo>[\w.-]+/[\w.-]+):(?P<path>[\w.@+-]+(?:/[\w.@+-]+)*?)(?:::(?P<id>\S{1,200}))?$")
+_TEST = re.compile(r"^test:(?P<repo>[\w.-]+/[\w.-]+):(?P<path>[\w.@+-]+(?:/[\w.@+-]+)*?)(?:::(?P<id>\S(?:[^\r\n]{0,198}\S)?))?$")
 AGENT_NEEDS_A_REF = ("an agent marking a finding done says what fixed it: give at least one reference in `refs` "
                      "(a pull request or commit URL, a canopy task key, or a regression test as "
                      f"`{TEST_FORM}`)")
