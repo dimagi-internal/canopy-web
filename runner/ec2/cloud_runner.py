@@ -2320,26 +2320,15 @@ def _refresh_agent_plugin(slug: str, clone: pathlib.Path) -> None:
         _log(f"plugin: {said}")
 
 
-#: How lately canopy's own clone must have been fetched for a claim not to fetch it again.
-CANOPY_FETCH_FRESH_SECONDS = int(os.environ.get("CANOPY_FETCH_FRESH_SECONDS", "60"))
-_CANOPY_REFRESH_LOCK = threading.Lock()
-
-
 def _refresh_canopy_plugin() -> None:
-    """Install canopy's newest release before a turn starts, as `_refresh_agent_plugin` does the agent's: a
-    re-bootstrap brings it too, but up to REFRESH_MIN_INTERVAL_SECONDS later. Only a higher version: a commit
-    after a release keeps its version, and would be swapped into the folder running turns use. Not with an
-    updater that leaves the CLI behind (`refresh_canopy_cli`): skills name the CLI's options."""
-    clone = pathlib.Path.home() / ".claude" / "plugins" / "marketplaces" / "canopy"
+    """canopy's newest release, before a turn starts (`canopy_agent_plugins.install_release`)."""
     root = _canopy_plugin_root()
-    if root is None or not (clone / ".git").exists() or _canopy_fleet_updater("def refresh_canopy_cli(") is None:
-        return
-    with _CANOPY_REFRESH_LOCK:   # claims at the same moment: one fetches and installs, the rest find it done
-        if _clone_age(clone, time.time()) > CANOPY_FETCH_FRESH_SECONDS:
-            _fetch_clone(clone, pull=True)
-        root = _canopy_plugin_root() or root
-        if () < _version_tuple(root.name) < _version_tuple(_marketplace_canopy_version()):
-            _refresh_agent_plugin("canopy", clone)
+    core = root and _canopy_fleet_updater("def refresh_canopy_cli(") and _lazy_import(
+        "canopy_agent_plugins", _import_agent_plugins, "a canopy release waits for the next bootstrap")
+    if core:
+        core.install_release(pathlib.Path.home() / ".claude" / "plugins" / "marketplaces" / "canopy", fetch=_fetch_clone,
+                             installed=lambda: _version_tuple((_canopy_plugin_root() or root).name), log=_log,
+                             released=lambda: _version_tuple(_marketplace_canopy_version()), install=_refresh_agent_plugin)
 
 
 def _clone_moved_at(loc: str) -> float:

@@ -291,6 +291,7 @@ def test_a_failed_install_is_logged_and_the_turn_still_runs(updater, tmp_path):
 def canopy(load_cloud_runner, monkeypatch, tmp_path):
     """A box with canopy 0.2.10 installed from a clone of an origin that a test can release to."""
     mod = load_cloud_runner()
+    monkeypatch.syspath_prepend(str(pathlib.Path(__file__).resolve().parents[3] / "packages" / "canopy_agent_plugins"))
     plugins = pathlib.Path.home() / ".claude" / "plugins"
     origin, clone = tmp_path / "origin", plugins / "marketplaces" / "canopy"
     manifest = origin / "plugins" / "canopy" / ".claude-plugin" / "plugin.json"
@@ -303,6 +304,7 @@ def canopy(load_cloud_runner, monkeypatch, tmp_path):
 
     release("0.2.10")
     clone.parent.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(clone, ignore_errors=True)  # the tests share one throwaway HOME (conftest)
     _git("clone", "-q", str(origin), str(clone), cwd=tmp_path)
     root = tmp_path / "cache" / "0.2.10"
     (root / "hooks").mkdir(parents=True)
@@ -311,10 +313,12 @@ def canopy(load_cloud_runner, monkeypatch, tmp_path):
     monkeypatch.setattr(mod, "_canopy_plugin_root", lambda: root)
     monkeypatch.setattr(mod, "_canopy_fleet_updater",
                         lambda can="def refresh_plugin(": updater if can in updater.read_text() else None)
-    monkeypatch.setattr(mod, "CANOPY_FETCH_FRESH_SECONDS", -1)
+    core = mod._import_agent_plugins()
+    monkeypatch.setattr(core, "FETCH_SECONDS", -1)
+    monkeypatch.setattr(core, "_RELEASE", {"fetch_at": 0.0, "tried": ()})
     installed = []
     monkeypatch.setattr(mod, "_refresh_agent_plugin", lambda slug, c: installed.append((slug, c)))
-    yield SimpleNamespace(mod=mod, release=release, clone=clone, installed=installed, updater=updater, origin=origin)
+    yield SimpleNamespace(mod=mod, core=core, release=release, clone=clone, installed=installed, updater=updater, origin=origin)
     shutil.rmtree(clone, ignore_errors=True)
 
 
@@ -340,10 +344,37 @@ def test_canopy_is_left_to_the_bootstrap_when_its_updater_would_leave_the_cli_be
 
 
 def test_a_clone_fetched_a_moment_ago_is_not_fetched_again(canopy, monkeypatch):
+    monkeypatch.setattr(canopy.core, "FETCH_SECONDS", 60)
     canopy.mod._refresh_canopy_plugin()
-    monkeypatch.setattr(canopy.mod, "CANOPY_FETCH_FRESH_SECONDS", 60)
     monkeypatch.setattr(canopy.mod, "_fetch_clone", lambda *a, **k: pytest.fail("fetched twice"))
     canopy.mod._refresh_canopy_plugin()
+
+
+def test_an_origin_that_does_not_answer_holds_up_one_claim_not_each(canopy, monkeypatch):
+    fetches = []
+    monkeypatch.setattr(canopy.mod, "_fetch_clone", lambda *a, **k: fetches.append(1) and False)
+    for _ in range(3):
+        canopy.mod._refresh_canopy_plugin()
+    assert len(fetches) == 1
+
+
+def test_a_release_that_did_not_install_is_tried_once_and_the_next_one_again(canopy):
+    canopy.release("0.2.11")
+    for _ in range(3):
+        canopy.mod._refresh_canopy_plugin()
+    assert len(canopy.installed) == 1
+    canopy.release("0.2.12")
+    canopy.mod._refresh_canopy_plugin()
+    assert len(canopy.installed) == 2
+
+
+def test_a_claim_does_not_wait_long_for_another_that_hangs(canopy, monkeypatch):
+    waited = []
+    monkeypatch.setattr(canopy.core, "_RELEASE_LOCK",
+                        SimpleNamespace(acquire=lambda timeout: waited.append(timeout), release=lambda: pytest.fail("not held")))
+    canopy.release("0.2.11")
+    canopy.mod._refresh_canopy_plugin()
+    assert waited == [30] and canopy.installed == []
 
 
 def test_a_turn_folder_is_made_with_canopy_brought_up_to_date_first(canopy, monkeypatch, tmp_path):
