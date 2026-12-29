@@ -234,8 +234,8 @@ def create_act_as_request(request: HttpRequest, payload: ActAsRequestIn):
 
 @router.get("/{uuid:request_id}", response=ActAsStatusOut, summary="An act-as-you request's status")
 @gate("agent-login", "caller-token", "self",
-      step_up="hands out no token (`collect_act_as_token` does), except to the canopy command line's own read as "
-              "the turn login that asked, once, after the person approved with a passkey")
+      step_up="hands out no token (`collect_act_as_token` does), except to the read of the canopy command line's `act-as` "
+              "command as the turn login that asked, once, after the person approved with a passkey")
 def get_act_as_request(request: HttpRequest, request_id: uuid.UUID) -> ActAsStatusOut:
     """For the agent (the login that asked, or any later turn login of the same agent in the
     same conversation for the same person): the status, read as often as you like. `token_ready`
@@ -247,12 +247,17 @@ def get_act_as_request(request: HttpRequest, request_id: uuid.UUID) -> ActAsStat
     if _is_asking_login(request, grant):
         act_as.settle(grant)
         token = (act_as.collect_token(grant)
-                 if grant.status == ActAsGrant.APPROVED and act_as.collects_by_reading(request) else None)
+                 if grant.status == ActAsGrant.APPROVED and act_as.collects_by_reading(request)
+                 and not _may_not_collect(request, grant) else None)
         return ActAsStatusOut(**_out(grant).model_dump(), token=token)
     if _is_the_person(request, grant):
         act_as.settle(grant)
         return ActAsStatusOut(**_out(grant).model_dump())
     raise ProblemError(404, "Not found", type_=TYPE_NOT_FOUND)
+
+
+def _may_not_collect(request: HttpRequest, grant: ActAsGrant) -> str | None:
+    return act_as.collect_refusal(request.user, getattr(request, "auth_credential", None), grant)
 
 
 def _not_collectable(grant: ActAsGrant) -> str:
@@ -267,7 +272,7 @@ def _not_collectable(grant: ActAsGrant) -> str:
 
 # Carries the token, which no browser ever steps up for: only the turn login that asked
 # collects it, once, after the person's own passkey approved it.
-@router.post("/{uuid:request_id}/collect", response={200: ActAsStatusOut, **refusals(404, 409)},
+@router.post("/{uuid:request_id}/collect", response={200: ActAsStatusOut, **refusals(403, 404, 409)},
              summary="Collect an approved act-as-you request's token (once)")
 @gate("agent-login", "caller-token", kind="request",
       step_up="the token goes only to the turn login that asked, once, after the person approved "
@@ -277,11 +282,14 @@ def collect_act_as_token(request: HttpRequest, request_id: uuid.UUID) -> ActAsSt
     same conversation for the same person): `token`, which signs in as the person until
     `expires_at`, while the turn runs or the conversation is still theirs. It is handed out ONCE and
     only its hash is kept, so store it before anything else. 409 says why there is none to
-    collect: not decided yet, already collected, or over."""
+    collect: not decided yet, already collected, or over. 403: an unreviewed turn that person did not write
+    to start may not collect a write a reviewed turn asked for."""
     grant = _row(request_id)
     if grant is None or not _is_asking_login(request, grant):
         raise ProblemError(404, "Not found", type_=TYPE_NOT_FOUND)
     act_as.settle(grant)
+    if grant.status == ActAsGrant.APPROVED and (why := _may_not_collect(request, grant)):
+        raise ProblemError(403, "Not allowed", type_=TYPE_FORBIDDEN, detail=why)
     token = act_as.collect_token(grant) if grant.status == ActAsGrant.APPROVED else None
     if token is None:
         act_as.settle(grant)

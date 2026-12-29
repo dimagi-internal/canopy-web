@@ -174,8 +174,9 @@ tied to it too; `system` by canopy admins and the owners and admins of the outpu
 (`perms.BRAIN_MANAGE`; inherited roles count, so an ancestor's owner or admin sees a descendant's findings and a
 sub-workspace's or a sibling's never sees them; this leg opens to the person as themselves and to an admin agent in its
 own turn (`actor.of`: where its login and its turn's person both manage, `Actor.managed`), never an agent's stored token
-or a person's token over MCP; an agent's turn with nobody answerable behind it is refused with the reason where it
-could see nothing at all, `api_admin._refuse_if_nobody_answers`, never told there are none; a run started for a workspace writes its findings as that workspace's, `emit`). Pinned to a
+or a person's token over MCP; an agent that could see nothing at all (a run's own turn, a stored
+token, nobody answerable behind its turn, or it or that person no owner or admin) is refused with the reason,
+`actor.reading_refusal`, never told there are none; a run started for a workspace writes its findings as that workspace's, `emit`). Pinned to a
 workspace, the route answers only that workspace's outputs and the ones below it. Only `active`
 outputs are seen: a withdrawn or stale one is seen by no one. Outputs are derived, so they stay readable after
 a workspace turns "Learning reads" off; nothing new is made from its sessions then. `ReportingLine` (`apps/brain/reporting.py`, set by a workspace

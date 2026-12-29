@@ -5,14 +5,18 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
+from django.test import Client
 from django.utils import timezone
 
 from apps.approvals import act_as_news
-from apps.canopy_sessions import carry_on, presence
+from apps.canopy_sessions import blocked, carry_on, presence
 from apps.canopy_sessions.models import Attachment, RunnerBinding, Session
-from apps.harness import act_as, dispatch_approval, turn_asker
+from apps.harness import act_as, claim, dispatch_approval, turn_asker, turn_mode
 from apps.harness import initiator as who
-from apps.harness.models import ActAsGrant, Turn
+from apps.harness.models import ActAsGrant, Turn, TurnModeRule
+
+from tests.access_helpers import editors_run
+from tests.token_helpers import bearer_headers
 
 from .test_act_as_you_on_canopy import (
     _agentless_chat,
@@ -270,7 +274,7 @@ def test_a_follow_up_carried_on_after_a_cut_is_still_nobodys_yes(w, approve, mon
     assert not act_as.attended_by(again, w["jj"], live=False)
 
 
-def test_a_turn_reviewed_step_by_step_is_not_followed_up_unreviewed(w, approve):  # noqa: F811
+def _auto_chat_asked_from_manual(w, scope="write"):  # noqa: F811
     """Asked from a manual turn, in a conversation whose next canopy turn would run auto."""
     w["hal"].turn_mode = "auto"
     w["hal"].save(update_fields=["turn_mode"])
@@ -279,11 +283,217 @@ def test_a_turn_reviewed_step_by_step_is_not_followed_up_unreviewed(w, approve):
     Turn.objects.filter(chat_session=session).update(turn_mode="auto")
     first = _chat_turn(w, session)
     Turn.objects.filter(pk=first.pk).update(turn_mode="manual")
-    gid = _ask(_login(w, first), scope="write").json()["id"]
+    gid = _ask(_login(w, first), scope=scope).json()["id"]
     _end(first)
+    return session, gid
+
+
+def _claim(w):  # noqa: F811
+    _as_box(w["box"])
+    return claim.claim_next_turn(w["box"])
+
+
+def _as_box(box):
+    box.capabilities = {**(box.capabilities or {}), "sessions": True}
+    box.save(update_fields=["capabilities"])
+
+
+def test_the_follow_up_of_a_reviewed_turn_is_claimed_reviewed_whatever_the_rules_say_by_then(w, approve):  # noqa: F811
+    """The rules decide at the claim, so what is true when the message is queued is not enough."""
+    from apps.admission.models import AdmissionRule
+
+    session, first, gid = _asked(w, scope="write")
+    Turn.objects.filter(pk=first.pk).update(turn_mode="manual")
     approve(gid, "write")
+    turn = _news(session).get()
+    w["hal"].turn_mode = "auto"
+    w["hal"].save(update_fields=["turn_mode"])
+    TurnModeRule.objects.create(agent=w["hal"], source="canopy_web_chat", actor="", turn_mode="auto")
+    AdmissionRule.objects.create(agent=w["hal"], workspace=w["ws"], action=AdmissionRule.AUTO,
+                                 origin="canopy_web_chat", reason="run here")
+    claimed = _claim(w)
+    assert claimed is not None and claimed.pk == turn.pk
+    assert claimed.turn_mode == "manual" and "act-as" in claimed.turn_mode_basis
+    again = carry_on.where_it_is(session, source="box", turn=claimed, question=None, key="k")
+    assert turn_mode.for_turn(again).mode == "manual", "cut off and carried on, it is held to the same"
+
+
+def test_a_reviewed_request_in_an_unreviewed_conversation_is_followed_up_reviewed(w, approve):  # noqa: F811
+    session, gid = _auto_chat_asked_from_manual(w)
+    approve(gid, "write")
+    claimed = _claim(w)
+    assert claimed.pk == _news(session).get().pk and claimed.turn_mode == "manual"
+
+
+def test_the_follow_up_of_an_unreviewed_turn_runs_as_that_turn_did(w, approve):  # noqa: F811
+    session, first, gid = _asked(w)
+    Turn.objects.filter(pk=first.pk).update(turn_mode="auto")
+    w["hal"].turn_mode = "auto"
+    w["hal"].save(update_fields=["turn_mode"])
+    approve(gid)
+    assert _claim(w).turn_mode == "auto"
+
+
+def test_an_unreviewed_turn_the_person_did_not_write_collects_no_reviewed_write(w, approve):  # noqa: F811
+    session, gid = _auto_chat_asked_from_manual(w)
+    ActAsGrant.objects.filter(pk=gid).update(status=ActAsGrant.APPROVED, scope="write", approved_at=timezone.now(),
+                                             expires_at=timezone.now() + dt.timedelta(minutes=9))
+    report = _chat_turn(w, session)
+    Turn.objects.filter(pk=report.pk).update(turn_mode="auto", origin_ref={"written_by": {"name": "Eva", "agent": "eva"}})
+    refused = _collect(_login(w, report), gid)
+    assert refused.status_code == 403 and "unreviewed" in refused.json()["detail"]
+    old_cli = Client().get(f"/api/me/act-as-requests/{gid}", HTTP_X_CANOPY_CLIENT="canopy-cli/0.2.1",
+                           HTTP_ACCEPT="application/json", **bearer_headers(_login(w, report)))
+    assert old_cli.status_code == 200 and old_cli.json()["token"] is None
+    Turn.objects.filter(pk=report.pk).update(turn_mode="manual")
+    report.refresh_from_db()
+    assert _collect(_login(w, report), gid).status_code == 200
+
+
+@pytest.mark.parametrize("over", ["stopped", "expired", "collected"])
+def test_a_follow_up_with_nothing_left_to_collect_is_not_run(w, approve, over):  # noqa: F811
+    session, first, gid = _asked(w)
+    approve(gid)
+    grant = ActAsGrant.objects.get(pk=gid)
+    if over == "stopped":
+        act_as.stop(grant, by="person")
+    elif over == "expired":
+        ActAsGrant.objects.filter(pk=gid).update(expires_at=timezone.now() - dt.timedelta(seconds=1))
+    else:
+        act_as.collect_token(grant)
+    assert _claim(w) is None
+    turn = _news(session).get()
+    assert turn.status == Turn.CANCELLED and over in turn.result_note
+
+
+def test_a_callers_copy_of_the_messages_key_stops_no_runner(w):  # noqa: F811
+    """The key is read at every claim; a turn that carries a made-up one runs like any other."""
+    session = _chat(w)
+    turn = _chat_turn(w, session, status=Turn.QUEUED)
+    Turn.objects.filter(pk=turn.pk).update(claimed_by=None, origin_ref={act_as.NEWS_OF: ["not an id", 3]})
+    assert _claim(w).pk == turn.pk
+
+
+def test_two_requests_approved_in_one_conversation_are_both_said_once(w, approve):  # noqa: F811
+    session = _chat(w)
+    first = _chat_turn(w, session)
+    login = _login(w, first)
+    one = _ask(login, scope="read").json()["id"]
+    approve(one)
+    two = _ask(login, scope="read").json()["id"]
+    approve(two)
+    _end(first)
+    act_as_news.tell_due()
+    act_as_news.tell_due()
+    turn = _news(session).get()
+    assert one in turn.prompt and two in turn.prompt
+    # One of them stopped: the other still has its turn.
+    act_as.stop(ActAsGrant.objects.get(pk=one), by="person")
+    assert _claim(w).pk == turn.pk
+
+
+def test_a_request_approved_after_the_others_message_gets_its_own(w, approve):  # noqa: F811
+    session, first, one = _asked(w)
+    approve(one)
+    follow = _news(session).get()
+    Turn.objects.filter(pk=follow.pk).update(status=Turn.RUNNING, claimed_by=w["box"], claimed_at=timezone.now())
+    follow.refresh_from_db()
+    login = _login(w, follow)
+    assert _collect(login, one).status_code == 200
+    two = _ask(login, scope="read").json()["id"]
+    approve(two)
+    _end(follow)
+    act_as_news.tell_due()
+    act_as_news.tell_due()
+    assert [two in t.prompt for t in _news(session).order_by("created_at")] == [False, True]
+
+
+def test_a_message_that_was_never_run_does_not_silence_another_approval(w, approve):  # noqa: F811
+    """The first permission is stopped before its message starts; the second was approved meanwhile."""
+    session, first, one = _asked(w)
+    approve(one)
+    two = ActAsGrant.objects.create(
+        person=w["jj"], agent=w["hal"], turn=first, login_token_id=1, login_session=session, reason="x",
+        requested_scope="read", scope="read", status=ActAsGrant.APPROVED,
+        approved_at=ActAsGrant.objects.get(pk=one).approved_at, expires_at=timezone.now() + dt.timedelta(minutes=9),
+        request_expires_at=timezone.now() + dt.timedelta(minutes=9))
+    act_as.stop(ActAsGrant.objects.get(pk=one), by="person")
+    assert _claim(w) is None
+    act_as_news.tell_due()
+    assert str(two.pk) in _news(session).get(status=Turn.QUEUED).prompt
+
+
+def test_a_report_since_the_approval_is_not_the_person_writing(w, approve):  # noqa: F811
+    """An agent's report starts a turn that says nothing of the approval."""
+    session = _chat(w)
+    first = _chat_turn(w, session)
+    gid = _ask(_login(w, first), scope="read").json()["id"]
+    approve(gid)
+    _end(first)
+    report = _chat_turn(w, session)
+    Turn.objects.filter(pk=report.pk).update(origin_ref={"written_by": {"name": "Eva", "agent": "eva"}})
+    _end(report)
+    act_as_news.tell_due()
+    assert _news(session).count() == 1
+
+
+def _dispatched(w):  # noqa: F811
+    """A conversation Eva started with Hal for jj, and Hal's request to act as jj in it."""
+    editors_run(w["hal"])
+    session = Session.objects.create(workspace=w["ws"], agent=w["hal"], status=Session.ACTIVE, created_by=w["jj"])
+    turn = _chat_turn(w, session, by=w["eva"].user)
+    Turn.objects.filter(pk=turn.pk).update(origin=Turn.ORIGIN_API, origin_ref={
+        "on_behalf_of": {"user_id": w["jj"].pk, "email": w["jj"].email, "agent": "eva", "turn": "t"}})
+    turn.refresh_from_db()
+    asked = _ask(_login(w, turn), scope="read")
+    assert asked.status_code == 201, asked.content
+    return session, turn, asked.json()["id"]
+
+
+def test_a_dispatched_conversation_is_followed_up(w, approve):  # noqa: F811
+    session, first, gid = _dispatched(w)
+    _end(first)
+    approve(gid)
+    turn = _news(session).get()
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, claimed_by=w["box"])
+    turn.refresh_from_db()
+    assert _collect(_login(w, turn), gid).status_code == 200
+
+
+def test_the_person_writing_in_a_dispatched_conversation_is_enough(w, approve):  # noqa: F811
+    session, first, gid = _dispatched(w)
+    approve(gid)
+    _end(first)
+    _end(_chat_turn(w, session))
+    act_as_news.tell_due()
     assert not _news().exists()
-    assert ActAsGrant.objects.get(pk=gid).status == ActAsGrant.APPROVED
+
+
+def test_the_follow_up_answers_a_child_that_was_waiting_for_the_approval(w, approve):  # noqa: F811
+    session, first, gid = _dispatched(w)
+    session.blocked_at = timezone.now()
+    session.save(update_fields=["blocked_at"])
+    _end(first)
+    assert blocked.is_unanswered(session)
+    approve(gid)
+    assert not blocked.is_unanswered(session) and not Session.objects.filter(blocked.unanswered_q()).exists()
+    # Carrying on after a cut is not a second answer, and neither is a message that never ran.
+    turn = _news(session).get()
+    Session.objects.filter(pk=session.pk).update(blocked_at=timezone.now())
+    session.refresh_from_db()
+    carry_on.where_it_is(session, source="box", turn=turn, question=None, key="k")
+    assert blocked.is_unanswered(session)
+
+
+def test_a_follow_up_that_never_ran_answers_nothing(w, approve):  # noqa: F811
+    session, first, gid = _dispatched(w)
+    Session.objects.filter(pk=session.pk).update(blocked_at=timezone.now())
+    session.refresh_from_db()
+    _end(first)
+    approve(gid)
+    act_as.stop(ActAsGrant.objects.get(pk=gid), by="person")
+    assert _claim(w) is None
+    assert blocked.is_unanswered(session) and Session.objects.filter(blocked.unanswered_q()).exists()
 
 
 def test_the_persons_unsent_files_stay_theirs(w, approve):  # noqa: F811

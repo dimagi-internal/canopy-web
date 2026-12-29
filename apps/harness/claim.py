@@ -429,6 +429,8 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
     # (`_note_skips`) so "queued, no runner has claimed it" never has to be
     # debugged from outside.
     skips: dict = {}
+    from . import act_as  # noqa: PLC0415 — cycle: act_as -> turn_asker -> services
+
     for turn in candidates:
         # Above the pin on purpose, like profile_q: a pin is a placement, never a
         # way past what the conversation's host requires of the box.
@@ -547,6 +549,10 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         # admission rules, which read it, and before a runner cap below is laid on
         # the initiator, which the enqueue never saw.
         queued_as = turn.capability
+        # Queued to say an act-as request was approved, and that permission is over: there is nothing to run.
+        if (over := act_as.news_is_over(turn)) is not None:
+            close_turn(turn, Turn.CANCELLED, over, from_states=[Turn.QUEUED], canopys_note=True)
+            continue
         now_ctx = _resolve_now(turn)
         if now_ctx is None:
             skips[turn.pk] = "canopy could not work out what it may do now"
@@ -606,8 +612,10 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         if admission.at_claim(turn, runner, mode.mode if mode else ""):
             continue
         rides = ridable.get(turn.chat_session_id) if turn.chat_session_id else None
-        if rides is not None and (turn.capability or (turn.origin_ref or {}).get(MIDTURN_FAILED)):
-            # A confined turn never rides into the owner's session; one whose
+        if rides is not None and (turn.capability or (turn.origin_ref or {}).get(MIDTURN_FAILED)
+                                  or modes.held_to(turn) is not None):
+            # A confined turn never rides into the owner's session, nor one held to
+            # its own review into a turn that may run without it; one whose
             # mid-turn delivery already failed waits for the turn to end.
             continue
         if rides is not None and cli != (Turn.objects.filter(pk=rides).values_list(

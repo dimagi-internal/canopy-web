@@ -321,9 +321,15 @@ def test_the_canopy_command_line_still_collects_with_its_status_read(w):
     for client in ("curl/8.5", "canopy-client-react/3", "my-canopy-cli/1"):
         read = Client().get(f"{REQUESTS}{gid}", HTTP_X_CANOPY_CLIENT=client, **bearer_headers(login)).json()
         assert read["token"] is None and read["token_ready"] is True
-    mine = _browser(w["jj"]).get(f"{REQUESTS}{gid}", HTTP_X_CANOPY_CLIENT="canopy-cli/0.2.1198").json()
+    # `canopy api <address>` is the same program with the same header; it asks for no particular answer.
+    for accept in ({}, {"HTTP_ACCEPT": "*/*"}, {"HTTP_ACCEPT": "text/html, application/json"}):
+        plain = Client().get(f"{REQUESTS}{gid}", HTTP_X_CANOPY_CLIENT="canopy-cli/0.2.1198", **accept,
+                             **bearer_headers(login)).json()
+        assert plain["token"] is None and plain["token_ready"] is True
+    act_as_status = {"HTTP_X_CANOPY_CLIENT": "canopy-cli/0.2.1198", "HTTP_ACCEPT": "application/json"}
+    mine = _browser(w["jj"]).get(f"{REQUESTS}{gid}", **act_as_status).json()
     assert mine["token"] is None
-    read = Client().get(f"{REQUESTS}{gid}", HTTP_X_CANOPY_CLIENT="canopy-cli/0.2.1198", **bearer_headers(login)).json()
+    read = Client().get(f"{REQUESTS}{gid}", **act_as_status, **bearer_headers(login)).json()
     assert read["token"].startswith(act_as.PREFIX)
     assert _collect(login, gid).status_code == 409
 

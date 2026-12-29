@@ -14,13 +14,24 @@ import sys
 
 import pytest
 from django.utils import timezone
+from ninja.errors import HttpError
 
-from apps.canopy_sessions import authorship, exports, handoff, send, staleness, transcript_ingest, transcript_read
+from apps.canopy_sessions import (
+    authorship,
+    exports,
+    handoff,
+    presence,
+    send,
+    staleness,
+    transcript_ingest,
+    transcript_read,
+)
 from apps.canopy_sessions import services as chat
 from apps.canopy_sessions.models import Message, Session, SessionParticipant
-from apps.harness import caller_context, caller_tokens
+from apps.harness import act_as, caller_context, caller_tokens, dispatch_approval, turn_asker
 from apps.harness import initiator as who
 from apps.harness.models import ActAsGrant, Turn
+from apps.harness.schemas import TurnIn
 from apps.harness.turn_close import close_turn
 from apps.slack import status as slack_status
 from tests.fixtures.accounts import logged_in
@@ -182,8 +193,6 @@ def test_a_person_reporting_from_their_browser_is_its_author(w, rider_prompt):  
 
 
 def test_an_act_as_token_reports_as_the_agent_holding_it(w):  # noqa: F811
-    from apps.harness import act_as
-
     child, turn = _branch(w)
     now = timezone.now()
     grant = ActAsGrant.objects.create(
@@ -222,3 +231,32 @@ def test_a_stored_line_by_the_person_still_reads_as_theirs(w):  # noqa: F811
     _m, turn = send.send_message(session=w["parent"], text="and then?", user=w["jj"], client_id="c9")
     assert authorship.author_of(turn)["user_id"] == w["jj"].pk
     assert who.written_by(turn) is None
+
+
+def test_a_report_is_never_the_persons_presence_or_yes(w, report, rf, monkeypatch):  # noqa: F811
+    """The turn it starts asks for no write as an attended one, and carries no approval of theirs to another agent."""
+    monkeypatch.setattr(presence, "is_present", lambda *a: True)
+    Turn.objects.filter(pk=report.pk).update(origin=Turn.ORIGIN_CANOPY_WEB_CHAT, status=Turn.RUNNING,
+                                             claimed_by=w["box"], initiator_assurance="session", turn_mode="auto")
+    report.refresh_from_db()
+    for live in (True, False):
+        assert not act_as.attended_by(report, w["jj"], live=live)
+        assert "unreviewed" in act_as.unreviewed_write_refusal(report, "write", person=w["jj"], live=live)
+    request = rf.post("/")
+    request.user = w["ada_login"]
+    setattr(request.user, turn_asker.ATTR, turn_asker.OnBehalf(user=w["jj"], turn=report, agent=w["ada"]))
+    payload = TurnIn(origin="api", prompt="x", idempotency_key="k", agent_slug="hal", approved="send it")
+    with pytest.raises(HttpError) as exc:
+        dispatch_approval.check(request, payload, agent=w["hal"])
+    assert exc.value.status_code == 403 and "did not ask in the turn" in str(exc.value)
+
+
+def test_the_persons_own_message_still_is(w, rf, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(presence, "is_present", lambda *a: True)
+    turn = w["turn"]
+    assert act_as.attended_by(turn, w["jj"], live=True)
+    request = rf.post("/")
+    request.user = w["ada_login"]
+    setattr(request.user, turn_asker.ATTR, turn_asker.OnBehalf(user=w["jj"], turn=turn, agent=w["ada"]))
+    payload = TurnIn(origin="api", prompt="x", idempotency_key="k", agent_slug="hal", approved="send it")
+    assert dispatch_approval.check(request, payload, agent=w["hal"])["scope"] == "send it"

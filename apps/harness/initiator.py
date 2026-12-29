@@ -58,7 +58,8 @@ APPROVAL = "approval"          # a person approved an item whose work this is
 INTERNAL = "internal"          # canopy started it; see `accountable` for the human
 #: `Turn.origin_ref` key: who WROTE the turn's words when it was not the person it runs for, `{"name", "agent"}`
 #: (`agent` is a slug, or absent). Written by the server alone (`services.enqueue_turn` drops a caller's copy).
-#: It decides who a line is shown and announced as from, and never what the turn may do.
+#: It decides who a line is shown and announced as from, and it only ever refuses: the turn's access is the person's,
+#: but its words are not theirs (`written_by`).
 WRITTEN_BY = "written_by"
 
 # Contacts carry their own grade from `Contact.AUTH_*` (dmarc, dkim, spf, none,
@@ -132,17 +133,13 @@ BY_CANOPY = {"name": "Canopy"}
 
 
 def written_by(turn) -> dict | None:
-    """Who wrote `turn`'s words when it was not the person it runs for (`WRITTEN_BY`), else None."""
+    """Who wrote `turn`'s words when it was not the person it runs for (`WRITTEN_BY`), else None. With one, nothing
+    in the turn is a yes, or presence, of that person (`act_as.attended_by`, `dispatch_approval.check`)."""
     ref = getattr(turn, "origin_ref", None)
     by = ref.get(WRITTEN_BY) if isinstance(ref, dict) else None
     if not isinstance(by, dict) or not by.get("name"):
         return None
     return {k: str(by[k]) for k in ("name", "agent") if by.get(k)}
-
-
-def by_canopy(turn) -> bool:
-    """canopy wrote `turn`'s words on a person's turn: nothing in it is a yes, or presence, of theirs."""
-    return written_by(turn) == BY_CANOPY
 
 
 def unknown(*, via: str) -> Initiator:

@@ -290,6 +290,62 @@ def test_an_unknown_status_word_is_refused_with_the_words_there_are(w, word):
                             **bearer_headers(_login(w))).status_code == 200
 
 
+def _stored(w, agent):
+    return pat_token(w[agent].user)
+
+
+@pytest.mark.parametrize("who,says", [
+    (_run_login, "learning run"),
+    (lambda w: _stored(w, "cee"), "stored token"),
+    (lambda w: _login(w, by="connect_editor"), "the person this turn answers to"),
+    (lambda w: _login(w, "dee"), "dee's own login"),
+])
+def test_an_agent_that_could_see_nothing_is_told_why(w, who, says):
+    headers = bearer_headers(who(w))
+    url = "/api/w/connect/brain/outputs/"
+    for tail in ("", "?status=open", "?subject_type=system", str(w["finding"].pk), "987654"):
+        r = Client().get(url + tail, **headers)
+        assert r.status_code == 403, (tail, r.status_code, r.content[:300])
+        assert says in r.json()["title"] + r.json()["detail"], r.json()
+        assert "@" not in r.content.decode(), "told what to change, never who"
+
+
+def test_those_agents_still_read_what_their_login_may(w):
+    project = AgentProject.objects.create(agent=w["cee"], ext_id="P1", name="Supply", handle="supply")
+    learner = BrainCapability.objects.get(slug="project-learning")
+    out = BrainOutput.objects.create(capability=learner, kind="finding", workspace=w["connect"],
+                                     subject_type="project", subject=str(project.pk), title="a project finding")
+    for token in (_stored(w, "cee"), _login(w, by="connect_editor"), _run_login(w)):
+        r = Client().get("/api/w/connect/brain/outputs/", **bearer_headers(token))
+        assert r.status_code == 200 and [o["id"] for o in r.json()] == [out.pk]
+
+
+def test_an_empty_list_stays_one_where_there_is_nothing_and_for_a_person(w):
+    """An admin agent where nothing was learned, and a person who may see none, are not refused."""
+    BrainOutput.objects.all().delete()
+    for token in (_login(w), pat_token(w["bob"])):
+        r = Client().get("/api/w/connect/brain/outputs/", **bearer_headers(token))
+        assert r.status_code == 200 and r.json() == []
+
+
+def test_an_unknown_subject_type_is_refused_with_the_ones_there_are(w):
+    headers = bearer_headers(_login(w))
+    for word in ("workspace", "System", "projects"):
+        r = Client().get("/api/w/connect/brain/outputs/", {"subject_type": word}, **headers)
+        assert r.status_code == 422, (word, r.content[:300])
+        assert all(known in r.json()["detail"] for known in ("person", "project", "group", "agent", "system"))
+    for known in ("person", "project", "group", "agent", "system"):
+        assert Client().get("/api/w/connect/brain/outputs/", {"subject_type": known}, **headers).status_code == 200
+
+
+def test_every_subject_a_learner_is_registered_with_may_be_asked_for():
+    from apps.brain.models import SUBJECT_TYPES
+
+    registry.ensure_builtin()
+    registry.ensure_learners()
+    assert set(BrainCapability.objects.values_list("subject_type", flat=True)) <= set(SUBJECT_TYPES)
+
+
 def test_a_held_laptop_session_manages_between_the_persons_messages(w):
     """The person's message finished but their laptop session is still held: the agent still answers to them,
     sees what they see and manages; released, it does neither."""
@@ -309,7 +365,7 @@ def test_a_held_laptop_session_manages_between_the_persons_messages(w):
     assert [o["may_request_fix"] for o in r.json()] == [False]                  # asking for a fix is the person's own
     assert _call(w, "set_learning_reads", token).status_code == 200
     RunnerBinding.objects.filter(session=conv).update(runner=None)
-    assert Client().get("/api/w/connect/brain/outputs/", **bearer_headers(token)).json() == []
+    assert Client().get("/api/w/connect/brain/outputs/", **bearer_headers(token)).status_code == 403
     assert _call(w, "set_learning_reads", token).status_code == 403
 
 
@@ -368,9 +424,9 @@ def test_the_system_findings_list_opens_to_the_admin_agent(w):
     r = Client().get("/api/w/connect/brain/outputs/", **bearer_headers(_login(w)))
     assert [(o["title"], o["may_set_status"]) for o in r.json()] == [("connect finding", True)]
     r = Client().get("/api/w/connect/brain/outputs/", **bearer_headers(_login(w, agent="dee")))
-    assert r.json() == []
+    assert r.status_code == 403 and "connect finding" not in r.content.decode()
     r = Client().get("/api/w/connect/brain/outputs/", **bearer_headers(_login(w, by="connect_editor")))
-    assert r.json() == []
+    assert r.status_code == 403 and "connect finding" not in r.content.decode()
 
 
 def test_a_system_learner_narrowed_to_canopy_admins_is_not_listed_to_the_admin_agent(w):

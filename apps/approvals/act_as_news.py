@@ -5,11 +5,12 @@ Only an approval does, once, and only when nothing is running there and nobody h
 a turn still at work polls and hears it itself. One that ends without collecting is followed up by the
 approvals clock (`tell_due`, each minute). It is not sent when that turn was stopped or failed after
 the approval, when the person has written since, or when the conversation is closed or someone else's now
-(`act_as.token_ready`).
+(`act_as.token_ready`). Several requests approved in one conversation are said in one message, and a permission
+that is over before the turn starts leaves nothing to run (`act_as.news_is_over`, at the claim).
 
 The turn is the asking turn again (`carry_on.as_run`): the same person and profile, the lower of the roles the
-conversation has run in, and never `auto` for a request a `manual` turn made, so it can do nothing the
-conversation could not. canopy wrote it, and it says so (`initiator.BY_CANOPY`): it is never
+conversation has run in, and never less reviewed than the asking turn (`turn_mode.HELD_TO`, decided at the claim), so
+it can do nothing the conversation could not. canopy wrote it, and it says so (`initiator.BY_CANOPY`): it is never
 the person's own words, so it attends no unreviewed write (`act_as.attended_by`) and carries no yes of
 theirs to another agent (`dispatch_approval.check`).
 """
@@ -20,6 +21,7 @@ import datetime as dt
 import logging
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.canopy_sessions import access, carry_on, child_signals, send_paths, staleness
@@ -36,16 +38,12 @@ _SELECT = ("person", "agent", "turn__initiator_user", "turn__initiator_contact",
            "login_session__runner_binding")
 
 
-class _NotSent(Exception):
-    """The turn would run unreviewed where the asking turn was reviewed (`manual`)."""
-
-
 def tell_safely(grant_id) -> None:
     """Never raises: the permission is already approved."""
     try:
         with transaction.atomic():
             _tell(grant_id)
-    except (send_paths.NotInIt, _NotSent):
+    except send_paths.NotInIt:
         pass  # as in a sensitive conversation, which takes nothing from canopy: the agent hears it in its next turn
     except Exception:  # noqa: BLE001 — telling the asker is never worth a failed approval
         logger.exception("approvals: could not start the turn after act-as request %s was approved", grant_id)
@@ -61,55 +59,88 @@ def tell_due() -> None:
 
 def _tell(grant_id):
     """Send the one message; the turn it starts, or None when there is nothing to say (module note)."""
-    # Locked, so the approval's own commit and the clock send one between them.
-    if not ActAsGrant.objects.select_for_update(of=("self",)).filter(pk=grant_id).exists():
+    grant = ActAsGrant.objects.select_related(*_SELECT).filter(pk=grant_id).first()
+    session = grant.login_session if grant is not None else None
+    if session is None or session.status == Session.ARCHIVED:
         return None
-    grant = ActAsGrant.objects.select_related(*_SELECT).get(pk=grant_id)
-    session = grant.login_session
-    if session is None or session.status == Session.ARCHIVED or not act_as.token_ready(grant):
-        return None
-    if child_signals.is_busy(session) or _heard_or_stopped(grant) or not access.can_write(grant.person, session):
+    # Every approval waiting here is locked, in one order, so commits and the clock send one message between them.
+    waiting = [g for g in ActAsGrant.objects.select_for_update(of=("self",)).select_related(*_SELECT).filter(
+                   login_session=session, status=ActAsGrant.APPROVED, token_hash__isnull=True).order_by("pk")
+               if act_as.token_ready(g) and _alike(g, grant) and not _heard_or_stopped(g)]
+    if grant not in waiting or child_signals.is_busy(session) or not access.can_write(grant.person, session):
         return None
     was, asker = carry_on.as_run(grant.turn)
     ref = {k: was[k] for k in ("on_behalf_of",) if k in was}
-    if cap := _role(grant):
+    ref[act_as.NEWS_OF] = [str(g.pk) for g in waiting]
+    if cap := _role(waiting):
         ref["acts_as"] = cap
+    # What a reviewed turn asked for goes on under review, whatever the rules say by the time it is claimed.
+    if reviewed := next((g.turn for g in waiting if g.turn.turn_mode != turn_mode.AUTO), None):
+        ref[turn_mode.HELD_TO] = str(reviewed.pk)
     _message, turn = send_paths.send_from(
         "canopy", session=session, user=grant.person, runner_requirements=(), chat_surface=False,
         initiator=dataclasses.replace(asker["initiator"], via=VIA, written_by=who.BY_CANOPY),
-        capability=asker["capability"], origin_ref=ref, client_id=f"{VIA}-{grant.pk}", text=_text(grant))
-    asked, now = turn_mode.for_turn(grant.turn), turn_mode.for_turn(turn)
-    if now is not None and now.mode == turn_mode.AUTO and (asked is None or asked.mode != turn_mode.AUTO):
-        raise _NotSent   # rolls the message back
+        capability=asker["capability"], origin_ref=ref, client_id=f"{VIA}-{grant.pk}", text=_text(waiting))
     return turn
 
 
-def _role(grant: ActAsGrant) -> str:
-    """The lower of the roles the asking turn and the person's newest turn here ran in."""
-    newest = (staleness.driving_turns_of(grant.login_session).filter(initiator_user_id=grant.person_id)
+def _alike(one: ActAsGrant, other: ActAsGrant) -> bool:
+    """Asked by the same agent, of the same person, in turns that ran for the same asker with the same profile: one
+    turn can go on with both."""
+    return ((one.agent_id, one.person_id, one.turn.initiator_kind, one.turn.initiator_user_id, one.turn.capability)
+            == (other.agent_id, other.person_id, other.turn.initiator_kind, other.turn.initiator_user_id,
+                other.turn.capability))
+
+
+def _role(grants: list[ActAsGrant]) -> str:
+    """The lowest of the roles the asking turns and the person's newest turn here ran in."""
+    newest = (staleness.driving_turns_of(grants[0].login_session).filter(initiator_user_id=grants[0].person_id)
               .order_by("-created_at").first())
-    asked, now = (role_cap.cap_from((t.origin_ref or {}).get("acts_as")) if t is not None else ""
-                  for t in (grant.turn, newest))
-    return role_cap.stronger(asked, now)
+    out = ""
+    for turn in (newest, *(g.turn for g in grants)):
+        if turn is not None:
+            out = role_cap.stronger(out, role_cap.cap_from((turn.origin_ref or {}).get("acts_as")))
+    return out
 
 
 def _heard_or_stopped(grant: ActAsGrant) -> bool:
-    """Since the approval, a turn for this person has started here (this message's, or their own), or the
-    one that was running was stopped or failed."""
+    """Since the approval, a message here has named it, the person (or whoever asked for the asking turn) has written
+    here, or the turn that was running was stopped or failed."""
     turns = staleness.driving_turns_of(grant.login_session)
-    if turns.filter(created_at__gt=grant.approved_at, initiator_kind=grant.turn.initiator_kind,
-                    initiator_user_id=grant.turn.initiator_user_id).exists():
+    since = turns.filter(created_at__gt=grant.approved_at)
+    if any(str(grant.pk) in (ref.get(act_as.NEWS_OF) or ()) for ref in since.filter(
+            origin_ref__has_key=who.WRITTEN_BY).values_list("origin_ref", flat=True)):
         return True
-    last = turns.order_by("-created_at").first()
+    # Not a report or a message of canopy's: that starts a turn too, and says nothing of this approval.
+    asked = Q(initiator_kind=grant.turn.initiator_kind, initiator_user_id=grant.turn.initiator_user_id)
+    if since.filter(asked | Q(initiator_kind=who.USER, initiator_user_id=grant.person_id)).exclude(
+            origin_ref__has_key=who.WRITTEN_BY).exists():
+        return True
+    # A message about another approval that was called off before it ran stopped nothing.
+    last = turns.exclude(origin_ref__has_key=act_as.NEWS_OF, status=Turn.CANCELLED,
+                         claimed_at__isnull=True).order_by("-created_at").first()
     return bool(last is not None and last.status != Turn.DONE and last.finished_at is not None
                 and last.finished_at >= grant.approved_at)
 
 
-def _text(grant: ActAsGrant) -> str:
+def _may(grant: ActAsGrant) -> str:
     may = (f"only this: {act_as.describe_bound(grant.bound_actions)}" if grant.bound_actions
            else "read and write" if grant.scope == ActAsGrant.WRITE else "read only")
-    return (
-        f"Automatic message from canopy: {grant.person.email} approved the act-as-you permission you asked for here "
-        f"({may}), until {grant.expires_at.astimezone(dt.UTC):%H:%M} UTC. Collect its token once, with "
-        f"`canopy act-as status` or `POST /api/me/act-as-requests/{grant.pk}/collect`, and go on with what "
-        "was waiting for it.")
+    return f"({may}), until {grant.expires_at.astimezone(dt.UTC):%H:%M} UTC"
+
+
+def _text(grants: list[ActAsGrant]) -> str:
+    person = grants[0].person.email
+    if len(grants) == 1:
+        return (
+            f"Automatic message from canopy: {person} approved the act-as-you permission you asked for here "
+            f"{_may(grants[0])}. Collect its token once, with "
+            f"`canopy act-as status` or `POST {_collect(grants[0])}`, and go on with what "
+            "was waiting for it.")
+    return (f"Automatic message from canopy: {person} approved {len(grants)} act-as-you permissions you asked for here. "
+            "Collect each one's token once, and go on with what was waiting for it:\n\n"
+            + "\n".join(f"- {_may(g)}: `POST {_collect(g)}`" for g in grants))
+
+
+def _collect(grant: ActAsGrant) -> str:
+    return f"/api/me/act-as-requests/{grant.pk}/collect"

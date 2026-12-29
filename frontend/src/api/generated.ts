@@ -21412,7 +21412,8 @@ export interface paths {
          *     same conversation for the same person): `token`, which signs in as the person until
          *     `expires_at`, while the turn runs or the conversation is still theirs. It is handed out ONCE and
          *     only its hash is kept, so store it before anything else. 409 says why there is none to
-         *     collect: not decided yet, already collected, or over.
+         *     collect: not decided yet, already collected, or over. 403: an unreviewed turn that person did not write
+         *     to start may not collect a write a reviewed turn asked for.
          */
         readonly post: operations["collect_act_as_token"];
         readonly delete?: never;
@@ -25852,8 +25853,10 @@ export interface paths {
          *     unpinned, your one organisation's (the read rule every list follows). Never a withdrawn or stale one. `status`
          *     narrows to open, accepted, dismissed, done or duplicate (one merged into another, left out unless asked for), or
          *     to `live` (open or accepted), `closed` (done or dismissed) or `recheck` (live, and a month since it happened or was
-         *     last checked: look whether it still holds; the longest open first); any other word is refused (422). An agent's turn
-         *     that no person answers for, and that could see nothing here, is refused with the reason (403), never an empty list.
+         *     last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
+         *     a `subject_type` that is not person, project, group, agent or system. An agent that could see nothing here is
+         *     refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
+         *     answers for, or one where it or that person is no owner or admin.
          *     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones.
          */
         readonly get: operations["list_outputs"];
@@ -25875,8 +25878,8 @@ export interface paths {
         /**
          * One thing learning produced, whole
          * @description One learning output you may read, evidence included, by the rule of the list (`list_outputs`). Not for a
-         *     learning run's own turn, which works from what its context gives of each finding (403), nor for an agent's turn
-         *     that no person answers for and that could see nothing (403).
+         *     learning run's own turn, which works from what its context gives of each finding (403), nor for an agent that
+         *     could see nothing, which is told why (403), as in the list.
          */
         readonly get: operations["get_output"];
         readonly put?: never;
@@ -105681,6 +105684,15 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ActAsStatusOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Not Found */

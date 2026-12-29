@@ -17,7 +17,7 @@ from apps.agents import turn_context
 from apps.common import redact
 from apps.harness import initiator as who
 from apps.harness import services as harness_services
-from apps.harness import triggers
+from apps.harness import triggers, turn_mode
 from apps.harness.models import Turn
 
 from .models import RunnerBinding, Session
@@ -154,6 +154,8 @@ def as_run(turn: Turn) -> tuple[dict, dict]:
     was = turn.origin_ref or {}
     ref = {k: was[k] for k in ("agent_task", "on_behalf_of", "trigger_id", "trigger_name",
                                "trigger_kind") if was.get(k)}
+    if was.get(turn_mode.HELD_TO):
+        ref[turn_mode.HELD_TO] = was[turn_mode.HELD_TO]   # cut off and carried on, no less reviewed
     if was.get("schedule_id") and not ref.get("trigger_id"):
         ref.update(trigger_id=was["schedule_id"], trigger_name=was.get("schedule_name", ""),
                    trigger_kind=triggers.CRON)

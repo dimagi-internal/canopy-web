@@ -618,7 +618,8 @@ def attended_by(turn, person, *, live: bool) -> bool:
 
     All of: the turn is a message the person typed in the canopy-web chat
     (`origin=canopy_web_chat`, asker kind `user` and that very person — not a chain on their
-    behalf, a schedule, an inbound email, Slack, a dispatch, another agent, or canopy's own words), it is not
+    behalf, a schedule, an inbound email, Slack, a dispatch, another agent, an agent's
+    report or canopy's own words), it is not
     a confined turn (read mode or a host site), the asker is verified, and it belongs to a chat
     session. `live` (asking) also needs the person present in that session right now
     (`presence.is_present`); approving does not, since the approval page is where they
@@ -626,7 +627,7 @@ def attended_by(turn, person, *, live: bool) -> bool:
     if person is None or turn is None:
         return False
     if (turn.origin != Turn.ORIGIN_CANOPY_WEB_CHAT or turn.initiator_kind != who.USER
-            or turn.initiator_user_id != person.pk or turn.capability or who.by_canopy(turn)
+            or turn.initiator_user_id != person.pk or turn.capability or who.written_by(turn) is not None
             or not is_verified(turn) or not turn.chat_session_id):
         return False
     if live:
@@ -845,18 +846,50 @@ def token_ready(grant: ActAsGrant) -> bool:
     return not grant.token_hash and status_of(grant) == ActAsGrant.APPROVED
 
 
-#: The canopy command line's `X-Canopy-Client`.
-_CANOPY_CLI = "canopy-cli/"
+#: `Turn.origin_ref` key: the requests an approval's message names (`approvals.act_as_news`), and only that message's
+#: own turn carries it: one that carries on after a cut does not.
+NEWS_OF = "act_as_requests"
+
+
+def news_is_over(turn) -> str | None:
+    """Why `turn`, queued to say an act-as request was approved, is not worth running any more: the permission was
+    stopped, ran out or was collected before it started. None while one it names still waits, and for any other turn."""
+    # Only a message canopy wrote (the server's own mark): a caller's copy of the key says nothing.
+    if who.written_by(turn) != who.BY_CANOPY or not (named := turn.origin_ref.get(NEWS_OF)):
+        return None
+    grants = list(ActAsGrant.objects.select_related("person", "turn").filter(pk__in=named))
+    if any(token_ready(g) for g in grants):
+        return None
+    how = "; ".join(f"{g.pk}: {'its token was collected' if g.token_hash else status_of(g)}" for g in grants)
+    return f"not run: the act-as permission it was about no longer waits to be collected ({how or 'deleted'})"
+
+
+#: What `canopy act-as` sends on every call, since its first release: the command line's `X-Canopy-Client` AND this
+#: exact `Accept`. `canopy api <address>`, the same program with the same client header, sends no `Accept`.
+_CANOPY_CLI, _ACT_AS_ACCEPT = "canopy-cli/", "application/json"
 
 
 def collects_by_reading(request) -> bool:
-    """Whether a status read still hands this caller the token: only the canopy command line, over REST. Its
-    `canopy act-as status` stores the token the read returns, in every release so far, so none is lost there.
-    It decides nothing about access (the caller already may collect). Goes away once the releases in use
-    call `POST …/{id}/collect`."""
+    """Whether a status read still hands this caller the token: only the canopy command line's own `act-as` command,
+    over REST. Its releases before `POST …/{id}/collect` store the token the read returns, so none is lost there;
+    `canopy api` only prints what it reads. It decides nothing about access (the caller already may collect). Goes
+    away once the releases in use collect."""
     if getattr(request, "via_mcp", False):
         return False
-    return (request.META.get("HTTP_X_CANOPY_CLIENT") or "").startswith(_CANOPY_CLI)
+    return ((request.META.get("HTTP_X_CANOPY_CLIENT") or "").startswith(_CANOPY_CLI)
+            and request.META.get("HTTP_ACCEPT") == _ACT_AS_ACCEPT)
+
+
+def collect_refusal(user, credential: dict | None, grant: ActAsGrant) -> str | None:
+    """Why the turn collecting now may not have `grant`'s token, or None: a write asked for by a reviewed turn is
+    not handed to an unreviewed (`auto`) one that an agent's report or canopy's own message started."""
+    if grant.scope != ActAsGrant.WRITE or grant.turn.turn_mode == AUTO:
+        return None
+    ob = agent_turn(user, credential)
+    if ob is None or ob.turn.turn_mode != AUTO or who.written_by(ob.turn) is None:
+        return None
+    return ("this turn runs unreviewed (auto) and the person did not write to start it, so it may not collect a write "
+            "permission a reviewed turn asked for: it waits for that person's next message")
 
 
 def collect_token(grant: ActAsGrant) -> str | None:

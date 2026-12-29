@@ -137,6 +137,9 @@ def create(agent, *, name: str, reason: str, used_for: str, also_opens: str, use
                            f"and ask {owner} to store it from {agent.slug}'s Security tab")
     now = timezone.now()
     with transaction.atomic():
+        # One ask of an agent's at a time, so two at the same moment cannot both find none open and leave two cards.
+        # Taken on the agent: there may be no request yet to lock.
+        Agent.objects.select_for_update(no_key=True).get(pk=agent.pk)
         existing = (AgentSecretRequest.objects.select_for_update()
                     .filter(agent=agent, name=name, session=session, status=AgentSecretRequest.OPEN,
                             expires_at__gt=now).first())
