@@ -68,7 +68,8 @@ class AwsRoleRequestIn(StrictModel):
                     "none the keys carry the whole role. One this role can never take is refused before anybody is asked.")
     stack_has_role: bool = Field(
         default=False, description="Say true only when the CloudFormation stack you will change has its own service role. "
-                                   "Without one CloudFormation uses your keys for every change, so naming only "
+                                   "The approver then reads that CloudFormation acts with that role, which your limits "
+                                   "do not hold. Without one it uses your keys for every change, so naming only "
                                    "cloudformation actions is refused (`stack_needs_more`).")
     advise_first: bool = Field(
         default=False, description="True: when the named calls usually need something you did not list (`iam:PassRole`, a KMS "
@@ -217,7 +218,8 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
             detail=f"nobody was asked: {payload.role} may take {unsaid} on some things and never on others, so name what "
                    f"on ({unsaid}=<name, id or ARN>).", members={"error": "say_on_what"})
     try:
-        limits = aws_limits.limits_for([(each.action, each.on) for each in payload.actions])
+        limits = aws_limits.limits_for([(each.action, each.on) for each in payload.actions],
+                                       stack_has_role=payload.stack_has_role)
         if not payload.stack_has_role:
             aws_limits.check_stacks(limits)
     except aws_limits.LimitError as exc:

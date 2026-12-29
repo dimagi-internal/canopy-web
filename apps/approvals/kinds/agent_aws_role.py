@@ -111,7 +111,8 @@ def already_held(row: AgentAwsRoleRequest) -> str:
     if not grants:
         return ""
     held = (next((each for each in grants if not each.limits), None)
-            or next((each for each in grants if each.limits == row.limits), None))
+            or next((each for each in grants if each.limits and row.limits
+                     and aws_limits.session_policy(each.limits) == aws_limits.session_policy(row.limits)), None))
     if held is not None:
         limited = " limited to these same calls" if held.limits else ""
         return (f"When this was asked, whoever asked already held {row.role}{limited}, until "
@@ -126,10 +127,17 @@ def already_held(row: AgentAwsRoleRequest) -> str:
 def _calls(row: AgentAwsRoleRequest) -> str:
     """What the title calls the named actions."""
     loose = aws_limits.loosely_held(row.limits)
+    stack = ", and CloudFormation use the stack's own role," if aws_limits.cloudformation_acts(row.limits) == "said" else ""
     if len(row.limits) == 1:
-        return loose[0] if loose else aws_limits.short(row.limits[0]["action"])
-    return f"{len(row.limits)} named AWS actions" + (f" ({', '.join(loose[:2])}{' and more' if len(loose) > 2 else ''})"
-                                                     if loose else "")
+        return (loose[0] if loose else aws_limits.short(row.limits[0]["action"])) + stack
+    return (f"{len(row.limits)} named AWS actions"
+            + (f" ({', '.join(loose[:2])}{' and more' if len(loose) > 2 else ''})" if loose else "") + stack)
+
+
+#: What the summary and the plan say of CloudFormation, by `aws_limits.cloudformation_acts`: a session policy holds the
+#: keys, never a role the stack has of its own.
+_STACK_ROLE = {"said": "CloudFormation then acts with the stack's own role, and can do things that are not listed.",
+               "maybe": "If the stack has a role of its own, CloudFormation acts with that one, and can do things that are not listed."}
 
 
 def keys_can(row: AgentAwsRoleRequest, what: str) -> list[str]:
@@ -142,11 +150,16 @@ def keys_can(row: AgentAwsRoleRequest, what: str) -> list[str]:
                 "AWS allows everything the role can do, not only what the reason describes: the reason is a "
                 "promise, and nothing enforces it"]
     further = aws_limits.reaches_further(row.limits)
-    return ["The keys can do only this, and AWS refuses everything else:",
+    acts = aws_limits.cloudformation_acts(row.limits)
+    return ["The keys themselves can make only these calls. What CloudFormation then does may not be held to them:" if acts
+            else "The keys can do only this, and AWS refuses everything else:",
             *(aws_limits.says(each) for each in row.limits),
             *([f"What {', '.join(further)} may set off is not held to this list: a command, task or job has the rights of "
                "the machine or role it runs as, and a role or secret it opens has its own"] if further else []),
-            f"{row.role} itself can do much more; these keys cannot. The reason is a promise, but this list is enforced"]
+            *([f"CloudFormation can do anything the stack's own role allows{', if it has one' if acts == 'maybe' else ''}, also "
+               f"things {row.role} never can. canopy has not checked which role that is"] if acts else []),
+            f"{row.role} itself can do much more; these keys cannot. The reason is a promise, but this list is enforced"
+            + (" on the keys, not on CloudFormation" if acts else "")]
 
 
 def is_agent_login(user) -> bool:
@@ -186,7 +199,8 @@ class AgentAwsRole(Kind):
             title=(f"Let {name} call {_calls(row)} with the AWS role {row.role} for {lasts}" if row.limits
                    else f"Let {name} take the AWS role {row.role} for {lasts}"),
             summary=(f"One conversation of {name} could make only the AWS calls listed below, for {lasts} from your "
-                     "approval. AWS refuses every other call." if row.limits else
+                     "approval. " + (_STACK_ROLE.get(aws_limits.cloudformation_acts(row.limits)) or "AWS refuses every other call.")
+                     if row.limits else
                      f"One conversation of {name} could use the AWS role {row.role} for {lasts} from your approval. {what}"),
             plan=[f"The agent {name} ({agent.workspace_id}) may take the AWS role {row.role}"
                   + (f" ({arn})" if arn else ""),

@@ -47504,7 +47504,7 @@ export interface components {
             readonly actions?: readonly components["schemas"]["AwsActionIn"][];
             /**
              * Stack Has Role
-             * @description Say true only when the CloudFormation stack you will change has its own service role. Without one CloudFormation uses your keys for every change, so naming only cloudformation actions is refused (`stack_needs_more`).
+             * @description Say true only when the CloudFormation stack you will change has its own service role. The approver then reads that CloudFormation acts with that role, which your limits do not hold. Without one it uses your keys for every change, so naming only cloudformation actions is refused (`stack_needs_more`).
              * @default false
              */
             readonly stack_has_role: boolean;

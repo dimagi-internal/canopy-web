@@ -359,7 +359,9 @@ FUNCTION = f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:nightly"
     ("secretsmanager:GetSecretValue", SECRET, "kms:Decrypt"), ("s3:GetObject", "arn:aws:s3:::a/b", "kms:Decrypt"),
     ("ssm:GetParameter", "", "kms:Decrypt"), ("s3:PutObject", "arn:aws:s3:::a/b", "kms:GenerateDataKey"),
     ("secretsmanager:PutSecretValue", SECRET, "kms:GenerateDataKey"), ("ssm:PutParameter", "", "kms:Encrypt"),
-    ("lambda:InvokeFunction", FUNCTION, FUNCTION + ":*")])
+    ("lambda:InvokeFunction", FUNCTION, FUNCTION + ":*"), ("ssm:SendCommand", INSTANCE, "ssm:GetCommandInvocation"),
+    ("rds:CreateDBSnapshot", "", "rds:AddTagsToResource"), ("rds:CopyDBClusterSnapshot", "", "rds:AddTagsToResource"),
+    ("cloudformation:CreateChangeSet", "labs-web", "iam:PassRole")])
 def test_what_a_call_usually_needs_as_well_is_advice_and_never_in_the_policy(action, on, needs):
     assert needs in _advice((action, on))
     policy = aws_limits.session_policy(aws_limits.limits_for([(action, on)]))
@@ -369,7 +371,7 @@ def test_what_a_call_usually_needs_as_well_is_advice_and_never_in_the_policy(act
 @pytest.mark.parametrize("actions", [
     [("ecs:RunTask", ""), ("iam:PassRole", "labs-web")], [("s3:GetObject", "arn:aws:s3:::a/b"), ("KMS:decrypt", "")],
     [("lambda:InvokeFunction", FUNCTION + ":live")], [("lambda:InvokeFunction", "nightly")],
-    [("ssm:SendCommand", INSTANCE)], [("ec2:DescribeInstances", "")], [("logs:StartQuery", GROUP)]])
+    [("ssm:SendCommand", INSTANCE), ("ssm:GetCommandInvocation", "")], [("ec2:DescribeInstances", "")], [("logs:StartQuery", GROUP)]])
 def test_nothing_is_advised_that_is_listed_or_not_usual(actions):
     assert _advice(*actions) == ""
 
@@ -390,7 +392,7 @@ def test_an_asker_who_wants_the_advice_first_gets_it_before_anybody_is_asked(w, 
     assert "iam:PassRole" in " ".join(card.json()["also_needs"])
     assert "iam:PassRole" not in "".join(ApprovalRequest.objects.get().plan)
     assert _ask(a, ("ecs:RunTask", ""), advise_first=True).status_code == 200                       # already waiting
-    assert _ask(a, ("ssm:SendCommand", INSTANCE), advise_first=True).status_code == 201
+    assert _ask(a, ("ec2:StopInstances", INSTANCE), advise_first=True).status_code == 201
 
 
 @pytest.mark.parametrize("action", ["CreateStack", "UpdateStack", "DeleteStack", "ExecuteChangeSet", "RollbackStack",
@@ -437,3 +439,103 @@ def test_an_object_key_with_odd_characters_takes_a_question_mark():
 def test_one_of_several_alternatives_is_enough(action, arn):
     (limit,) = aws_limits.limits_for([(action, arn)])
     assert limit["resources"] == [arn] and limit["exact"]
+
+
+def test_a_copy_of_an_object_may_need_its_tags_too():
+    assert "s3:GetObjectTagging and s3:PutObjectTagging" in _advice(("s3:GetObject", "arn:aws:s3:::a/b"), ("s3:PutObject", "arn:aws:s3:::a/c"))
+    assert "Tagging" not in _advice(("s3:PutObject", "arn:aws:s3:::a/c"))
+
+
+# --- a stack: CloudFormation acts with the caller's keys, or with a role of the stack's own -----------------
+
+STACK = f"arn:aws:cloudformation:us-east-1:{ACCOUNT}:stack/labs-web/*"
+UPDATE = ("cloudformation:UpdateStack", STACK)
+
+
+def _page(card):
+    return ApprovalRequest.objects.get(pk=card.json()["approval_id"])
+
+
+@pytest.mark.parametrize("more", [
+    [("ecs:UpdateService", SERVICE)],
+    [("ecs:UpdateService", ""), ("iam:PassRole", "labs-web-task"), ("ecs:RegisterTaskDefinition", ""), ("ecs:DescribeServices", "")]])
+def test_a_stack_change_with_no_role_of_its_own_is_always_advised_on(w, sts, more):
+    a = w.talk()
+    r = _ask(a, UPDATE, *more, advise_first=True)
+    assert r.status_code == 422 and r.json()["error"] == "also_needs", r.content
+    for part in ("each thing it changes", "half way", "ecs:RegisterTaskDefinition", "iam:PassRole", "whole role", "--as-listed"):
+        assert part in r.json()["detail"]
+    assert "delivery" not in r.json()["detail"] and "sealed key" not in r.json()["detail"]
+    assert not ApprovalRequest.objects.exists()
+    assert _ask(a, UPDATE, *more).status_code == 201
+
+
+def test_a_stack_given_its_role_needs_to_pass_it(w, sts):
+    a = w.talk()
+    r = _ask(a, UPDATE, stack_has_role=True, advise_first=True)
+    assert r.status_code == 422 and "iam:PassRole" in r.json()["detail"] and "--role-arn" in r.json()["detail"], r.content
+    assert "each thing it changes" not in r.json()["detail"]
+    assert _ask(a, UPDATE, ("iam:PassRole", "labs-web-stack"), stack_has_role=True, advise_first=True).status_code == 201
+
+
+@pytest.mark.parametrize("action", ["UpdateStack", "DeleteStack", "ExecuteChangeSet", "CancelUpdateStack"])
+def test_the_approver_reads_that_a_stacks_own_role_is_not_held_to_the_list(w, sts, action):
+    page = _page(_ask(w.talk(), (f"cloudformation:{action}", STACK), stack_has_role=True))
+    words = "\n".join([page.summary, *page.plan])
+    assert "AWS refuses everything else" not in words and "AWS refuses every other call" not in words
+    assert "stack's own role" in page.title and "stack's own role" in page.summary
+    line = next(x for x in page.plan if x.startswith(f"cloudformation:{action}"))
+    assert "CloudFormation then acts with the stack's own role, which this list does not limit" in line
+    assert any(x.startswith("CloudFormation can do anything the stack's own role allows") for x in page.plan)
+    assert action in next(x for x in page.plan if "is not held to this list" in x)
+
+
+def test_a_stack_whose_role_nobody_spoke_of_is_not_said_to_be_held_either(w, sts):
+    page = _page(_ask(w.talk(), UPDATE, ("ecs:UpdateService", SERVICE)))
+    words = "\n".join([page.summary, *page.plan])
+    assert "AWS refuses everything else" not in words and "AWS refuses every other call" not in words
+    assert "If the stack has a role of its own" in page.summary
+    assert "If the stack has a role of its own" in next(x for x in page.plan if x.startswith("cloudformation:UpdateStack"))
+
+
+def test_what_was_said_of_the_stacks_role_changes_the_page_and_never_the_policy(w, sts):
+    a = w.talk()
+    first, second = _ask(a, UPDATE, ("ecs:UpdateService", SERVICE)), _ask(a, UPDATE, ("ecs:UpdateService", SERVICE), stack_has_role=True)
+    assert first.status_code == second.status_code == 201 and first.json()["id"] != second.json()["id"]
+    one, two = (aws_limits.session_policy(AgentAwsRoleRequest.objects.get(pk=r.json()["id"]).limits) for r in (first, second))
+    assert one == two and "stack's own role" in " ".join(each["says"] for each in second.json()["limits"])
+    # No stack is changed: the answer means nothing, and the page says what it always said.
+    page = _page(_ask(a, ("ecs:UpdateService", SERVICE), stack_has_role=True))
+    assert "The keys can do only this, and AWS refuses everything else:" in page.plan and "CloudFormation" not in "".join(page.plan)
+
+
+def test_a_stack_by_its_name_and_any_id_names_something(w, sts):
+    a = w.talk()
+    for name in ("labs-web", "Labs-Web-2"):
+        assert _ask(a, ("cloudformation:DescribeStacks", ""),
+                    ("cloudformation:UpdateStack", STACK.replace("labs-web", name)), stack_has_role=True).status_code == 201
+
+
+@pytest.mark.parametrize("on", [
+    "stack/*/*", "stack/canopy-*/*", "stack/canopy-flee?-x/*", "stack/?*/*", "stack/*", "stack//*", "stack/labs-web/x/*",
+    "stack/labs-web/*, {}stack/*/*", "stack/labs-web/*, {}stack/canopy-*/*", "stack/labs-web/* *", "stackset/labs-web/*",
+    "changeSet/labs-web/*", "stack/labs-web:x/*"])
+def test_a_stack_that_may_be_one_the_role_can_never_change_is_not_let_past(w, sts, on):
+    base = f"arn:aws:cloudformation:us-east-1:{ACCOUNT}:"
+    r = _ask(w.talk(), ("cloudformation:UpdateStack", base + on.format(base)), stack_has_role=True)
+    assert r.status_code == 422, r.content
+    assert not ApprovalRequest.objects.exists()
+
+
+@pytest.mark.parametrize("name", ["canopy-fleet-dimagi", "Canopy-Fleet-x", "canopy-cloud-runner", "canopy-cloud-runner-2",
+                                  "labs-jj-cost-guardrails"])
+def test_a_stack_the_role_can_never_change_is_refused_by_its_name_and_any_id(w, sts, name):
+    for on in (STACK.replace("labs-web", name), STACK + ", " + STACK.replace("labs-web", name)):
+        r = _ask(w.talk(), ("cloudformation:UpdateStack", on), stack_has_role=True)
+        assert r.status_code == 422 and r.json()["error"] == "role_can_never", r.content
+
+
+def test_a_stack_is_no_target_for_another_services_action(w, sts):
+    for on in (STACK, "stack/labs-web/*"):
+        r = _ask(w.talk(), ("ssm:SendCommand", on))
+        assert r.status_code == 422 and r.json()["error"] == "say_on_what", r.content

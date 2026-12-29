@@ -71,6 +71,10 @@ def _denies(deny: dict, action: str) -> bool:
 _STANDALONE = "canopy-cloud-runner"
 
 
+#: One stack by its whole name, whatever its id: `stack/labs-web/*`. A name with a wildcard may be any stack's.
+_ONE_STACK = re.compile(r"^(?:arn:aws:cloudformation:[^:/]*:[^:/]*:)?stack/([a-z][a-z0-9-]*)/\*$", re.IGNORECASE | re.ASCII)
+
+
 def _names(on: str) -> list[str]:
     """What `on` may be known by: itself, each one of a list, a tag's value, each part of an ARN or path from there
     to its end, and, for a runner's machine named by its instance id, by the name canopy shows for it or by its
@@ -80,6 +84,7 @@ def _names(on: str) -> list[str]:
     names: list[str] = []
     for one in re.split(r"[\s,;()\[\]{}<>'\"`]+", on.lower()):
         names += [one, *(one[m.end():] for m in re.finditer(r"[:/=]", one))]
+        names += _ONE_STACK.findall(one)
     names = [name for name in names if name]
     machines = (Runner.objects.filter(kind=Runner.CLOUD).exclude(status=Runner.RETIRED)
                 .annotate(low=Lower("name")).filter(Q(instance_id__in=names) | Q(low__in=names)))
@@ -89,17 +94,20 @@ def _names(on: str) -> list[str]:
     return [*names, *(group.lower() for group in groups)]
 
 
-def _names_nothing(on: str) -> bool:
-    """Is `on` empty, everything (`*`, `instance/*`), or only words (`a fleet machine`)?"""
+def _names_nothing(action: str, on: str) -> bool:
+    """Is `on` empty, everything (`*`, `instance/*`), or only words (`a fleet machine`)? For a
+    CloudFormation action one stack with any id (`stack/labs-web/*`) is something, unless anything beside it is not: its name is then what the denies are read against."""
     words = [word for word in re.split(r"[\s,;()\[\]{}<>'\"`]+", on) if word]
     return (all(re.search(r"(?:^|[:/=])[*?]+$", word) for word in words)
+            and not (words and action.lower().startswith("cloudformation:")
+                     and all(_ONE_STACK.search(word) for word in words))
             or len(words) > 1 and not any(re.search(r"[\d:/=_.-]", word) for word in words))
 
 
 def needs_a_target(role: str, actions: list[tuple[str, str]]) -> str | None:
     """The first of `actions` that names nothing to act on, where the role can take it on some things and never on
     others: nobody can tell before an approval whether it would work."""
-    return next((action for action, on in actions if _names_nothing(on) for rule in _rules(role)
+    return next((action for action, on in actions if _names_nothing(action, on) for rule in _rules(role)
                  for deny in rule["denies"] if ("on" in deny or "only_on" in deny) and _denies(deny, action)), None)
 
 
@@ -114,7 +122,7 @@ def refused(role: str, actions: list[tuple[str, str]]) -> tuple[str, dict] | Non
                 if not _denies(deny, action):
                     continue
                 if "on" in deny or "only_on" in deny:
-                    if _names_nothing(on):
+                    if _names_nothing(action, on):
                         continue
                     if "only_on" in deny:              # each one of a list, whatever is said around its name
                         if all(any(_like(each, deny["only_on"]) for each in _names(one))

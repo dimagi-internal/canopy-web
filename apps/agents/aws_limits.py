@@ -65,6 +65,16 @@ _KEY_NEEDS = {**dict.fromkeys(("secretsmanager:GetSecretValue", "secretsmanager:
 #: Calls that make CloudFormation change a stack's resources, with the caller's keys unless the stack has its own role.
 _STACK_CHANGES = tuple(f"cloudformation:{call}" for call in ("CreateStack", "UpdateStack", "DeleteStack", "ExecuteChangeSet",
                                                              "RollbackStack", "ContinueUpdateRollback"))
+#: Every call after which CloudFormation acts, with a role of the stack's own when it has one. That role is not the keys',
+#: so no session policy reaches it.
+_CLOUDFORMATION_ACTS = (*_STACK_CHANGES, *(f"cloudformation:{call}" for call in (
+    "CancelUpdateStack", "ExecuteStackRefactor", "CreateStackInstances", "UpdateStackInstances", "DeleteStackInstances",
+    "UpdateStackSet")))
+#: What else some calls usually need: (any of these calls, what, when).
+_USUALLY_TOO = (
+    (("ssm:SendCommand",), ("ssm:GetCommandInvocation",), "to read what the command printed"),
+    (("rds:CreateDBSnapshot", "rds:CreateDBClusterSnapshot", "rds:CopyDBSnapshot", "rds:CopyDBClusterSnapshot"),
+     ("rds:AddTagsToResource",), "on the snapshot, when it is given tags"))
 #: Calls whose effect ends with what they are called on. Any other may set something off (a command, a task, a role) that
 #: has its own rights and not these limits, so the approver is told, an action canopy does not know included.
 _READS = tuple(f"*:{verb}*" for verb in ("Get", "BatchGet", "List", "Describe", "Head", "Lookup", "Filter", "Search", "Query",
@@ -75,7 +85,8 @@ _CONTAINED = (*_READS, "*:Stop*", "*:Terminate*", "*:Delete*", "*:Reboot*", "*:C
               "secretsmanager:UpdateSecret")
 #: Not contained, whatever the line above says: a secret or a login that opens something else, or who may do what.
 _NOT_CONTAINED = ("secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "ssm:GetParameter*", "*:Get*Token",
-                  "*:Get*Credential*", "*:Get*Password*", "*:Get*AccessDetails*", "lambda:GetFunction*", "iam:Delete*", "*:*Policy")
+                  "*:Get*Credential*", "*:Get*Password*", "*:Get*AccessDetails*", "lambda:GetFunction*", "iam:Delete*", "*:*Policy",
+                  *_CLOUDFORMATION_ACTS)
 _NOT_POLICY = ("*:Get*Policy", "*:List*Policy", "*:Describe*Policy", "logs:*RetentionPolicy")
 
 
@@ -239,15 +250,18 @@ def _together(same: list[dict]) -> dict:
     return same[0] | {"on": on, "resources": given} | ({"with": " and ".join(beside)} if beside else {})
 
 
-def limits_for(actions: list[tuple[str, str]]) -> list[dict]:
+def limits_for(actions: list[tuple[str, str]], *, stack_has_role: bool = False) -> list[dict]:
     """The limits a request that names `actions` (an AWS action, and what on or "") is stored with, in one order whatever
-    order they were named in; [] when it names none. LimitError when AWS could not honour them."""
+    order they were named in; [] when it names none. LimitError when AWS could not honour them. `stack_has_role`, the
+    asker's word that the stack it changes has its own role, is kept beside them for the approver: never in the policy."""
     named: dict[str, list[dict]] = {}
     for action, on in actions:
         limit = _limit(action, on)
         if limit not in named.setdefault(limit["action"].lower(), []):     # AWS ignores case
             named[limit["action"].lower()].append(limit)
     limits = [_together(sorted(each, key=lambda one: one["on"])) for _, each in sorted(named.items())]
+    if stack_has_role:
+        limits = [each | {"stack_role": True} if each["action"] in _CLOUDFORMATION_ACTS else each for each in limits]
     if limits and (size := len(session_policy(limits))) > MAX_POLICY:
         raise LimitError("limits_too_long", f"AWS takes at most {MAX_POLICY} characters of limits and these need {size}. Ask "
                                             "for fewer: split the work into two requests, or cover several things of one "
@@ -296,7 +310,17 @@ def says(limit: dict) -> str:
                     ", so AWS will not hold it to that")
     if limit.get("unknown"):
         out += " (canopy does not know this action's name; if it is misspelled it allows nothing)"
+    if action in _CLOUDFORMATION_ACTS:
+        out += (". CloudFormation then acts with the stack's own role, which this list does not limit" if limit.get("stack_role")
+                else ". If the stack has a role of its own, CloudFormation acts with that one, which this list does not limit")
     return out
+
+
+def cloudformation_acts(limits: list[dict]) -> str:
+    """Whose rights CloudFormation has once it is called: "" when no named action makes it act, "said" when the asker says
+    the stack has its own role, else "maybe"."""
+    acts = [each for each in limits if each["action"] in _CLOUDFORMATION_ACTS]
+    return "" if not acts else "said" if any(each.get("stack_role") for each in acts) else "maybe"
 
 
 def _like(action: str, patterns: tuple[str, ...]) -> bool:
@@ -369,6 +393,19 @@ def also_needs(role: str, limits: list[dict]) -> list[str]:
                 and not _like(action, _SELDOM_A_ROLE))
     advise(("iam:PassRole",), "on the role, when the call gives a task, function or machine a role, or a new version that has one",
            [each["action"] for each in limits if passes_role(each["action"])])
+    if calls := [each["action"] for each in limits if each["action"] in _STACK_CHANGES and not each.get("stack_role")]:
+        # Said whatever else is named: nobody can tell from here what the update changes.
+        out.append(f"every action CloudFormation will take on each thing it changes in the stack, because it uses these same keys "
+                   f"and stops half way at the first one missing ({', '.join(calls)}; a new image needs "
+                   "ecs:RegisterTaskDefinition, ecs:DescribeServices and iam:PassRole besides ecs:UpdateService; if unsure, ask "
+                   "for the whole role)")
+    advise(("iam:PassRole",), "on the stack's role, when the call gives it (--role-arn)",
+           [each["action"] for each in limits if each["action"] == "cloudformation:CreateChangeSet"
+            or each.get("stack_role") and each["action"].split(":")[1] in _reference()["cloudformation"]["passes_role"]])
+    for calls, needs, when in _USUALLY_TOO:
+        advise(needs, when, [each["action"] for each in limits if each["action"] in calls])
+    if {"s3:GetObject", "s3:PutObject"} <= named:
+        advise(("s3:GetObjectTagging", "s3:PutObjectTagging"), "when an object that has tags is copied", ["s3:GetObject", "s3:PutObject"])
     for needs in dict.fromkeys(_KEY_NEEDS.values()):
         advise(needs, "on the KMS key, when the data is under a customer-managed key",
                [each["action"] for each in limits if _KEY_NEEDS.get(each["action"]) == needs])
@@ -402,5 +439,5 @@ def grant_words(grant) -> str:
     return "; ".join(says(each) for each in grant.limits) or f"everything {grant.role} can do"
 
 
-__all__ = ["LimitError", "MAX_POLICY", "also_needs", "check_stacks", "grant_words", "limits_for", "loosely_held", "reaches_further", "says", "session_policy",
+__all__ = ["LimitError", "MAX_POLICY", "also_needs", "check_stacks", "cloudformation_acts", "grant_words", "limits_for", "loosely_held", "reaches_further", "says", "session_policy",
            "short", "tell_asker"]
