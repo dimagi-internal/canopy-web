@@ -64042,7 +64042,8 @@ export interface components {
          * ScheduleAnnouncedOut
          * @description A project check-in's schedule fired (apps/huddles): canopy made a run. With
          *     a channel it announced it there and queued no turn — the lead confirms there
-         *     first; without one the run's turn is queued (`status` "running").
+         *     first; without one the run's turn is queued (`status` "running"). Also the answer for a
+         *     slot that needed no turn (`run_id` null).
          */
         readonly ScheduleAnnouncedOut: {
             /**

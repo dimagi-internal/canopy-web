@@ -68,9 +68,14 @@ def bring_up_to_date(source: pathlib.Path, clone: pathlib.Path) -> None:
         # The far end of a local fetch takes no `-c`: only a config file says the folder is safe.
         cfg.write("[safe]\n\tdirectory = *\n")
         cfg.flush()
-        _git("-C", str(clone), "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--update-shallow",
-             f"file://{source}", "+refs/remotes/origin/*:refs/remotes/origin/*", "^refs/remotes/origin/HEAD",
-             f"+HEAD:{RUNNERS_HEAD}", env={"GIT_CONFIG_GLOBAL": cfg.name}, timeout=300)
+        def fetch(how: str, run=_git):
+            return run("-C", str(clone), "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", how,
+                       f"file://{source}", "+refs/remotes/origin/*:refs/remotes/origin/*", "^refs/remotes/origin/HEAD",
+                       f"+HEAD:{RUNNERS_HEAD}", env={"GIT_CONFIG_GLOBAL": cfg.name}, timeout=300)
+        # Made while the runner's clone had a cut-off history: `--update-shallow` never lifts that cut.
+        cut_off = (clone / ".git" / "shallow").exists() and not (source / ".git" / "shallow").exists()
+        if not cut_off or fetch("--unshallow", _try) is None:
+            fetch("--update-shallow")
     # Its own checkout follows, as long as nobody is at work in it: skills name files by its path.
     if fresh:
         _git("-C", str(clone), "checkout", "--quiet", "-B", "main", _tip(clone))
