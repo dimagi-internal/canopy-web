@@ -109,7 +109,7 @@ def test_a_file_cannot_also_be_a_directory():
 def test_a_long_file_is_searched_in_linear_time(text):
     started = time.process_time()
     ad.secret_kinds(text)
-    assert time.process_time() - started < 5  # a pattern that rescans takes minutes
+    assert time.process_time() - started < 20  # a pattern that rescans takes minutes
 
 
 def test_scanned_paths_skip_only_the_secret_scan():

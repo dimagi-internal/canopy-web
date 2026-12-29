@@ -18,6 +18,7 @@ from django.test import Client
 
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.https_site import HOST, PUBLIC, cert, https_site  # noqa: F401 — fixtures
+from tests._speed import limit
 
 pytestmark = pytest.mark.django_db
 
@@ -160,7 +161,7 @@ def test_an_answer_that_drips_is_cut_off(site, key, read, monkeypatch, path, whe
             handler.end_headers()
         else:
             handler.wfile.write(b"HTTP/1.0 200 OK\r\nX-Slow: ")
-        for _ in range(80):
+        for _ in range(400):
             handler.wfile.write(b"a")
             handler.wfile.flush()
             time.sleep(0.1)
@@ -169,7 +170,7 @@ def test_an_answer_that_drips_is_cut_off(site, key, read, monkeypatch, path, whe
     began = time.monotonic()
     response = read()
     assert response.status_code == 422 and "TimeoutError" in response.json()["detail"]
-    assert time.monotonic() - began < 4
+    assert time.monotonic() - began < limit(4)
 
 
 @pytest.mark.parametrize("body", [

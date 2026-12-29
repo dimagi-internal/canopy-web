@@ -136,3 +136,20 @@ def test_changed_frontend_tests_run_with_late_answers_where_the_frontend_is_inst
     subprocess.run(command, cwd=tmp_path, check=True)
     assert (tmp_path / "frontend/ran").read_text() == "300 run --passWithNoTests src/A.test.tsx\n"
     assert not pre_push.late_answers(["frontend/src/A.tsx"], tmp_path)
+
+
+def test_stale_api_types_stop_a_push_and_a_machine_that_cannot_tell_does_not(clone, monkeypatch):
+    """A reworded route docstring passed here and failed on the pull request."""
+    monkeypatch.setattr(pre_push.shutil, "which", lambda name: "/bin/npx")
+    name = "The frontend's API types"
+    for changed in (["apps/agents/api.py"], ["config/urls.py"], [pre_push.gen_api_types.TYPES]):
+        assert name in pre_push.checks("main", changed, 4), changed
+    for changed in (["apps/agents/tests/test_a.py"], ["tests/test_a.py"], ["docs/a.md"], ["frontend/src/A.tsx"]):
+        assert not pre_push.api_types(changed), changed
+    command = pre_push.api_types(["apps/agents/api.py"])[name]
+    script = clone[0] / "scripts/gen_api_types.py"
+    for code, refused in ((pre_push.gen_api_types.STALE, [name]), (1, []), (0, [])):
+        script.write_text(f"raise SystemExit({code})")
+        assert pre_push.run({name: command}, root=clone[0]) == (refused, [])
+    monkeypatch.setattr(pre_push.shutil, "which", lambda name: None)
+    assert not pre_push.api_types(["apps/agents/api.py"])

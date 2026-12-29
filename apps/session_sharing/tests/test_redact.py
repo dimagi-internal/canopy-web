@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from apps.session_sharing import redact
+from tests._speed import limit
 
 
 def test_openai_style_key_redacted():
@@ -110,7 +111,7 @@ def test_one_long_unbroken_string_is_scrubbed_in_linear_time():
     assert redact_text("a1" * 200_000 + " MY_TOKEN=abcdefgh")[1] == 1
     for repeated in ("TOKEN", "A_KEY"):                                # a word that is all name, never assigned
         assert redact_text(repeated * 40_000)[1] == 0
-    assert time.monotonic() - started < 10
+    assert time.monotonic() - started < limit(5)
 
 
 def test_a_setting_named_key_is_scrubbed_however_it_is_quoted():
