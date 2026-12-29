@@ -59,11 +59,19 @@ def refusal(runner: Runner, turn: Turn) -> str | None:
     return f"this box reports that it cannot read {box}" if cannot_read(runner, box) else None
 
 
-def said(mailbox: str, blind: list[Runner]) -> str:
+def said(turn: Turn, blind: list[Runner]) -> str:
     """Why an email waits that only machines that cannot read its mailbox would take, and what ends the wait."""
+    mailbox = mailbox_of(turn)
+    held = ("was sent to that machine only" if turn.pinned_runner_id else
+            "belongs to a conversation kept on that machine" if turn.chat_session_id and getattr(
+                getattr(turn.chat_session, "runner_binding", None), "runner_id", None) else "")
+    if held:
+        return (f"{blind[0].name} reports that it cannot read {mailbox} (its Google sign-in there is missing or was "
+                f"refused), and this email {held}, so no other machine takes it. It starts by itself once that one can: "
+                f"sign in again for that mailbox in the agent's Settings, under External accounts")
     names = ", ".join(sorted(r.name for r in blind))
     one = len(blind) == 1
     return (f"{names} report{'s' if one else ''} that {'it' if one else 'they'} cannot read {mailbox} (its Google sign-in "
             f"there is missing or was refused), so this email is not given to {'it' if one else 'them'}, and no other "
             f"machine that could take it is online. It starts by itself once one can: sign in again for that mailbox in "
-            f"the agent's Settings, under Credentials, or add a machine that reads it to the agent's runners")
+            f"the agent's Settings, under External accounts, or add a machine that reads it to the agent's runners")

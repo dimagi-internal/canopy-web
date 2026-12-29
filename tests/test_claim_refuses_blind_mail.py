@@ -28,9 +28,9 @@ BOX = "fizzy@example.org"
 OTHER = "other@example.org"
 
 
-def _mail(agent, key="m", age=3600, mailbox="Fizzy@Example.org", **more):
+def _mail(fizzy, key="m", age=3600, mailbox="Fizzy@Example.org", **more):
     ref = {"backend": "gmail", "mailbox": mailbox, "thread_id": key}
-    t = Turn.objects.create(**{"agent": agent, "origin": Turn.ORIGIN_EMAIL, "idempotency_key": key, "routing": Turn.ANY,
+    t = Turn.objects.create(**{"agent": fizzy, "origin": Turn.ORIGIN_EMAIL, "idempotency_key": key, "routing": Turn.ANY,
                                "prompt": "an email", "origin_ref": ref, **more})
     Turn.objects.filter(pk=t.pk).update(created_at=timezone.now() - dt.timedelta(seconds=age))
     return t
@@ -159,6 +159,24 @@ def test_with_no_other_machine_it_waits_and_says_why_where_waiting_turns_show(ro
     unclaimable.forget()
     alerts.tick(timezone.now())
     assert BOX in str(Alert.objects.filter(kind=unclaimable.KIND).values().get()), "its owner's alert names the mailbox"
+
+
+@pytest.mark.parametrize("held", ["pinned", "bound"])
+def test_an_email_held_to_one_machine_says_so_and_does_not_blame_the_others(routed, held):
+    from apps.canopy_sessions.models import RunnerBinding, Session
+
+    laptop, fizzy = routed["laptop"], routed["fizzy"]
+    Runner.objects.filter(pk=laptop.pk).update(capabilities={**laptop.capabilities, "sessions": True})
+    _blind(laptop)
+    if held == "pinned":
+        t = _mail(fizzy, pinned_runner=laptop)
+    else:
+        chat = Session.objects.create(agent=fizzy, workspace_id="strategy", created_by=routed["jj"])
+        RunnerBinding.objects.create(session=chat, runner=laptop, session_key="k")
+        t = _mail(fizzy, agent=None, chat_session=chat)
+    assert claim.claim_next_turn(laptop) is None and claim.claim_next_turn(routed["cloud"]) is None
+    for words in (_row(routed, t)["reason"], waiting.explain(t)):
+        assert "shayoni-win-cdp" in words and BOX in words and "no other machine takes it" in words, words
 
 
 def test_a_machine_that_can_take_it_raises_nothing(routed):

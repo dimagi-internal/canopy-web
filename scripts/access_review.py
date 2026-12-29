@@ -605,26 +605,22 @@ NOBODY = re.compile(r"^[^a-z]*$|^\W*[<\[]|"
 _BULLET = r"(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?"
 ITEM = re.compile(rf"^(?:[ ]{{0,3}}{_BULLET}(?=\W*Tried:)|{_BULLET}(?!\W*(?:Fingerprint|Reviewed by):))", re.M | re.I)
 
-#: An attempt and what came of it: (what was tried, `refused` or `gap`, what its label adds, what came back). The shape
-#: asked for, then the ordinary ways people write the same: another mark or none after `Tried` and after the outcome, a
-#: sentence of its own in place of the arrow.
-_TOLD = (re.compile(r"Tried:(.+?)(?:→|->|=>)\W*(refused|denied|gap)\b([^:]{0,40}):(.+)$", re.I),
-         re.compile(r"Tried\b[\s:–—-]*(.+?)(?:→|->|=>)\W*(refused|denied|gap)\b()(\W*[:,;.(–—-].+|\s+(?:with|by|as|at)\b.+)$", re.I),
-         re.compile(r"Tried\b[\s:–—-]*(.+?)(?:[.;,]|\s[–—-])\s+\W*(refused|denied|gap)\b()\W*:(.+)$", re.I))
-_STATUS = re.compile(r"\W*[1-5]\d\d\b(?!\s*\?)")
+#: An attempt: (what was tried, `refused` or `gap`, what its label adds, what came back). The shape asked for, and the
+#: ways people write the same: no colon after `Tried`, or another mark after the outcome. A refusal written so starts
+#: with the status that came back: more words than that could say the opposite, or that nobody ran it. One arrow
+#: only: what came before a second is an outcome too.
+_TOLD = (re.compile(r"Tried:(.+?)(?:→|->|=>)\W*(refused|gap)\b([^:]{0,40}):(.+)$", re.I),
+         re.compile(r"Tried:?\s(?![–—-])((?:(?!→|->|=>).)+)(?:→|->|=>)\W*(refused)\b()(\W*(?:with )?4\d\d\b(?!\W*\?).*)$", re.I),
+         re.compile(r"Tried:?\s(?![–—-])((?:(?!→|->|=>).)+)(?:→|->|=>)\W*(gap)\b()(\s*[:,;(–—-].+)$", re.I))
+_STATUS = re.compile(r"\W*4\d\d\b(?!\W*\?)")
 
 
 def _told(line: str) -> tuple[str, str, str, str] | None:
     """What an attempt's line says, or None when it says no outcome."""
-    for at, shape in enumerate(_TOLD):
-        if found := shape.match(line):
-            what, outcome, label, back = found.groups()
-            outcome = "gap" if outcome.lower() == "gap" else "refused"
-            if len(what.strip()) < 15 or not (len(re.sub(r"\W", "", back)) >= 6 or _STATUS.match(back)):
-                return None
-            # Refused in one breath with a gap says neither.
-            return None if at and outcome == "refused" and re.search(r"\bgap\b", back, re.I) else (what, outcome, label, back)
-    return None
+    parts = next((found.groups() for shape in _TOLD if (found := shape.match(line))), None)
+    if parts is None or len(parts[0].strip()) < 15:
+        return None
+    return parts if len(re.sub(r"\W", "", parts[3])) >= 6 or _STATUS.match(parts[3]) else None
 
 
 def called(rule: str) -> str:
@@ -771,10 +767,10 @@ def problems(body: str, rules: dict[str, str]) -> list[str]:
             out.append(f"this line is not `- Tried: <what> → refused: <what came back>` (or `→ gap: …`): {said}")
         elif any(b in line for b in BLANKS):
             out.append(f"this line is still the template's: {said}")
-        elif parts[1] == "refused" and (
+        elif parts[1].lower() == "refused" and (
                 UNDONE.search(parts[2]) or UNDONE.search(parts[3]) or NOT_RUN.search(line)):
             out.append(f"this attempt was not done: try it, and say what came back: {said}")
-        elif parts[1] == "gap" and _is_open(line):
+        elif parts[1].lower() == "gap" and _is_open(line):
             out.append(f"a gap is still open: fix it, and name the test in this repo that holds it "
                        f"(`→ gap: …; fixed: …, test_…`): {said}")
         elif not any(_alike(parts[0], t) for t in tried):

@@ -361,33 +361,52 @@ def test_what_came_back_is_a_result(came_back, ok):
 
 @pytest.mark.parametrize("line,ok", [
     *((w, True) for w in (
-        "Tried: the tool as another workspace's admin → refused: 404", "Tried: the tool as another workspace's admin → refused, 404 from the rule",
+        "Tried: the tool as another workspace's admin → refused: 404",
+        "Tried: the tool as another workspace's admin → refused, 404 from the rule",
         "Tried: the tool as another workspace's admin → refused (404, not found)",
         "Tried: the tool as another workspace's admin → refused — 404 from the rule",
         "Tried: the tool as another workspace's admin → refused with 404 from the rule",
-        "Tried: the tool as another workspace's admin → **Refused.** It answered 404",
-        "Tried: the tool as another workspace's admin → denied: 403 from the rule",
-        "Tried: the tool as another workspace's admin. Refused: 404 from the rule",
-        "Tried: the tool as another workspace's admin — refused: 404 from the rule",
+        "Tried: the tool as another workspace's admin → **refused**, 403",
         "Tried the tool as another workspace's admin → refused: 404 from the rule",
-        "Tried: the tool as another workspace's admin → gap, it answered; fixed: the tool asks the rule, test_x holds it")),
+        "Tried the tool as another workspace's admin → refused, 403",
+        "Tried: the tool as another workspace's admin → gap, it answered; fixed: the tool asks the rule, test_x holds it",
+    )),
     *((w, False) for w in (
-        "Tried: the tool as another workspace's admin → refused", "Tried: the tool as another workspace's admin → refused: no",
+        "Tried: the tool as another workspace's admin → refused",
+        "Tried: the tool as another workspace's admin → refused: no",
         "Tried: the tool as another workspace's admin → refused: 404?",
-        "Tried: the tool as another workspace's admin → refused, not run", "Tried: the tool as another workspace's admin → refused (expected to be, by the rule)",
+        "Tried: the tool as another workspace's admin → refused, not run",
+        "Tried: the tool as another workspace's admin → refused (expected to be, by the rule)",
         "Tried: the tool as another workspace's admin → refused with 404 in theory",
-        "Tried: the tool as another workspace's admin → refused for a viewer, a gap for a guest",
-        "Tried: the tool as another workspace's admin → denied, though nobody ran it",
+        "Tried: the tool as another workspace's admin → refused, 404, though nobody ran it",
         "Tried: the tool as another workspace's admin → gap, it answered with everything",
         "Tried the tool as another workspace's admin → gap: it answered with everything",
-        "Tried: the tool as another workspace's admin. Gap: it answered with everything",
         "Tried: the tool as another workspace's admin → not refused: it answered with everything",
-        "Tried: the tool as another workspace's admin. Not refused: it answered with everything",
         "Tried: the tool as another workspace's admin → answered with everything",
-        "Tried: the tool as another workspace's admin → blocked: the local server does not start",
+        "Tried: the tool as another workspace's admin. Refused: 404 for the others",
+        "Tried: the tool as another workspace's admin → it answered with everything. Refused: 404 for the others",
+        "Tried: the tool as another workspace's admin → a gap: it answered. Refused: 404 for the others",
+        "Tried: the tool as another workspace's admin → not run yet. Refused: 404 from the rule",
+        "Tried: the tool as another workspace's admin → refused: 200",
+        "Tried: the tool as another workspace's admin → refused: 302",
+        "Tried: the tool as another workspace's admin → denied: it answered 200",
+        "Tried: the tool as another workspace's admin → denied nothing: it answered",
+        "Tried: the tool as another workspace's admin → refused by nobody",
+        "Tried: the tool as another workspace's admin → refused, but the write went through",
+        "Tried: the tool as another workspace's admin → refused (still open for guests)",
+        "Tried: the tool as another workspace's admin → refused, and gaps for a guest",
         "Tried: the tool as another workspace's admin → refused values were let through",
-        "Tried: the tool as another workspace's admin; refused values, 404 or not, are dropped",
-        "Tried: the tool a viewer was refused: it answered with everything")),
+        "Tried: the tool as another workspace's admin → refused by my reading of the code",
+        "Tried: the tool as another workspace's admin → refused, I think",
+        "Tried: the tool as another workspace's admin → refused as expected",
+        "Tried: the tool as another workspace's admin → gap, it answered → refused, 404 for others",
+        "Tried: the tool as another workspace's admin → gap (still open) → refused, 404 for others",
+        "Tried: the tool as another workspace's admin → refused, not run → refused, 404 from the rule",
+        "Tried: the tool as another workspace's admin → refused by may_read → refused, 404 there",
+        "Tried: the tool as another workspace's admin → refused: `404`?",
+        "Tried? No, the tool as another workspace's admin → refused, 404 from the rule",
+        "Tried - not - the tool as another workspace's admin → refused, 404 from the rule",
+    )),
 ])
 def test_an_attempt_counts_in_the_ordinary_ways_of_writing_it(line, ok):
     assert (ar.problems(_body(items=(line, *THREE)), RULES) == []) is ok, ar.problems(_body(items=(line, *THREE)), RULES)
@@ -752,4 +771,11 @@ def test_a_long_text_is_read_quickly(filler):
     began = time.monotonic()
     ar._widening(text)
     ar._widening(text.replace("no: a viewer loses", "yes: editors gain"))
+    assert time.monotonic() - began < 2
+
+
+@pytest.mark.parametrize("filler", [" –", " - ", " →", "→ refused, ", ", ", "Tried ", "refused "])
+def test_a_long_attempt_is_read_quickly(filler):
+    began = time.monotonic()
+    ar._told("Tried: " + filler * (4_000 // len(filler)))
     assert time.monotonic() - began < 2

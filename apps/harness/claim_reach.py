@@ -392,7 +392,7 @@ def _unread_said(turns, runners, defaults: dict, priorities: dict, covered: set)
     for t in turns:
         those = [r for r, pks in would.items() if t.pk in pks and mail_reading.refusal(r, t)]
         if those and (t.pk not in covered or any(_is_up(r) for r in those)):
-            out[t.pk] = mail_reading.said(mail_reading.mailbox_of(t), those)
+            out[t.pk] = mail_reading.said(t, those)
     return out
 
 
