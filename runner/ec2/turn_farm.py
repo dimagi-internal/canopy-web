@@ -56,6 +56,10 @@ FARM_MIN_AGE_SECONDS = 24 * 3600
 FARM_MAKING_SECONDS = 2 * 3600
 #: How long a turn waits for another to finish making it: less than its runner waits for the turn.
 FARM_WAIT_SECONDS = 150
+#: How long a turn waits for the farm with what was just installed before it starts on the last one. A farm
+#: of 100,000 files takes about a second; without the wait, the turn whose claim installed a plugin
+#: release was the one turn that did not get it.
+FARM_FRESH_SECONDS = 10
 
 
 def shared_env_module():
@@ -116,8 +120,8 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
     inside one resolves in the turn's own mounts, as the turn's own user.
 
     A farm is reused while the runner's installed plugins are unchanged. When they change, the
-    turn starts on the newest farm there is and the new one is made beside it (seconds, for a
-    runner's whole cache), so only a runner's very first turn waits for one. Raises Refused when
+    turn waits FARM_FRESH_SECONDS for the new one, so it runs what its own claim installed; if that
+    is slow or fails it starts on the newest farm there is. A runner's very first turn waits longer. Raises Refused when
     there is none to give: canopy's gating guard is one of these plugins, so a turn started without
     them would run with no rails and no error."""
     home = pathlib.Path(runner.get("home") or "")
@@ -161,8 +165,13 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
             if not _make_farm(farm, home, rels, uid, gid, run, runner_id):
                 raise Refused("Couldn't give the turn its plugins, so it would run without canopy's rails.")
             return _farm_binds(farm, home)
-        threading.Thread(target=_make_farm, args=(farm, home, rels, uid, gid, run, runner_id),
-                         daemon=True, name=f"farm-{runner_id}").start()
+        maker = threading.Thread(target=_make_farm, args=(farm, home, rels, uid, gid, run, runner_id),
+                                 daemon=True, name=f"farm-{runner_id}")
+        maker.start()
+        maker.join(FARM_FRESH_SECONDS)
+        if (farm / ".done").exists():
+            return _farm_binds(farm, home)
+        _log(f"runner {runner_id}: the plugins changed and their copy isn't ready; this turn runs the last ones")
         with contextlib.suppress(OSError):
             os.utime(ready, None if now is None else (now, now))
         return _farm_binds(ready, home)

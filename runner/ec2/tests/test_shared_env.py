@@ -711,7 +711,21 @@ def test_a_turn_user_sees_the_runners_plugins_through_a_farm_root_owns(tb, tmp_p
     assert farm.stat().st_mtime > 1 and all(d.is_dir() for d in olds)
 
 
-def test_changed_plugins_start_on_the_last_farm_while_the_new_one_is_made(tb, tmp_path):
+def test_a_turn_gets_the_plugins_installed_just_before_it(tb, tmp_path):
+    """Its own claim installs an agent's or canopy's newest release: a turn started to try it must have it."""
+    home = _runner_home(tmp_path)
+    runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
+    first = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
+    newer = home / ".claude/plugins/cache/ace/ace/2.0"
+    newer.mkdir()
+    (newer / "plugin.json").write_text("{}")
+    os.utime(home / ".claude/plugins/installed_plugins.json", ns=(1, 1))
+    binds = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
+    assert binds != first and (pathlib.Path(binds[0][0]) / "ace/ace/2.0/plugin.json").exists()
+
+
+def test_changed_plugins_start_on_the_last_farm_when_the_new_one_is_slow(tb, tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[tb.plugin_share.__module__], "FARM_FRESH_SECONDS", 0.1)
     home = _runner_home(tmp_path)
     runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
     first = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
@@ -725,7 +739,7 @@ def test_changed_plugins_start_on_the_last_farm_while_the_new_one_is_made(tb, tm
     def slow(argv, **kw):
         gate.wait(10)
         return subprocess.run(argv, capture_output=True, text=True)
-    assert tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=slow) == first   # not waited for
+    assert tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=slow) == first   # not waited for any longer
     gate.set()
     for t in __import__("threading").enumerate():
         if t.name == "farm-dimagi":
