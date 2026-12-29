@@ -28,5 +28,5 @@ jobs:
       - name: Run the broker's units for real
         run: |
           systemctl --version | head -1
-          sudo apt-get install -y -qq acl
+          sudo apt-get install -y -qq acl python3-cryptography
           sudo CANOPY_THROWAWAY_MACHINE=1 /usr/bin/python3 runner/ec2/tests/turn_broker_on_systemd.py
