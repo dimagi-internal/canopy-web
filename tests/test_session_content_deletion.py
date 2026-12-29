@@ -759,7 +759,7 @@ WORDS = {  # holds what was said: emptied (or dropped) by `content_deletion`
     "canopy_sessions.SessionKeyWrap", "canopy_sessions.RunnerBinding", "canopy_sessions.TransferRequest",
     "canopy_sessions.SessionHandoff", "canopy_sessions.Session", "canopy_sessions.AppViewSubscription",
     "canopy_sessions.ChatKey",
-    "agents.AgentSecretRequest", "harness.ActAsGrant", "harness.CallerToken", "harness.PendingMail",
+    "agents.AgentSecretRequest", "harness.ActAsGrant", "harness.CallerToken", "harness.PendingMail", "harness.SentToFix",
     "harness.Turn", "harness.TurnEvent", "harness.TurnTranscript", "harness.FailureInvestigation",
     "admission.AdmissionNotice",
     "slack.SlackMenuPost", "slack.SlackChoicePost", "slack.SlackTurnPost",
