@@ -654,9 +654,9 @@ def ask_output_fix(request: HttpRequest, output_id: int, payload: BrainOutputFix
 def merge_outputs(request: HttpRequest, output_id: int, payload: BrainOutputMergeIn) -> dict:
     """Two findings that are one problem: fold `duplicate` into this one. This one takes its sightings (`seen` adds up),
     the sessions it came from and a note of it (`merged_from`); the duplicate's status becomes `duplicate`
-    (`merged_into` this one), and a later repeat of its key folds here. Both must be of the same learner, subject and
-    workspace, and yours to set by the rule that sets a status (`set_output_status`). Recorded in the workspace's
-    log."""
+    (`merged_into` this one), and a later repeat of its key folds here. Both must be of the same learner, workspace and
+    subject, and yours to set by the rule that sets a status (`set_output_status`). A system learner's findings about
+    the workspace and about any of its agents merge with each other. Recorded in the workspace's log."""
     actor = actor_mod.of(request)
     user = actor.user
     acting = actor if actor.is_agent else None

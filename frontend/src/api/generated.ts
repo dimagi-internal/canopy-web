@@ -26063,9 +26063,9 @@ export interface paths {
          * Merge a duplicate finding into this one
          * @description Two findings that are one problem: fold `duplicate` into this one. This one takes its sightings (`seen` adds up),
          *     the sessions it came from and a note of it (`merged_from`); the duplicate's status becomes `duplicate`
-         *     (`merged_into` this one), and a later repeat of its key folds here. Both must be of the same learner, subject and
-         *     workspace, and yours to set by the rule that sets a status (`set_output_status`). Recorded in the workspace's
-         *     log.
+         *     (`merged_into` this one), and a later repeat of its key folds here. Both must be of the same learner, workspace and
+         *     subject, and yours to set by the rule that sets a status (`set_output_status`). A system learner's findings about
+         *     the workspace and about any of its agents merge with each other. Recorded in the workspace's log.
          */
         readonly post: operations["merge_outputs"];
         readonly delete?: never;

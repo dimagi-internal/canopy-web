@@ -527,6 +527,21 @@ class MergeRefusedError(ValueError):
     """These two outputs cannot be merged (a 422 at the route), with why."""
 
 
+# What a system learner looks at: a workspace, or one agent in it. Its findings from either are read and set by the same
+# people (`outputs.visible_to`, `actor_may_set`: class, learner and workspace, never the subject), so a merge between
+# them shows nobody anything new. A person's, project's or group's finding is read by its subject: it never crosses.
+SYSTEM_SUBJECTS = frozenset({"system", "agent"})
+
+
+def _may_be_one(a: BrainOutput, b: BrainOutput) -> bool:
+    """Whether two outputs can be the same problem: one learner, one workspace, and one subject or two of a system
+    learner's (`SYSTEM_SUBJECTS`)."""
+    if (a.capability_id, a.workspace_id) != (b.capability_id, b.workspace_id):
+        return False
+    return ((a.subject_type, a.subject) == (b.subject_type, b.subject)
+            or (a.capability.purpose_class == SYSTEM and {a.subject_type, b.subject_type} <= SYSTEM_SUBJECTS))
+
+
 def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None,
           initiative: str | None = None) -> BrainOutput:
     """Fold `dup` into `keep` as the same problem: `keep` takes its sightings (`seen` adds up, `last_seen_at` the later),
@@ -535,9 +550,9 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
     caller has checked `by` may set both (`may_set` / `actor_may_set`)."""
     if keep.pk == dup.pk:
         raise MergeRefusedError("an output is not merged into itself")
-    same = ("capability_id", "workspace_id", "subject_type", "subject")
-    if any(getattr(keep, f) != getattr(dup, f) for f in same):
-        raise MergeRefusedError("only outputs of the same learner, subject and workspace merge")
+    if not _may_be_one(keep, dup):
+        raise MergeRefusedError("only outputs of the same learner, workspace and subject merge (a system learner's "
+                                "findings about the workspace and about its agents count as one subject)")
     from . import reviewing  # noqa: PLC0415 — cycle: reviewing -> findings
 
     with transaction.atomic():

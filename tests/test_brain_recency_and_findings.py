@@ -240,6 +240,51 @@ def test_merge_folds_a_duplicate_into_a_finding(w):
                                content_type=J).status_code in (404, 422)
 
 
+def test_an_agent_s_finding_and_the_workspace_s_merge_and_a_later_repeat_folds(w):
+    """The system learner looks at a workspace and at one agent: the same people read both, so one problem it
+    found from each side folds. Nothing else crosses a subject."""
+    _chat(w["ws"], w["alice"], "one")
+    run = _start(w)
+    keep = _found(w, run, key="deploy:a", title="deploys stall")
+    dup = _found(w, run, key="deploy:b", title="deploys wait for a person")
+    assert keep.subject_type == "system"
+    BrainOutput.objects.filter(pk=dup.pk).update(subject_type="agent", subject="77")
+    r = _c(w["owner"]).post(f"/api/w/acme/brain/outputs/{keep.pk}/merge", data={"duplicate": dup.pk}, content_type=J)
+    assert r.status_code == 200, r.content
+    dup.refresh_from_db()
+    assert dup.status == findings.DUPLICATE and dup.merged_into_id == keep.pk
+    # A run looking at that agent, meeting it again under its own key or by its number, reaches the kept one.
+    run.subject_type, run.subject = "agent", "77"
+    assert findings.match(run, kind="finding", key="deploy:b", workspace=keep.workspace_id).pk == keep.pk
+    assert findings.match_id(run, dup.pk, kind="finding", workspace=keep.workspace_id).pk == keep.pk
+
+
+@pytest.mark.parametrize("subject_type", ["person", "project", "group"])
+def test_a_merge_never_crosses_to_a_person_or_a_project(w, subject_type):
+    _chat(w["ws"], w["alice"], "one")
+    run = _start(w)
+    keep, dup = _found(w, run, key="a", title="one thing"), _found(w, run, key="b", title="other thing")
+    BrainOutput.objects.filter(pk=dup.pk).update(subject_type=subject_type, subject="77")
+    dup.refresh_from_db()
+    for a, b in ((keep, dup), (dup, keep)):
+        with pytest.raises(findings.MergeRefusedError):
+            findings.merge(a, b, by=w["owner"])
+
+
+def test_a_merge_across_subjects_stays_in_its_workspace_and_its_class(w):
+    _chat(w["ws"], w["alice"], "one")
+    run = _start(w)
+    keep, dup = _found(w, run, key="a", title="one thing"), _found(w, run, key="b", title="other thing")
+    dup.subject_type, dup.subject = "agent", "77"
+    dup.workspace_id = "elsewhere"
+    with pytest.raises(findings.MergeRefusedError):
+        findings.merge(keep, dup, by=w["owner"])
+    dup.workspace_id = keep.workspace_id
+    keep.capability.purpose_class = "project"
+    with pytest.raises(findings.MergeRefusedError):
+        findings.merge(keep, dup, by=w["owner"])
+
+
 # ---- fading --------------------------------------------------------------------------------------------------------
 
 def test_a_finding_nobody_re_sees_fades_and_can_be_kept(w):
