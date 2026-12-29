@@ -365,6 +365,20 @@ def test_a_person_named_by_another_of_their_addresses_is_still_that_person(world
     assert "owner or one of its admins" in said          # an address nobody confirmed names nobody
 
 
+def test_a_member_named_by_another_of_their_addresses_is_not_called_a_stranger(world):
+    from allauth.account.models import EmailAddress
+    wsvc.ensure_member(world["connect"], world["wouter"], WorkspaceMembership.VIEWER)
+    for address, verified in (("wout@home.example.org", True), ("unproven@home.example.org", False)):
+        EmailAddress.objects.create(user=world["wouter"], email=address, verified=verified, primary=False)
+
+    def said(email, workspace="connect"):
+        return file(world, {"kind": "workspace.member.set_role", "params": {
+            "workspace": workspace, "email": email, "role": "editor"}}, expect=422)["detail"]
+    named = said("Wout@home.example.org")
+    assert "another address of a member" in named and "wouter@dimagi.com" not in named
+    assert "is not a member" in said("unproven@home.example.org")
+
+
 def test_a_refusal_about_another_kinds_subject_says_nobody_approves_their_own(world):
     said = file(world, {"kind": "workspace.member.set_role", "for_email": "ada.admin@dimagi.com",
                         "params": {"workspace": "connect", "email": "ada.admin@dimagi.com", "role": "viewer"}},

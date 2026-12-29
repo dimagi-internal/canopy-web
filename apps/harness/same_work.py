@@ -9,8 +9,9 @@ The sessions themselves hear it too (`line_for`): the caller envelope of every t
 what its session is about, and the canopy plugin prints that beside the prompt. So the older one learns of the newer
 at its next message, and an idle one is never woken for it.
 
-* **Same thing** is a reference both prompts hold: a GitHub pull request or issue (its URL
-  or `repo#123`), or a board task's key. Alike wording is not one.
+* **Same thing** is a reference both turns hold: a GitHub pull request or issue (its URL
+  or `repo#123`), or a board task: its key or the agent's own short number for it (`T27`) in the
+  prompt, or the card the turn was dispatched on (`Turn.task_ext_ids`). Alike wording is not one.
 * **Open** is a turn that has not ended, or one of the last day whose session is not archived.
 * **Only what the caller may read**: a turn whose content the caller may not read
   (`turn_access.can_read_turn_content`) is left out whole, a sensitive one always, so its
@@ -36,6 +37,7 @@ OWN_TURNS, NAMED = 20, 2
 
 _GITHUB = re.compile(r"github\.com/[\w.-]+/([\w.-]+)/(?:pull|issues)/(\d+)|(?<![\w.-])([\w.-]{1,100})#(\d+)\b")
 _TASK = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-\d{1,9}\b")
+_SHORT = re.compile(r"(?<![\w-])T\d{1,9}\b(?!-)")
 
 
 def _named(prompt: str) -> tuple[set[str], set[str]]:
@@ -44,24 +46,41 @@ def _named(prompt: str) -> tuple[set[str], set[str]]:
     return refs, set(_TASK.findall(prompt or ""))
 
 
-def _subject(prompts) -> tuple[set[str], set[str]]:
-    """What `prompts` name: (pull requests and issues, keys of real board tasks)."""
+def _short(prompt: str, cards) -> set[str]:
+    """The agent's own task numbers a turn holds: in its prompt, and of the card it was dispatched on."""
+    return set(_SHORT.findall(prompt or "")) | {c for c in cards or [] if isinstance(c, str)}
+
+
+def _subject(agent, held) -> tuple[set[str], set[str]]:
+    """What the turns of `agent` in `held` ((prompt, cards) pairs) are about: (pull requests and issues, keys of
+    real board tasks)."""
     from apps.agents.models import AgentTask  # noqa: PLC0415 — agents imports this package
 
-    refs, keys = set(), set()
-    for prompt in prompts:
+    refs, keys, short = set(), set(), set()
+    for prompt, cards in held:
         more_refs, more_keys = _named(prompt)
         refs |= more_refs
         keys |= more_keys
+        short |= _short(prompt, cards)
     if keys:  # only a real task's key is one ("UTF-8" is not)
         keys = set(AgentTask.objects.filter(key__in=keys).values_list("key", flat=True))
+    if short and agent is not None:
+        keys |= set(_keys_of(agent, short).values())
     return refs, keys
+
+
+def _keys_of(agent, short) -> dict[str, str]:
+    """`{T number: key}` for the tasks of `agent` that `short` names."""
+    from apps.agents.models import AgentTask  # noqa: PLC0415 — agents imports this package
+
+    return dict(AgentTask.objects.filter(created_by_agent=agent, ext_id__in=short).exclude(key="")
+                .values_list("ext_id", "key"))
 
 
 def also_open(turn: Turn, user) -> list[dict]:
     """The same agent's other open work on what `turn` names, newest first, one row a session."""
     # The conversation dispatching is not a surprise to itself.
-    return _open_on(turn, _subject([turn.prompt]), [user], own={turn.parent_session_id})
+    return _open_on(turn, _subject(turn.acting_agent, [(turn.prompt, turn.task_ext_ids)]), [user], own={turn.parent_session_id})
 
 
 def line_for(turn: Turn, reader=None) -> str:
@@ -77,13 +96,13 @@ def line_for(turn: Turn, reader=None) -> str:
     readers = [asker]
     if reader is not None and not turn_access.is_own_running_turn(reader, turn):
         readers.append(reader)
-    prompts, own = [turn.prompt], {turn.parent_session_id}
+    held, own = [(turn.prompt, turn.task_ext_ids)], {turn.parent_session_id}
     if session is not None:
         own |= {session.pk, session.parent_session_id}
-        prompts += (Turn.objects.filter(Q(chat_session=session) | Q(canopy_session=session),
+        held += (Turn.objects.filter(Q(chat_session=session) | Q(canopy_session=session),
                                         created_at__gte=timezone.now() - RECENT).exclude(pk=turn.pk)
-                    .order_by("-created_at").values_list("prompt", flat=True)[:OWN_TURNS])
-    found = [o for o in _open_on(turn, _subject(prompts), readers, own=own, children_of=session)
+                    .order_by("-created_at").values_list("prompt", "task_ext_ids")[:OWN_TURNS])
+    found = [o for o in _open_on(turn, _subject(turn.acting_agent, held), readers, own=own, children_of=session)
              if o["canopy_session_id"] is not None]
     if not found:
         return ""
@@ -104,6 +123,9 @@ def _open_on(turn: Turn, subject: tuple[set[str], set[str]], readers, *, own: se
             .exclude(pk=turn.pk)
             .select_related("agent", "chat_session", "canopy_session", "claimed_by", "raised_from_task__project")
             .order_by("-created_at")[:LOOKED_AT])
+    rows = list(rows)
+    theirs = {row.pk: _short(row.prompt, row.task_ext_ids) for row in rows} if keys else {}
+    key_of = _keys_of(agent, set().union(*theirs.values())) if any(theirs.values()) else {}
     memos: list[dict] = [{} for _ in readers]
     out, seen = [], set()
     for row in rows:
@@ -113,6 +135,7 @@ def _open_on(turn: Turn, subject: tuple[set[str], set[str]], readers, *, own: se
         if children_of is not None and children_of.pk in (row.parent_session_id, session and session.parent_session_id):
             continue
         their_refs, their_keys = _named(row.prompt)
+        their_keys |= {key_of[n] for n in theirs.get(row.pk, ()) if n in key_of}
         shared = sorted(refs & their_refs) + sorted(keys & their_keys)
         if not shared or not all(turn_access.can_read_turn_content(user, row, memo)
                                  for user, memo in zip(readers, memos, strict=True)):

@@ -34,6 +34,8 @@ CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("dismiss",)
 #: How long after its first slot a target may still have no run before that is told.
 FIRST_RUN_WITHIN = timedelta(days=1)
+#: How long after a slot canopy's clock may still be about to fire it.
+SLOT_LAG = timedelta(minutes=15)
 
 
 def brain_path(workspace: str) -> str:
@@ -71,15 +73,28 @@ def _in_hand(inv: FailureInvestigation, before: BrainRun, run: BrainRun) -> bool
     return fixed is None or before.finished_at is None or fixed < before.finished_at
 
 
+def _waits_for_its_next_slot(t: BrainTarget, now) -> bool:
+    """Had `t` nothing to read at its latest slot, with the next not yet past? Then what is due now came since, and
+    the next slot starts it: nobody has anything to repair."""
+    last = t.schedule.last_slot
+    if not targets.nothing_was_due_at(t, last):
+        return False
+    after = next_slots(t.schedule.cron, t.schedule.timezone, now=last, count=1)
+    return bool(after) and now < after[0] + SLOT_LAG
+
+
 def _never_ran(t: BrainTarget, now) -> Raise | None:
     """`t`, on and with no run of any state, once its first slot is `FIRST_RUN_WITHIN` past. With nothing to read there
-    is nothing to repair, so that is only shown; a refusal is its operator agent's work."""
+    is nothing to repair, so that is only shown; what became due since its latest slot waits for the next one; a refusal is
+    its operator agent's work."""
     s = t.schedule
     first = next_slots(s.cron, s.timezone, now=t.created_at, count=1)
     if not first or now - first[0] < FIRST_RUN_WITHIN or BrainRun.objects.filter(target=t).exists():
         return None
     refused = targets.why_not(t, accountable=_accountable(t))
     empty = not refused and not targets.has_new(t)
+    if not refused and not empty and _waits_for_its_next_slot(t, now):
+        return None
     why = refused or ("there is nothing it may read" if empty else "nothing stops one now, and none was started")
     return Raise(
         subject_key=f"brain-target:{t.pk}",

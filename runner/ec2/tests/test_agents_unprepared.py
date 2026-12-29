@@ -213,3 +213,17 @@ def test_an_agent_whose_own_plugin_is_missing_is_prepared_before_its_turn(cloud_
     have.append("muse@muse")
     cloud_runner._ensure_agent_clone("muse", stored=stored)
     assert prepared == ["muse"]
+
+
+def test_an_agents_first_clone_has_its_whole_history(cloud_runner, tmp_path, monkeypatch):
+    """Agents compare with older versions of their repo, which a clone cut off at one commit cannot show."""
+    ran = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+
+    monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(tmp_path / "agents"))
+    monkeypatch.setattr(cloud_runner.subprocess, "run", lambda argv, **k: ran.append(argv) or Done())
+    cloud_runner._clone_agent_repo("fizzy", {cloud_runner.AGENT_REPO_ENV: "example/fizzy", "GH_TOKEN": "lent"})
+    [argv] = [a for a in ran if "clone" in a]
+    assert not [a for a in argv if a.startswith(("--depth", "--shallow", "--filter", "--single-branch"))]

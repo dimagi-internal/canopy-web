@@ -6,16 +6,17 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from canopy_cron import next_slots
 from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
-from apps.brain import alerts_run_health, health, reading, runs, sources
+from apps.brain import alerts_run_health, health, reading, runs, sources, targets
 from apps.brain.models import BrainRun, BrainTarget, LearningConsent
 from apps.canopy_sessions.models import Message, Session
-from apps.harness import auto_debug
+from apps.harness import auto_debug, schedule_turns
 from apps.harness import services as harness
 from apps.harness.models import AgentSchedule, FailureInvestigation, Turn
 from tests.fixtures.brain_world import aim, brain_world, member, user
@@ -322,6 +323,46 @@ def test_a_target_that_never_ran_is_told_to_its_operator_agent_with_why(w):
     w["sys"].save()
     _start(w)
     assert _raised() == []
+
+
+def _fired(w, slot, *, sessions_due):
+    """The target's schedule fired at `slot`, with or without something to read then."""
+    if not sessions_due:
+        held = list(LearningConsent.objects.values_list("pk", flat=True))
+        LearningConsent.objects.filter(pk__in=held).update(revoked_at=timezone.now())
+    with pytest.MonkeyPatch.context() as mp:
+        if sessions_due:            # the slot was used and the start was lost
+            mp.setattr(targets, "start", lambda *a, **k: (None, "the start was lost"))
+        schedule_turns.fire_schedule(AgentSchedule.objects.get(pk=w["target"].schedule_id), slot)
+    if not sessions_due:
+        LearningConsent.objects.filter(pk__in=held).update(revoked_at=None)
+    assert not BrainRun.objects.filter(target=w["target"]).exists()
+
+
+def _latest_slot(w, back=0):
+    s = AgentSchedule.objects.get(pk=w["target"].schedule_id)
+    slots = next_slots(s.cron, s.timezone, now=timezone.now() - timedelta(days=5), count=9)
+    return [x for x in slots if x <= timezone.now()][-1 - back]
+
+
+def test_sessions_that_came_after_the_latest_slot_wait_for_the_next_one_with_no_alert(w):
+    _aimed_ago(w, days=16)
+    _fired(w, _latest_slot(w), sessions_due=False)
+    assert targets.has_new(w["target"]) and _raised() == []
+
+
+def test_sessions_that_were_due_at_the_latest_slot_with_no_run_are_told(w):
+    _aimed_ago(w, days=16)
+    _fired(w, _latest_slot(w), sessions_due=True)
+    (a,) = _raised()
+    assert "none was started" in a.details and a.work_started_at is None
+
+
+def test_a_slot_that_passed_unfired_since_the_empty_one_is_told(w):
+    _aimed_ago(w, days=16)
+    _fired(w, _latest_slot(w, back=2), sessions_due=False)
+    (a,) = _raised()
+    assert "none was started" in a.details
 
 
 def test_a_target_with_nothing_to_read_is_shown_and_owes_no_work(w):

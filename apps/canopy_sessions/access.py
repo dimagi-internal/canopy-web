@@ -606,6 +606,14 @@ def coach_scope(user) -> set[str]:
     return roots | wsvc.descendant_slugs(roots) if roots else set()
 
 
+def opted_in(scope):
+    """The live opt-ins of the members of `scope`'s workspaces. Who may use which is `review_grantors`."""
+    from apps.workspaces.models import WorkspaceMembership  # noqa: PLC0415 — as `_tenant_slugs`
+
+    in_scope = WorkspaceMembership.objects.filter(workspace_id__in=scope).values("user_id")
+    return CoachingOptIn.objects.filter(revoked_at__isnull=True, user_id__in=in_scope)
+
+
 def review_grantors(user):
     """THE rule for who a coach may read, in one place: the opt-ins `user`'s request may use.
 
@@ -631,13 +639,11 @@ def review_grantors(user):
     enrolled (`granted-to-me`) is this same queryset."""
     from apps.agents.models import Agent  # noqa: PLC0415 — access imports nothing of agents at load
     from apps.harness import turn_asker  # noqa: PLC0415 — harness imports this module
-    from apps.workspaces.models import WorkspaceMembership  # noqa: PLC0415 — as `_tenant_slugs`
 
     scope = coach_scope(user)
     if not scope:
         return CoachingOptIn.objects.none()
-    in_scope = WorkspaceMembership.objects.filter(workspace_id__in=scope).values("user_id")
-    grants = CoachingOptIn.objects.filter(revoked_at__isnull=True, user_id__in=in_scope)
+    grants = opted_in(scope)
     if not Agent.objects.filter(user=user).exists():
         return grants.none()                            # coaching is an agent's role: no person reads this way
     stand = turn_asker.standing(user)

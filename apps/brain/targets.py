@@ -28,6 +28,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent, AgentProject
 from apps.events import services as events
+from apps.events.models import Event
 from apps.harness import schedule_hooks, schedule_turns, triggers
 from apps.harness.models import AgentSchedule
 from apps.workspaces import services as wsvc
@@ -43,6 +44,10 @@ DEFAULT_CRON, DEFAULT_TZ = "0 6 * * *", "UTC"
 #: How long a run's turn may hold the operator before its schedule releases it (`AgentSchedule.grace_minutes`), as
 #: long as a run may stay open (`runs.DEFAULT_TIMEOUT_SECONDS`).
 GRACE_MINUTES = runs.DEFAULT_TIMEOUT_SECONDS // 60
+
+
+#: Why a slot started no run when nothing was due to be read then.
+NOTHING_NEW = "nothing new to learn from"
 
 
 class TargetRefusedError(ValueError):
@@ -211,6 +216,15 @@ def follow(cap: BrainCapability) -> int:
     return AgentSchedule.objects.filter(brain_target__capability=cap).update(**fields)
 
 
+def nothing_was_due_at(target: BrainTarget, slot) -> bool:
+    """Did the target's schedule fire at `slot` and start no run because nothing was due to be read then?"""
+    if slot is None:
+        return False
+    said = (Event.objects.filter(workspace_id=target.workspace_id, source="brain.target",
+                                 key=f"brain-target:{target.pk}:target.skipped").values_list("payload", flat=True).first())
+    return bool(said) and said.get("slot") == slot.isoformat() and said.get("why") == NOTHING_NEW
+
+
 def _record(target: BrainTarget, kind: str, summary: str, **payload) -> None:
     try:
         events.record([{"source": "brain.target", "kind": kind, "summary": summary[:500],
@@ -270,7 +284,7 @@ def start(target: BrainTarget, *, slot=None, accountable=None) -> tuple[BrainRun
     accountable = accountable or target.schedule.created_by or registry.accountable(target.capability)
     why = why_not(target, accountable=accountable)
     if not why and not has_new(target):
-        why = "nothing new to learn from"
+        why = NOTHING_NEW
     if why:
         return None, why
     subject, scope = subject_of(target)
@@ -297,7 +311,7 @@ def announce(schedule: AgentSchedule, slot, *, manual: bool = False) -> tuple[Br
     run, why = start(target, slot=None if manual else slot)
     if run is None:
         _record(target, "target.skipped", f"{target.capability.slug} for {label(target)} did not run: {why}",
-                slot=slot.isoformat() if slot else None, manual=manual)
+                slot=slot.isoformat() if slot else None, manual=manual, why=why)
         return None, False
     _record(target, "target.run", f"{target.capability.slug} for {label(target)}: run {run.pk} started",
             run=run.pk, manual=manual)
@@ -342,7 +356,7 @@ def run_now(target: BrainTarget, *, by) -> BrainRun | None:
     if why:
         raise TargetRefusedError(why)
     if not has_new(target):
-        raise TargetRefusedError("nothing new to learn from")
+        raise TargetRefusedError(NOTHING_NEW)
     try:
         schedule_turns.run_schedule_now(target.schedule, clicked_by=by)
     except triggers.TriggerRefused as e:

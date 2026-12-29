@@ -218,6 +218,22 @@ class SchedulePaused(Exception):
     """A runner reported a slot from before the schedule's `paused_until`."""
 
 
+def _consume_idle_slot(schedule, slot: dt.datetime, why: str) -> None:
+    """`slot` needs no turn (`schedule_hooks.nothing_to_do`): use it up, and record the result a turn would have
+    given. One row per schedule, counting its idle slots."""
+    from apps.events import services as events  # noqa: PLC0415 — as sole_holdings
+
+    if schedule.last_slot is not None and slot <= schedule.last_slot:
+        return
+    schedule.last_slot = slot
+    schedule.save(update_fields=["last_slot", "updated_at"])
+    events.record([{"source": "harness.schedule", "kind": "schedule.nothing_to_do",
+                    "summary": f"{schedule.name} did not start a turn: {why}",
+                    "key": f"schedule:{schedule.pk}:nothing-to-do",
+                    "payload": {"schedule": schedule.pk, "agent": schedule.agent.slug, "slot": slot.isoformat(),
+                                "why": why}}], workspace=schedule.agent.workspace)
+
+
 def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     """Materialize `slot` as a queued Turn. Supersedes any still-open occurrence
     of the same schedule first — you only ever owe the newest.
@@ -234,6 +250,9 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     makes the run and returns (None, created). With a channel it announces the
     run there, and the turn comes later, once the lead confirms and the channel
     has been read; without one the check-in queues the turn itself.
+
+    A slot an app knows has nothing to do (`schedule_hooks.nothing_to_do`: a coaching pass with nobody enrolled) is
+    consumed and recorded, and returns (None, False). Run now always starts a turn.
 
     A `finish_first` schedule whose last run is still executing starts nothing: the
     slot is consumed and that run returned (a run past `grace_minutes` is released
@@ -253,6 +272,9 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     if schedule_hooks.owns(schedule):
         _run, created = schedule_hooks.announce(schedule, slot)
         return None, created
+    if not schedule.run_once_at and (why := schedule_hooks.nothing_to_do(schedule)):
+        _consume_idle_slot(schedule, slot, why)
+        return None, False
     if schedule.finish_first and not schedule.run_once_at:
         busy = _occurrences(schedule).filter(status__in=EXECUTING).order_by("-created_at").first()
         if busy is not None:

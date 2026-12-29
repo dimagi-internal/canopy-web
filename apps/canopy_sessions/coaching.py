@@ -23,7 +23,7 @@ from django.utils import timezone
 from apps.harness import runner_requirements as rr
 
 from . import lifecycle
-from .access import removed_from_learning, sessions_of_q
+from .access import coach_scope, opted_in, removed_from_learning, sessions_of_q
 from .models import CoachingOptIn, CoachingRole, Session
 
 
@@ -32,6 +32,20 @@ def is_coached(user_id) -> bool:
     if user_id is None:
         return False
     return CoachingOptIn.objects.filter(user_id=user_id, revoked_at__isnull=True).exists()
+
+
+#: The prompt of a schedule that runs the coaching pass over everyone enrolled (canopy's `coach-sweep`).
+PASS_PROMPTS = (["/canopy:coach"], ["/canopy:coach", "--dry-run"])
+
+
+def nobody_enrolled(schedule) -> str:
+    """Why a slot of `schedule` needs no turn (`harness.schedule_hooks`): it is the coaching pass and nobody the
+    coach covers has coaching on. "" for any other schedule, a pass with more in its prompt, or an agent that is no
+    coach (its turn says so)."""
+    if schedule.job or (schedule.prompt or "").split() not in PASS_PROMPTS or schedule.agent.user is None:
+        return ""
+    scope = coach_scope(schedule.agent.user)
+    return "nobody has turned coaching on" if scope and not opted_in(scope).exists() else ""
 
 
 def full_upload_session_ids(runner) -> set:

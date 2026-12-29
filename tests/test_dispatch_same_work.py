@@ -157,3 +157,60 @@ def test_many_sessions_on_one_thing_still_fit_the_line(w):
         _open(w, f"Land {PR}", canopy_session=_session(w))
     [line] = _told(here)
     assert len(line) <= 240 and "2 more" in line
+
+
+# ---- a task named by its card or by the agent's own number for it ---------------------
+
+def _card(w, ext_id, agent="hal", **kw):
+    return AgentTask.objects.create(agent=w[agent], created_by_agent=w[agent], ext_id=ext_id, title=f"Card {ext_id}",
+                                    workspace=w["ws"], **kw)
+
+
+def _dispatch_onto(w, ext_id, prompt="Send the test message"):
+    c = Client()
+    c.force_login(w["asker"])
+    r = c.post("/api/harness/turns/", {"agent_slug": "hal", "origin": "manual", "prompt": prompt,
+                                       "idempotency_key": f"d{Turn.objects.count()}",
+                                       "origin_ref": {"task_ext_id": ext_id}}, content_type="application/json")
+    assert r.status_code == 201, r.content
+    return r.json()["also_open"]
+
+
+def test_two_dispatches_onto_one_card_hear_of_each_other(w):
+    card = _card(w, "T27")
+    _card(w, "T28")
+    assert _dispatch_onto(w, "T27", "Send ONE test message") == []
+    first = Turn.objects.get()
+    assert [(o["turn_id"], o["about"]) for o in _dispatch_onto(w, "T27")] == [(str(first.pk), [card.key])]
+    assert _dispatch_onto(w, "T28") == []                   # another card
+
+
+@pytest.mark.parametrize("prompt", ["Finish T27 now", "(T27)", "T27: send it", "Do {key}"])
+def test_a_card_is_the_same_thing_however_each_turn_names_it(w, prompt):
+    card = _card(w, "T27")
+    _open(w, prompt.format(key=card.key))
+    assert [o["about"] for o in _dispatch_onto(w, "T27")] == [[card.key]]
+    assert [o["about"] for o in _dispatch(w, "Close T27")][0] == [card.key]
+
+
+@pytest.mark.parametrize("prompt", ["PT27", "T27-b", "x-T27", "T270", "T99"])
+def test_what_only_looks_like_the_number_is_not_the_card(w, prompt):
+    _card(w, "T27")
+    _open(w, f"About {prompt}")
+    assert _dispatch_onto(w, "T27") == []
+
+
+def test_another_agents_card_with_the_same_number_is_another_card(w):
+    _card(w, "T27")
+    _card(w, "T27", agent="eva")
+    _open(w, "Do T27", agent="eva")
+    assert _dispatch_onto(w, "T27") == []
+
+
+def test_the_session_already_on_a_card_hears_of_the_second_one(w):
+    card = _card(w, "T27")
+    older, newer = _session(w), _session(w)
+    here = _open(w, "Send it", canopy_session=older, task_ext_ids=["T27"])
+    _open(w, "Send it again", canopy_session=newer, task_ext_ids=["T27"])
+    [line] = _told(here)
+    assert str(newer.pk) in line and card.key in line

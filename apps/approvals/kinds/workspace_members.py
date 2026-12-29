@@ -14,7 +14,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import Described, ExecError, Kind, KindError, register, user_by_email
+from . import Described, ExecError, Kind, KindError, account_email, register, user_by_email
 
 #: Roles a request may name. (`owner` is changed only by an owner, which `may_manage_member` enforces.)
 Role = Literal["viewer", "editor", "admin", "owner"]
@@ -111,6 +111,10 @@ class WorkspaceMemberSetRole(Kind):
         target = user_by_email(email)
         current = wsvc.member_role(target, ws.slug) if target is not None else None
         if current is None:
+            main = account_email(email)
+            if main != email and wsvc.member_role(user_by_email(main), ws.slug) is not None:
+                raise KindError(f"{email} is another address of a member of {ws.slug}; name them by the address "
+                                "they are listed under in its members")
             raise KindError(f"{email} is not a member of {ws.slug}; ask to add them instead")
         return Described(
             workspace=ws.slug,

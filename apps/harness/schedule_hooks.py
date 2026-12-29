@@ -10,10 +10,36 @@ An announcer has three methods:
   `owns(schedule)` -> bool          this schedule is not an ordinary agent turn;
   `announce(schedule, slot, manual=False)` -> (run, created)   make/announce its run (run may be None);
   `run_for(schedule, slot)` -> run | None   the run that slot made, if any.
+
+An app may also know that a slot of an ordinary schedule has nothing to do (a coaching pass with
+nobody enrolled) before an agent turn is spent finding out: it registers a check
+(`register_idle_check`), `check(schedule) -> why` in words, "" when the turn is needed.
 """
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 _announcers: list = []
+_idle_checks: dict = {}
+
+
+def register_idle_check(name: str, check) -> None:
+    """Ask `check(schedule)` before each slot fires; the same name again replaces it."""
+    _idle_checks[name] = check
+
+
+def nothing_to_do(schedule) -> str:
+    """Why this slot needs no turn, or "". A check that fails counts as "": the turn then finds out."""
+    for name, check in _idle_checks.items():
+        try:
+            why = check(schedule)
+        except Exception:  # noqa: BLE001 — a broken check never stops a schedule
+            logger.exception("idle check %s failed for schedule %s", name, schedule.pk)
+            continue
+        if why:
+            return why
+    return ""
 
 
 def register(announcer) -> None:
