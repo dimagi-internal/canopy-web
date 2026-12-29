@@ -267,7 +267,7 @@ def _acting_as(w, person, *, by=None):  # noqa: F811
     assert asked.status_code == 201, asked.content
     filed = ApprovalRequest.objects.get(idempotency_key=f"agent.act_as:{asked.json()['id']}")
     assert approve_approval(person, filed.pk, auth=passkey, choice="write").status_code == 200
-    return bearer_client(ada.get(f"/api/me/act-as-requests/{asked.json()['id']}").json()["token"])
+    return bearer_client(ada.post(f"/api/me/act-as-requests/{asked.json()['id']}/collect").json()["token"])
 
 
 def test_a_session_an_agent_opened_as_a_person_is_the_agents(w):  # noqa: F811
