@@ -125,6 +125,13 @@ def close_turn(
         # gone, and nothing else would ever retract the dialog it left).
         end_turns_ask(turn)
 
+    # A move of the conversation asked for from inside this turn is made now, before
+    # anything below decides where the session goes. After commit, and it never raises.
+    if turn.chat_session_id or turn.canopy_session_id:
+        from apps.canopy_sessions import transfer_requests  # noqa: PLC0415 — canopy_sessions imports harness
+
+        transaction.on_commit(lambda pk=turn.pk: transfer_requests.after_turn(pk))
+
     # A session nobody attended settles once its turn is done: archived when clearly
     # finished, handed to its person when it asks something, else left alone
     # (apps/canopy_sessions/housekeeping.py). After commit, and it never raises.

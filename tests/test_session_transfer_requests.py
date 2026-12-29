@@ -7,11 +7,15 @@ administer waits for its administrator, and one onto your own box just happens.
 """
 from __future__ import annotations
 
+from datetime import timedelta
 from unittest import mock
 
 import pytest
 from django.contrib.auth.models import User
+from django.utils import timezone
 
+from apps.agents.models import Agent, AgentAdmin
+from apps.canopy_sessions import transfer_requests
 from apps.canopy_sessions.models import RunnerBinding, Session, SessionParticipant, TransferRequest
 from apps.harness.models import Runner, RunnerAdmin, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -167,3 +171,97 @@ def test_a_move_between_two_boxes_of_the_same_owner_never_asks(world):
     assert res.json()["status"] == "moved"
     assert _bound_to(world["session"]) == "jj-other-account"
     assert "same owner" in TransferRequest.objects.get(pk=res.json()["request_id"]).note
+
+
+# --- a move asked for from inside the session's own turn ---------------------------
+
+@pytest.fixture
+def agents_chat(world):
+    """jj asked in chat, and the agent answering him is what asks for the move."""
+    login = User.objects.get(username="ace")
+    agent = Agent.objects.create(slug="ace-agent", name="Ace", workspace=world["session"].workspace,
+                                 owner=world["jj"], user=login)
+    s = world["session"]
+    Session.objects.filter(pk=s.pk).update(agent=agent, project="")
+    SessionParticipant.objects.create(session=s, user=login, role=SessionParticipant.EDITOR)
+    # Both boxes are jj's; the other box's present admin is an admin of the agent too.
+    AgentAdmin.objects.create(agent=agent, user=world["st"], granted_by=world["jj"])
+    Runner.objects.filter(pk=world["st_box"].pk).update(owner=world["jj"])
+    world["st_box"].refresh_from_db()
+    turn = Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="move this to my other box",
+                               idempotency_key="q1", status=Turn.RUNNING, claimed_by=world["jj_box"],
+                               initiator_kind="user", initiator_user=world["jj"])
+    s.refresh_from_db()
+    return {**world, "login": login, "turn": turn, "session": s}
+
+
+def _end(turn):
+    from apps.harness.turn_close import close_turn
+
+    close_turn(turn, Turn.DONE, from_states=[Turn.RUNNING])
+
+
+def test_a_move_asked_for_from_inside_the_turn_is_made_when_it_ends(agents_chat, django_capture_on_commit_callbacks):
+    w = agents_chat
+    with django_capture_on_commit_callbacks(execute=True):
+        res = _ask(w["login"], w["session"], "sarveshtewari-mbp-cdp")
+    assert res.status_code == 200, res.content
+    assert res.json()["status"] == "after_turn" and res.json()["approvers"] == []
+    assert _bound_to(w["session"]) == "jj-mbp-cdp"      # its own answer is still being written
+    with django_capture_on_commit_callbacks(execute=True):
+        _end(w["turn"])
+    assert _bound_to(w["session"]) == "sarveshtewari-mbp-cdp"
+    req = TransferRequest.objects.get(pk=res.json()["request_id"])
+    assert req.status == "approved" and req.decided_by == w["login"]
+
+
+def test_the_clock_makes_it_when_the_box_said_busy_past_the_end(agents_chat):
+    w = agents_chat
+    assert _ask(w["login"], w["session"], "sarveshtewari-mbp-cdp").json()["status"] == "after_turn"
+    assert transfer_requests.tick() == 0 and _bound_to(w["session"]) == "jj-mbp-cdp"
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    assert transfer_requests.tick() == 1 and _bound_to(w["session"]) == "sarveshtewari-mbp-cdp"
+    assert transfer_requests.tick() == 0
+
+
+def test_from_outside_a_running_turn_is_still_refused_unless_asked_to_wait(agents_chat):
+    w = agents_chat
+    SessionParticipant.objects.create(session=w["session"], user=w["st"], role=SessionParticipant.EDITOR)
+    assert _ask(w["st"], w["session"], "sarveshtewari-mbp-cdp").status_code == 409
+    r = _as(w["st"]).post(f"/api/canopy-sessions/{w['session'].id}/transfer",
+                          data={"runner": "sarveshtewari-mbp-cdp", "after_turn": True},
+                          content_type="application/json")
+    assert r.json()["status"] == "after_turn"
+
+
+def test_a_right_lost_before_the_turn_ends_stops_the_move(agents_chat):
+    w = agents_chat
+    req = _ask(w["login"], w["session"], "sarveshtewari-mbp-cdp").json()["request_id"]
+    Runner.objects.filter(pk=w["st_box"].pk).update(owner=w["st"])
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    transfer_requests.tick()
+    assert _bound_to(w["session"]) == "jj-mbp-cdp"
+    row = TransferRequest.objects.get(pk=req)
+    assert row.status == "cancelled" and "administrator" in row.note
+
+
+def test_a_kept_move_can_be_withdrawn_replaced_and_runs_out(agents_chat):
+    w = agents_chat
+    first = _ask(w["login"], w["session"], "sarveshtewari-mbp-cdp").json()["request_id"]
+    second = _ask(w["login"], w["session"], "sarveshtewari-mbp-cdp").json()["request_id"]
+    assert TransferRequest.objects.get(pk=first).status == "cancelled"
+    r = _as(w["login"]).post(f"/api/canopy-sessions/transfer-requests/{second}/cancel")
+    assert r.json()["status"] == "cancelled"
+    third = _ask(w["login"], w["session"], "sarveshtewari-mbp-cdp").json()["request_id"]
+    TransferRequest.objects.filter(pk=third).update(created_at=timezone.now() - timedelta(hours=25))
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    transfer_requests.tick()
+    assert TransferRequest.objects.get(pk=third).status == "expired"
+    assert _bound_to(w["session"]) == "jj-mbp-cdp"
+
+
+def test_a_move_onto_someone_elses_box_still_waits_for_their_yes(agents_chat):
+    w = agents_chat
+    Runner.objects.filter(pk=w["st_box"].pk).update(owner=w["st"])
+    body = _ask(w["login"], w["session"], "sarveshtewari-mbp-cdp").json()
+    assert body["status"] == "pending" and body["approvers"]

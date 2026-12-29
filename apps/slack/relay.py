@@ -560,7 +560,9 @@ def transfer_request_text(req) -> str:
     if req.status == "declined":
         note = f" ({req.note})" if req.note else ""
         return f":no_entry_sign: {by} declined moving this conversation to *{to}*{note}."
-    return f"The request to move this conversation to *{to}* was {req.status}."
+    # Canopy cancelled a move kept for the end of a turn: nobody else would say why.
+    note = f": {req.note}" if req.note and req.status == "cancelled" and not req.decided_by_id else ""
+    return f"The request to move this conversation to *{to}* was {req.status}{note}."
 
 
 def notify_transfer_request(req) -> bool:

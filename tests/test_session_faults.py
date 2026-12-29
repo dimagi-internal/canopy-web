@@ -373,3 +373,30 @@ def test_someone_elses_box_tells_me_nothing(world):
     assert row["attention"]["why"] == "waiting for mate-laptop"
     assert row["feed_status"] == ""
 
+
+
+# --- a usage limit reached part way ---------------------------------------------------
+
+CAPPED_NOTE = ("Built the first two pages.\n\nYou've hit your weekly limit\n\n[runner] out of Claude usage — every Claude "
+               "credential on this box is exhausted (tried: a, b). You've hit your weekly limit This runner has paused "
+               "itself until 2026-12-21T23:00Z so other runners take its work")
+
+
+def test_a_chat_the_usage_limit_cut_part_way_carries_on_by_itself(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Built the first two pages.")))
+    t = _turn(world, s, Turn.FAILED, result_note=CAPPED_NOTE)
+    Runner.objects.filter(pk=world.laptop.pk).update(paused=True, paused_at=timezone.now())
+    assert _row(world, s)["attention"]["why"] == feed.RESUMING_WHY
+    assert faults.sweep() == {"retried": 1, "opened": 0}
+    again = Turn.objects.exclude(pk=t.pk).get()
+    assert again.status == Turn.QUEUED and again.origin_ref[CONTINUES] == str(t.pk)    # it waits for the runner
+    assert "usage limit" in again.prompt and "find out what was already done" in again.prompt
+    assert "by a fault" not in again.prompt
+    assert faults.sweep()["retried"] == 0
+
+
+def test_being_out_of_credit_is_not_carried_on(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Working.")))
+    _turn(world, s, Turn.FAILED, result_note="Working.\n\n[runner] out of credit — every Claude credential on this box is "
+                                             "out of credit. This will NOT clear on its own")
+    assert faults.sweep()["retried"] == 0 and _is_theirs(world, s)

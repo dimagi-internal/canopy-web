@@ -555,6 +555,13 @@ class AgentMailFactsOut(StrictModel):
     live: bool | None = None
 
 
+class AgentCoachingFactsOut(StrictModel):
+    """The coaching people expect of an agent designated as a coach (`apps/contacts/coaching_pass.py`)."""
+
+    people_waiting: bool = Field(description="Somebody it coaches has opted in.")
+    schedule_problem: str = Field(description="Why its coaching pass does not run by itself; empty when it does.")
+
+
 class AgentFactsOut(StrictModel):
     """What this agent is made of, stated: a check asks these instead of guessing from the
     files on a machine, so it only looks for what the agent has (`apps/agents/facts.py`)."""
@@ -569,6 +576,11 @@ class AgentFactsOut(StrictModel):
     canopy_login: bool
     #: The secret names it declares; empty means it needs none.
     secrets: list[str] = []
+    write_tools: dict[str, list[str]] | None = Field(
+        default=None, description="The tools of its connected accounts that create, change, delete or send, by the MCP "
+                                  "server its harness lists them under. Null for anyone but the agent and its admins.")
+    coaching: AgentCoachingFactsOut | None = Field(
+        default=None, description="Null when it coaches nowhere, and for anyone but the agent and its admins.")
 
 
 class AgentRuntimeOut(StrictModel):

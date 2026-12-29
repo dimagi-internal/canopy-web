@@ -171,6 +171,7 @@ export function SessionReviewersPanel() {
               <li key={`${c.kind}:${c.slug || c.name}:${c.workspace}`}>
                 <span className="text-foreground">{c.name}</span>{' '}
                 an agent designated for {c.workspace}
+                {c.not_running && <span className="block text-warning">{c.not_running}</span>}
               </li>
             ))}
           </ul>

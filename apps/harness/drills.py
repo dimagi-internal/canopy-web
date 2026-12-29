@@ -47,6 +47,11 @@ were never given is not a fault:
 1. If your job uses services of its own (a tool, a sign-in, a data source), try each one
    with a harmless read. A service you cannot use is a PROBLEM TO TELL SOMEONE ABOUT, never
    a reason you cannot run: you still do everything that does not need it.
+   Then the scripts your own repo ships (its bin/ folder): start each one once in a way that
+   changes nothing, a read, a dry run or at least --help. A service that answers is no proof:
+   the script finds its own sign-in and files, and it is what your work runs. Skip a script you
+   cannot start without changing something, and the ones listed under "smoke" in
+   config/agent.json, which step 2 runs.
 2. Run your health check. It looks at the rest, decides the result and reports it for you:
 
    canopy agent doctor --slug {agent_slug} --facts {facts_json} --report "{report_url}"

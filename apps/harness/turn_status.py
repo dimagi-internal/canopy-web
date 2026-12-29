@@ -247,6 +247,17 @@ def cut_off(turn: Turn) -> bool:
         (last.startswith(ENDED_PREFIX) and UNASKED_STOP in last) or _PROCESS_GONE.match(last) is not None)
 
 
+#: How the runner's note begins when every Claude login it has is at its usage limit (`cloud_runner`): it has paused
+#: itself until one works again. Being out of credit reads otherwise: that never clears by itself.
+_OUT_OF_USAGE = "[runner] out of Claude usage"
+
+
+def capped(turn: Turn) -> bool:
+    """`turn` failed because its runner ran out of Claude usage: the limit clears by itself. Never true of a
+    sensitive turn, whose note is withheld."""
+    return turn.status == Turn.FAILED and _last_line(turn).startswith(_OUT_OF_USAGE)
+
+
 def failure(turn: Turn) -> str | None:
     """Why a failed turn failed. The agent's own words before the runner's reason are its work,
     already in the conversation, and must not be shown as the error."""

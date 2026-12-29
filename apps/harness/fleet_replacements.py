@@ -167,7 +167,7 @@ def _cancel_leaves(row: Row) -> None:
     from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
 
     for leave in RunnerLeave.objects.filter(runner_id__in=row.leaves).select_related("runner"):
-        _tally(row, runner_leave.report(leave))
+        _tally(row, leave, runner_leave.report(leave))
         runner_leave.cancel(leave.runner)
     row.leaves = []
 
@@ -451,8 +451,8 @@ def _draining(view: View, row: Row, here: set) -> tuple[list[str], bool]:
         _end(row, Row.CANCELLED, now)
         return [f"kept {row.instance_id}: its leave was cancelled"], False
     reports = [(r, runner_leave.report(leaves[r.pk])) for r in old if r.pk in leaves]
-    for _r, rep in reports:
-        _tally(row, rep)
+    for r, rep in reports:
+        _tally(row, leaves[r.pk], rep)
     # Each runner's leave is done, and one of a held tree (which cannot move anything) is empty.
     done = all(rep["done"] for _r, rep in reports) and not _held_work(old) and all(
         r.pk in leaves or r.power == Runner.POWER_HELD for r in old)
@@ -505,8 +505,11 @@ def _n(n: int, what: str) -> str:
     return f"{n} {what}" if n == 1 else f"{n} {what}s"
 
 
-def _tally(row: Row, report: dict) -> None:
-    """Add a leave's sessions to the row's: the record outlives the leaves."""
+def _tally(row: Row, leave: RunnerLeave, report: dict) -> None:
+    """Add a leave's sessions to the row's, and what its closed ones held: the record outlives the leaves."""
+    from apps.canopy_sessions import closed_work  # noqa: PLC0415 — canopy_sessions imports harness
+
+    row.closed_work = {**(row.closed_work or {}), **closed_work.outcomes(leave)}
     sessions = dict(row.sessions or {})
     for s in report["sessions"]:
         was = sessions.get(s["session_id"]) or {}
@@ -679,6 +682,30 @@ def spare(view: View) -> str:
     ok = [i for i in view.in_service if i not in skip and _spare_target(view, i) and not _owes(view.machines[i])]
     return min(ok, key=lambda i: (i not in due, view.rooms[i].turns, sum(_open(r) for r in view.machines[i]), i),
                default="")
+
+
+def kept_by(view: View) -> str:
+    """Why a machine the fleet does not need stays, when the only reason is that no other machine is ready for every
+    organisation it serves (`not_ready`, which names the organisation); "" when nothing is kept for that alone."""
+    if (view.starving or view.fleet.group_problem or not view.settled() or FleetHold.is_held()
+            or view.group["desired"] <= view.fleet.min_members):
+        return ""
+    skip, said = _gave_up(view) | emptying(view.fleet), []
+    for iid in sorted(view.in_service):
+        rs = view.machines.get(iid, [])
+        if (iid in skip or not any(r.power == Runner.POWER_ON for r in rs) or _owes(rs) or _held_work(rs)):
+            continue
+        others = [i for i in sorted(view.in_service) if i != iid and i not in skip]
+        if not all(_idle(view, r) for r in rs):
+            mine = view.rooms.get(iid)
+            others = [i for i in others if mine is not None and mine.known and i in view.rooms
+                      and view.rooms[i].could_absorb(mine)]
+        why = [not_ready(rs, view.machines.get(i, []), lag=False) for i in others]
+        if why and all(why):
+            said.append(why[0])
+        elif why:
+            return ""  # one can go
+    return min(said, default="")
 
 
 def why_none_spare(view: View) -> str:
@@ -894,6 +921,12 @@ MOVED, CLOSED, KEPT, REFUSED, RESTORE_FAILED, WAITING = (
     "moved", "closed", "kept", "refused", "restore_failed", "waiting")
 
 
+def _found(row: Row) -> dict:
+    """What was found in the conversations that were closed already when the machine went, by count."""
+    said = list((row.closed_work or {}).values())
+    return {k: said.count(k) for k in ("nothing", "saved", "only_there")}
+
+
 def session_records(rows: list[Row], now: dt.datetime | None = None) -> dict:
     """{row pk: [{session_id, outcome, why, ended}]} — each session a replacement moved
     or tried to, from what the row kept (`Row.sessions`, which outlives the leaves) and
@@ -958,7 +991,7 @@ def out(row: Row, sessions: list[dict] | None = None, *, viewer) -> dict:
         "ready_at": row.ready_at, "drained_at": row.drained_at, "ended_at": row.ended_at,
         "ready_after_s": (int((row.ready_at - row.started_at).total_seconds())
                           if row.ready_at and row.started_at else None),
-        **counts(row), "runners": runners,
+        **counts(row), "runners": runners, "closed_looked_at": _found(row),
         "sessions": sessions if sessions is not None else session_records([row])[row.pk],
     }
 

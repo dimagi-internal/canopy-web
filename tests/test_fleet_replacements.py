@@ -879,3 +879,83 @@ def test_a_replacement_names_only_the_sessions_its_reader_may_read(w, aws):
         slug="elsewhere", display_name="e", created_by=stranger), created_by=stranger)
     (rec,) = w.c.get(f"{FLEETS}{w.fleet.pk}/replacements").json()[0]["sessions"]
     assert rec["outcome"] == "moved" and (rec["agent"], rec["person"], rec["title"]) == ("", "", "")
+
+
+# ── a machine kept only because an organisation is ready on no other ─────────
+
+def _unready(w):
+    return w.c.get(f"{FLEETS}{w.fleet.pk}").json()
+
+
+def _for_minutes(w, n, start=31):
+    for m in range(start, start + n):
+        w.tick(dt.timedelta(minutes=m))
+
+
+def _two_idle(w, aws):
+    new = w.machine(NEW)
+    aws.desired = 2
+    note = "needs a Claude sign-in: no long-lived token"
+    Runner.objects.filter(fleet_tree=w.tree).update(ready=False, ready_note=note)
+    return new
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The page asks now; the ticks ran later."""
+    from apps.harness import api_runner_invitations, fleet_minutes
+
+    real = fleet_minutes.unready_since
+
+    def at_the_last_minute(fleet, now, span):
+        last = fleet.minutes.order_by("-at").values_list("at", flat=True).first()
+        return real(fleet, last or now, span)
+
+    monkeypatch.setattr(api_runner_invitations.fleet_minutes, "unready_since", at_the_last_minute)
+
+
+def test_the_fleet_says_which_organisation_keeps_a_machine_it_does_not_need(w, aws, clock):
+    _two_idle(w, aws)
+    _for_minutes(w, 5)
+    assert not Row.objects.exists() and aws.calls == []       # nothing is removed while one is not ready
+    assert _unready(w)["unready"] == ""                       # not yet for longer than the idle time
+    _for_minutes(w, 8, start=36)
+    page = _unready(w)
+    assert "marshellis" in page["unready"] and "needs a Claude sign-in" in page["unready"]
+    assert page["unready_since"]
+    last = w.fleet.minutes.order_by("-at").first()
+    assert "marshellis" in last.unready and "marshellis" in last.why
+    assert aws.calls == []
+
+
+def test_it_stops_saying_so_once_the_organisation_is_ready(w, aws, clock):
+    _two_idle(w, aws)
+    _for_minutes(w, 13)
+    assert _unready(w)["unready"]
+    Runner.objects.filter(fleet_tree=w.tree).update(ready=True, ready_note="")
+    _for_minutes(w, 1, start=44)
+    assert _unready(w)["unready"] == ""
+
+
+def test_the_fewest_machines_or_a_needed_one_is_not_said_to_be_kept(w, aws, clock):
+    _two_idle(w, aws)
+    RunnerFleet.objects.update(min_members=2)
+    _for_minutes(w, 13)
+    assert _unready(w)["unready"] == ""
+
+
+def test_what_closed_conversations_held_is_still_there_after_the_machine_is_gone(w, aws, monkeypatch):
+    """The machine's own record went with it, so whether a closed conversation had unsaved work could not be told."""
+    from apps.canopy_sessions import closed_work
+
+    monkeypatch.setattr(closed_work, "outcomes", lambda leave: {"s-1": "nothing", "s-2": "saved"})
+    w.starting()
+    w.machine(NEW)
+    for _ in range(3):
+        w.tick()
+    assert w.row().status == Row.DELETING and aws.settle() == [OLD]
+    w.tick()
+    assert not RunnerLeave.objects.exists()
+    rows = w.c.get(f"{FLEETS}{w.fleet.pk}/replacements").json()
+    done = next(r for r in rows if r["instance_id"] == OLD)
+    assert (done["status"], done["closed_looked_at"]) == ("done", {"nothing": 1, "saved": 1, "only_there": 0})

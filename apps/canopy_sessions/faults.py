@@ -12,7 +12,9 @@ about it, and this module sees that someone does have it:
     - its message never reached the transcript (the runner says `landed: no`): queued again,
       as itself. Nothing ran, so nothing is repeated;
     - a person's chat whose run was cut off with nobody asking (`turn_status.cut_off`): a new
-      turn carries on (`carry_on.after_cut_off`), told to check what its last step did first.
+      turn carries on (`carry_on.after_cut_off`), told to check what its last step did first;
+    - the same when its runner ran out of Claude usage part way (`turn_status.capped`): the new
+      turn waits with its session for that runner, which starts again by itself once a login works.
   Until then the session reads `feed.RESUMING_WHY`. When neither applies, or the second try
   failed too, a person's session is theirs (`feed.STOPPED_PARTWAY`): only a message moves it.
   A lost turn is never picked up here: its computer went silent, and may still be running it.
@@ -253,15 +255,20 @@ def _canopys_message_in_a_persons_chat(session, turn: Turn) -> bool:
 
 
 def _resumable(session, turn: Turn) -> bool:
-    """`turn` was cut off with nobody asking, in a chat a person is waiting on, and they may
+    """`turn` was cut off with nobody asking, or by its runner's Claude usage limit, in a chat a person is waiting on, and they may
     still write there. Mail and Slack answer through their own channel, and a managed child's
     parent is told and starts it again (`child_failed`): neither is resumed here."""
     from apps.harness import turn_status  # noqa: PLC0415 — turn_status reaches harness services, which import this app
 
+    return (turn_status.cut_off(turn) or turn_status.capped(turn)) and may_carry_on_here(session, turn)
+
+
+def may_carry_on_here(session, turn: Turn) -> bool:
+    """May canopy have `session` carry on from `turn` by itself, where it is? (See `_resumable`.)"""
     from . import access, ownership  # noqa: PLC0415 — both reach feed's importers
     from .send import default_origin  # noqa: PLC0415 — send reaches placement, which imports this package
 
-    return (turn_status.cut_off(turn) and turn.chat_session_id == session.pk
+    return (turn.chat_session_id == session.pk
             and turn.origin == default_origin(session) and session.ownership != ownership.MANAGED
             and persons_run(session, turn)
             and access.can_write(turn.initiator_user, session))
@@ -302,11 +309,13 @@ def retry(session, turn: Turn | None, kind: str, now: dt.datetime) -> bool:
 def _resume(session, turn: Turn) -> bool:
     """Send the turn that carries on from `turn`. One the send refuses is marked, so the
     session becomes its person's at once rather than promising a pickup that never comes."""
+    from apps.harness import turn_status  # noqa: PLC0415 — as below
+
     from . import carry_on  # noqa: PLC0415 — carry_on reaches harness services, which import this app
 
     try:
         with transaction.atomic():
-            carry_on.after_cut_off(session, turn, ref={RETRIED: "resumed"})
+            carry_on.after_cut_off(session, turn, ref={RETRIED: "resumed"}, capped=turn_status.capped(turn))
     except Exception:  # noqa: BLE001 — a refusal (`ValueError`, `HttpError`) or a fault: either way nothing was sent
         logger.exception("faults: could not carry on from turn %s", turn.pk)
         ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}

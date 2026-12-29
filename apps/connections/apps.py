@@ -17,6 +17,13 @@ class ConnectionsConfig(AppConfig):
 
         move.register(participant)
 
+        # The readiness check holds an agent's rails against the connected tools it can write with.
+        from apps.agents import facts  # noqa: PLC0415 - registry; models must be loaded first
+
+        from .agent_write_tools import write_tools  # noqa: PLC0415 - same
+
+        facts.register_for_its_check("write_tools", write_tools)
+
         # Revoking rows nobody will finish, and removed apps, on the off-request clock.
         from . import scheduler  # noqa: PLC0415 - same
 

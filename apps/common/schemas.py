@@ -71,6 +71,15 @@ class UiAnalyticsOut(StrictModel):
     website_id: str = Field(description="canopy-web's website on that server.")
 
 
+class ActingForOut(StrictModel):
+    """An agent working for the person this request reads as (`apps/harness/acting_through.py`)."""
+
+    agent: str = Field(description="The agent doing the work, by slug.")
+    read_as: str = Field(description="Whom its canopy tools read as: the person or agent who asked.")
+    may_write: bool = Field(description="Whether those tools may change anything.")
+    to_write: str = Field(description="How that agent changes something in canopy.")
+
+
 class MeOut(StrictModel):
     """Response for /api/me/."""
 
@@ -89,6 +98,10 @@ class MeOut(StrictModel):
             "screen reads this so it never offers a button that 403s."
         ),
     )
+    acting_for: ActingForOut | None = Field(
+        default=None,
+        description="Set when an agent's turn asks this through the asker's token: `email` and `name` are then the "
+                    "ASKER's, not the agent's. Null otherwise.")
     memory_enabled: bool = Field(
         default=False,
         description=(

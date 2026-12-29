@@ -22804,6 +22804,10 @@ export interface paths {
          *     `/close`). Its queued and running turns are cancelled, and its runner's next
          *     report does not revive it while the task stays open. Idempotent, and never
          *     destructive: /unarchive brings it straight back, and so does sending to it.
+         *
+         *     409 for an AGENT when the session is working now or a person wrote in it in the last
+         *     hours, unless it is a child that agent manages or the session it is speaking from:
+         *     pass `even_if_in_use` when its person asked for this very session to end.
          */
         readonly post: operations["archive_session"];
         readonly delete?: never;
@@ -23080,8 +23084,13 @@ export interface paths {
          *     `closing: true` means the close was relayed to a runner and the row is still
          *     listed: the runner deletes the task and its next report retires the session.
          *     `closing: false` with `ok: true` means it is already done. A refusal is a 200
-         *     with `ok:false` and a stable reason (`unavailable`, `already_closed`), never a
+         *     with `ok:false` and a stable reason (`unavailable`, `already_closed`, `in_use`), never a
          *     4xx — same shape `answer-menu` and `reset` use, for the same reason.
+         *
+         *     `in_use` is for an AGENT only: the session is working now, or a person wrote in it in
+         *     the last hours, and it is neither a child that agent manages nor the session it is
+         *     speaking from. `detail` says which. Pass `even_if_in_use` when its person asked for
+         *     this very session to end.
          *
          *     There is deliberately no `unbound` refusal: a session with no binding has
          *     nothing on a box, which is the second branch rather than an error.
@@ -23525,7 +23534,8 @@ export interface paths {
          * Transfer requests waiting on you, or that you made
          * @description Requests to move a session onto a runner you administer (yours to approve
          *     or decline), plus the ones you asked for. `status` filters (default
-         *     `pending`; `all` for every state).
+         *     `pending`; `after_turn` for moves kept until a running turn ends; `all` for
+         *     every state).
          */
         readonly get: operations["list_transfer_requests"];
         readonly put?: never;
@@ -23649,10 +23659,13 @@ export interface paths {
          *     because the move spends their machine and Claude subscription. `runner` is the
          *     target's id or name.
          *
-         *     409, not 422, while a turn executes: the request is well-formed and will
-         *     succeed once the source box is idle, which is a state conflict rather than a
-         *     bad body. Stop the session (`POST /{id}/stop`) and retry. Also 409 while
-         *     another request for this session is waiting.
+         *     While a turn executes nothing can move. Asked for from inside that session — its
+         *     own agent, asked in chat to move the chat — the move is kept and made when the
+         *     turn ends (`status: after_turn`): say so and finish; nobody has to do anything
+         *     else. `after_turn: true` asks for the same from anywhere. Everyone else gets a
+         *     409: stop the session (`POST /{id}/stop`) and retry. Also 409 while another
+         *     request for this session is waiting on somebody's yes. A kept move is withdrawn
+         *     with `cancel_transfer_request`.
          */
         readonly post: operations["transfer"];
         readonly delete?: never;
@@ -28167,6 +28180,32 @@ export interface components {
             readonly limit: number;
         };
         /**
+         * ActingForOut
+         * @description An agent working for the person this request reads as (`apps/harness/acting_through.py`).
+         */
+        readonly ActingForOut: {
+            /**
+             * Agent
+             * @description The agent doing the work, by slug.
+             */
+            readonly agent: string;
+            /**
+             * Read As
+             * @description Whom its canopy tools read as: the person or agent who asked.
+             */
+            readonly read_as: string;
+            /**
+             * May Write
+             * @description Whether those tools may change anything.
+             */
+            readonly may_write: boolean;
+            /**
+             * To Write
+             * @description How that agent changes something in canopy.
+             */
+            readonly to_write: string;
+        };
+        /**
          * MeOut
          * @description Response for /api/me/.
          */
@@ -28188,6 +28227,8 @@ export interface components {
              * @default false
              */
             readonly can_create_workspace: boolean;
+            /** @description Set when an agent's turn asks this through the asker's token: `email` and `name` are then the ASKER's, not the agent's. Null otherwise. */
+            readonly acting_for?: components["schemas"]["ActingForOut"] | null;
             /**
              * Memory Enabled
              * @description Is memory (HCP) on for you yet (settings.HCP_PEOPLE)? False hides every memory surface: the Your memory page and its links, the conversation switches and grant prompts.
@@ -41816,6 +41857,22 @@ export interface components {
             readonly enabled: boolean;
         };
         /**
+         * AgentCoachingFactsOut
+         * @description The coaching people expect of an agent designated as a coach (`apps/contacts/coaching_pass.py`).
+         */
+        readonly AgentCoachingFactsOut: {
+            /**
+             * People Waiting
+             * @description Somebody it coaches has opted in.
+             */
+            readonly people_waiting: boolean;
+            /**
+             * Schedule Problem
+             * @description Why its coaching pass does not run by itself; empty when it does.
+             */
+            readonly schedule_problem: string;
+        };
+        /**
          * AgentFactsOut
          * @description What this agent is made of, stated: a check asks these instead of guessing from the
          *     files on a machine, so it only looks for what the agent has (`apps/agents/facts.py`).
@@ -41844,6 +41901,15 @@ export interface components {
              * @default []
              */
             readonly secrets: readonly string[];
+            /**
+             * Write Tools
+             * @description The tools of its connected accounts that create, change, delete or send, by the MCP server its harness lists them under. Null for anyone but the agent and its admins.
+             */
+            readonly write_tools?: {
+                readonly [key: string]: readonly string[];
+            } | null;
+            /** @description Null when it coaches nowhere, and for anyone but the agent and its admins. */
+            readonly coaching?: components["schemas"]["AgentCoachingFactsOut"] | null;
         };
         /**
          * AgentMailFactsOut
@@ -56175,6 +56241,13 @@ export interface components {
              * @default
              */
             readonly group_problem: string;
+            /**
+             * Unready
+             * @default
+             */
+            readonly unready: string;
+            /** Unready Since */
+            readonly unready_since?: string | null;
             /** Account List Id */
             readonly account_list_id?: string | null;
             /** Credential Vault Id */
@@ -57107,6 +57180,27 @@ export interface components {
             /** Most */
             readonly most?: number | null;
         };
+        /**
+         * ClosedLookedAtOut
+         * @description The conversations that were closed already when a machine went, by what they still held there.
+         */
+        readonly ClosedLookedAtOut: {
+            /**
+             * Nothing
+             * @default 0
+             */
+            readonly nothing: number;
+            /**
+             * Saved
+             * @default 0
+             */
+            readonly saved: number;
+            /**
+             * Only There
+             * @default 0
+             */
+            readonly only_there: number;
+        };
         /** RunnerFleetProblemOut */
         readonly RunnerFleetProblemOut: {
             /**
@@ -57200,6 +57294,14 @@ export interface components {
              * @default 0
              */
             readonly refused: number;
+            /**
+             * @default {
+             *       "nothing": 0,
+             *       "saved": 0,
+             *       "only_there": 0
+             *     }
+             */
+            readonly closed_looked_at: components["schemas"]["ClosedLookedAtOut"];
             /**
              * Runners
              * @default []
@@ -68411,6 +68513,11 @@ export interface components {
             readonly brief: string;
             /** Cli */
             readonly cli?: ("claude-code" | "codex") | null;
+            /**
+             * After Turn
+             * @default false
+             */
+            readonly after_turn: boolean;
         };
         /**
          * HandoffLatencyOut
@@ -71312,6 +71419,12 @@ export interface components {
              * @description The workspace this coach is designated for (and everything below it).
              */
             readonly workspace: string;
+            /**
+             * Not Running
+             * @description Why this coach sends you nothing by itself, in plain words. Empty when its coaching runs, as far as canopy knows.
+             * @default
+             */
+            readonly not_running: string;
         };
         /** SessionReviewerOut */
         readonly SessionReviewerOut: {
@@ -107356,7 +107469,9 @@ export interface operations {
     };
     readonly archive_session: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly even_if_in_use?: boolean;
+            };
             readonly header?: never;
             readonly path: {
                 readonly session_id: string;
@@ -107661,7 +107776,9 @@ export interface operations {
     };
     readonly close_session: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly even_if_in_use?: boolean;
+            };
             readonly header?: never;
             readonly path: {
                 readonly session_id: string;

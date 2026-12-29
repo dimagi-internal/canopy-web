@@ -15,9 +15,10 @@ from . import (
     handoff,
     placement,
     runner_leave,
+    still_in_use,
     transfer_requests,
 )
-from .models import SessionHandoff
+from .models import SessionHandoff, TransferRequest
 from .schemas import (
     TransferDecisionIn,
     HandoffOut,
@@ -61,7 +62,8 @@ def _transfer_request_out(req, transfer=None, *, viewer=None) -> dict:
         "status": req.status,
         "decided_by": email(req.decided_by), "decided_at": req.decided_at, "note": req.note,
         "created_at": req.created_at,
-        "approvers": sorted(email(u) for u in transfer_requests.approvers(req.to_runner)),
+        "approvers": ([] if req.status == TransferRequest.AFTER_TURN
+                      else sorted(email(u) for u in transfer_requests.approvers(req.to_runner))),
         "transfer": None,
     }
     if transfer is not None:
@@ -88,7 +90,8 @@ def _transfer_request_or_404(request: HttpRequest, request_id: uuid.UUID):
 def list_transfer_requests(request: HttpRequest, status: str = "pending"):
     """Requests to move a session onto a runner you administer (yours to approve
     or decline), plus the ones you asked for. `status` filters (default
-    `pending`; `all` for every state)."""
+    `pending`; `after_turn` for moves kept until a running turn ends; `all` for
+    every state)."""
     qs = transfer_requests.visible_to(request.user)
     rows = list(qs[:200])
     for req in rows:
@@ -235,10 +238,13 @@ def transfer(request: HttpRequest, session_id: uuid.UUID, payload: TransferIn):
     because the move spends their machine and Claude subscription. `runner` is the
     target's id or name.
 
-    409, not 422, while a turn executes: the request is well-formed and will
-    succeed once the source box is idle, which is a state conflict rather than a
-    bad body. Stop the session (`POST /{id}/stop`) and retry. Also 409 while
-    another request for this session is waiting.
+    While a turn executes nothing can move. Asked for from inside that session — its
+    own agent, asked in chat to move the chat — the move is kept and made when the
+    turn ends (`status: after_turn`): say so and finish; nobody has to do anything
+    else. `after_turn: true` asks for the same from anywhere. Everyone else gets a
+    409: stop the session (`POST /{id}/stop`) and retry. Also 409 while another
+    request for this session is waiting on somebody's yes. A kept move is withdrawn
+    with `cancel_transfer_request`.
     """
     session = _session_or_404(request, session_id)
     # Its writers, or an admin of the box it is on (`access.may_move`).
@@ -260,6 +266,7 @@ def transfer(request: HttpRequest, session_id: uuid.UUID, payload: TransferIn):
             session=session, runner_value=runner_value, brief=payload.brief,
             user=request.user, initiator=who.for_request(request, via="transfer"),
             cli=payload.cli or "",
+            wait=payload.after_turn or still_in_use.asked_by_its_own_turn(request.user, session),
         )
     except LookupError as exc:
         raise HttpError(404, str(exc))
@@ -270,8 +277,9 @@ def transfer(request: HttpRequest, session_id: uuid.UUID, payload: TransferIn):
     if moved is None:
         return {
             "session_id": str(session.id), "runner": "", "transferred_from": "",
-            "index_offset": 0, "turn_id": "", "status": "pending", "request_id": req.id,
-            "approvers": sorted(u.email for u in transfer_requests.approvers(req.to_runner)),
+            "index_offset": 0, "turn_id": "", "status": req.status, "request_id": req.id,
+            "approvers": ([] if req.status == TransferRequest.AFTER_TURN else
+                          sorted(u.email for u in transfer_requests.approvers(req.to_runner))),
         }
     return _moved_out(session, moved, req)
 

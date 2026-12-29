@@ -30,7 +30,7 @@ from apps.workspaces import access_requests
 
 from apps.brain import consent as brain_consent
 
-from . import hcp
+from . import coaching_pass, hcp
 from .models import Person
 from .services import person_for
 
@@ -53,7 +53,7 @@ def coaches_for(user) -> list[dict]:
              .select_related("agent", "workspace").order_by("created_at"))
     for r in roles:
         out.append({"kind": "agent", "slug": r.agent.slug, "name": r.agent.display_name,
-                    "workspace": r.workspace_id})
+                    "workspace": r.workspace_id, "not_running": coaching_pass.not_running(r.agent)})
     return out
 
 

@@ -244,3 +244,39 @@ def test_a_chat_turn_queued_again_for_the_cap_runs_elsewhere_now(
     assert turn.status == Turn.QUEUED
     assert _bound_to(s) == ctx.new.id
     assert not SessionHandoff.objects.get(session=s).carry_on  # the queued message itself runs
+
+
+# --- a run the cap cut after it had worked for a while ----------------------------------
+
+def _long_run(ctx, laptop, *, ended=dt.timedelta(minutes=1), note=CAP_TEXT):
+    s = _session(ctx, laptop)
+    now = timezone.now()
+    run = _turn(s, status=Turn.DONE, claimed_by=laptop, claimed_at=now - dt.timedelta(hours=2), finished_at=now - ended,
+                result_note=note, initiator_kind="user", initiator_user=ctx.user)
+    return s, run
+
+
+def test_a_run_that_had_worked_for_hours_is_carried_on_too(ctx, laptop, django_capture_on_commit_callbacks):
+    s, run = _long_run(ctx, laptop)
+    _cap(laptop, django_capture_on_commit_callbacks)
+    assert _bound_to(s) == ctx.new.id
+    assert SessionHandoff.objects.get(session=s).carries_on_from_id == run.pk
+
+
+def test_with_nowhere_to_go_a_cut_off_chat_carries_on_after_the_reset(
+        ctx, laptop, django_capture_on_commit_callbacks):
+    Runner.objects.filter(pk__in=[ctx.new.pk, ctx.old.pk]).update(status=Runner.RETIRED)
+    s, run = _long_run(ctx, laptop)
+    _cap(laptop, django_capture_on_commit_callbacks)
+    cap_pause.tick()
+    assert _bound_to(s) == laptop.id and "no other runner" in _held_why(s)
+    again = Turn.objects.get(chat_session=s, status=Turn.QUEUED)        # one, however often the clock looks
+    assert (again.origin_ref or {}).get(services.CONTINUES) == str(run.pk) and "usage limit" in again.prompt
+
+
+@pytest.mark.parametrize("case", ["ended_long_before", "finished_its_work"])
+def test_a_run_the_cap_did_not_cut_is_not_carried_on(ctx, laptop, django_capture_on_commit_callbacks, case):
+    s, _run = (_long_run(ctx, laptop, ended=dt.timedelta(hours=1)) if case == "ended_long_before" else
+               _long_run(ctx, laptop, note="All pages built."))
+    _cap(laptop, django_capture_on_commit_callbacks)
+    assert _bound_to(s) == laptop.id and Turn.objects.filter(chat_session=s).count() == 1

@@ -39,7 +39,7 @@ from apps.agents.models import UNREAD, SenderTrust
 from apps.canopy_sessions.models import SessionParticipant, SessionReviewAsk
 from apps.contacts.models import Contact
 
-from . import drills
+from . import acting_through, drills
 from . import initiator as who
 from .models import Turn
 from .session_ownership import MANAGED
@@ -985,6 +985,9 @@ def _authority(turn, agent) -> dict | None:
         # A lent account is the agent's on a box and the person's own in a direct session.
         "delegated_accounts": "yours" if placement == authority.DIRECT else "the agent's",
         "to_act_as_the_person": asked,
+        # Canopy's own tools answer as the asker and change nothing: who, and how this agent writes. null when
+        # they act as the agent itself.
+        "canopy_tools": acting_through.of_turn(turn),
     }
 
 

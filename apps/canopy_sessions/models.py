@@ -1137,12 +1137,18 @@ class TransferRequest(models.Model):
     and the operator can pull one back, without either reaching onto the other's
     machine unasked. A requester who already administers the target needs nobody's
     yes, and their request is recorded already approved — an audit row, not a gate.
+
+    `after_turn` is a move that needs nobody's yes, asked for while a turn was still
+    running (an agent asked to move the conversation it is answering in): it is made
+    the moment no turn runs (`transfer_requests.after_turn`).
     """
 
-    PENDING, APPROVED, DECLINED, CANCELLED, EXPIRED = (
-        "pending", "approved", "declined", "cancelled", "expired",
+    PENDING, AFTER_TURN, APPROVED, DECLINED, CANCELLED, EXPIRED = (
+        "pending", "after_turn", "approved", "declined", "cancelled", "expired",
     )
-    STATUS_CHOICES = [(s, s) for s in (PENDING, APPROVED, DECLINED, CANCELLED, EXPIRED)]
+    #: Not decided yet: waiting for a yes, or for the running turn to end.
+    OPEN = (PENDING, AFTER_TURN)
+    STATUS_CHOICES = [(s, s) for s in (PENDING, AFTER_TURN, APPROVED, DECLINED, CANCELLED, EXPIRED)]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="transfer_requests")
@@ -1181,8 +1187,8 @@ class TransferRequest(models.Model):
             # One open request per session: two pending moves to different boxes
             # would let whichever approver answers second silently undo the first.
             models.UniqueConstraint(
-                fields=["session"], condition=models.Q(status="pending"),
-                name="one_pending_transfer_request_per_session",
+                fields=["session"], condition=models.Q(status__in=["pending", "after_turn"]),
+                name="one_open_transfer_request_per_session",
             ),
         ]
 
