@@ -27,6 +27,7 @@ from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 
 from .access_helpers import allow
+from .token_helpers import pat_client
 
 pytestmark = pytest.mark.django_db
 
@@ -267,3 +268,31 @@ def test_the_published_default_app_entries_and_new_sites_do_not_hold_the_search(
     assert SEARCH_RULE not in default_read_profile(ada, skills=[])["bash"]
     assert SEARCH_RULE not in profile_settings.new_site_defaults()["bash"]
     assert SEARCH_RULE not in app_entries.profile(ada, "x", {"app": "labs/x"})["bash"]
+
+
+@pytest.mark.parametrize("who_writes", ["reader", "agent"])
+def test_a_browser_session_a_token_opened_is_not_the_person_typing(w, who_writes):
+    """Over real HTTP: the cookie bought with a token starts a turn graded as that token, so it opens no file."""
+    from django.test import Client  # noqa: PLC0415
+
+    from apps.harness import initiator  # noqa: PLC0415
+
+    user = w["reader"] if who_writes == "reader" else User.objects.create_user("bot", "bot@dimagi.com", "pw")
+    if who_writes == "agent":
+        wsvc.ensure_member(w["ws"], user, WorkspaceMembership.EDITOR)
+        Agent.objects.filter(pk=w["agent"].pk).update(user=user)
+    chat = _chat(w["agent"], user)
+    signed_in, minted = Client(), Client()
+    signed_in.force_login(user)
+    got = pat_client(user).post("/api/debug/mint-session/").json()
+    minted.cookies[got["cookie_name"]] = got["cookie_value"]
+    grades = []
+    for c in (signed_in, minted):
+        assert c.post(f"/api/canopy-sessions/{chat.pk}/send", {"text": "what does it say?"},
+                      content_type="application/json").status_code in (200, 201, 202)
+        turn = Turn.objects.filter(chat_session=chat).order_by("-created_at").first()
+        grades.append(turn.initiator_assurance)
+        Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+    assert grades == [initiator.SESSION, initiator.PAT]
+    turn = _turn(chat, user, [_file(chat, user)], initiator_assurance=grades[1])
+    _nothing_given(turn, w["agent"])
