@@ -22725,7 +22725,7 @@ export interface paths {
         readonly get?: never;
         readonly put?: never;
         /**
-         * Leave an automatic note in another of your own chats with the same person
+         * Ask your person to pass a note on to another of your own chats with them
          * @description Tell another chat of yours something it needs: a shared server is free, the person decided something here. For
          *     an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise).
          *
@@ -22734,10 +22734,12 @@ export interface paths {
          *     host-site conversations neither leave nor take notes. For any of these about the other chat the answer is one 404,
          *     which does not say which.
          *
-         *     The note is shown there as automatic, from you: never as the person's words, request or approval. It starts no
-         *     turn: that chat's agent is given it when it next works, or when its running turn reads `who_is_asking`. Secrets are
-         *     taken out. The person sees it in that chat. 422 when empty or too long, 429 when too many. To report a dispatched
-         *     session's result use `report_back_to_parent`, which does start the parent.
+         *     Every note waits for the person: they read its exact words and approve it with their passkey at `approve_url`, or
+         *     decline it, and it goes no further if they do neither within three days. Their yes passes the words on and approves
+         *     nothing the words ask for. Then that chat's agent is given it, as yours, when it next works or its running turn
+         *     reads `who_is_asking`; it starts no turn there. Secrets and invisible characters are taken out. 422 when empty or
+         *     too long, 429 when too many. To report a dispatched session's result use `report_back_to_parent`, which needs no
+         *     yes and does start the parent.
          */
         readonly post: operations["leave_note_in_own_chat"];
         readonly delete?: never;
@@ -22754,8 +22756,8 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * The automatic notes left in your chat by the agent's other chats with you
-         * @description Newest first. Only the person they were left for is shown any: the list is empty for everybody else who may read
+         * The notes you passed on to your chat from the agent's other chats with you
+         * @description Newest first. Only the person who passed them on is shown any: the list is empty for everybody else who may read
          *     the session.
          */
         readonly get: operations["list_own_chat_notes"];
@@ -67835,10 +67837,15 @@ export interface components {
             /** Number */
             readonly number: number;
         };
-        /** OwnChatNoteKeptOut */
-        readonly OwnChatNoteKeptOut: {
-            /** Kept */
-            readonly kept: boolean;
+        /** OwnChatNoteAskedOut */
+        readonly OwnChatNoteAskedOut: {
+            /**
+             * Status
+             * @constant
+             */
+            readonly status: "waiting_for_their_yes";
+            /** Approve Url */
+            readonly approve_url: string;
             /**
              * Secrets Removed
              * @default 0
@@ -67863,8 +67870,8 @@ export interface components {
         };
         /**
          * OwnChatNoteOut
-         * @description An automatic note from another chat of the same agent with you. `state`: waiting (its agent has not been given
-         *     it), shown, or expired (it waited too long and is no longer given to it).
+         * @description A note from another chat of the same agent with you, which you passed on. `state`: waiting (its agent has not
+         *     been given it), shown, or expired (it waited too long and is no longer given to it).
          */
         readonly OwnChatNoteOut: {
             /** Id */
@@ -67876,6 +67883,11 @@ export interface components {
              * Format: date-time
              */
             readonly written_at: string;
+            /**
+             * Passed On At
+             * Format: date-time
+             */
+            readonly passed_on_at: string;
             /** Shown At */
             readonly shown_at?: string | null;
             /**
@@ -67885,6 +67897,31 @@ export interface components {
             readonly state: "waiting" | "shown" | "expired";
             /** From Session Id */
             readonly from_session_id?: string | null;
+        };
+        /**
+         * OwnChatNoteToAnswerOut
+         * @description A note for this chat that waits for your yes. Its words are on its approval's page only.
+         */
+        readonly OwnChatNoteToAnswerOut: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Written At
+             * Format: date-time
+             */
+            readonly written_at: string;
+            /** Approval Id */
+            readonly approval_id: number;
+        };
+        /** OwnChatNotesOut */
+        readonly OwnChatNotesOut: {
+            /** Notes */
+            readonly notes: readonly components["schemas"]["OwnChatNoteOut"][];
+            /**
+             * Waiting For You
+             * @default []
+             */
+            readonly waiting_for_you: readonly components["schemas"]["OwnChatNoteToAnswerOut"][];
         };
         /**
          * ConversationKeyIn
@@ -107880,7 +107917,7 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["OwnChatNoteKeptOut"];
+                    readonly "application/json": components["schemas"]["OwnChatNoteAskedOut"];
                 };
             };
         };
@@ -107902,7 +107939,7 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": readonly components["schemas"]["OwnChatNoteOut"][];
+                    readonly "application/json": components["schemas"]["OwnChatNotesOut"];
                 };
             };
         };

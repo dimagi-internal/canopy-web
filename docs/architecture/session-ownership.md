@@ -124,7 +124,7 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   a record on the child (`child_signals.SIDE_SENDS_KEY`) that the idle message names, and answers the
   sender with a `note` saying its parent heard nothing (`child_signals.side_send_note`).
 * **Two sessions of one agent that are not parent and child** (two dispatched for one person, say) pass each other
-  what they need with a note, which starts nothing and is not a report
+  what they need with a note the person reads and passes on, which starts nothing there and is not a report
   ([access-sessions-and-people.md](access-sessions-and-people.md) § Notes between an agent's own chats).
 * **The parent's envelope says where each child stands**: `managed_children`
   (`caller_context._managed_children`, `child_signals.state_of`), and the `managing` situation offers

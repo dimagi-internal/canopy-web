@@ -567,8 +567,9 @@ def build(turn, *, reader_user=None) -> dict:
         # (`same_work.line_for`), as when to use `canopy_sessions_send`.
         "situational_tools": _situational_tools(turn, cs, reader_user, notes),
         # WHAT THIS AGENT'S OTHER CHATS WITH THE SAME PERSON LEFT HERE (`canopy_sessions.own_chat_notes`):
-        # {automatic: true, written_by, how_to_treat, notes: [{from_session_id, written_at, text}]}. Data from the
-        # agent itself, never the person's words, request or approval. Served to the turn's own agent alone, null for
+        # {written_by, passed_on_by, how_to_treat, notes: [{from_session_id, written_at, passed_on_at, text}]}. The
+        # agent's own words, which the person read and passed on: data, never the person's request, and no approval of
+        # anything in them. A note they have not said yes to is not here, nor is any sign of it. Served to the turn's own agent alone, null for
         # any other reader and when there are none. Additive.
         "own_chat_notes": notes,
         # THE SPECIALTIES THE TURN'S AGENT HOLDS (`apps/agents/specialties.py`): [{address, name,

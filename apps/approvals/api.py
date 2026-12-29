@@ -34,16 +34,22 @@ LIST_MAX = 100
 
 def _visible(request: HttpRequest, pk: int) -> ApprovalRequest:
     """A workspace's request, to its members; a personal kind's, to its one person only — whatever
-    their workspaces, and to nobody else in that workspace."""
+    their workspaces, and to nobody else in that workspace; a `browser_only` kind's, to that person in their own
+    browser, never to a token, which is told the same whether or not the request is there."""
     req = (ApprovalRequest.objects.select_related("workspace", "requested_by_agent", "requested_by_user",
                                                   "decided_by", "session").filter(pk=pk).first())
+    gone = f"approval request {pk} not found"
+    if not stepup.is_browser(request):
+        gone += ". Some requests open only in the browser of the person they are for"
     if req is None:
-        raise HttpError(404, f"approval request {pk} not found")
+        raise HttpError(404, gone)
     if kinds.is_personal(req.kind):
         if req.for_user_id is None or req.for_user_id != request.user.pk:
-            raise HttpError(404, f"approval request {pk} not found")
+            raise HttpError(404, gone)
     elif req.workspace_id not in visible_agent_workspaces(request):
-        raise HttpError(404, f"approval request {pk} not found")
+        raise HttpError(404, gone)
+    if kinds.is_browser_only(req.kind) and not stepup.is_browser(request):
+        raise HttpError(404, gone)
     return req
 
 
@@ -93,9 +99,10 @@ def list_approvals(request: HttpRequest, status: str = "pending", scope: str = "
     could have approved; `scope` narrows to one (`workspace:dimagi`, `agent:hal`). A card with `step_up`
     is approved only on its page (`page_url`), with a passkey."""
     personal = _personal_kinds()
+    unseen = [] if stepup.is_browser(request) else [k.slug for k in kinds.all_kinds() if k.browser_only]
     qs = (ApprovalRequest.objects.filter(
               (Q(workspace_id__in=visible_agent_workspaces(request)) & ~Q(kind__in=personal))
-              | Q(kind__in=personal, for_user=request.user))
+              | Q(kind__in=personal, for_user=request.user)).exclude(kind__in=unseen)
           .select_related("workspace", "requested_by_agent", "requested_by_user", "decided_by", "session")
           .order_by("-created_at")[:400])
     out = []

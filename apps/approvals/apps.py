@@ -23,6 +23,12 @@ class ApprovalsConfig(AppConfig):
         from .api_credential_changes import file_approval  # noqa: PLC0415 — ready(): models loaded
 
         credential_changes.register_filer(file_approval)
+        # As above, for a note between an agent's own chats (canopy_sessions sits below approvals).
+        from apps.canopy_sessions import own_chat_notes  # noqa: PLC0415 — ready(): models loaded
+
+        from .kinds import agent_own_chat_note  # noqa: PLC0415 — ready(): models loaded
+
+        own_chat_notes.register_filer(agent_own_chat_note.file)
 
 
 def _backstop() -> None:

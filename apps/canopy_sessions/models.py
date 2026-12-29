@@ -1531,8 +1531,8 @@ class PullRequestWatch(models.Model):
 
 
 class OwnChatNote(models.Model):
-    """An automatic note one chat of an agent left in another chat of the same agent with the same person
-    (`own_chat_notes.py`, the only writer and reader). Never a `Message` and never a `Turn`: nothing that asks what a
+    """A note one chat of an agent leaves in another chat of the same agent with the same person, once that person has
+    read it and passed it on (`own_chat_notes.py`, the only writer and reader). Never a `Message` and never a `Turn`: nothing that asks what a
     person wrote, asked or approved reads this table, and it starts nothing."""
 
     #: The chat it was left in, and the one it came from.
@@ -1541,9 +1541,16 @@ class OwnChatNote(models.Model):
     from_turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     #: The one person both chats answered to when it was left. Asked again when it is shown.
     person = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
-    #: Scrubbed of secrets before it is stored.
-    text = models.TextField()
+    #: Scrubbed of secrets before it is stored, never changed after, and emptied when the note is closed.
+    text = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    #: The approval request it was put to the person in (`approvals.ApprovalRequest`, an app above this one).
+    approval_id = models.PositiveBigIntegerField(null=True, blank=True)
+    #: The person's yes to exactly this text. Without both, and with `closed_at`, it is never delivered.
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_sha256 = models.CharField(max_length=64, blank=True, default="")
+    #: Declined, withdrawn, expired, or refused at the yes.
+    closed_at = models.DateTimeField(null=True, blank=True)
     #: When the recipient's agent was first given it, and in which turn.
     shown_at = models.DateTimeField(null=True, blank=True)
     shown_turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
