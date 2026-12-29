@@ -10,7 +10,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from apps.brain import context, emit, findings, reading, runs, sources, targets
-from apps.brain.models import BrainOutput, BrainRun, BrainRunRead, BrainTriage, OutputLineage
+from apps.brain.models import BrainOutput, BrainRun, BrainRunRead, BrainTriage, OutputLineage, RederiveRequest
 from apps.canopy_sessions.models import Message, Session
 from apps.events.models import Event
 from tests.fixtures.brain_world import ago as _ago, read_page, start_target as _start
@@ -257,14 +257,16 @@ def test_an_agent_s_finding_and_the_workspace_s_merge_and_a_later_repeat_folds(w
     run.subject_type, run.subject = "agent", "77"
     assert findings.match(run, kind="finding", key="deploy:b", workspace=keep.workspace_id).pk == keep.pk
     assert findings.match_id(run, dup.pk, kind="finding", workspace=keep.workspace_id).pk == keep.pk
-    # It is told of the kept one, and a repeat is a sighting of it: the workspace's words and judgment stay.
-    assert [f["id"] for f in findings.open_for(run, workspace=keep.workspace_id)[1]] == [keep.pk]
+    # It is not told of the workspace's one; a repeat is a sighting of it, and its words and judgment stay.
+    assert findings.open_for(run, workspace=keep.workspace_id) == (0, [])
+    assert findings.match(run, kind="finding", key="deploy:a", workspace=keep.workspace_id) is None
+    other = BrainRun.objects.get(pk=run.pk)
+    other.pk, other.subject_type, other.subject = run.pk + 999, "agent", "77"
+    assert findings.add_link(other, keep.pk, "https://x.example/1") is None      # not one it was the last to see
     keep.refresh_from_db()
     folded = findings.fold(keep, run, title="other words", body={"what": "other"}, cited=[], judged={"confidence": 0.1})
     assert (folded.title, folded.body, folded.judgment) == (keep.title, keep.body, keep.judgment)
-    run.subject = "78"                                       # another agent's run is not told of it
-    assert findings.open_for(run, workspace=keep.workspace_id) == (0, [])
-    assert findings.match(run, kind="finding", key="deploy:a", workspace=keep.workspace_id) is None
+    assert findings.add_link(run, keep.pk, "https://x.example/2").judgment["link"] == "https://x.example/2"
 
 
 def test_a_merge_goes_from_an_agent_to_its_workspace_only(w):
@@ -303,6 +305,27 @@ def test_a_merge_across_subjects_stays_in_its_workspace_and_its_class(w):
     keep.capability.purpose_class = "project"
     with pytest.raises(findings.MergeRefusedError):
         findings.merge(keep, dup, by=w["owner"])
+
+
+def test_a_deriving_again_does_not_wait_for_a_session_too_old_to_be_served(w):
+    first, second = _chat(w["ws"], w["alice"], "one"), _chat(w["ws"], w["bob"], "two")
+    run = _start(w)
+    out = _found(w, run)
+    old = sources.for_session(first)
+    assert BrainRunRead.objects.filter(run=run).count() == 2
+    runs.finish(run, ok=True)
+    kept = sources.for_session(second)
+    ask = RederiveRequest.objects.create(output=out)
+    Session.objects.filter(pk=old.session_id).update(created_at=_ago(days=200))
+    Message.objects.filter(session_id=old.session_id).update(created_at=_ago(days=200))
+    again = _start(w)
+    page = read_page(again)
+    assert [s["source"] for s in page["sources"]] == [kept.pk]
+    while not page.get("done"):
+        page = read_page(again)
+    runs.finish(again, ok=True)
+    ask.refresh_from_db()
+    assert ask.done_at is not None
 
 
 # ---- fading --------------------------------------------------------------------------------------------------------

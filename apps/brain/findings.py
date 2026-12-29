@@ -83,17 +83,6 @@ def _ours(run: BrainRun, workspace: str | None):
     return qs.filter(workspace_id=workspace) if workspace else qs
 
 
-def _known(run: BrainRun, workspace: str | None):
-    """`_ours`, and the findings of another subject that took one of them in (`merge`, `_may_be_one`): what a run is
-    told of and may repeat."""
-    ours = _ours(run, workspace)
-    took = BrainOutput.objects.filter(capability_id=run.capability_id, subject_type=run.subject_type, subject=run.subject,
-                                      status=DUPLICATE, state=BrainOutput.ACTIVE, merged_into__isnull=False)
-    if workspace:
-        took = took.filter(workspace_id=workspace)
-    return ours | BrainOutput.objects.filter(pk__in=took.values("merged_into"), state=BrainOutput.ACTIVE)
-
-
 def _cooldown_since(run: BrainRun, now=None):
     """The oldest dismissal that still takes repeats in, for `run`'s target."""
     return (now or timezone.now()) - dt.timedelta(days=budget.dismiss_cooldown_days(
@@ -129,7 +118,7 @@ def match(run: BrainRun, *, kind: str, key: str, workspace: str) -> BrainOutput 
     if not key:
         return None
     since = _cooldown_since(run)
-    rows = _known(run, workspace).filter(kind=kind, key=key)
+    rows = _ours(run, workspace).filter(kind=kind, key=key)
     found = rows.filter(status__in=FOLDS_INTO).order_by("-pk").first()
     if found is None:
         found = (rows.filter(status=DISMISSED).filter(Q(status_at__gte=since)
@@ -144,7 +133,7 @@ def match_id(run: BrainRun, output_id: int, *, kind: str, workspace: str) -> Bra
     """The output a run names as the one its finding repeats (`same_as`): one of its learner, subject and workspace
     and kind, still open or accepted or dismissed within the cooldown (a duplicate stands for what it was merged
     into). None if it is not."""
-    out = _known(run, workspace).filter(pk=output_id, kind=kind).select_related("merged_into").first()
+    out = _ours(run, workspace).filter(pk=output_id, kind=kind).select_related("merged_into").first()
     return _resolve(out, _cooldown_since(run))
 
 
@@ -217,7 +206,7 @@ def open_for(run: BrainRun, *, workspace: str | None, limit: int = MAX_OPEN_IN_C
     What the run is told, so it reuses a key for the same problem."""
     target = run.target if run.target_id else None
     since = timezone.now() - dt.timedelta(days=budget.longest_fade(target))
-    qs = (_known(run, workspace).filter(status__in=FOLDS_INTO)
+    qs = (_ours(run, workspace).filter(status__in=FOLDS_INTO)
           .filter(Q(last_seen_at__gte=since) | Q(last_seen_at__isnull=True, created_at__gte=since)))
     rows = _fresh(qs.order_by(F("last_seen_at").desc(nulls_last=True), "-pk").values(
         "pk", "kind", "key", "title", "seen", "last_seen_at", "created_at", "body", "status_why"), target)
@@ -230,7 +219,7 @@ def dismissed_for(run: BrainRun, *, workspace: str | None, limit: int | None = N
     recently dismissed first: how many, and the first `limit` by id, key and title. What the run is told not to raise
     again unless something changed (a repeat folds into the dismissed one and stays dismissed)."""
     since, limit = _cooldown_since(run), MAX_DISMISSED_IN_CONTEXT if limit is None else limit
-    qs = (_known(run, workspace).filter(status=DISMISSED).exclude(key="")
+    qs = (_ours(run, workspace).filter(status=DISMISSED).exclude(key="")
           .filter(Q(status_at__gte=since) | Q(status_at__isnull=True, created_at__gte=since)))
     rows = qs.order_by(F("status_at").desc(nulls_last=True), "-pk").values(
         "pk", "kind", "key", "title", "status_why", "status_at", "created_at")[:limit]
@@ -288,6 +277,11 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
             if notes := [n for n in reviewing.notes(locked.body) if n["source"] not in cited]:
                 body = {**body, reviewing.UNCOUNTED: notes}
             locked.title, locked.body = title or locked.title, body
+        elif finished and any(n["source"] in cited for n in reviewing.notes(locked.body)):
+            # a session taken out of its count that is cited again counts again: its note goes, the words stay
+            rest = [n for n in reviewing.notes(locked.body) if n["source"] not in cited]
+            locked.body = {k: v for k, v in locked.body.items() if k != reviewing.UNCOUNTED} | (
+                {reviewing.UNCOUNTED: rest} if rest else {})
         if finished and link:
             locked.judgment = {**(locked.judgment or {}), "link": link}
         elif judged and not finished:
@@ -305,7 +299,10 @@ def add_link(run: BrainRun, output_id: int, link: str) -> BrainOutput | None:
 
     with transaction.atomic():
         found = (match_id(run, output_id, kind=FINDING, workspace=run.scope or None)
-                 or _known(run, run.scope or None).filter(pk=output_id, kind=FINDING, status=DONE).first())
+                 or _ours(run, run.scope or None).filter(pk=output_id, kind=FINDING, status=DONE).first()
+                 # the workspace's finding this run's own repeat went into (`_may_be_one`): `last` below proves it
+                 or BrainOutput.objects.filter(pk=output_id, kind=FINDING, capability_id=run.capability_id,
+                                               subject_type="system", workspace_id=run.scope).first())
         out = BrainOutput.objects.select_for_update().get(pk=found.pk) if found is not None else None
         last = out.sightings[-1] if out is not None and out.sightings else {}
         if out is None or out.state != BrainOutput.ACTIVE or last.get("run") != run.pk:
