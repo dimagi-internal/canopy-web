@@ -94,13 +94,10 @@ def _alike(one: ActAsGrant, other: ActAsGrant) -> bool:
 
 
 def _reviewed(grants: list[ActAsGrant]) -> Turn | None:
-    """A turn whose review the follow-up may not run without: an asking turn's, or the newest here (which runs, which
-    runs for the person, and which they wrote themselves: a report or a move may have come after that one)."""
+    """A turn whose review the follow-up may not run without: an asking turn's, or one of the newest here."""
     if asked := next((g.turn for g in grants if act_as.asked_under_review(g)), None):
         return asked
-    theirs = _theirs(grants[0]).iterator(chunk_size=20)
-    wrote = next((t for t in theirs if act_as.person_wrote(t, grants[0].person)), None)
-    return next((t for t in (wrote, *_newest(grants[0])) if t is not None and t.turn_mode != turn_mode.AUTO), None)
+    return next((t for t in _newest(grants[0]) if t.turn_mode != turn_mode.AUTO), None)
 
 
 def _theirs(grant: ActAsGrant):
@@ -110,14 +107,16 @@ def _theirs(grant: ActAsGrant):
 
 
 def _newest(grant: ActAsGrant) -> list[Turn]:
-    """The newest turn here, and the newest that runs for the grant's person. A turn may name the conversation
-    without being filed on it (`turn_asker.newest_turn`)."""
-    found = (turn_asker.newest_turn(grant.login_session_id), _theirs(grant).first())
+    """The newest turn the grant's person wrote here, the newest here, and the newest that runs for them: a report or a
+    move may have come after their own. A turn may name the conversation without being filed on it
+    (`turn_asker.newest_turn`)."""
+    wrote = next((t for t in _theirs(grant).iterator(chunk_size=20) if act_as.person_wrote(t, grant.person)), None)
+    found = (wrote, turn_asker.newest_turn(grant.login_session_id), _theirs(grant).first())
     return [t for t in found if t is not None]
 
 
 def _role(grants: list[ActAsGrant]) -> str:
-    """The lowest of the roles the asking turns and the person's newest turn here ran in."""
+    """The lowest of the roles the asking turns and the newest turns here ran in."""
     out = ""
     for turn in (*_newest(grants[0]), *(g.turn for g in grants)):
         out = role_cap.stronger(out, role_cap.cap_from((turn.origin_ref or {}).get("acts_as")))

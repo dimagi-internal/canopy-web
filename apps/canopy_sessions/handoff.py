@@ -51,7 +51,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from apps.harness import clis, machine_names, runner_sync, sensitivity, turn_close
+from apps.harness import clis, machine_names, repeat, runner_sync, sensitivity, turn_close
 from apps.harness import initiator as who
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
@@ -751,7 +751,9 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                 requested_cli=h.to_cli, initiator=initiator, **asker,
             )[0]
 
-        turn = None
+        turn, held = None, {}
+        if h.carries_on_from_id:
+            held = repeat.again(h.carries_on_from)[1]
         after_cap = (h.initiator or {}).get("via") == "cap_pause"
         if h.carry_on and after_cap and (session.status == Session.ARCHIVED
                                          or person_wrote.wrote_since(session, h.created_at, by_mail=True)
@@ -771,8 +773,9 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                 # work stops here, and the session still gets its handoff.
                 h.carry_on, h.brief = False, carry_on.NOT_ALLOWED_BRIEF
                 turn = None
+                held.pop("acts_as", None)   # the role that was refused; the report would be too
         if turn is None:
-            turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", origin_ref,
+            turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", {**origin_ref, **held},
                            # canopy's words, whatever brief they carry
                            enqueued_by=h.requested_by,
                            initiator=_canopys(_initiator_from(h.initiator, h.requested_by)))

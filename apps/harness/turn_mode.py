@@ -234,8 +234,8 @@ def session_started_manual(turn, agent=None, rules: dict | None = None) -> Resol
     manual under today's rules, else None.
 
     Only manual carries forward: an auto start never raises a later turn past what its own
-    sender may have (module note). A turn shares a session through `chat_session` (a reply)
-    or through the agent + Claude session id a runner recorded it under (a dispatch re-run).
+    sender may have (module note). A turn shares a session through `chat_session` (a reply;
+    an agent's own run there has it as `canopy_session`) or through the agent + Claude session id a runner recorded it under (a dispatch re-run).
     The first turn is re-judged by its own rungs (`_own_posture`) on every call, so an
     owner's rule change reaches an open session from its next turn; a direct (`local`) first
     turn carries its stamp, being its person's own choice."""
@@ -243,7 +243,7 @@ def session_started_manual(turn, agent=None, rules: dict | None = None) -> Resol
 
     same = Q()
     if turn.chat_session_id:
-        same |= Q(chat_session_id=turn.chat_session_id)
+        same |= Q(chat_session_id=turn.chat_session_id) | Q(canopy_session_id=turn.chat_session_id)
         binding = getattr(turn.chat_session, "runner_binding", None)
         key = getattr(binding, "session_key", "") or ""
         if key and turn.chat_session.agent_id:
