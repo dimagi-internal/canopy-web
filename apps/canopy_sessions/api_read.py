@@ -495,11 +495,12 @@ def get_session_info(request: HttpRequest, session_id: uuid.UUID):
             "parent_turn__claimed_by",
         ).order_by("-created_at")[:SESSION_INFO_TURNS]
     )
-    turn_access.redact(turns, request.user)
+    first = list(turns_qs.select_related("agent", "initiator_user", "initiator_contact").order_by("created_at")[:1])
+    # Redacted as the rows are: whom an agent asked for is hidden with the turn's words.
+    turn_access.redact([*turns, *first], request.user)
     return {
         "session": session_out(session, viewer=request.user),
-        "started_by": started_by(session, turns_qs.select_related("agent", "initiator_user", "initiator_contact")
-                                 .order_by("created_at").first()),
+        "started_by": started_by(session, first[0] if first else None),
         "metadata": {k: v for k, v in (session.metadata or {}).items() if k in INFO_METADATA_KEYS},
         "contact": str(session.contact) if session.contact_id else None,
         "updated_at": session.updated_at,

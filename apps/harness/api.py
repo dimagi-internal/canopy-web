@@ -153,7 +153,7 @@ def turn_content_or_404(request: HttpRequest, turn_id: uuid.UUID) -> Turn:
         if (turn.chat_session_id and not turn_access.can_read_turn_log(request.user, turn)
                 and not turn_access.is_agents_own_chat(request.user, turn)):
             raise HttpError(404, "turn not found")
-        raise HttpError(403, turn_access.refusal_reason(request.user, turn))
+        raise HttpError(403, turn_access.refusal_reason(request, turn))
     return turn
 
 

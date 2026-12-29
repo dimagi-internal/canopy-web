@@ -134,12 +134,14 @@ def _fleet_refusal(request: HttpRequest, fleet_id: uuid.UUID, *, owner_only: boo
     """Why this caller may not have a fleet. One with a machine their runner list shows them (each row names its
     fleet and its fleet's id) is a 403 saying who may; any other is "not found", as one that does not exist."""
     machine = listed_runners(request, Runner.objects.filter(fleet_id=fleet_id)
-                             .select_related("fleet__owner")).first()
+                             .select_related("fleet", "fleet_tree", "owner")).first()
     if machine is None:
         return HttpError(404, "fleet not found")
     # Named as their list names it: another organisation's tree has its own name for it, and is not told whose it is.
     name = machine_names.fleet_name(machine)
-    who = "its owner" if machine.fleet_tree_id is not None else f"its owner ({machine.fleet.owner.email})"
+    # The address is the one on the machine's row, never one they are not already given.
+    named = machine.fleet_tree_id is None and machine.owner_id is not None
+    who = f"its owner ({machine.owner.email})" if named else "its owner"
     if charter:
         return HttpError(403, f"you can see machines of the fleet {name} but not its approvals: they are for {who}, "
                               "or whoever manages runners at the top of an organisation it serves. Ask one of them")

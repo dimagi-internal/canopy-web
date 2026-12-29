@@ -66,6 +66,22 @@ def test_a_turn_refusal_names_no_session_its_reader_cannot_open(w):  # noqa: F81
     assert hidden.status_code == 404 and str(theirs.pk) not in hidden.content.decode()
 
 
+def test_a_turn_refusal_names_no_session_the_acting_site_does_not_offer(w, monkeypatch):  # noqa: F811
+    """A site signed in as a person reaches its own agents' sessions only: the way out must be open to IT."""
+    from apps.embedding import delegation  # noqa: PLC0415 — patched here only
+
+    child = _managed_child(w)
+    Session.objects.filter(pk=child.pk).update(agent=w["ada"])
+    turn = _scheduled_run(w, child)
+    ada = pat_client(w["ada_login"])
+    url = f"/api/harness/turns/{turn.pk}/messages"
+    assert str(child.pk) in ada.get(url).json()["detail"]
+    monkeypatch.setattr(delegation, "offered_for", lambda _request: [w["hal"].pk])
+    assert ada.get(f"/api/canopy-sessions/{child.pk}").status_code == 404
+    refused = ada.get(url)
+    assert refused.status_code == 403 and str(child.pk) not in refused.json()["detail"]
+
+
 # ---- a machine the caller can see and may not manage -------------------------------------------------
 
 def _machine_calls(c, box):
@@ -122,6 +138,10 @@ def test_a_fleet_whose_machine_is_listed_is_refused_by_role(w):  # noqa: F811
     refused = ada.get(url)
     assert refused.status_code == 403
     assert "jj@dimagi.com" in refused.json()["detail"] and "grant_runner_fleet_admin" in refused.json()["detail"]
+    # The address it gives is the one on the machine's row, whoever the fleet is recorded to.
+    RunnerFleet.objects.filter(pk=fleet.pk).update(owner=User.objects.create_user("hid", "hidden@dimagi.com"))
+    assert "hidden@" not in ada.get(url).content.decode()
+    RunnerFleet.objects.filter(pk=fleet.pk).update(owner=w["jj"])
     check = _machine_calls(ada, w["box"])["check"].json()["detail"]
     assert "grant_runner_fleet_admin" in check
     size = ada.put(f"{url}/size", data={"min_members": 1, "max_members": 2}, content_type=JSON)
@@ -139,6 +159,18 @@ def test_started_by_you_says_who_you_is_and_the_info_says_who_started_it(w):  # 
     info = pat_client(w["ada_login"]).get(f"/api/canopy-sessions/{child.pk}/info").json()
     assert info["session"]["started_by_you_is_about"] == "ada@dimagi-ai.com"
     assert info["started_by"] == {"kind": "agent", "name": "Ada", "for_name": "jj@dimagi.com"}
+
+
+def test_whom_an_agent_started_it_for_is_hidden_with_its_turns_words(w):  # noqa: F811
+    """A reader the turn row hides the asker from is not told them by the session either."""
+    child = _managed_child(w)
+    Turn.objects.create(canopy_session=child, agent=w["hal"], origin=Turn.ORIGIN_API, prompt="x", status=Turn.DONE,
+                        idempotency_key=uuid.uuid4().hex, initiator_kind="user", initiator_user=w["ada_login"],
+                        origin_ref={"on_behalf_of": {"user_id": w["jj"].pk}})
+    SessionParticipant.objects.create(session=child, user=w["mate"], role=SessionParticipant.VIEWER)
+    info = pat_client(w["mate"]).get(f"/api/canopy-sessions/{child.pk}/info").json()
+    assert info["turns"][0]["content_hidden"] and info["turns"][0]["initiator"]["on_behalf_of"] is None
+    assert info["started_by"] == {"kind": "agent", "name": "Ada", "for_name": ""}
 
 
 def test_a_check_canopy_started_is_not_said_to_be_its_accountable_persons(w):  # noqa: F811
