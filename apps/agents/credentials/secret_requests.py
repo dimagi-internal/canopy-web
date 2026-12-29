@@ -36,13 +36,13 @@ from django.utils import timezone
 
 from apps.canopy_sessions import access
 from apps.canopy_sessions.models import Message
-from apps.harness import provenance
+from apps.harness import provenance, turn_asker
 from apps.workspaces import links
 from apps.workspaces import services as wsvc
 
 from .. import services
 from ..models import Agent, AgentCredential, AgentSecretRequest
-from . import accounts, delegations, zk
+from . import accounts, delegations, google_mint, zk
 from .zk import ZkError
 from .zk_seal import is_sealed
 
@@ -61,17 +61,26 @@ def is_agent_login(user) -> bool:
     return bool(getattr(user, "is_authenticated", False)) and Agent.objects.filter(user=user).exists()
 
 
-def _declared(agent, name: str) -> str:
+def _declared(agent, name: str, *, visitors: bool = False) -> str:
+    """`name` when the agent declares it, else the refusal. `visitors`: asked in a visitor's chat (`_visitors_chat`),
+    where a lent credential's refusal names no person."""
 
     name = (name or "").strip()
     declared = services.declared_credential_names(agent)
-    if name not in declared and _GITHUB_TOKEN.fullmatch(name):
-        raise RequestError(422, "not_declared", _lent_github(agent, name))
-    if name not in declared and (lent := accounts.delegated_entries(agent).filter(name=name).first()) is not None:
-        by = lent.delegated_by.email if lent.delegated_by_id else "whoever lent it"
-        raise RequestError(422, "not_declared",
-                           f"{name} is not a secret {agent.slug} declares in its vault: it is {by}'s own, lent to it, "
-                           f"and only they can replace it. Ask them to, at {_accounts_page(agent)}")
+    if name not in declared:
+        lent = accounts.delegated_entries(agent).filter(name=name).first()
+        github = _is_github_token(agent, name)
+        if visitors and (github or lent is not None):
+            raise RequestError(409, "contact_chat",
+                               f"this chat is with a visitor, who can't be asked for {agent.slug}'s secrets, and {name} "
+                               f"is a person's own, lent to {agent.slug}. Don't ask for {name} in the conversation, or "
+                               f"say whose it is; tell them it isn't set up yet, and have an admin of {agent.slug} "
+                               f"replace it at {_accounts_page(agent)}")
+        if github:
+            raise RequestError(422, "not_declared", _lent_github(agent, name))
+        if lent is not None:
+            raise RequestError(422, "not_declared",
+                               f"{name} is not a secret {agent.slug} declares in its vault: {_lent_other(agent, lent)}")
     if name not in declared:
         raise RequestError(422, "not_declared",
                            f"{name or '(empty)'} is not a secret {agent.slug} declares in its vault"
@@ -83,26 +92,78 @@ def _declared(agent, name: str) -> str:
     return name
 
 
-#: The names agents give the GitHub token their turns use (its vault entry is `accounts.GITHUB_ENTRY`).
-_GITHUB_TOKEN = re.compile(r"(github|gh)[-_]?(token|pat)", re.IGNORECASE)
+#: The names agents give the GitHub token their turns use (its vault entry is `accounts.GITHUB_ENTRY`), as
+#: `_is_github_token` spells them.
+_GITHUB_TOKEN = re.compile(r"(github|gh)_?((personal_?)?access_?|api_?)?(token|pat)")
+
+
+def _is_github_token(agent, name: str) -> bool:
+    """Is `name` what an agent calls the GitHub token lent to it: a name of `_GITHUB_TOKEN`, alone or after this
+    agent's own (`<AGENT>_GITHUB_TOKEN`). `github` alone could be anything, so it counts while a token is lent."""
+    said = re.sub(r"[-\s]", "_", name.lower()).removeprefix(f"{agent.slug.lower().replace('-', '_')}_")
+    return bool(_GITHUB_TOKEN.fullmatch(said)) or (said == "github" and delegations.github_entry(agent) is not None)
 
 
 def _accounts_page(agent) -> str:
     return links.scoped_url(agent.workspace_id, f"/agents/{agent.slug}/settings/accounts")
 
 
+def _who_lends(agent, lender=None) -> str:
+    """Whom to ask to lend `agent` a credential: `lender` while they may, else its owner, else any admin."""
+    for person in (lender, agent.owner if agent.owner_id else None):
+        if person is not None and person.is_active and agent.is_admin(person):
+            return person.email
+    return f"an admin of {agent.slug}"
+
+
+def _gone(agent, lender) -> str:
+    who = lender.email if lender is not None else "whoever lent it"
+    return f"{who} lent it and is no longer an admin of {agent.slug}, so an admin of {agent.slug} must lend one"
+
+
+def _lent_other(agent, lent) -> str:
+    by = lent.delegated_by if lent.delegated_by_id else None
+    if by is not None and by.is_active and google_mint.may_delegate(agent, by):
+        return f"it is {by.email}'s own, lent to it, and only they can replace it. Ask them to, at {_accounts_page(agent)}"
+    return (f"it is a person's own, lent to it. {_gone(agent, by)}. Ask {_who_lends(agent)} to, at "
+            f"{_accounts_page(agent)}")
+
+
 def _lent_github(agent, name: str) -> str:
     """Why `name` is not a vault secret to ask for, and how the person who lends it replaces it: the exact pages, so
     an agent whose token leaked can pass them on. The same steps when nobody has lent one yet."""
-    lent = delegations.status(agent)
-    lender = lent["lent_by_email"] or lent["owner_email"] or f"an admin of {agent.slug}"
+    entry = delegations.github_entry(agent)
+    lender = entry.delegated_by if entry is not None and entry.delegated_by_id else None
+    to = _who_lends(agent, lender)
+    gone = entry is not None and (lender is None or to != lender.email)
     page = f"{_accounts_page(agent)}#cred-github"
+    # Only its own account can delete a token.
+    old = (f"have {lender.email if lender is not None else 'whoever lent it'} delete the old token on "
+           "https://github.com/settings/personal-access-tokens") if gone else (
+           "on https://github.com/settings/personal-access-tokens delete the old token")
     return (f"{name} is not a secret {agent.slug} declares in its vault: the GitHub token its turns use is a person's "
-            f"own, lent to it, so no request card can fill it. To replace it (at once if it leaked), send {lender} "
-            f"these steps: 1. on https://github.com/settings/personal-access-tokens delete the old token (canopy's "
+            f"own, lent to it, so no request card can fill it. {f'{_gone(agent, lender)}. ' if gone else ''}"
+            f"To replace it (at once if it leaked), send {to} "
+            f"these steps: 1. {old} (canopy's "
             f"form names it \"{delegations.token_name(agent.slug)}\"), which stops it working everywhere; 2. make a "
-            f"new one with this filled-in form: {lent['create_url']} ; 3. paste it at {page} , where it replaces the "
-            "old one")
+            f"new one with this filled-in form: {delegations.create_url(agent)} ; 3. paste it at {page} , where it "
+            "replaces the old one")
+
+
+def _visitors_chat(agent, session, user) -> bool:
+    """Was this asked in a conversation with somebody outside the agent's workspace: a contact's chat or mail, or a
+    chat a guest started. From the parent the headers name, and from the turn the login was issued for."""
+    fields, _ = provenance.parent_fields()
+    served = turn_asker.turn_id_of(getattr(user, turn_asker.CREDENTIAL_ATTR, None))
+    turns = [t for t in (fields.get("parent_turn"), provenance.resolve_turn(served)) if t is not None]
+    if any(t.initiator_contact_id for t in turns):
+        return True
+    for chat in [session, *(t.chat_session for t in turns)]:
+        if chat is None:
+            continue
+        if chat.contact_id or (chat.created_by_id and not wsvc.is_member(chat.created_by, agent.workspace_id)):
+            return True
+    return False
 
 
 def _session_of_caller(agent):
@@ -140,8 +201,8 @@ def create(agent, *, name: str, reason: str, user):
 
     if not (agent.is_admin(user) or agent.is_own_login(user)):
         raise RequestError(403, "forbidden", f"only {agent.slug} itself or its admins may ask for its secrets")
-    name = _declared(agent, name)
     session = _session_of_caller(agent)
+    name = _declared(agent, name, visitors=_visitors_chat(agent, session, user))
     if session is not None and session.contact_id:
         owner = agent.owner.email if agent.owner_id else "its owner"
         raise RequestError(409, "contact_chat",

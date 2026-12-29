@@ -317,17 +317,26 @@ def cannot_write_message(session, user=None) -> str:
                 act_as=_as_the_asker(session, user)).message
 
 
-def _as_the_asker(session, user) -> str:
+def cannot_move_message(session, user=None) -> str:
+    """What someone who may read `session` but not move it to another runner is told; `user` as in
+    `cannot_write_message`."""
+    from apps.canopy_sessions import access  # noqa: PLC0415 — canopy_sessions reads the agents' models
+
+    how = _as_the_asker(session, user, may=access.may_move)
+    return f"you can read this session but not move it{f'. {how}' if how else ''}"
+
+
+def _as_the_asker(session, user, *, may=None) -> str:
     """The act-as-you permission as the way into `session`, for an agent in a running turn of someone who may write
-    there; "" for anyone else. Says what is in the way when a request would be refused now, by the rules that would
-    refuse it (`harness.act_as.ask`)."""
+    there (`may`: who may, `access.can_write` unsaid); "" for anyone else. Says what is in the way when a request
+    would be refused now, by the rules that would refuse it (`harness.act_as.ask`)."""
     from apps.canopy_sessions import access  # noqa: PLC0415 — canopy_sessions reads the agents' models
     from apps.harness import act_as, turn_asker  # noqa: PLC0415 — as above
     from apps.harness.models import ActAsGrant  # noqa: PLC0415 — as above
     from apps.passkeys.models import Passkey  # noqa: PLC0415 — as above
 
     ob = turn_asker.asked_by(user)
-    if ob is None or not access.can_write(ob.user, session):
+    if ob is None or not (may or access.can_write)(ob.user, session):
         return ""
     who = ob.user.email
     if (why := act_as.unreviewed_write_refusal(ob.turn, ActAsGrant.WRITE, person=ob.user, live=True)):

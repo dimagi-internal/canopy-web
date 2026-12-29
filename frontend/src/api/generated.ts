@@ -19311,8 +19311,8 @@ export interface paths {
          *     organisation's tree is left in place and listed in `skipped`.
          *
          *     For whoever administers the runner, owns the fleet (or the fleet's tree for this
-         *     organisation) and may decide routing at the tree's root. 404 for a fleet you
-         *     cannot see; 403 without the rest; 422 when the fleet serves none of the
+         *     organisation) and may decide routing at the tree's root. 404 for a fleet none of
+         *     whose machines you are listed; 403 without the rest; 422 when the fleet serves none of the
          *     organisations the runner serves.
          */
         readonly post: operations["retire_runner_into_fleet"];

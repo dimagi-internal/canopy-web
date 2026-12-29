@@ -168,6 +168,8 @@ def runner_refusal(request: HttpRequest, runner_id, needs: str) -> HttpError:
     if runner is None:
         return HttpError(404, "runner not found")
     what, who = _RUNNER_NEEDS[needs]
+    if runner.owner_id == request.user.pk:
+        return _owner_elsewhere(request, runner)
     owner = runner.owner.email if runner.owner_id else ""
     if not owner:
         return HttpError(403, f"you can see {runner.name} but not {what}: it has no owner, so nobody may")
@@ -184,6 +186,18 @@ def runner_refusal(request: HttpRequest, runner_id, needs: str) -> HttpError:
                         if of_fleet else ""))
     return HttpError(403, f"you can see {runner.name} but not {what}: that takes {who}"
                           f"{', or an admin of its fleet' if of_fleet else ''}. {how}")
+
+
+def _owner_elsewhere(request: HttpRequest, runner: Runner) -> HttpError:
+    """A runner's own owner, refused: they called through the address of a workspace it serves and does not live in
+    (`_runner_visibility_q`). The address that works, or "not found" when none does (they left its workspace)."""
+    if (getattr(request, "workspace_slug", None) and runner.workspace_id
+            and runner.workspace_id in wsvc.user_workspace_slugs(request.user)):
+        return HttpError(403, f"you own {runner.name}, but it belongs to the workspace {runner.workspace_id} and this "
+                              f"address is {request.workspace_slug}'s. Send the same request to "
+                              f"/api/w/{runner.workspace_id}/harness/runners/{runner.pk} (MCP: `workspace` "
+                              f"{runner.workspace_id}, or none)")
+    return HttpError(404, "runner not found")
 
 
 def runner_or_404(

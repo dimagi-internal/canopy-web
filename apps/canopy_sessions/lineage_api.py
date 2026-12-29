@@ -515,6 +515,15 @@ _INTERIM = ("Reply in this conversation with two or three lines, not the report:
             "Leave out everything else: the final report carries every result.")
 
 
+#: The same, while the question of an earlier blocked report has no answer (`blocked.py`): left to "what changed",
+#: the updates after it would drop the one thing the work waits for.
+_INTERIM_WAITING = ("Reply in this conversation with three or four lines, not the report: what changed since the last "
+                    "update; the question that session asked in its earlier BLOCKED report here, which is still "
+                    "waiting for an answer, said again in full with who it waits for (or, if it has been answered here, "
+                    "send the answer to that session and say you did); anything else needed from the person; and a "
+                    "link to that session for the detail. The final report carries every result.")
+
+
 def report_kind(kind: str = "", *, final: bool = True) -> str:
     """The kind a report is: `kind` when given, else `final` or `progress` from `final`."""
     return kind if kind in KINDS else (FINAL if final else PROGRESS)
@@ -528,7 +537,8 @@ _STILL_BLOCKED = ("The work there is NOT finished: the session told you earlier 
 
 
 def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, agent=None,
-                  relayed: bool = False, still_blocked: bool = False, replaces: int = 0) -> str:
+                  relayed: bool = False, still_blocked: bool = False, unanswered: bool = False,
+                  replaces: int = 0) -> str:
     name = (getattr(asker, "get_full_name", lambda: "")() or getattr(asker, "email", "") or "Someone").strip()
     url = links.scoped_url_or_none(child.workspace_id, f"/sessions/{child.pk}") or ""
     where = f" ({url})" if url else ""
@@ -547,8 +557,9 @@ def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, age
     if replaces:
         state += (f" It replaces {replaces} earlier interim update(s) from that session which had not been read here: "
                   "what they said is in that session.")
+    how = _WHOLE if kind != PROGRESS or still_blocked else _INTERIM_WAITING if unanswered else _INTERIM
     return (
-        f"{head}. {who_said} {state} {_INTERIM if kind == PROGRESS and not still_blocked else _WHOLE} "
+        f"{head}. {who_said} {state} {how} "
         "The work stays with that session: do not redo it or take it over here unless someone asks you to. "
         f"{_ASKS}\n\n"
         f"<report from_session=\"{child.pk}\">\n{summary.strip()}\n</report>"
@@ -567,7 +578,8 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     child waits for an answer to a blocked report (`blocked.py`) does not: it goes to the parent as
     still blocked, and the child stays open."""
     kind = report_kind(kind, final=final)
-    still_blocked = kind == FINAL and blocked.is_unanswered(child)
+    unanswered = kind in (FINAL, PROGRESS) and blocked.is_unanswered(child)
+    still_blocked = kind == FINAL and unanswered
     if still_blocked:
         kind = BLOCKED
     final = kind == FINAL
@@ -589,7 +601,7 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
         _message, turn = send_paths.send_from(
             "rest", session=parent,
             text=report_prompt(child, asker, summary, kind=kind, agent=agent, relayed=relayed,
-                               still_blocked=still_blocked, replaces=len(overtaken)),
+                               still_blocked=still_blocked, unanswered=unanswered, replaces=len(overtaken)),
             user=asker, client_id=client_id or f"{REPORT_VIA}-{uuid.uuid4().hex}",
             runner_requirements=(), chat_surface=False, initiator=initiator)
     except send_paths.NotInIt as e:

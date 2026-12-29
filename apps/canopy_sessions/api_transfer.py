@@ -7,6 +7,7 @@ from django.http import Http404, HttpRequest
 from django.shortcuts import get_object_or_404
 from ninja.errors import HttpError
 
+from apps.agents import refusals
 from apps.api.route_gates import gate
 from apps.harness import initiator as who
 
@@ -185,7 +186,7 @@ def transfer_all(request: HttpRequest, payload: TransferAllIn):
                "status": "", "error": "", "turn_id": "", "handoff": None}
         results.append(out)
         if not access.may_move(request.user, session):
-            out.update(status="refused", error="you can read this session but not move it")
+            out.update(status="refused", error=refusals.cannot_move_message(session, request.user))
             continue
         if payload.dry_run:
             cli = payload.cli if payload.cli and payload.cli != session.cli else ""
@@ -243,7 +244,7 @@ def transfer(request: HttpRequest, session_id: uuid.UUID, payload: TransferIn):
     session = _session_or_404(request, session_id)
     # Its writers, or an admin of the box it is on (`access.may_move`).
     if not access.may_move(request.user, session):
-        raise HttpError(403, "you can read this session but not move it")
+        raise HttpError(403, refusals.cannot_move_message(session, request.user))
     runner_value = payload.runner
     if payload.fleet is not None and not runner_value:
         # Onto a runner fleet: its rules pick the machine, never the one it is on.

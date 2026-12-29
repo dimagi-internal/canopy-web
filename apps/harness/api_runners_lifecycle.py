@@ -342,11 +342,13 @@ def retire_runner_into_fleet(request: HttpRequest, runner_id: uuid.UUID, payload
     organisation's tree is left in place and listed in `skipped`.
 
     For whoever administers the runner, owns the fleet (or the fleet's tree for this
-    organisation) and may decide routing at the tree's root. 404 for a fleet you
-    cannot see; 403 without the rest; 422 when the fleet serves none of the
+    organisation) and may decide routing at the tree's root. 404 for a fleet none of
+    whose machines you are listed; 403 without the rest; 422 when the fleet serves none of the
     organisations the runner serves."""
     from apps.canopy_sessions import runner_leave, transcript_read  # noqa: PLC0415 — canopy_sessions imports harness
     from apps.canopy_sessions.models import Session  # noqa: PLC0415 — canopy_sessions imports harness
+
+    from .api_runner_fleets import _fleet_refusal  # noqa: PLC0415 — the fleet routes are registered after these
 
     runner = runner_or_404(request, runner_id, say_who=True)
     fleet = RunnerFleet.objects.select_related("owner").filter(pk=payload.fleet_id).first()
@@ -356,13 +358,13 @@ def retire_runner_into_fleet(request: HttpRequest, runner_id: uuid.UUID, payload
         holder = fleet_retire.holder_for(fleet, runner)
     except fleet_retire.RetireRefusedError as exc:
         if request.user.pk != fleet.owner_id:
-            raise HttpError(404, "fleet not found") from exc
+            raise _fleet_refusal(request, fleet.pk, retire=True) from exc
         raise HttpError(422, str(exc)) from exc
     why = fleet_retire.may_retire(request.user, runner, fleet, holder)
     if why:
         if request.user.pk not in {fleet.owner_id, getattr(holder, "owner_id", None)} and not (
                 isinstance(holder, RunnerFleetTree) and fleets.is_tree_admin(request.user, holder)):
-            raise HttpError(404, "fleet not found")
+            raise _fleet_refusal(request, fleet.pk, retire=True)
         raise HttpError(403, why)
     try:
         plan = fleet_retire.plan(runner, fleet)

@@ -130,7 +130,7 @@ def _own_fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFleet:
 
 
 def _fleet_refusal(request: HttpRequest, fleet_id: uuid.UUID, *, owner_only: bool = False,
-                   charter: bool = False) -> HttpError:
+                   charter: bool = False, retire: bool = False) -> HttpError:
     """Why this caller may not have a fleet. One with a machine their runner list shows them (each row names its
     fleet and its fleet's id) is a 403 saying who may; any other is "not found", as one that does not exist."""
     machine = listed_runners(request, Runner.objects.filter(fleet_id=fleet_id)
@@ -140,11 +140,15 @@ def _fleet_refusal(request: HttpRequest, fleet_id: uuid.UUID, *, owner_only: boo
     # Named as their list names it: another organisation's tree has its own name for it, and is not told whose it is.
     name = machine_names.fleet_name(machine)
     # The address is the one on the machine's row, never one they are not already given.
-    named = machine.fleet_tree_id is None and machine.owner_id is not None
+    # Nor their own, when the machine is theirs and the fleet is not: they are not who to ask.
+    named = machine.fleet_tree_id is None and machine.owner_id not in (None, request.user.pk)
     who = f"its owner ({machine.owner.email})" if named else "its owner"
     if charter:
         return HttpError(403, f"you can see machines of the fleet {name} but not its approvals: they are for {who}, "
                               "or whoever manages runners at the top of an organisation it serves. Ask one of them")
+    if retire:
+        return HttpError(403, f"you can see machines of the fleet {name} but not retire a runner into it: that takes "
+                              f"{who}, or whoever looks after its share for the runner's organisation. Ask them to do it")
     if owner_only:
         return HttpError(403, f"you can see machines of the fleet {name} but not do this to it: only {who} may. "
                               "Ask them to do it")

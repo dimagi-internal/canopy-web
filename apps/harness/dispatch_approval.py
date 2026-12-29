@@ -71,30 +71,40 @@ def check(request, payload, agent) -> dict | None:
     if payload.origin == Turn.ORIGIN_EMAIL:
         raise HttpError(422, "approved cannot be carried on an email turn")
     from . import turn_asker  # noqa: PLC0415 — turn_asker -> turn_agent_tokens -> services
-    from .caller_context import is_verified  # noqa: PLC0415 — caller_context reads this module for the envelope
 
     ob = turn_asker.of(request.user)
     if ob is None:
-        raise HttpError(403, f"approved is refused: {_why_nobody(request)}")
+        raise HttpError(403, f"approved is refused: {_why_nobody(request, agent)}")
+    may_auto, why = _covers(ob, agent)
+    if why:
+        raise HttpError(403, f"approved is refused: {why}")
+    turn_asker.note(ob, f"carry {ob.user.email}'s approval into {agent.slug}'s turn: {scope}")
+    return record(ob.user, parent_turn=ob.turn.pk, dispatched_by=ob.agent.slug, scope=scope, auto=may_auto)
+
+
+def _covers(ob, agent) -> tuple[bool, str]:
+    """(may grant auto, "") when the yes of the person `ob` works for carries into a turn of `agent`, else
+    (False, the one condition that failed)."""
+    from .caller_context import is_verified  # noqa: PLC0415 — caller_context reads this module for the envelope
+
     parent = ob.turn
     if given_in_conversation(of_turn(parent)):
-        raise HttpError(403, (
-            f"approved is refused: {ob.user.email} gave the yes this turn carries in a conversation with another "
-            "agent, so it covers this turn's own work and goes no further. Dispatch without it, or ask them"))
+        return False, (
+            f"{ob.user.email} gave the yes this turn carries in a conversation with another "
+            "agent, so it covers this turn's own work and goes no further. Dispatch without it, or ask them")
     if (parent.initiator_kind != who.USER or parent.initiator_user_id != ob.user.pk
             or not is_verified(parent)):
-        raise HttpError(403, (
-            f"approved is refused: {ob.user.email} did not ask in the turn this login serves (it "
+        return False, (
+            f"{ob.user.email} did not ask in the turn this login serves (it "
             "was itself dispatched for them), so their yes was not given here. Only the turn the "
-            "person spoke in can carry it"))
+            "person spoke in can carry it")
     may_auto, own_yes = standing(agent, ob.user)
     if not own_yes:
-        raise HttpError(403, (
-            f"approved is refused: {ob.user.email}'s yes does not approve {agent.slug}'s outbound "
+        return False, (
+            f"{ob.user.email}'s yes does not approve {agent.slug}'s outbound "
             f"actions — that takes {agent.slug}'s owner or an admin, or an editor whose line is "
-            "not manual-only. Dispatch without it, or file an `agent.outbound` approval"))
-    turn_asker.note(ob, f"carry {ob.user.email}'s approval into {agent.slug}'s turn: {scope}")
-    return record(ob.user, parent_turn=parent.pk, dispatched_by=ob.agent.slug, scope=scope, auto=may_auto)
+            "not manual-only. Dispatch without it, or file an `agent.outbound` approval")
+    return may_auto, ""
 
 
 #: The way on when no login or turn of this work can carry a yes.
@@ -104,8 +114,8 @@ _ASK_THEM = ("Dispatch without `approved`, and have the person approve the outbo
 _NOBODY = {
     "not_a_turn_login": (
         "this request came on a stored token or another login, not the one canopy-web issued for the turn the person "
-        "spoke in. Send the same dispatch from inside that turn, on its own login: `canopy turn login-check` says "
-        "which login this session has"),
+        "spoke in. Send the same dispatch from inside that turn, on its own login: `canopy whoami` says which "
+        "login this session has"),
     "lower_role": ("this request asked to run in a lower role (acts_as), which carries nobody's yes. Send the same "
                    "dispatch without acts_as"),
     "turn_over": ("the turn this login serves is no longer running, so its person's yes went with it. Send the same "
@@ -119,18 +129,35 @@ _NOBODY = {
 }
 
 
-def _why_nobody(request) -> str:
+#: What the canopy tools (MCP) cannot do and the command line can, for the same login.
+_BY_COMMAND = "`canopy agent dispatch --slug {slug} --approved \"...\"`"
+
+
+def _why_nobody(request, agent) -> str:
     """Which one condition kept this request from being made for a person, and what would work."""
     from . import turn_asker  # noqa: PLC0415 — as `check`
 
     user = request.user
     cred = getattr(request, "auth_credential", None) or getattr(user, turn_asker.CREDENTIAL_ATTR, None)
+    by_mcp = bool(getattr(request, "via_mcp", False))
+    command = _BY_COMMAND.format(slug=agent.slug)
     try:
-        turn_asker.check(user, cred, session_login_live=True)
+        ob = turn_asker.check(user, cred, session_login_live=True)
     except turn_asker.Refused as exc:
-        if exc.code in _NOBODY:
-            return _NOBODY[exc.code]
-    return f"canopy-web could not tell which person this request is made for. {_ASK_THEM}"
+        why = _NOBODY.get(exc.code)
+        if why is None:
+            return f"canopy-web could not tell which person this request is made for. {_ASK_THEM}"
+        # Sent again through these tools it would be refused again, for the door.
+        return f"{why}. Send it with the command line ({command}): these tools cannot carry a yes" \
+            if by_mcp and _ASK_THEM not in why else why
+    # The login is fine, so what refused it is the door: MCP notes the login and attaches nobody. Said only of a yes
+    # the command line would take.
+    _, why = _covers(ob, agent)
+    return why or (
+        "the canopy tools (MCP) cannot carry a person's yes, whichever login they use; sending this again here is "
+        f"refused again. Send the same dispatch from this turn with the canopy command line: {command}. Without a "
+        "shell, file an approval request instead (`file_approval`, kind `agent.run_turns`, `for_email` them) whose "
+        "prompt is this brief: they press Approve and it starts in their name")
 
 
 def record(person, *, parent_turn, dispatched_by: str, scope: str, auto: bool, given: str = "") -> dict:

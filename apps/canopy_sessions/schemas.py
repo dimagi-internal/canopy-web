@@ -1140,11 +1140,12 @@ class SessionClosingOut(Schema):
 
 class StartedByOut(Schema):
     """Who started a session, the same for every reader (`SessionOut.started_by_you` is about the reader)."""
-    #: person | agent | visitor | canopy (a schedule, an alarm, a readiness check: nobody asked) | unknown.
+    #: person | agent | visitor | canopy (a schedule, an alarm, a readiness check: nobody asked, or who pressed
+    #: Run now is in a record this reader may not see) | unknown. An agent signed in as a person is `agent`.
     kind: str = "unknown"
-    #: Their name; "" for canopy, or when nobody is recorded.
+    #: Their name; "" for canopy, when nobody is recorded, or when this reader may not see which agent.
     name: str = ""
-    #: Whom an agent was working for, or who set up what canopy started. They did not start it.
+    #: Whom an agent was working for or signed in as, or who set up the schedule that ran. They did not start it.
     for_name: str = ""
 
 
