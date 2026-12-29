@@ -817,3 +817,31 @@ def test_judging_a_closed_account_never_opens_it_for_the_rest_of_the_request(wor
     alice = world["alice"]
     alice.is_active = False
     assert authority.as_if_open(alice).is_active and alice.is_active is False
+
+
+def test_a_closed_account_decides_nothing_from_a_message_it_still_has(world, pushes):
+    card = file(world)
+    get_user_model().objects.filter(pk=world["admin"].pk).update(is_active=False)
+    world["admin"].refresh_from_db()
+    for decision in ("approve", "decline"):
+        with pytest.raises(services.ApprovalError, match="account is closed"):
+            services.decide(card["id"], world["admin"], decision, via="slack")
+    assert ApprovalRequest.objects.get(pk=card["id"]).status == "pending"
+    assert not WorkspaceMembership.objects.filter(user=world["wouter"], workspace=world["connect"]).exists()
+
+
+def test_many_waiting_role_changes_do_not_keep_another_kind_from_closing(world, pushes, monkeypatch):
+    wsvc.ensure_member(world["connect"], world["viewer"], WorkspaceMembership.VIEWER)
+    role = {"kind": "workspace.member.set_role", "params": {"workspace": "connect", "email": "vic@dimagi.com",
+                                                             "role": "editor"}}
+    site = kinds.get("workspace.host_site.connect")
+    first = ApprovalRequest.objects.get(pk=file(world, role)["id"])
+    old = ApprovalRequest.objects.create(workspace=world["connect"], kind=site.slug, title="x", params={
+        "workspace": "connect", "name": "s", "jwks_url": "https://s.example/keys"}, expires_at=first.expires_at)
+    monkeypatch.setattr(type(site), "lapsed", lambda self, p: "it is there already")
+    ApprovalRequest.objects.bulk_create([ApprovalRequest(
+        workspace=world["connect"], kind=first.kind, params=first.params, title="x", expires_at=first.expires_at)
+        for _ in range(101)])
+    services.expire_due()
+    old.refresh_from_db()
+    assert old.status == "expired"

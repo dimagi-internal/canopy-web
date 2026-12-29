@@ -136,6 +136,8 @@ def decide(request_id: int, user, decision: str, *, comment: str = "", via: str 
         raise ApprovalError("decision must be approve or decline", 422)
     if not getattr(user, "is_authenticated", False):
         raise ApprovalError("sign in to decide this", 401)
+    if not user.is_active:  # a button in a message sent before the account was closed still names it
+        raise ApprovalError("Your canopy account is closed, so you can't decide this.", 403)
     settle(request_id)  # one past its time, or that lapsed, closes here, whoever presses what
     with transaction.atomic():
         req = ApprovalRequest.objects.select_for_update(of=("self",)).select_related("workspace").filter(
@@ -309,10 +311,11 @@ def expire_due(now=None) -> int:
         ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, expires_at__lte=now)
         .values_list("pk", flat=True)[:100])
     lapsing = [k.slug for k in kinds.all_kinds() if type(k).lapsed is not kinds.Kind.lapsed]
-    for r in ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, kind__in=lapsing).exclude(pk__in=due)[:100]:
-        why = _lapsed(r)
-        if why is not None:
-            due[r.pk] = why
+    for slug in lapsing:  # each kind its own share, so many of one never keep another's from being looked at
+        for r in ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING, kind=slug).exclude(pk__in=due)[:100]:
+            why = _lapsed(r)
+            if why is not None:
+                due[r.pk] = why
     for pk, why in due.items():
         with transaction.atomic():
             req = ApprovalRequest.objects.select_for_update(of=("self",)).filter(
