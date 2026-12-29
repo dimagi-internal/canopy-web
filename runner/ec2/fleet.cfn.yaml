@@ -105,6 +105,20 @@ Parameters:
     Type: String
     AllowedValues: ['']
     Default: ''
+  # runner.cfn.yaml's UserData, which a member boots with, names these three; '' leaves
+  # the first two to what canopy-web says for the fleet, and nothing reads the third.
+  RunnerSharedEnv:
+    Type: String
+    AllowedValues: ['', '1']
+    Default: ''
+  RunnerTurnUsers:
+    Type: String
+    AllowedValues: ['', '1']
+    Default: ''
+  RunnerTurnUsersAgents:
+    Type: String
+    AllowedPattern: '^[a-z0-9,-]*$'
+    Default: ''
   RunnerSeedSecret:
     Type: String
     Default: canopy/cloud-runner/runner-seed
