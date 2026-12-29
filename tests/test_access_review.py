@@ -218,6 +218,9 @@ def test_a_route_that_moves_and_is_renamed_keeps_its_gate_or_is_a_change():
     # The gate of a route that another one took over by its own method says nothing of the one left:
     ("@r.get('/')\n@gate('self')\ndef a(request): ...\n@r.post('/')\n@gate('own')\ndef b(request): ...\n",
      "@r.get('/')\n@gate('self')\ndef c(request): ...\n@r.put('/')\n@gate('self')\ndef d(request): ...\n", ["d"]),
+    # Two gates left the path: which of them this one had is not known.
+    ("@r.delete('/')\n@gate('own')\ndef a(request): ...\n@r.post('/')\n@gate('self')\ndef b(request): ...\n",
+     "@r.put('/')\n@gate('self')\ndef c(request): ...\n", ["c"]),
     # A new route beside those that stay replaces none:
     ("@r.get('/')\n@gate('self')\ndef a(request): ...\n",
      "@r.get('/')\n@gate('self')\ndef a(request): ...\n@r.put('/')\n@gate('agent.work')\ndef b(request): ...\n", []),
@@ -242,6 +245,10 @@ LABELS = "apps/things/labels.py"
     ("from .labels import OWN\n", "@gate(OWN)", "BASE = {}\nOWN = BASE\n"),
     ("from .labels import OWN\n", "@gate(OWN)", "if A:\n    OWN = {}\nelse:\n    OWN = 'self'\n"),
     ("from .labels import OWN\n", "@gate(OWN)", "OWN, OTHER = {}, 'self'\n"),
+    ("from . import labels\nla = labels\n", "@gate(la.OWN)", "OWN = {}\n"),
+    ("from .labels import STEP\n", "@gate('own', step_up=STEP)", "STEP = {}\n"),
+    ("from .labels import OWN\n", "@gate(OWN)", "for OWN in ({},):\n    pass\n"),
+    ("from .labels import OWN\n", "@gate(OWN)", "match A:\n    case 1:\n        OWN = {}\n"),
     ("from .labels import *\n", "@gate(OWN)", "OWN = {}\n"),
     ("def own(view):\n    from .labels import OWN\n    return gate(OWN)(view)\n", "@own", "OWN = {}\n"),
     ("from .labels import Labels\n", "@gate(Labels.OWN)", "class Labels:\n    OWN = {}\n"),
@@ -254,12 +261,26 @@ def test_a_gate_named_in_another_file_changes_with_it(head, gate, labels):
     assert _changed(there, {**there, LABELS: labels.format("'own'") + "OTHERS = 1\n"}) == []
 
 
+@pytest.mark.parametrize("before,after", [
+    ("if A:\n    OWN = 'own'\nelse:\n    OWN = 'self'\n", "if not A:\n    OWN = 'own'\nelse:\n    OWN = 'self'\n"),
+    ("if A:\n    OWN = 'own'\nelse:\n    OWN = 'self'\n", "if A:\n    OWN = 'self'\nelse:\n    OWN = 'own'\n"),
+    ("OWN = 'own'\nOWN = 'self'\n", "OWN = 'self'\nOWN = 'own'\n"),
+    ("from .a import gate\nOWN = 1\n", "from .b import gate\nOWN = 1\n"),
+    ("def f():\n    OWN = 'own'\n", "def f():\n    OWN = 'self'\n"),
+])
+def test_when_and_in_what_order_a_gates_name_is_bound_counts(before, after):
+    path, view = "apps/things/api.py", "@r.get('/')\n@gate(OWN)\ndef v(request): ...\n"
+    assert _changed({path: before + view}, {path: after + view}) == [f"{path}: @gate of v"]
+
+
 def test_a_gate_named_in_a_file_that_is_not_the_only_one_to_change_is_looked_for(tmp_path, monkeypatch):
     """git names only the changed file: the views whose gate it decides are found from there."""
     view = "from .names import OWN\n@r.get('/')\n@gate(\n    OWN,\n)\ndef v(request): ...\n"
     git = _git_in(tmp_path)
     git("init", "-qb", "main")
     for path, text in {"apps/things/api.py": view, "apps/things/names.py": "from .labels import OWN\n", LABELS: "OWN = 'own'\n",
+                       "apps/things/b.py": "from .labels import OWN\n@api.r.get('/b')\n@gate('self', kind='x', *OWN)\ndef x(request): ...\n",
+                       "apps/api/route_gates.py": "from apps.things.labels import OWN\nHAND_TOOL_GATES = {'t': ((OWN,), 'read')}\n",
                        "apps/things/plain.py": "@r.get('/a')\n@gate('own')\ndef w(request): ...\n"}.items():
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(text)
@@ -268,7 +289,8 @@ def test_a_gate_named_in_a_file_that_is_not_the_only_one_to_change_is_looked_for
     (tmp_path / LABELS).write_text("OWN = 'agent.work'\n")
     git("commit", "-qam", "after")
     monkeypatch.setattr(ar, "ROOT", tmp_path)
-    assert list(ar.between("HEAD^", "HEAD")) == ["apps/things/api.py: @gate of v"]
+    assert list(ar.between("HEAD^", "HEAD")) == [
+        "apps/api/route_gates.py: @gate of tool t", "apps/things/api.py: @gate of v", "apps/things/b.py: @gate of x"]
 
 
 @pytest.mark.parametrize("before,after,found", [
@@ -279,6 +301,7 @@ def test_a_gate_named_in_a_file_that_is_not_the_only_one_to_change_is_looked_for
     ("PORT = REQUIRE_AUTH = True\n", "PORT = REQUIRE_AUTH = False\n", ["REQUIRE_AUTH"]),
     ("MIDDLEWARE, PORT = ['apps.common.middleware.LoginRequiredMiddleware'], 1\n", "MIDDLEWARE, PORT = [], 1\n", ["MIDDLEWARE"]),
     ("", "from .loose import REQUIRE_AUTH\n", ["REQUIRE_AUTH"]),
+    ("REQUIRE_AUTH, DEBUG = DEBUG, REQUIRE_AUTH\n", "REQUIRE_AUTH = DEBUG\nDEBUG = REQUIRE_AUTH\n", ["DEBUG", "REQUIRE_AUTH"]),
     ("REQUIRE_AUTH, PORT = True, 1\n", "REQUIRE_AUTH, PORT = True, 2\n", []),
     ("REQUIRE_AUTH, PORT = True, 1\n", "REQUIRE_AUTH = True\nPORT = 1\n", []),
 ])
@@ -308,6 +331,14 @@ def _group(rules: str, kind: str = "SecurityGroup", rest: str = "") -> str:
     (_group("GroupSet: [a]", "NetworkInterface"), _group("GroupSet: [b]", "NetworkInterface"), ["GroupSet"]),
     # Which group a machine wears decides as much as what the group says:
     (_group("SecurityGroupIds: [!Ref A]", "Instance"), _group("SecurityGroupIds: [!Ref B]", "Instance"), ["SecurityGroupIds"]),
+    # A condition that names another, and a mapping whose keys YAML reads as numbers and as text:
+    *((f"Conditions: {{ M: !Not [!Condition N], N: !Equals [a, {x}] }}\n" + _group("SecurityGroupIngress: !If [M, [a], []]"),
+       "Conditions: { M: !Not [!Condition N], N: !Equals [a, c] }\n" + _group("SecurityGroupIngress: !If [M, [a], []]"), found)
+      for x, found in (("b", ["G"]), ("c", []))),
+    ("Mappings: { M: { 123456789012: { c: a }, default: { c: b } } }\n" + _group("SecurityGroupIngress: [!FindInMap [M, a, c]]"),
+     "Mappings: { M: { 123456789012: { c: b }, default: { c: b } } }\n" + _group("SecurityGroupIngress: [!FindInMap [M, a, c]]"), ["G"]),
+    ("Parameters: { G2: { Description: a } }\n" + _group("SecurityGroupIngress: [{ CidrIp: a, Description: a }]"),
+     "Parameters: { SecurityGroupIds: { Description: b } }\n" + _group("SecurityGroupIngress: [{ CidrIp: a, Description: b }]"), []),
     # What a group is called lets nobody in:
     (_group("VpcId: a, Tags: [{ Key: a }], GroupDescription: a"), _group("VpcId: a, Tags: [{ Key: b }], GroupDescription: b"), []),
 ])
@@ -321,7 +352,7 @@ def test_who_reaches_a_machine_is_a_rule_of_its_template(before, after, found):
         "_the_person_themself", "_owner_as_themself", "_superuser", "_machine_may_not", "_kind_gate", "_need", "_need_rights",
         "_need_full", "_need_on_thread", "_owned_or_404", "_own_or_404", "_own_runner", "_own_domain", "_owner_of", "creating_owner",
         "runner_or_404", "runner_admin_or_404", "_list_admin_or_404", "_member_or_404", "_session_or_404", "turn_or_404",
-        "_workspace_or_404", "_fleet_or_404", "_writer", "_slot_writer", "_ws_for_write", "usable_agents", "_usable_domain",
+        "_workspace_or_404", "_fleet_or_404", "_tree_or_404", "_get_for_write", "_writer", "_slot_writer", "_ws_for_write", "usable_agents", "_usable_domain",
         "admits_runner", "_managed", "_manages_project", "_refuse_outsiders")),
     *((n, False) for n in (
         "needs_words", "need_sync", "owner_label", "own_words", "record_gate", "_label_or_404", "_run_or_404", "rewriter",

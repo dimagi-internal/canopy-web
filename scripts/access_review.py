@@ -49,7 +49,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,6 +99,7 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/agents/services/projects.py": ("project_read_q", "task_read_q", "shared_with_q"),
     "apps/agents/api_vaults.py": ("_vault", "_member_of", "_member_vault"),
     "apps/agents/api_test_people.py": ("_workspace",),
+    "apps/agents/api_fleet.py": ("_people_to_change",),
     "apps/agents/api_kb.py": ("_steward",),
     "apps/agents/api_login_requests.py": ("_mine",),
     "apps/agent_runs/api.py": ("_store_for",),
@@ -115,6 +116,7 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/harness/runner_queries.py": (
         "runner_read_q", "_runner_owned_q", "_runners_serving_q", "listed_runners", "machine_runners"),
     "apps/harness/api_session_sync.py": ("_held_agent",),
+    "apps/harness/dispatch_approval.py": ("check",),
     "apps/harness/schedule_services.py": ("_check_person_behind", "_creator"),
     "apps/harness/turn_asker.py": EVERYTHING,
     "apps/harness/turn_gates.py": EVERYTHING,
@@ -147,7 +149,9 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/contacts/contact_hcp_api.py": ("_from_canopys_frame", "_spend_proof", "_person", "_session"),
     "apps/contacts/people_api.py": ("_workspace", "_my_session"),
     "apps/mail/caller_thread.py": EVERYTHING,
-    "apps/mail/api.py": ("_thread",),
+    "apps/mail/api.py": ("_thread", "_set_sign_in", "_check_scoped_recipients"),
+    "apps/mail/job_mail_api.py": ("_holder",),
+    "apps/connections/api_turns.py": ("_turn_agent",),
     "apps/meetings/api.py": ("_actor",),
     "apps/products/api.py": ("_product",),
     "apps/runs/api.py": ("_workspace_slugs",),
@@ -171,6 +175,7 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/workspace_apps/scope.py": EVERYTHING,
     "apps/workspace_apps/api.py": ("_installation", "_keyed_app", "_public", "_space"),
     "apps/workspace_apps/api_email.py": ("_maintained",),
+    "apps/workspace_apps/api_embed.py": ("_site_token",),
     "apps/brain/actor.py": EVERYTHING,
     "apps/brain/person.py": EVERYTHING,
     "apps/brain/knowledge/visibility.py": EVERYTHING,
@@ -206,9 +211,9 @@ RULE_NAME = re.compile(r"_*(?:" + "|".join((
     r"(?:agent|runner|project|capability|canopy|vault|workspace)_admin",
     r"authority", r"authorize", r"authenticate(?:_\w+)?", r"has_(?:\w+_)?(?:access|permission)",
     r"(?:\w+_)?(?:owner|admin|editor|writer)_slugs", r"\w+_or_403", r"own_\w+_or_404",
-    r"(?:\w+_)?(?:session|turn|runner|agent|fleet|workspace|member|admin|own|owned)_or_404",
+    r"(?:\w+_)?(?:session|turn|runner|agent|fleet|workspace|member|admin|own|owned|tree|thread|theirs|key|attachment|review)_or_404",
     r"\w*themself", r"superuser", r"\w+_may_not", r"(?:kind|change)_gate", r"need(?:_(?:rights|full|on_thread))?",
-    r"own(?:ed)?_(?:runner|domain)", r"owner_of", r"creating_owner", r"(?:slot_|check_)?writer", r"ws_for_write",
+    r"own(?:ed)?_(?:runner|domain)", r"owner_of", r"creating_owner", r"(?:slot_|check_)?writer", r"(?:\w+_)?for_write",
     r"usable_(?:agents?|domains?|q)", r"admits_\w+", r"managed|managing|manages(?:_\w+)?", r"refuse_outsiders",
     r"\w+_or_superuser", r"\w+_unless_(?:\w+_)?(?:superuser|admin|owner|member|operator)",
 )) + ")")
@@ -272,49 +277,61 @@ def _routes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.Call]:
 
 def _assigned(node: ast.Assign | ast.AnnAssign | ast.AugAssign) -> list[tuple[str, ast.stmt]]:
     """Each name an assignment sets, with the assignment of it alone where that can be told: `A, B = x, y` is two."""
+    def names(target: ast.expr) -> list[str]:
+        target = target.value if isinstance(target, ast.Starred) else target
+        return [n for t in target.elts for n in names(t)] if isinstance(target, (ast.Tuple, ast.List)) and target.elts else [
+            ast.unparse(target)]
+
     def split(target: ast.expr, value: ast.expr) -> list[tuple[str, ast.stmt]]:
-        alone = ast.copy_location(ast.Assign([target], value), node)
-        if not isinstance(target, (ast.Tuple, ast.List)):
-            return [(ast.unparse(target), alone)]
-        ones = getattr(value, "elts", ())
-        if len(ones) == len(target.elts) and not any(isinstance(e, ast.Starred) for e in (*ones, *target.elts)):
-            return [pair for t, v in zip(target.elts, ones, strict=True) for pair in split(t, v)]
-        return [(name, alone) for t in target.elts for name, _ in split(getattr(t, "value", t) if isinstance(t, ast.Starred) else t, value)]
+        to, ones = getattr(target, "elts", ()), getattr(value, "elts", ())
+        used = {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
+        if isinstance(target, (ast.Tuple, ast.List)) and to and len(to) == len(ones) and not used & {
+                n.id for n in ast.walk(target) if isinstance(n, ast.Name)} and not any(
+                isinstance(e, ast.Starred) for e in (*to, *ones)):
+            return [pair for t, v in zip(to, ones, strict=True) for pair in split(t, v)]
+        whole = ast.copy_location(ast.Assign([target], value), node)
+        return [(name, whole) for name in names(target)]
 
     return [pair for t in node.targets for pair in split(t, node.value)] if isinstance(node, ast.Assign) else [
         (ast.unparse(node.target), node)]
 
 
 def _bound(tree: ast.Module) -> dict[str, list[ast.stmt]]:
-    """name -> the statements at the top of a file, or under an `if` or a `try` there, that bind it or add to it, and the
-    imports inside its functions."""
-    found: dict[str, list[ast.stmt]] = {}
+    """name -> the statements at the top of a file that bind it or add to it, under an `if` or a `try` there with all of
+    that; of a name only bound inside a function or a class, those."""
+    def visit(body: list[ast.stmt]) -> tuple[dict[str, list[ast.stmt]], dict[str, list[ast.stmt]]]:
+        found: dict[str, list[ast.stmt]] = {}
+        within: dict[str, list[ast.stmt]] = {}
 
-    def imports(n: ast.AST) -> list[tuple[str, ast.stmt]]:
-        return [((a.asname or a.name).partition(".")[0], n) for a in n.names] if isinstance(
-            n, (ast.Import, ast.ImportFrom)) else []
+        def add(to: dict[str, list[ast.stmt]], more: dict[str, list[ast.stmt]]) -> None:
+            for name, nodes in more.items():
+                to.setdefault(name, []).extend(nodes)
 
-    def visit(body: list[ast.stmt]) -> None:
         for n in body:
-            pairs: list[tuple[str, ast.stmt]] = []
             if isinstance(n, (ast.Import, ast.ImportFrom)):
-                pairs = imports(n)
+                names = [((a.asname or a.name).partition(".")[0], n) for a in n.names]
             elif isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
-                pairs = [(re.match(r"\w*", name)[0], one) for name, one in _assigned(n)]
+                names = [(re.match(r"\w*", name)[0], one) for name, one in _assigned(n)]
             elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                pairs = [(n.name, n), *(pair for inner in ast.walk(n) for pair in imports(inner))]
+                names = [(n.name, n)]
+                for inside in visit(n.body):
+                    add(within, inside)
             elif isinstance(n, ast.Expr):  # `OWN.append(…)`
-                pairs = [(re.match(r"\w*", ast.unparse(n))[0], n)]
+                names = [(re.match(r"\w*", ast.unparse(n))[0], n)]
             else:
-                for inner in ("body", "orelse", "finalbody"):
-                    visit(getattr(n, inner, None) or [])
-                for handler in getattr(n, "handlers", ()):
-                    visit(handler.body)
-            for name, one in pairs:
-                found.setdefault(name, []).append(one)
+                parts = [getattr(n, part, None) or [] for part in ("body", "orelse", "finalbody")]
+                parts += [part.body for part in (*getattr(n, "handlers", ()), *getattr(n, "cases", ()))]
+                names = [(t.id, n) for t in ast.walk(getattr(n, "target", ast.Pass())) if isinstance(t, ast.Name)]
+                for there, inside in map(visit, parts):
+                    add(found, there)
+                    add(within, inside)
+                    names += [(name, n) for name in there]  # when, too
+            for name, one in names:
+                add(found, {name: [one]})
+        return found, within
 
-    visit(_without_words(tree).body)
-    return found
+    found, within = visit(_without_words(tree).body)
+    return within | found
 
 
 @functools.lru_cache(maxsize=256)
@@ -333,8 +350,8 @@ def _asked(node: ast.AST) -> set[tuple[str, ...]]:
 
 def _means(nodes: list[ast.expr], path: str, source: str, read: Read) -> list[str]:
     """What the names in a gate are bound to, and the names in that, through the imports of this repository's files."""
-    out, seen = set(), set()
-    todo = [(path, name) for n in nodes for name in _asked(n)]
+    out, seen = [], set()
+    todo: list[tuple[str, tuple[str, ...]]] = [(path, name) for n in nodes for name in _asked(n)]
 
     def module(parts: list[str]) -> str:
         there = ["/".join(parts) + end for end in (".py", "/__init__.py")] if parts[:1] == ["apps"] else []
@@ -342,12 +359,15 @@ def _means(nodes: list[ast.expr], path: str, source: str, read: Read) -> list[st
 
     while todo:
         where, name = todo.pop()
-        if (where, name) in seen or name == ("gate",):  # the marker itself is no gate
+        if (where, name) in seen:
             continue
         seen.add((where, name))
         bound = _bound_in(source if where == path else read(where))
-        for n in bound.get(name[0]) or bound.get("*", ()):
-            out.add(ast.unparse(n))
+        nodes = bound.get(name[0]) or bound.get("*", [])
+        out.append("\n".join(map(ast.unparse, nodes)))  # in their order: the last one holds
+        for n in nodes:
+            if name == ("gate",):  # what the marker itself does is no gate's
+                continue
             if isinstance(n, ast.Import):
                 for a in n.names:
                     parts = a.name.split(".")
@@ -365,7 +385,9 @@ def _means(nodes: list[ast.expr], path: str, source: str, read: Read) -> list[st
                         todo.append((there, name[1:]))
             else:
                 todo += [(where, inner) for inner in _asked(n)]
-    return sorted(out)
+                if isinstance(n, ast.Assign) and name[1:]:  # `l = labels`, for `l.OWN`
+                    todo += [(where, (*inner, *name[1:])) for inner in _asked(n.value)]
+    return sorted(set(out))
 
 
 def _gate(node: ast.FunctionDef | ast.AsyncFunctionDef, means: Callable[[list[ast.expr]], list[str]]) -> str:
@@ -378,7 +400,8 @@ def _gate(node: ast.FunctionDef | ast.AsyncFunctionDef, means: Callable[[list[as
         steps = any(k.arg == "step_up" and getattr(k.value, "value", None) is True for k in d.keywords)
         said.append(f"{sorted(ast.unparse(a) for a in d.args)} step_up={steps}")
     if routes and not (gates and all(isinstance(a, ast.Constant) for d in gates for a in d.args)
-                       and all(k.arg for d in gates for k in d.keywords)):
+                       and all(k.arg and (k.arg != "step_up" or isinstance(k.value, ast.Constant))
+                               for d in gates for k in d.keywords)):
         others = [d for d in node.decorator_list if d not in routes]
         said = [UNREAD, *map(ast.unparse, others), *means(others)]
     said += sorted({f"auth={ast.unparse(k.value)}" for d in routes for k in d.keywords if k.arg == "auth"})
@@ -451,29 +474,48 @@ def _deployed_rules(path: str, source: str) -> dict[str, str]:
     parameters = template.get("Parameters") or {}
     chosen = {name: value for part in ("Conditions", "Mappings") for name, value in (template.get(part) or {}).items()}
 
+    def said(value: object) -> str:
+        return json.dumps(_plain(value), sort_keys=True, default=str)
+
     def add(name: str, value: object) -> None:
-        code = json.dumps(value, sort_keys=True, default=str)
-        code += "".join(json.dumps({c: chosen[c]}, sort_keys=True, default=str) for c in sorted(chosen) if f'"{c}"' in code)
-        named = {p: parameters[p].get("Default") for p in sorted(parameters) if re.search(rf"\b{p}\b", code)}
-        found[name] = found.get(name, "") + code + (json.dumps(named, default=str) if named else "")
+        code, more = said(value), True
+        named: dict[str, object] = {}
+        while more:  # a condition names others
+            more = {c: chosen[c] for c in sorted(chosen.keys() - named.keys()) if f'"{c}"' in code}
+            named |= more
+            code += said(more) if more else ""
+        defaults = {p: (parameters[p] or {}).get("Default") for p in sorted(parameters) if re.search(rf"\b{p}\b", code)}
+        found[name] = found.get(name, "") + code + (json.dumps(defaults, default=str) if defaults else "")
 
-    def visit(value: object) -> None:
-        if isinstance(value, dict) and re.fullmatch(SETTING, str(value.get("Name"))):
+    for value in _mappings(template):
+        if re.fullmatch(SETTING, str(value.get("Name"))):
             add(value["Name"], value)
-        for key in filter(WEARS.fullmatch, map(str, value)) if isinstance(value, dict) else ():
-            add(key, value[key])
-        for inner in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
-            visit(inner)
-
-    visit(template)
     for name, resource in (template.get("Resources") or {}).items():
+        properties = resource.get("Properties")
+        for value in _mappings(properties):
+            for key in filter(WEARS.fullmatch, map(str, value)):
+                add(key, value[key])
         if re.match(r"AWS::IAM::|.*::Permission$", str(resource.get("Type"))) or re.search(
                 r'Statement\\*":', json.dumps(resource, default=str)):
             add(name, resource)
         elif str(resource.get("Type")).startswith(("AWS::EC2::SecurityGroup", "AWS::EC2::PrefixList")):
-            add(name, {**resource, "Properties": {
-                k: v for k, v in (resource.get("Properties") or {}).items() if k not in GROUP_WORDS}})
+            add(name, {**resource, "Properties": _plain(properties, GROUP_WORDS)})
     return found
+
+
+def _mappings(value: object) -> Iterator[dict]:
+    """Every mapping in a template's value, itself first."""
+    if isinstance(value, dict):
+        yield value
+    for inner in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+        yield from _mappings(inner)
+
+
+def _plain(value: object, but: tuple[str, ...] = ()) -> object:
+    """A template's value with text for keys, which YAML also reads as numbers and dates, and without some of them."""
+    if isinstance(value, dict):
+        return {str(k): _plain(v, but) for k, v in value.items() if k not in but}
+    return [_plain(v, but) for v in value] if isinstance(value, list) else value
 
 
 def _workflow_rules(source: str) -> dict[str, str]:
@@ -653,7 +695,7 @@ def changed(files: list[str], before: Callable[[str], str], after: Callable[[str
         left.setdefault((app, route.partition(" ")[2]), set()).update(routes_were[app, route])
     for path, route, view, gate in routes_now:
         by_path = left.get((path.split("/")[1], route.partition(" ")[2]), set())
-        if by_path and gate not in by_path and (path.split("/")[1], route) not in routes_were:
+        if by_path - {gate} and (path.split("/")[1], route) not in routes_were:
             now[path, f"@gate of {view}"] = gate
         were = routes_were.get((path.split("/")[1], route), set())
         took_over.setdefault((path, view), set()).update(were)
@@ -690,12 +732,12 @@ def _git(*args: str, ok_missing: bool = False) -> str:
 def _named_gates(ref: str) -> list[str]:
     """The files with a gate that is not a literal, which another file can change. Looked for where a route is followed
     by something else than `@gate("…")` said whole on its line."""
-    whole = re.compile(r"""@(?:\w+\.)?gate\((?:(?:"[^"]*"|'[^']*')(?:, )?)+(?:\)|\w+=(?!.*\*\*).*\)\s*(?:#.*)?$)""")
+    whole = re.compile(r"""@(?:\w+\.)?gate\((?:(?:"[^"]*"|'[^']*')(?:, )?)+(?:\)|\w+=(?!.*(?:\*|step_up=(?!True|["']))).*\)\s*(?:#.*)?$)""")
     found, file, route = set(), "", False
     for line in _git("grep", "-E", r"^\s*@", ref, "--", "apps/*.py", ok_missing=True).splitlines():
         path, _, decorator = line.removeprefix(f"{ref}:").partition(":")
         decorator, was = decorator.strip(), route and path == file
-        file, route = path, bool(re.match(rf"@\w+\.(?:{'|'.join(ROUTE_DECORATORS)})\(", decorator))
+        file, route = path, bool(re.match(rf"@[\w.]+\.(?:{'|'.join(ROUTE_DECORATORS)})\(", decorator))
         gate = re.match(r"@(?:\w+\.)?gate\b", decorator)
         if (gate and not whole.match(decorator)) or (was and not gate and not route):
             found.add(path)
@@ -710,7 +752,7 @@ def _has_unread(source: str) -> bool:
 def between(base: str, head: str) -> dict[str, str]:
     files = _git("-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base, head).splitlines()
     if any(map(_app_code, files)):
-        files += _named_gates(head)
+        files += [*_named_gates(head), TOOL_GATES[0]]
 
     def at(ref: str) -> Read:
         return functools.cache(lambda p: _git("show", f"{ref}:{p}", ok_missing=True))
