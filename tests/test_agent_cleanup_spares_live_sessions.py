@@ -8,6 +8,7 @@ import pytest
 from django.utils import timezone
 
 from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionParticipant
+from apps.contacts.models import Contact
 from apps.harness.models import RunnerAdmin, Turn
 from tests.fixtures.accounts import logged_in as _as
 from tests.token_helpers import pat_client
@@ -117,3 +118,19 @@ def test_closing_it_by_its_machine_is_no_way_round(w):
     assert pat_client(w["ada_login"]).post(url + "?even_if_in_use=true").json()["ok"]
     RunnerBinding.objects.filter(session=s).update(close_requested=False)
     assert _as(w["jj"]).post(url).json()["ok"]
+
+
+@pytest.mark.parametrize("who_wrote", ["a person, still waiting", "a contact, lately"])
+def test_a_waiting_message_and_a_contacts_count_too(w, who_wrote):
+    s = _chat(w, ago=timedelta(days=4))
+    if who_wrote == "a contact, lately":
+        said = {"status": Turn.DONE, "initiator_kind": "contact",
+                "initiator_contact": Contact.objects.create(workspace=w["ws"], email="x@out.org")}
+        ago = timedelta(minutes=5)
+    else:
+        said, ago = {"status": Turn.QUEUED, "initiator_kind": "user", "initiator_user": w["jj"]}, timedelta(hours=9)
+    t = Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="p", idempotency_key="q", **said)
+    Turn.objects.filter(pk=t.pk).update(created_at=timezone.now() - ago)
+    assert pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{s.pk}/archive").status_code == 409
+    t.refresh_from_db()
+    assert t.status == said["status"]

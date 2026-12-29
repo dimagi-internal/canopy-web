@@ -15,13 +15,14 @@ from django.db.models import Q
 from django.dispatch import receiver
 from django.utils import timezone
 
+from apps.agents.refusals import REFUSED_NOTE_PREFIX
 from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.harness.services import CONTINUES
 from apps.harness.signals import session_turn_enqueued
 
 from . import staleness
-from .models import Session
+from .models import Session, SessionHandoff
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +42,19 @@ def written_at(message) -> dt.datetime:
     return min(at if at.tzinfo else at.replace(tzinfo=dt.UTC), message.created_at)
 
 
+def _somebody_wrote_q() -> Q:
+    """A turn by which a person (or a contact) wrote. Not one refused as it came in (they may not have the agent work
+    for them): it says nothing about the work of those who may."""
+    return (staleness.person_turn_q() | Q(initiator_kind=who.CONTACT)) & ~Q(
+        status=Turn.CANCELLED, claimed_at__isnull=True, result_note__startswith=REFUSED_NOTE_PREFIX)
+
+
 def messages_since(session: Session, since: dt.datetime):
-    """The turns by which a person (or a contact) wrote in `session` after `since`."""
-    rows = staleness.driving_turns_of(session).filter(
-        staleness.person_turn_q() | Q(initiator_kind=who.CONTACT), created_at__gt=since, rides_turn__isnull=True)
+    """The turns by which a person (or a contact) wrote in `session`, or in the mail thread it works for, after
+    `since`."""
+    threads = Turn.objects.filter(canopy_session=session, chat_session__isnull=False).values("chat_session_id")
+    rows = (staleness.driving_turns_of(session) | Turn.objects.filter(chat_session_id__in=threads)).filter(
+        _somebody_wrote_q(), created_at__gt=since, rides_turn__isnull=True)
     return [t for t in rows if not any((t.origin_ref or {}).get(k) for k in _CANOPYS)]
 
 
@@ -64,6 +74,27 @@ def withdraw_carry_on(session: Session, *, before: dt.datetime, by: str = "") ->
     return n
 
 
+def typed_since(session: Session, since: dt.datetime) -> bool:
+    """Did a person type in the terminal after `since`, by a line that says when it was written?"""
+    return any(_says_when(m) and written_at(m) > since for m in session.messages.filter(
+        typed=True, source_turn_id__isnull=True, created_at__gt=since))
+
+
+def stop_carry_on(session: Session) -> int:
+    """Somebody pressed Stop while the session was still on its way to another machine, so no turn waits yet: it
+    arrives, and does not carry on. How many moves."""
+    from . import carry_on  # noqa: PLC0415 — as above
+
+    return SessionHandoff.objects.filter(session=session, settled_at__isnull=True, carry_on=True,
+                                         initiator__via="cap_pause").update(
+        carry_on=False, brief=carry_on.WITHDRAWN_BRIEF)
+
+
+def _says_when(message) -> bool:
+    record = message.content.get("record") if isinstance(message.content, dict) else None
+    return isinstance(record, dict) and bool(record.get("at"))
+
+
 def typed_in_the_terminal(session: Session, turn_indices) -> None:
     """Lines a person typed straight into the terminal have arrived. Never raises."""
     try:
@@ -71,8 +102,7 @@ def typed_in_the_terminal(session: Session, turn_indices) -> None:
             lines = list(session.messages.filter(turn_index__in=list(turn_indices), typed=True,
                                                  source_turn_id__isnull=True))
             # A line whose own time is not known may be an old one that was uploaded late.
-            known = [written_at(m) for m in lines if isinstance(m.content, dict)
-                     and isinstance(m.content.get("record"), dict) and m.content["record"].get("at")]
+            known = [written_at(m) for m in lines if _says_when(m)]
             if known:
                 withdraw_carry_on(session, before=max(known))
     except Exception:  # noqa: BLE001 — a transcript row is never refused over this
@@ -87,15 +117,18 @@ def _on_enqueued(sender, turn, session_id, **kwargs) -> None:
         return
     try:
         with transaction.atomic():
-            waiting = Turn.objects.filter(chat_session_id=session_id, status=Turn.QUEUED,
-                                          **{f"origin_ref__{carry_on.AFTER_CAP}": True}).exists()
+            # Mail is written in its thread's own session, and the work is in another.
+            works_in = {session_id, *Turn.objects.filter(
+                chat_session_id=session_id, canopy_session__isnull=False).values_list("canopy_session_id", flat=True)}
+            waiting = set(Turn.objects.filter(
+                chat_session_id__in=works_in, status=Turn.QUEUED, **{f"origin_ref__{carry_on.AFTER_CAP}": True}
+            ).values_list("chat_session_id", flat=True))
             noted = transfer_requests.newest_was_not_made(session_id)
             if not (waiting or noted):
                 return
-            session = Session.objects.select_related("runner_binding").get(pk=session_id)
-            if not any(t.pk == turn.pk for t in messages_since(session, turn.created_at - dt.timedelta(seconds=1))):
+            if not Turn.objects.filter(_somebody_wrote_q(), pk=turn.pk, rides_turn__isnull=True).exists():
                 return
-            if waiting:
+            for session in Session.objects.filter(pk__in=waiting).select_related("runner_binding"):
                 withdraw_carry_on(session, before=turn.created_at, by=control.person_name(turn.initiator_user))
             if noted:
                 transfer_requests.ring(session_id)

@@ -422,3 +422,12 @@ def test_a_run_started_in_a_lower_role_goes_on_in_it(world):
     Turn.objects.filter(pk=t.pk).update(origin_ref={**(t.origin_ref or {}), "acts_as": "viewer"})
     assert faults.sweep()["retried"] == 1
     assert Turn.objects.exclude(pk=t.pk).get().origin_ref["acts_as"] == "viewer"
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_line_typed_in_the_terminal_since_the_limit_leaves_it_to_the_person(world, known):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Working.")))
+    _turn(world, s, Turn.FAILED, result_note=CAPPED_NOTE)
+    Message.objects.create(session=s, role=Message.USER, plaintext="never mind", typed=True, turn_index=50,
+                           content={"record": {"at": timezone.now().isoformat()} if known else {}})
+    assert faults.sweep()["retried"] == (0 if known else 1)

@@ -2,7 +2,7 @@
 
 An agent told to "close the old sessions" picks them from a list, and a list does not say which one a person is
 in the middle of. So when an agent (its own login, or a token a turn holds) archives or closes a session that is
-working right now, or that a person wrote in within `RECENT`, it is refused with what to pass if it is meant
+working right now, has a message waiting, or that a person or contact wrote in within `RECENT`, it is refused with what to pass if it is meant
 (`even_if_in_use`). A managed child is its owner agent's to close at any time, and so is the session the agent is
 speaking from. People are never refused, and canopy's own sweeps have their own rules (`judging`, `reaper`).
 """
@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import datetime as dt
 
+from django.db.models import Q
 from django.utils import timezone
 
+from apps.harness import initiator as who
 from apps.harness import provenance
+from apps.harness.models import Turn
 
 from . import ownership, person_wrote, placement, staleness, transcript_read
 from .models import Message, Session
@@ -41,7 +44,8 @@ def asked_by_its_own_turn(user, session: Session) -> bool:
 
 def _person_wrote_since(session: Session, since) -> bool:
     turns = staleness.driving_turns_of(session)
-    if turns.filter(staleness.person_turn_q(), created_at__gte=since).exists():
+    somebody = staleness.person_turn_q() | Q(initiator_kind=who.CONTACT)
+    if turns.filter(somebody, created_at__gte=since).exists():
         return True
     # Typed straight into the terminal: no turn records it, and a turn's own prompt is no such line.
     # An old line can arrive now (a laptop back online, a history shipped late), so its own time decides.
@@ -69,6 +73,9 @@ def refusal(user, session: Session, *, verb: str) -> str:
         return ""
     if placement.busy_reason(session):
         why = "it is working right now"
+    elif Turn.objects.filter(staleness.person_turn_q() | Q(initiator_kind=who.CONTACT), chat_session=session,
+                             status=Turn.QUEUED).exists():
+        why = "a message somebody wrote in it still waits for its answer"
     elif _person_wrote_since(session, timezone.now() - RECENT):
         why = f"a person wrote in it in the last {RECENT.seconds // 3600} hours"
     else:

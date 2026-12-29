@@ -361,3 +361,13 @@ def test_slack_says_who_stopped_it_too(kept):
 
     transfer_requests.stopped(kept["session"], user=kept["jj"], by="Jo")
     assert "stopped by Jo" in transfer_request_text(TransferRequest.objects.get(pk=kept["req"]))
+
+
+def test_what_an_administrator_wrote_when_declining_is_for_whoever_asked(world):
+    req = _ask(world["jj"], world["session"], "sarveshtewari-mbp-cdp").json()["request_id"]
+    SessionParticipant.objects.create(session=world["session"], user=world["bystander"], role=SessionParticipant.VIEWER)
+    r = _as(world["st"]).post(f"/api/canopy-sessions/transfer-requests/{req}/decline",
+                              data={"note": "on leave"}, content_type="application/json")
+    assert r.status_code == 200, r.content
+    assert "on leave" in _move(world)["text"]
+    assert "on leave" not in _move(world, "bystander")["text"] and "declined" in _move(world, "bystander")["text"]

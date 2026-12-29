@@ -15,9 +15,10 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.canopy_sessions import cap_pause, handoff, session_row
+from apps.canopy_sessions import cap_pause, control, handoff, session_row
 from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionHandoff
 from apps.canopy_sessions import transcript_ingest
+from apps.contacts.models import Contact
 from apps.harness import runner_requirements as rr
 from apps.harness import initiator as who
 from apps.harness import services
@@ -422,10 +423,15 @@ def test_never_mind_after_the_move_still_brings_the_work_over_but_does_not_carry
     assert "Do not carry on" in h.turn.prompt and "do it now, here" not in h.turn.prompt
 
 
-def test_never_mind_before_the_moved_work_is_handed_over(ctx, laptop, django_capture_on_commit_callbacks):
+@pytest.mark.parametrize("where", ["chat", "terminal"])
+def test_never_mind_before_the_moved_work_is_handed_over(ctx, laptop, django_capture_on_commit_callbacks, where):
     s, _run = _long_run(ctx, laptop)
     _cap(laptop, django_capture_on_commit_callbacks)
-    _writes(ctx, s)
+    if where == "chat":
+        _writes(ctx, s)
+    else:
+        transcript_ingest.record_transcript(s, [{"index": 40, "role": "user", "text": "never mind",
+                                                 "content": {"record": {"at": timezone.now().isoformat()}}}])
     h = handoff.settle(SessionHandoff.objects.get(session=s))
     assert "Do not carry on" in h.turn.prompt and not h.carry_on
 
@@ -437,3 +443,61 @@ def test_a_message_stopped_after_the_limit_starts_nothing(ctx, laptop, django_ca
     _cap(laptop, django_capture_on_commit_callbacks)
     assert not Turn.objects.filter(chat_session=s, status=Turn.QUEUED).exists()
     assert not SessionHandoff.objects.filter(session=s).exists()
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_message_that_is_itself_refused_withdraws_nothing(ctx, laptop, django_capture_on_commit_callbacks, moved):
+    agent = Agent.objects.create(slug="g", name="G", workspace=ctx.ws, owner=ctx.user)
+    if not moved:
+        Runner.objects.filter(pk__in=[ctx.new.pk, ctx.old.pk]).update(status=Runner.RETIRED)
+    s, _run = _long_run(ctx, laptop)
+    Session.objects.filter(pk=s.pk).update(agent=agent)
+    _cap(laptop, django_capture_on_commit_callbacks)
+    if moved:
+        handoff.settle(SessionHandoff.objects.get(session=s))
+    waits = Turn.objects.get(chat_session=s, status=Turn.QUEUED)
+    s.refresh_from_db()
+    contact = Contact.objects.create(workspace=ctx.ws, email="x@out.org")
+    refused, _ = services.enqueue_turn(session=s, origin="slack", prompt="hi", idempotency_key="k",
+                                       initiator=who.Initiator("contact", "slack", "", contact=contact))
+    prompt = waits.prompt
+    waits.refresh_from_db()
+    assert refused.status == Turn.CANCELLED and waits.status == Turn.QUEUED and waits.prompt == prompt
+
+
+def test_never_mind_by_mail_reaches_the_work_in_the_other_session(ctx, laptop, django_capture_on_commit_callbacks):
+    agent = Agent.objects.create(slug="g", name="G", workspace=ctx.ws, owner=ctx.user)
+    s, run = _long_run(ctx, laptop)
+    Session.objects.filter(pk=s.pk).update(agent=agent)
+    anchor = Session.objects.create(workspace=ctx.ws, agent=agent, title="mail")
+    Turn.objects.filter(pk=run.pk).update(chat_session=anchor, canopy_session=s, origin="email")
+    _cap(laptop, django_capture_on_commit_callbacks)
+    h = handoff.settle(SessionHandoff.objects.get(session=s))
+    assert h.carry_on
+    services.enqueue_turn(session=anchor, origin="email", prompt="never mind", idempotency_key="m2",
+                          enqueued_by=ctx.user, initiator=who.for_user(ctx.user, via="email", assurance=""))
+    h.refresh_from_db()
+    assert not h.carry_on
+
+
+@pytest.mark.parametrize("how", ["stop", "archive"])
+def test_stopped_or_archived_on_its_way_it_arrives_and_does_not_carry_on(
+        ctx, laptop, django_capture_on_commit_callbacks, how):
+    s, _run = _long_run(ctx, laptop)
+    _cap(laptop, django_capture_on_commit_callbacks)
+    s = Session.objects.get(pk=s.pk)
+    if how == "stop":
+        assert control.stop_session(s, by="Jo", user=ctx.user)
+    else:
+        control.archive_session(s)
+    h = handoff.settle(SessionHandoff.objects.get(session=s))
+    assert not h.carry_on and services.CONTINUES not in (h.turn.origin_ref or {})
+    assert "Do not carry on" in h.turn.prompt
+
+
+def test_nothing_goes_on_elsewhere_for_somebody_who_may_no_longer_write_there(
+        ctx, laptop, django_capture_on_commit_callbacks):
+    s, run = _long_run(ctx, laptop)
+    Turn.objects.filter(pk=run.pk).update(initiator_user=User.objects.create_user("left", "left@dimagi.com", "pw"))
+    _cap(laptop, django_capture_on_commit_callbacks)
+    assert _bound_to(s) == laptop.id and not SessionHandoff.objects.filter(session=s).exists()

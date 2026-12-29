@@ -368,7 +368,10 @@ def shown_in_chat(session: Session, user) -> dict | None:
                 "request_id": req.pk, "can_cancel": may_cancel(user, req)}
     if req.status not in _NOT_MADE or person_wrote.wrote_since(session, req.decided_at):
         return None
-    why = f": {req.note}" if req.note else ""
+    note = req.note
+    if req.status == TransferRequest.DECLINED and req.requested_by_id != user.pk:
+        note = "its administrator declined"   # what they wrote is for whoever asked
+    why = f": {note.rstrip('.')}" if note else ""
     return {"state": "not_moved", "text": f"This conversation was not moved to {to}{why}.",
             "request_id": req.pk, "can_cancel": False}
 
