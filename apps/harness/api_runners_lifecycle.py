@@ -57,6 +57,8 @@ def runner_sole_holdings(request: HttpRequest, runner_id: uuid.UUID, machine: bo
     this runner can open, by agent and name. `machine=true` asks for the whole machine, every
     runner on it going together; `also` names more runners that go with it. Values are never
     returned; `hidden` counts those of agents and vaults you cannot see."""
+    if not request.user.is_superuser:
+        raise HttpError(404, "not found")
     going = [runner_admin_or_404(request, pk) for pk in dict.fromkeys([runner_id, *also])]
     if machine:
         going = [r for one in going for r in sole_holdings.on_its_machine(one)]
