@@ -72,11 +72,21 @@ class ApprovalRequest(models.Model):
         return f"APR-{self.pk}"
 
     @property
+    def asked_in(self) -> str:
+        """The id of the conversation the asking turn's own login proved, or "". `session` may be only what a header said."""
+        event = self.events.filter(kind=ApprovalEvent.CREATED).first()
+        return str((event.payload if event is not None else {}).get(ASKED_IN) or "")
+
+    @property
     def is_pending(self) -> bool:
         return self.status == self.PENDING
 
     def __str__(self) -> str:  # pragma: no cover
         return f"{self.key} {self.kind} {self.status}"
+
+
+#: On a request's CREATED event: the conversation canopy-web proved it was asked in (`ApprovalRequest.asked_in`).
+ASKED_IN = "asked_in"
 
 
 class ApprovalEvent(models.Model):

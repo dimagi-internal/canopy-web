@@ -644,17 +644,6 @@ def _turn_token(w, *, after=None, **fields):  # noqa: F811
     return raw
 
 
-def test_a_yes_the_command_line_carries_is_refused_over_mcp_for_the_door(w):  # noqa: F811
-    raw = _turn_token(w)
-    said = _over_mcp(raw)
-    assert "could not tell which person" not in said and "stored token" not in said
-    assert "cannot carry a person's yes" in said
-    assert "canopy agent dispatch" in said and "--approved" in said and "file_approval" in said
-    assert not Turn.objects.filter(prompt__startswith="release").exists()
-    # And the step it names works, on the same login.
-    assert _dispatch(bearer_client(raw)).status_code == 201
-
-
 def test_over_mcp_a_yes_no_door_would_carry_is_refused_for_that(w):  # noqa: F811
     """Naming the command line would send the agent into a second refusal."""
     confined = _over_mcp(_turn_token(w, after={"initiator_kind": "system", "initiator_assurance": "internal"}))
@@ -666,6 +655,6 @@ def test_over_mcp_a_yes_no_door_would_carry_is_refused_for_that(w):  # noqa: F81
 
 def test_over_mcp_a_step_that_sends_it_again_names_the_door_that_takes_it(w):  # noqa: F811
     over = _over_mcp(_turn_token(w, after={"status": "done", "finished_at": timezone.now()}))
-    assert "no longer running" in over and "canopy agent dispatch" in over
+    assert "no longer running" in over and "turn their next message starts" in over
     stored = _over_mcp(pat_token(w["ada_login"]))
     assert "stored token" in stored and "canopy agent dispatch" in stored

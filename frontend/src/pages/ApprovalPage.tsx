@@ -25,7 +25,7 @@ const OUTCOME: Record<ApprovalCard['status'], string> = {
 const STANDARD_PLAN: ReadonlySet<string> = new Set(['agent.act_as'])
 
 /** Kinds whose approval starts an agent's work, so "no agent involved" is not true of them. */
-const STARTS_AN_AGENT: ReadonlySet<string> = new Set(['agent.run_turns', 'agent.work_request'])
+const STARTS_AN_AGENT: ReadonlySet<string> = new Set(['agent.run_turns', 'agent.work_request', 'agent.outbound'])
 
 function sameOrigin(url: string): boolean {
   try {

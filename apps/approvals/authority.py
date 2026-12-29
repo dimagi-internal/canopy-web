@@ -44,6 +44,11 @@ def _closed_accounts(email: str) -> list:
         is_active=False).exclude(pk__in=Agent.objects.filter(user__isnull=False).values("user_id")).distinct()]
 
 
+def is_agents_login(user) -> bool:
+    """Whether `user` is an agent's own login, which decides nothing, whatever it administers."""
+    return Agent.objects.filter(user_id=getattr(user, "pk", None)).exists()
+
+
 def why_not_them(k, p, d, email: str) -> str:
     """For whoever files a request to `email`: why that person can't approve it."""
     email = kinds.account_email(email)
@@ -58,6 +63,8 @@ def why_not_them(k, p, d, email: str) -> str:
 
 def why_not_you(req: ApprovalRequest, user) -> str:
     """For the person looking at a request they can't decide: why, as a clause. "" when they can."""
+    if user.is_authenticated and is_agents_login(user):
+        return "you are signed in as an agent, and only a person approves"
     if may_approve(req, user):
         return ""
     try:
@@ -65,8 +72,6 @@ def why_not_you(req: ApprovalRequest, user) -> str:
         d = k.describe(p)
     except kinds.KindError:
         return "it is no longer valid"
-    if user.is_authenticated and Agent.objects.filter(user=user).exists():
-        return "you are signed in as an agent, and only a person approves"
     about = (d.about_email and (getattr(user, "email", "") or "").lower() == d.about_email.lower()
              and k.could_otherwise(user, p, d))
     return ((about and k.own_request(p, d, to_them=True)) or k.lacks(user, p, d, to_them=True)

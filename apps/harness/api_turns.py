@@ -140,6 +140,11 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
     `also_open` in the answer lists this agent's open work on the same pull request, issue
     or board task that you may read: send to that session instead and cancel this turn
     (`POST /turns/{id}/cancel`), or tell each of the other."""
+    if getattr(request, "via_mcp", False) and turn_asker.of(request.user) is None:
+        # The token middleware attaches the person a turn's login works for to a REST call and only notes the login of
+        # an MCP one. The same dispatch on the same login is made for the same person: worked out here by the same
+        # checks (a stored token, a lowered role, a finished or confined turn attach nobody).
+        turn_asker.attach(request.user, getattr(request, "auth_credential", None))
     turn_gates.check_shape(payload)
     origin_ref = turn_gates.capped_origin_ref(request, payload)
     agent, workspace = turn_gates.resolve_target(request, payload)

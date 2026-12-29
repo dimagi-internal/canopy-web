@@ -10,7 +10,7 @@ from apps.canopy_sessions.access import can_read
 from apps.workspaces.links import base_url, scoped_path, scoped_path_or_none, scoped_url
 
 from . import kinds
-from .authority import may_approve, why_not_you
+from .authority import is_agents_login, may_approve, why_not_you
 from .kinds.agent_work_request import IN_CONVERSATION_VIA
 from .models import ApprovalDelivery, ApprovalRequest
 
@@ -125,7 +125,8 @@ def build(req: ApprovalRequest, *, viewer=None) -> dict:
         "created_at": req.created_at, "expires_at": req.expires_at,
         "sent_to": [f"{name} ({', '.join(sorted(ch))})" for name, ch in sorted(sent.items())],
         "decided": decided, "outcome": outcome_line(req), "result": req.result, "error": req.error,
-        "can_decide": bool(req.is_pending and viewer is not None and may_approve(req, viewer)),
+        "can_decide": bool(req.is_pending and viewer is not None and may_approve(req, viewer)
+                           and not is_agents_login(viewer)),
         "why_not": why_not_you(req, viewer) if req.is_pending and viewer is not None else "",
         "history": [{"kind": e.kind, "by": who(e.actor) if e.actor_id else "", "at": e.at}
                     for e in req.events.select_related("actor")],
