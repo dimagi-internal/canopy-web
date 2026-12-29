@@ -1,0 +1,160 @@
+// @vitest-environment jsdom
+//
+// A project's Learning tab: its people decide what Canopy Brain found (one tap makes it a task), post the update it
+// drafted, turn it on where it is off, and sort the conversations it was not sure about.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { createMemoryRouter, RouterProvider } from 'react-router-dom'
+import type * as BrainApi from '@/api/brain'
+import type { BrainOutput, ProjectLearning } from '@/api/brain'
+import type * as LearningApi from '@/api/learning'
+import type * as WorkApi from '@/api/work'
+import type { ProjectDetail } from '@/api/work'
+import { partial, type DeepPartial } from '@/testing/partial'
+
+const brain = vi.hoisted(() => ({
+  getProjectLearning: vi.fn<typeof BrainApi.getProjectLearning>(),
+  listProjectFindings: vi.fn<typeof BrainApi.listProjectFindings>(async () => []),
+  addOutputTask: vi.fn<typeof BrainApi.addOutputTask>(),
+  setOutputStatus: vi.fn<typeof BrainApi.setOutputStatus>(),
+  addTarget: vi.fn<typeof BrainApi.addTarget>(async () => partial({})),
+  listUnsureSessions: vi.fn<typeof BrainApi.listUnsureSessions>(async () => []),
+}))
+const declare = vi.hoisted(() => vi.fn<typeof LearningApi.declareMySessionProject>(async () => partial({})))
+const work = vi.hoisted(() => ({ postUpdate: vi.fn<typeof WorkApi.postUpdate>(async () => partial({})) }))
+vi.mock(import('@/api/brain'), async (orig) => ({ ...(await orig()), ...brain }))
+vi.mock(import('@/api/learning'), async (orig) => ({ ...(await orig()), declareMySessionProject: declare }))
+vi.mock(import('@/api/work'), async (orig) => ({ ...(await orig()), ...work }))
+vi.mock(import('@/components/people/ActorChip'), async (orig) => ({ ...(await orig()), useAgentName: () => (s: string) => s }))
+
+const { LearnedSection, ProjectLearningTab } = await import('./ProjectLearning')
+const { useProjectLearning } = await import('./useProjectLearning')
+const { Outlet } = await import('react-router-dom')
+
+const DETAIL = partial<ProjectDetail>({
+  id: 7, workspace: 'dimagi', handle: 'talk', address: 'dimagi/talk', name: 'Talk', kind: 'project', visibility: 'workspace', may_edit: true,
+})
+const reload = vi.fn()
+
+/** The page around the tab, as far as the tab uses it. */
+function Page() {
+  const learning = useProjectLearning(DETAIL, 'dimagi', 'talk')
+  return <Outlet context={partial({ detail: DETAIL, workspace: 'dimagi', handle: 'talk', lead: 'eva', learning, reload } as object)} />
+}
+function show(at = '/w/dimagi/projects/talk/learning') {
+  const router = createMemoryRouter([
+    { path: '/w/:workspace/projects/:handle', element: <Page />, children: [
+      { index: true, element: <LearnedSection /> }, { path: 'learning', element: <ProjectLearningTab /> }] },
+  ], { initialEntries: [at] })
+  render(<RouterProvider router={router} />)
+}
+
+function found(over: DeepPartial<BrainOutput>): BrainOutput {
+  return partial<BrainOutput>({
+    id: 1, kind: 'task', needs: 'do', title: 'Send the outline', status: 'open', body: { next_steps: ['Write it', 'Send it'], done_when: 'They have it' },
+    subject_type: 'project', learner: 'project-learning', created_at: '2026-12-20T00:00:00Z', rank: 1, may_set_status: true, may_add_task: true,
+    evidence: [], task: null, ...over,
+  } as DeepPartial<BrainOutput>)
+}
+const reader = { id: 5, learner: 'project-learning', project: 'talk', agent: 'eva', enabled: true, can_manage: true, due: 0, why_not: '', last_run: null }
+function setup(over: DeepPartial<ProjectLearning> = {}): ProjectLearning {
+  return partial<ProjectLearning>({
+    workspace: 'dimagi', project: 'talk', learning_reads: true, can_manage: true, people_only: false, names: [], targets: [reader],
+    learners: [{ slug: 'project-link-judge', enabled: true, operators: ['eva'] }, { slug: 'project-learning', enabled: true, operators: ['hal', 'eva'] }],
+    sessions: { core: 3, adjacent: 0, candidate: 0, eligible: 2, blocked: [] }, ...over,
+  } as DeepPartial<ProjectLearning>)
+}
+
+beforeEach(() => brain.getProjectLearning.mockResolvedValue(setup()))
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+  brain.listProjectFindings.mockResolvedValue([])
+})
+
+describe('a project’s Learning tab', () => {
+  it('puts a finding on the task list in one tap', async () => {
+    const one = found({})
+    brain.listProjectFindings.mockResolvedValue([found({ id: 2, title: 'Smaller', rank: 0 }), one])
+    const task = { key: 'DIM-4', url: '/w/dimagi/tasks/DIM-4', status: 'todo', category: 'unstarted' }
+    brain.addOutputTask.mockResolvedValue({ ...one, status: 'accepted', may_add_task: false, task })
+    show()
+    const add = await screen.findByRole('button', { name: 'Add to tasks: Send the outline' })
+    const titles = screen.getAllByRole('button', { name: /^Add to tasks/ }).map((b) => b.getAttribute('aria-label'))
+    expect(titles).toEqual(['Add to tasks: Send the outline', 'Add to tasks: Smaller'])
+    fireEvent.click(add)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add to tasks: Send the outline' })).toBeNull())
+    expect(brain.addOutputTask).toHaveBeenCalledWith('dimagi', 1)
+    expect(reload).toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('tab', { name: /Taken up/ }))
+    expect((await screen.findByRole('link', { name: 'DIM-4' })).getAttribute('href')).toBe('/w/dimagi/tasks/DIM-4')
+  })
+
+  it('offers to settle a finding once its task has ended, and not before', async () => {
+    const task = { key: 'DIM-4', url: '/w/dimagi/tasks/DIM-4', status: 'done', category: 'completed' }
+    const ended = found({ status: 'accepted', may_add_task: false, task })
+    const going = found({ id: 2, title: 'Still going', status: 'accepted', may_add_task: false, task: { ...task, category: 'started' } })
+    brain.listProjectFindings.mockResolvedValue([ended, going])
+    brain.setOutputStatus.mockResolvedValue({ ...ended, status: 'done' })
+    show('/w/dimagi/projects/talk/learning?group=taken')
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark done: Send the outline' }))
+    await waitFor(() => expect(brain.setOutputStatus).toHaveBeenCalledWith('dimagi', 1, 'done', 'Its task DIM-4 ended'))
+    expect(screen.queryByRole('button', { name: 'Mark done: Still going' })).toBeNull()
+  })
+
+  it('posts the update it drafted, and settles the draft', async () => {
+    const draft = found({ id: 3, kind: 'update_draft', needs: 'read', title: 'Week 3', body: { summary: 'We wrote it.' }, may_add_task: false })
+    brain.listProjectFindings.mockResolvedValue([draft])
+    brain.setOutputStatus.mockResolvedValue({ ...draft, status: 'done' })
+    show('/w/dimagi/projects/talk/learning?group=updates')
+    fireEvent.click(await screen.findByRole('button', { name: 'Post: Week 3' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByDisplayValue('We wrote it.')).toBeTruthy()
+    expect(work.postUpdate).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Post/ }))
+    await waitFor(() => expect(brain.setOutputStatus).toHaveBeenCalledWith('dimagi', 3, 'done', 'Posted as an update'))
+  })
+
+  it('turns on with one button: the sorter, then the reader, by the project’s lead', async () => {
+    brain.getProjectLearning.mockResolvedValue(setup({ targets: [] }))
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
+    await waitFor(() => expect(brain.addTarget).toHaveBeenCalledTimes(2))
+    expect(brain.addTarget.mock.calls.map(([, t]) => [t.learner, t.project, t.operator])).toEqual([
+      ['project-link-judge', 'talk', 'eva'], ['project-learning', 'talk', 'eva'],
+    ])
+  })
+
+  it('says who can turn it on when the reader of the page cannot', async () => {
+    brain.getProjectLearning.mockResolvedValue(setup({ targets: [], can_manage: false }))
+    show()
+    expect(await screen.findByText('The project’s lead and admins can turn it on.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
+  })
+
+  it('asks a person only about the conversations they were in', async () => {
+    brain.getProjectLearning.mockResolvedValue(setup({ sessions: { core: 3, adjacent: 0, candidate: 2, eligible: 2, blocked: [] } }))
+    brain.listUnsureSessions.mockResolvedValue([
+      partial({ session_id: 'a', title: 'Mine', workspace: 'dimagi', yours: true }),
+      partial({ session_id: 'b', title: 'Theirs', workspace: 'dimagi', yours: false }),
+    ])
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Sort yours' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Not about it: Mine' }))
+    expect(screen.queryByText('Theirs')).toBeNull()
+    await waitFor(() => expect(declare).toHaveBeenCalledWith('a', 'talk', 'rejected'))
+    expect(screen.queryByText('Mine')).toBeNull()
+  })
+})
+
+describe('the overview', () => {
+  it('shows the best three nobody decided on, never an update', async () => {
+    brain.listProjectFindings.mockResolvedValue([
+      ...[1, 2, 3, 4].map((n) => found({ id: n, title: `Step ${n}`, rank: n })), found({ id: 9, title: 'Draft', needs: 'read', kind: 'update_draft', rank: 99 }),
+    ])
+    show('/w/dimagi/projects/talk')
+    const all = await screen.findByRole('link', { name: 'All 4' })
+    expect(all.getAttribute('href')).toBe('/w/dimagi/projects/talk/learning')
+    expect(screen.getAllByRole('listitem').map((l) => l.textContent)).toEqual(['Next stepStep 4', 'Next stepStep 3', 'Next stepStep 2'])
+  })
+})

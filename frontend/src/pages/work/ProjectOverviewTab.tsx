@@ -11,6 +11,7 @@ import { relativeAge } from '@/lib/relativeAge'
 import { scopedPath } from '@/lib/scopedLinks'
 
 import { Decisions } from './Decisions'
+import { LearnedSection } from './ProjectLearning'
 import { NextTasks } from './NextTasks'
 import { ProjectFacts, ProjectWhere } from './ProjectFacts'
 import { MilestonesSection } from './ProjectMilestones'
@@ -46,6 +47,7 @@ export function ProjectOverviewTab({ onPostUpdate, onAddMilestone }: {
         />
       )}
       <NextTasks />
+      <LearnedSection />
       {/* Scope against done says something once there is a date or a milestone to compare it with. */}
       {(milestones.length > 0 || detail.target_date) && scope.length > 1 && (
         <Section id="project-scope" title="Scope and done" description="Tasks done against tasks planned, week by week. Repeating tasks are not counted.">

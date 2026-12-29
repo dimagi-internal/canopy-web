@@ -187,14 +187,23 @@ def withdraw_sources_whose_words_are_gone() -> int:
     return gone.update(state=BrainSource.WITHDRAWN)
 
 
+def _off_their_tasks(ids) -> None:
+    from . import to_task  # noqa: PLC0415 — cycle: to_task -> findings -> actor -> lineage -> cascade
+
+    to_task.taken_back(ids)
+
+
 def withdraw(outputs) -> int:
     """Take every word out of `outputs` (a queryset) for good, and ask for none of them to be derived again. The one
     place an output is withdrawn, so no field that holds words is forgotten."""
     ids = list(outputs.values_list("pk", flat=True))
     now = timezone.now()
     RederiveRequest.objects.filter(output__in=ids, done_at__isnull=True).update(done_at=now)
-    return BrainOutput.objects.filter(pk__in=ids).update(state=BrainOutput.WITHDRAWN, body={}, title="", status_why="", judgment={},
-                                                         updated_at=now)
+    with transaction.atomic():
+        n = BrainOutput.objects.filter(pk__in=ids).update(state=BrainOutput.WITHDRAWN, body={}, title="", status_why="",
+                                                          judgment={}, updated_at=now)
+        _off_their_tasks(ids)
+    return n
 
 
 @transaction.atomic
@@ -210,6 +219,7 @@ def _apply_output(out: BrainOutput, removed: list, total: int) -> str:
         return "unchanged"
     # Its words came partly from what was removed and cannot be told apart: they go, the ids stay.
     BrainOutput.objects.filter(pk=out.pk).update(state=BrainOutput.STALE, body={}, title="", judgment={})
+    _off_their_tasks([out.pk])
     try:
         with transaction.atomic():
             RederiveRequest.objects.get_or_create(output=out, done_at=None,
