@@ -211,8 +211,11 @@ def test_a_close_out_filed_by_a_turn_still_running_comes_with_the_close(w, djang
     child = _managed_child(w)
     turn = _child_turn(child)
     Turn.objects.filter(pk=turn.pk).update(reported_at=timezone.now(), report_title="Deck built", report_summary="12 slides")
+    lineage_api.report_back(child, asker=w["jj"], summary="fonts are missing", kind="progress")
+    Session.objects.filter(pk=child.pk).update(reported_back_at=None)
+    child = Session.objects.get(pk=child.pk)               # as the close route reads it
     given = child_signals.take_reports(child, w["parent"])
-    assert len(given) == 1 and "12 slides" in given[0]
+    assert len(given) == 2 and "fonts are missing" in given[0] and "12 slides" in given[1]
     _end(django_capture_on_commit_callbacks, Turn.objects.get(pk=turn.pk), Turn.CANCELLED)
     assert not Turn.objects.filter(chat_session=w["parent"], status=Turn.QUEUED).exists()
 

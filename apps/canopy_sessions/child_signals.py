@@ -463,9 +463,15 @@ def take_reports(child: Session, reader: Session | None) -> list[str]:
     if (reader is None or child.ownership != ownership.MANAGED or child.parent_session_id != reader.pk
             or sensitivity.is_sensitive(reader)):
         return []
+    given = _take_queued(child, reader)     # before the relay, which would withdraw the updates among them unread
     for turn in staleness.driving_turns_of(child).filter(reported_at__isnull=False).order_by("-created_at")[:1]:
-        relay_closeout(turn)
-    child.refresh_from_db(fields=["metadata"])
+        if relay_closeout(turn) is not None:
+            child.refresh_from_db(fields=["metadata"])
+            given = _take_queued(child, reader)
+    return given
+
+
+def _take_queued(child: Session, reader: Session) -> list[str]:
     sent = [r["turn"] for r in (child.metadata or {}).get(lineage.REPORTS_KEY) or []
             if r.get("kind") in ("progress", "final") and r.get("turn")]
     given = []
