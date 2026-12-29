@@ -316,6 +316,11 @@ REFUSERS = [(f"apps/{file}.py", name) for file, names in {
     "canopy_sessions/api_transfer": "_transfer_request_or_404", "canopy_sessions/api_people": "_join_request_or_404",
     "embedding/host_sites_api": "_app_or_404", "agents/api_engagement": "_huddle_workspace", "agents/api_vaults": "_vault _member_of",
     "slack/ingest_api": "_ingest_or_404", "mail/api": "_thread _check_scoped_recipients",
+    # These say 403 after their words:
+    "agents/testpeople": "accountable vault_agent", "meetings/services": "update start_follow_up", "huddles/checkins": "save",
+    "agents/services/projects": "set_visibility", "local_apps/services": "_session_of _turn_status",
+    "contacts/address_proof": "confirm", "canopy_sessions/key_rotation": "rotate", "approvals/services": "decide",
+    "slack/views_auth": "install",
 }.items() for name in names.split()]
 
 
@@ -334,11 +339,15 @@ def test_a_real_function_that_refuses_a_caller_is_a_rule_whatever_its_name(path,
             n.test = ast.BoolOp(ast.And(), [n.test, ast.Constant(False)])
             return n
 
-    for change in (Without, Loosened):
-        altered = ast.unparse(change().visit(ast.parse(code)))
-        if altered != ast.unparse(ast.parse(code)):
-            assert _changed({path: source}, {path: source.replace(code, altered)}) == [f"{path}: {name}"], change
-    assert Without().visit(ast.parse(code)) and "raise " in code
+    class Another(ast.NodeTransformer):
+        def visit_Constant(self, n):
+            return ast.Constant(409) if n.value in (403, 404) else n
+
+    altered = [ast.unparse(change().visit(ast.parse(code))) for change in (Without, Loosened, Another)]
+    altered = [one for one in altered if one != ast.unparse(ast.parse(code))]
+    assert altered
+    for one in altered:
+        assert _changed({path: source}, {path: source.replace(code, one)}) == [f"{path}: {name}"]
 
 
 ASKED = "def {}(request, thing):\n    if thing.owner != request.user:\n        raise {}\n    return thing\n"
@@ -349,7 +358,8 @@ ASKED = "def {}(request, thing):\n    if thing.owner != request.user:\n        r
     "_the_person_themself", "_machine_may_not", "_owner_of", "creating_owner"])
 @pytest.mark.parametrize("refusal", [
     'HttpError(403, "It is not yours.")', "ProblemError(status=403, title='x')", "PermissionDenied", "PermissionDenied('no')",
-    "Http404", "HttpError(404, 'no such thing')", "ScheduleNotFound(thing.pk)", "WireError(HTTPStatus.FORBIDDEN)"])
+    "Http404", "HttpError(404, 'no such thing')", "ScheduleNotFound(thing.pk)", "WireError(HTTPStatus.FORBIDDEN)",
+    "Refused('It is not yours.', 403)", "Refused('no', state=403)", "Refused('no', HTTPStatus.FORBIDDEN) from None"])
 def test_a_new_function_that_refuses_a_caller_is_a_rule_whatever_its_name(name, refusal):
     path, code = "apps/things/services.py", ASKED.format(name, refusal)
     assert _changed({path: ""}, {path: code}) == [f"{path}: {name}"]
@@ -361,6 +371,8 @@ def test_a_new_function_that_refuses_a_caller_is_a_rule_whatever_its_name(name, 
     ('403, "It is not yours."', '403, f"Only {thing.owner} may change it."', False),
     ('403, "It is not yours."', '409, "It is not yours."', True),
     ("return thing\n", "log(thing)\n    return thing\n", False),                      # the work after it
+    ("    if thing", "    logger.debug('asked %s', thing)\n    if thing", False),    # what it logs
+    ("    if thing", "    audit.record('asked %s', thing)\n    if thing", True),
     ("return thing\n", "def may_x(): ...\n    return thing\n", True),                 # but not a rule in that work
     ("def _f(request, thing):\n", 'def _f(request, thing):\n    """Its thing."""\n', False),
     ("def _f(request, thing):\n", "def _f(request, thing):\n    if thing.open:\n        return thing\n", True),   # a way round it
@@ -372,7 +384,16 @@ def test_of_a_function_that_refuses_what_leads_to_the_refusal_counts(before, aft
     assert bool(_changed({path: code}, {path: code.replace(before, after)})) is found
 
 
+@pytest.mark.parametrize("answer", [
+    "403, {'detail': 'no'}", "Status(403, None)", "Status({'detail': 'no'}, 403)", "page('Not allowed', 'Only an admin may.', 403)",
+    "None if thing.owner == request.user else (403, 'no')"])
+def test_a_403_that_is_returned_is_a_refusal(answer):
+    path = "apps/things/services.py"
+    assert _changed({path: ""}, {path: f"def _f(request, thing):\n    return {answer}\n"}) == [f"{path}: _f"]
+
+
 @pytest.mark.parametrize("code", [
+    "def _f(answer):\n    return answer.status in (401, 403)\n",      # it reads somebody else's refusal
     "def _f(slug):\n    raise HttpError(404, 'no such page')\n",      # nobody asks: there is no such thing, for anyone
     "def _f(request):\n    raise HttpError(422, 'a name is needed')\n",
     "@router.get('/x')\n@gate('own')\ndef _f(request):\n    raise HttpError(403, 'no')\n",   # a route is judged by its gate

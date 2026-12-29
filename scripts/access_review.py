@@ -9,8 +9,9 @@ merge queue, on a push and on a schedule it passes: the pull request had to pass
 What is an access rule is declared below:
   - RULE_FILES, and every `access.py` and `gates.py` under apps/;
   - anything under apps/ whose name asks who may (RULE_NAME: `may_…`, `visible_to`, `_require_superuser`, …);
-  - any other function or method under apps/ that itself refuses a caller, up to its last refusal: it raises or returns a
-    403, or takes the request or the user and raises or returns a 404 (`_refusal`), before the change or after it;
+  - any other function or method under apps/ that itself refuses a caller, up to its last refusal: it raises or returns
+    something with a literal 403 in it, or takes the request or the user and raises or returns a 404 that comes first or as
+    the status (`_refusal`), before the change or after it;
   - in a file listed for some of its names, the constants that say who or what (CONSTANT);
   - the gate of a route or tool that exists (its `@gate`, `auth=` and guards such as `@login_required`), followed by
     the view's name and by the route's path, so a renamed view keeps it, by another HTTP method too; and a new route or
@@ -23,15 +24,18 @@ What is an access rule is declared below:
     this check uses.
 Only code counts: a comment, a docstring or a moved line is no change. So a new rule in a new file is caught by its
 name or by its refusal: call it `may_…`, or list its file.
+Above a refusal all code counts but a line that logs, so a `select_related` there stops though it decides nothing.
 
 Left alone, on purpose: a view's body and the queries in it, a filter or a helper that answers yes, no or nothing
-under a name RULE_NAME does not know in a file not listed, a refusal by an exception whose name does not say so, a
-route whose path and view name both change (it is a new one), a setting put in place by something else than an
-assignment or an import, or changed through another name, a data migration that changes who holds what, a value set
-outside this repository, and how the required CI job weighs the jobs it waits for. Nor can this check guard itself in
-CI: a pull request that takes its step out of the workflow, or whose own code (a test, a local action) rewrites this
-file in an earlier step, is not checked there, only by running this script on the branch and by
-tests/test_access_review.py, which holds the step in place.
+under a name RULE_NAME does not know in a file not listed, a refusal whose 403 is not written where it is raised or
+returned (an exception under a name that does not say so, or whose class holds the status), a 404 from a helper that
+takes neither `request` nor `user`, or that comes after other arguments, a 401, a route whose path and view name both
+change (it is a new one), a setting put in place by something else than an assignment or an import, or changed
+through another name, a data migration that changes who holds what, a value set outside this repository, and how the
+required CI job weighs the jobs it waits for. Nor can this check guard itself in CI: a pull request that takes its
+step out of the workflow, or whose own code (a test, a local action) rewrites this file in an earlier step, is not
+checked there, only by running this script on the branch and by tests/test_access_review.py, which holds the step in
+place.
 
 The review is a section of the pull request's text that carries a fingerprint of the changed rules as they are
 now. Change a rule again and the fingerprint moves, so a review of an earlier version does not count; a rebase
@@ -212,6 +216,8 @@ UNREAD = "not a literal:"
 #: How a function refuses a caller, beside a literal 403 or 404: the exceptions and helpers that say so by their names.
 FORBIDS = re.compile(r"PermissionDenied|PermissionError|NotAllowed|\w*[Ff]orbidden\w*")
 NOT_THERE = re.compile(r"Http404|_*not_found|\w*NotFound")
+#: A line that only logs.
+LOGS = re.compile(r"\w*log(?:ger)?\.(?:debug|info|warning|error|exception|critical|log)\(")
 #: The parameters that say a function is asked about a caller.
 ASKERS = {"request", "user"}
 ROUTE_DECORATORS = ("get", "post", "put", "patch", "delete", "api_operation")
@@ -314,17 +320,25 @@ def _gate(node: ast.FunctionDef | ast.AsyncFunctionDef, bound: dict[str, str]) -
 
 def _refusal(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     """What a function that itself refuses a caller does, up to the last statement that refuses; "" for any other. Refusing
-    is a 403, whatever carries it, or a 404 from one that takes the request or the user. A refusal's wording is left out."""
+    is a 403 anywhere in what is raised or returned, or in one that takes the request or the user a 404, first or as the
+    status. A refusal's wording and what is logged are left out."""
     asked = any(a.arg in ASKERS for a in ast.walk(node.args) if isinstance(a, ast.arg))
     status = ("status", "status_code", "code")
 
+    def value(n: ast.AST) -> object:
+        return getattr(n, "value", None) if isinstance(n, ast.Constant) else getattr(n, "attr", None)
+
+    def says_403(n: ast.AST) -> bool:  # but for a comparison: that reads somebody else's refusal
+        return not isinstance(n, ast.Compare) and (
+            value(n) in (403, "FORBIDDEN") or any(map(says_403, ast.iter_child_nodes(n))))
+
     def refuses(n: ast.AST) -> bool:
+        if isinstance(n, (ast.Raise, ast.Return)) and says_403(n):
+            return True
         if isinstance(n, ast.Raise) and n.exc:
             name, said = _name(n.exc), set()
         elif isinstance(n, ast.Call):
-            name = _name(n)
-            said = {getattr(a, "value", None) if isinstance(a, ast.Constant) else getattr(a, "attr", None)
-                    for a in (*n.args[:1], *(k.value for k in n.keywords if k.arg in status))}
+            name, said = _name(n), {value(a) for a in (*n.args[:1], *(k.value for k in n.keywords if k.arg in status))}
         else:
             return False
         return bool(said & {403, "FORBIDDEN"} or FORBIDS.fullmatch(name)
@@ -333,14 +347,20 @@ def _refusal(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     def words(n: ast.AST) -> bool:
         return isinstance(n, ast.JoinedStr) or isinstance(n, ast.Constant) and " " in str(n.value)
 
-    last = max((i for i, part in enumerate(node.body) if any(map(refuses, ast.walk(part)))), default=-1)
+    class Unlogged(ast.NodeTransformer):
+        def visit_Expr(self, n: ast.Expr) -> ast.Expr | None:
+            return None if LOGS.match(ast.unparse(n)) else n
+
+    body = Unlogged().visit(copy.deepcopy(node)).body
+    last = max((i for i, part in enumerate(body) if any(map(refuses, ast.walk(part)))), default=-1)
     if last < 0:
         return ""
-    body = copy.deepcopy(node.body[:last + 1])
-    for call in (n for part in body for n in ast.walk(part) if isinstance(n, ast.Call) and refuses(n)):
-        call.args = [a for a in call.args if not words(a)]
-        call.keywords = [k for k in call.keywords if not words(k.value)]
-    return "\n".join(map(ast.unparse, (*node.decorator_list, node.args, *body)))
+    for n in [n for part in body for n in ast.walk(part) if refuses(n)]:
+        call = n.exc if isinstance(n, ast.Raise) else n.value if isinstance(n, ast.Return) else n
+        if isinstance(call, ast.Call):
+            call.args = [a for a in call.args if not words(a)]
+            call.keywords = [k for k in call.keywords if not words(k.value)]
+    return "\n".join(map(ast.unparse, (*node.decorator_list, node.args, *body[:last + 1])))
 
 
 def _gatekeepers(node: ast.Assign) -> str:
