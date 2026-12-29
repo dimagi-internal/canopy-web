@@ -186,16 +186,17 @@ def test_through_the_real_claim_the_file_and_the_search_arrive_together(w):
     enrolled(w["box"], w["ws"])
     RunnerAssignment.objects.create(agent=w["agent"], runner=w["box"], rank=0)
     f = _file(w["chat"], w["reader"])
-    for version, bash, files in ((4, [], []), (5, [SEARCH_RULE], [str(f.pk)])):
-        Turn.objects.all().delete()
-        Runner.objects.filter(pk=w["box"].pk).update(capabilities=_guard(version))
-        turn = _turn(w["chat"], w["reader"], [f], claimed_by=None, status=Turn.QUEUED)
-        claimed = claim.claim_next_turn(Runner.objects.get(pk=w["box"].pk))
-        assert claimed == turn
-        out = claim_payload(claimed)
-        assert out["caller_context"]["capability"]["bash"] == bash and [x["id"] for x in out["chat_files"]] == files
-        # What `who_is_asking` says later in the turn is the same.
-        assert _envelope(turn)["caller_context"]["capability"]["bash"] == bash
+    turn = _turn(w["chat"], w["reader"], [f], claimed_by=None, status=Turn.QUEUED)
+    Runner.objects.filter(pk=w["box"].pk).update(capabilities=_guard(4))
+    assert claim.claim_next_turn(Runner.objects.get(pk=w["box"].pk)) is None    # an older guard gets no confined turn
+    Runner.objects.filter(pk=w["box"].pk).update(capabilities=_guard(5))
+    claimed = claim.claim_next_turn(Runner.objects.get(pk=w["box"].pk))
+    assert claimed == turn
+    out = claim_payload(claimed)
+    assert out["caller_context"]["capability"]["bash"] == [SEARCH_RULE]
+    assert [x["id"] for x in out["chat_files"]] == [str(f.pk)]
+    # What `who_is_asking` says later in the turn is the same.
+    assert _envelope(turn)["caller_context"]["capability"]["bash"] == [SEARCH_RULE]
 
 
 @pytest.mark.parametrize("attachments", [

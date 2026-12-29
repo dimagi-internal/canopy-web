@@ -471,11 +471,11 @@ async def test_ws_heartbeat_records_confinement_capabilities():
     await comm.connect()
     for _ in range(2):
         await comm.send_json_to({"action": "heartbeat", "active_turn_ids": [],
-                                 "profiles": 3, "envelope": 2})
+                                 "profiles": 5, "envelope": 2})
         assert (await comm.receive_json_from(timeout=2))["type"] == "heartbeat.ack"
 
     fresh = await database_sync_to_async(Runner.objects.get)(pk=runner.id)
-    assert fresh.capabilities["profiles"] == 3
+    assert fresh.capabilities["profiles"] == 5
     assert fresh.capabilities["envelope"] == 2
     assert fresh.capabilities["agents"] == ["echo"]
     await comm.disconnect()
@@ -485,7 +485,7 @@ async def test_ws_heartbeat_without_confinement_capabilities_reports_zero():
     # Same contract as REST: a runner that does not send them cannot confine, so
     # an old beat must downgrade a stored claim rather than inherit it.
     user, _ws, _a, runner = await database_sync_to_async(_setup)()
-    runner.capabilities = {**runner.capabilities, "profiles": 3, "envelope": 2}
+    runner.capabilities = {**runner.capabilities, "profiles": 5, "envelope": 2}
     await database_sync_to_async(runner.save)()
     comm = await _connect(runner.id, user)
     await comm.connect()

@@ -22,7 +22,7 @@ from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
 
-CONFINING = {"signed_in": True, "profiles": 3, "envelope": 2}
+CONFINING = {"signed_in": True, "profiles": 5, "envelope": 2}
 
 
 @built_once

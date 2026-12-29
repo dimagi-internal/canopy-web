@@ -18,7 +18,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-CONFINING = {"signed_in": True, "profiles": 3, "envelope": 2}
+CONFINING = {"signed_in": True, "profiles": 5, "envelope": 2}
 
 
 def _ctx(*, source="stored", stored_projects=1, kinds=(Runner.EMDASH, Runner.CLOUD)):

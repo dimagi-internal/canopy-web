@@ -202,7 +202,7 @@ def test_a_claim_over_rest_hands_a_members_runner_the_scoped_token(w):
                                            "capabilities": {"agents": ["ace"], "sessions": True}},
                  content_type="application/json").json()["id"]
     c.post(f"/api/harness/runners/{rid}/heartbeat", {"active_turn_ids": [], "degraded": False,
-                                                    "note": "", "profiles": 3, "envelope": 2},
+                                                    "note": "", "profiles": 5, "envelope": 2},
            content_type="application/json")
     RunnerAssignment.objects.create(agent=w["agent"], runner_id=rid, rank=0)
     _asked_by(w["matt"], w["agent"], "m1")

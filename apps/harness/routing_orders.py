@@ -1103,7 +1103,8 @@ def agent_tenant_q(ws_slugs, *, prefix: str = "agent") -> Q:
 #: 1 or 2 whatever its guard, so it stops getting caller turns until it updates —
 #: fail closed, rather than trusting a guard that lets a caller overwrite the script
 #: its bash allowlist runs.
-PROFILES_VERSION = 3
+#: 5 = the guard that reads a command to its end, as bash does. An older one is given no confined turn.
+PROFILES_VERSION = 5
 
 
 #: The caller-envelope version a runner's code must REPORT (`envelope`) to be

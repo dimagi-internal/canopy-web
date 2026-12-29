@@ -276,7 +276,7 @@ def _enqueue(w, user):
 def test_a_runner_that_confines_claims_a_sensitive_turn_and_runs_its_current_code(w):
     _declare(w["agent"], w["owner"])
     c = _client(w["owner"])
-    rid = _runner(c, profiles=3, envelope=2)
+    rid = _runner(c, profiles=5, envelope=2)
     RunnerAssignment.objects.create(agent=w["agent"], runner_id=rid, rank=0)
     _enqueue(w, w["owner"])
     r = c.post(f"/api/harness/runners/{rid}/claim")
