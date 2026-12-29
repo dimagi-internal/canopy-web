@@ -147,17 +147,21 @@ def release_heard(feed: ErrorFeed | None, named: str) -> tuple[str, dt.datetime]
     return (fits[0], dt.datetime.fromisoformat(known[fits[0]])) if len(fits) == 1 else None
 
 
-def is_new_since(row: ProductProblem, release: str, heard: dt.datetime) -> bool:
-    """A problem canopy had not seen before `release`. Its first report comes minutes after it starts and holds what went
-    wrong in between, hence the release's own name too."""
-    return row.first_release == release or row.first_seen_at >= heard
+def is_new_since(row: ProductProblem, feed: ErrorFeed, release: str, heard: dt.datetime) -> bool:
+    """A problem `release` or a later one brought. The release it was first seen in says so where the product names it: two
+    run side by side while one replaces the other, and a report comes minutes after what it tells, so an old release's
+    error may arrive late and a new one's have happened before canopy heard from it. Else its time does."""
+    if not row.first_release:
+        return row.first_seen_at >= heard
+    first = feed.releases.get(row.first_release)              # forgotten: older than all those kept
+    return row.first_release == release or first is not None and dt.datetime.fromisoformat(first) > heard
 
 
-def seen_since(product: Product, release: str, heard: dt.datetime) -> list[ProductProblem]:
+def seen_since(product: Product, feed: ErrorFeed, release: str, heard: dt.datetime) -> list[ProductProblem]:
     """Every problem that happened since `release` was first heard from, whatever its status: the new ones first."""
     rows = list(ProductProblem.objects.filter(product=product).filter(Q(last_seen_at__gte=heard) | Q(last_release=release))
                 .select_related("investigation__agent"))
-    return sorted(rows, key=lambda row: not is_new_since(row, release, heard))
+    return sorted(rows, key=lambda row: not is_new_since(row, feed, release, heard))
 
 
 # ---- counting a report -----------------------------------------------------------

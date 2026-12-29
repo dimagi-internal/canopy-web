@@ -364,13 +364,13 @@ def list_product_problems(request: HttpRequest, slug: str,
                        "It reports every five minutes, so just after a deploy ask again in a few; otherwise that release "
                        "is not running, or its name was cut too short to tell.",
                 members={"error": "release_not_heard"})
-        shown = problems.seen_since(p, *since)
+        shown = problems.seen_since(p, feed, *since)
     else:
         shown = list(rows.filter(status=status).select_related("investigation__agent")[:200])
     listed = _problems_out(shown[:200])
     if since:
         for row, out in zip(shown, listed, strict=False):
-            out["new_since_release"] = problems.is_new_since(row, *since)
+            out["new_since_release"] = problems.is_new_since(row, feed, *since)
     agent = problem_work.responder(p)
     return {"product": p.slug, "name": p.name, "workspace": p.workspace_id, "may_manage": _may_manage(request, p),
             "state": problems.state_of(feed), "built_in": p.built_in, "parts": problems.parts_of(feed),
@@ -382,7 +382,7 @@ def list_product_problems(request: HttpRequest, slug: str,
             "quiet_days": problems.shown_quiet_days(feed), "problems": listed,
             "since": since and {"release": since[0], "first_heard_at": since[1],
                                 "running": feed.release == since[0], "seen": len(shown),
-                                "new": sum(problems.is_new_since(row, *since) for row in shown)}}
+                                "new": sum(problems.is_new_since(row, feed, *since) for row in shown)}}
 
 
 @router.post("/products/{slug}/problems/{problem_id}/decide",

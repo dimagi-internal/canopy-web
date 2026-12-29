@@ -815,6 +815,20 @@ def test_two_releases_that_start_the_same_are_not_mixed_up(world):
     assert _since(world["viewer"], "abcdef0").status_code == 409
 
 
+def test_a_late_error_of_the_release_before_is_not_new(world):
+    """Two releases run side by side while one replaces the other, and a report comes minutes after what it tells."""
+    start, minute = timezone.now() - dt.timedelta(hours=2), dt.timedelta(minutes=1)
+    newest = "c" * 40
+    for release, function, after in ((OLD, "", 0), (NEW, "", 1), (OLD, "old_ones", 5), (NEW, "new_ones", 6),
+                                     (newest, "newest_ones", 9), ("", "unsaid", 10)):
+        at = start + after * minute
+        report(world, *([problem(function=function, at=at)] if function else []), release=release, now=at)
+    got = _since(world["login"], NEW).json()
+    assert {p["function"]: p["new_since_release"] for p in got["problems"]} == {
+        "old_ones": False, "new_ones": True, "newest_ones": True, "unsaid": True}
+    assert (got["since"]["new"], got["since"]["seen"]) == (3, 4)
+
+
 def test_what_happened_since_a_release_is_only_for_who_may_read_the_product(world):
     report(world, problem(), release=NEW)
     other = User.objects.create(username="other", email="other@x.org")

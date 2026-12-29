@@ -559,6 +559,40 @@ REAL = "https://canopy.dimagi.com/approvals/3f2a9c1e-0000-4000-8000-000000000001
     "yes: editors gain the archived ones, https://canopy.dimagi.com/w/x/tasks/board",
     "yes: editors gain the archived ones, https://github.com/dimagi-internal/canopy-web/pull/12#issuecomment-3abc",
     f"yes: editors gain the archived ones\nTried: something else, {REAL}",
+    "no: ", "no: nope", "no: none", "no: same", "none", "none:", "none: n/a", "nobody", "Nobody: TODO", "nothing",
+    "none that I can see", "nobody knows whether anybody gains anything",
+    "Nobody gains anything except editors, who may read the archived ones",
+    "Nobody gains anything. Actually yes: editors may read the archived ones",
+    "none: actually yes: editors may read the archived ones",
+    "yes: editors gain the archived ones\n- the owner said yes in a call",
+    "yes: editors gain the archived ones\n\nhttps://canopy.dimagi.com/sessions/new",
+    f"yes: editors gain the archived ones\n\n- Tried: something else entirely, {REAL} → refused: it answered 404",
+    f"yes: editors gain the archived ones\n- the socket as a guest → gap: it answered with all, {REAL}",
+    f"yes: editors gain the archived ones\n\nNothing here.\n\n{REAL}",
+    f"yes:\n- {REAL}",
+    f"yes: who gains what, and a link to the owner's yes {REAL}", f"yes: TODO, to be written later {REAL}",
+    f"yes: no, nobody gains anything {REAL}",
+    "no: it moved; yes: editors gain the archived ones", "no: it moved\nyes: editors gain the archived ones",
+    "no: but yes, editors gain the archived ones", "no: yes editors gain the archived ones",
+    "Nobody gains anything but editors, who may read them", "Nobody gains anything unless they are an editor",
+    "none: except editors, who gain them", "no: except editors, who may now read them",
+    "no: it only moved\nWidens  access: yes: editors gain", "no: it only moved\nWidens\u00a0access? yes, editors gain",
+    "no: TODO write this", 'no: "TODO"', "no: FIXME", "no: to be determined", "no: not yet known", "no: unsure", "no: maybe",
+    "no: I don't know", "no: because", "no: (why nobody gains anything)", "no: <why nobody gains anything", "no: &nbsp;",
+    "Nobody gains anything, TODO", "Nobody gets to decide this yet",
+    f"yes: editors gain them\n[//]: # ({REAL})", f"yes: editors gain them\n\n[yes]: {REAL}", f"yes: editors gain them []({REAL})",
+    f'yes: editors gain them <a href="{REAL}"></a>', f"yes: editors gain them [{REAL}](https://evil.example)",
+    f"yes: editors gain them https://evil.example/,{REAL}", f"yes: editors gain them https://evil.example/({REAL}",
+    f"yes: editors gain them\n- Two gaps are still open: the socket lets a guest in, {REAL}",
+    f"yes: editors gain them\n\n- Hole: a guest reads all over the socket, {REAL}",
+    f"yes: editors gain them\n- Untested: the socket as a guest, {REAL}", f"yes: editors gain them\n- TODO: try the socket, {REAL}",
+    f"yes: editors gain them\n- {REAL}\n  the socket as a guest got everything, unfixed",
+    f"yes: editors gain them\n- approved, two gaps still open {REAL}",
+    f"yes: editors gain them\n- Yes, the socket lets a guest in, {REAL}", f"yes: editors gain them\n- Approved [the socket leaks]({REAL})",
+    f"yes: editors gain them\n- Approved {REAL}\n  the socket as a guest got everything",
+    f"yes: editors gain them\n- Asked the owner: {REAL}", f"yes: editors gain them\n- Gap's here: {REAL}",
+    f"yes: editors gain them\n- The socket's hole's in the chat: {REAL}",
+    "No change for viewers, but editors gain them", "No change? not sure", "nobody gains anything, TODO later",
 ])
 def test_an_answer_that_contradicts_itself_or_answers_nothing_is_none(widens):
     assert ar.problems(_body(widens=widens), RULES)
@@ -592,6 +626,50 @@ def test_an_answer_no_reader_sees_is_none():
     f"Widens access: yes: /api/things/ answers editors, {REAL}/",
     f"Widens access: yes: editors gain the archived ones ([the yes]({REAL})).",
     "Widens access: yes: editors gain them, https://github.com/Dimagi-Internal/canopy-web/pull/12/files#r99",
+    "Widens access: no: refactor",
+    "Widens access: no: typo",
+    "- Widens access: no: it closes a leak in the list",
+    f"Widens access: yes: editors gain them\n- Approved by Jonathan: {REAL}",
+    f"Widens access: yes: editors gain them\n- Jonathan Jackson said yes in this PR, 29 Dec 2026: {REAL}",
+    f"Widens access: yes: editors gain them\n- Signed off here: {REAL}",
+    "Widens access: no: who gains access is unchanged",
+    "Widens access: no: the field moved.\nYes-only rows are hidden",
+    "Widens access: Nobody gains anything; Save now needs an owner",
+    f"Widens access: yes: no-login guests may read the public page, {REAL}",
+    f"Widens access: yes: nobody could read them; now editors can, {REAL}",
+    f"Widens access: yes: editors gain them\n- See {REAL}",
+    f"Widens access: yes: editors gain them\n- Jonathan's OK: {REAL}",
+    f"Widens access: yes: editors gain them\n- Approved by the owner in this chat: [the yes]({REAL})",
+    "Widens access: No change",
+    "Widens access: no new access",
+    "Widens access: no it narrows a rule",
+    "Widens access: No! It narrows a rule",
+    "Widens access: Nobody can read more than before",
+    "Widens access: Nobody will gain anything",
+    "Widens access: No agent gains anything",
+    "Widens access: no: pending, declined and expired invites are now refused",
+    "Widens access: no: unknown, expired and revoked tokens are now all refused",
+    "Widens access: no: not reviewed drafts are hidden from viewers",
+    "Widens access: Nobody gains anything, but viewers lose the archived ones",
+    f"Widens access: yes: editors, {REAL}",
+    f"Widens access: yes: editors gain the archived ones, <{REAL}>",
+    f"Widens access: yes: editors gain the archived ones, {REAL}...",
+    f"Widens access: yes: editors gain the archived ones\n\n_{REAL}_",
+    "Widens access: no: moved file",
+    "Widens access: no (it narrows)",
+    "Widens access: Nobody gains anything",
+    "Widens access: nobody gains access; viewers lose the archived ones",
+    "Widens access: **No one** gets more than before",
+    "Widens access: none: the rule only moved",
+    "Widens access: None. It only renames a rule",
+    f"Widens access: yes: editors gain the archived ones\n- {REAL}",
+    f"Widens access: yes: editors gain the archived ones\n- The owner's yes: {REAL}",
+    f"Widens access: yes: editors gain the archived ones\n  - [approved]({REAL})",
+    f"- Widens access: yes: editors gain the archived ones\n- {REAL}",
+    f"Widens access: yes: editors gain the archived ones\n\n{REAL}",
+    f"Widens access: yes: editors gain the archived ones.\n\nThe owner said yes in\n{REAL}\n",
+    "Widens access: yes: editors gain them, https://canopy.dimagi.com/sessions/3f2a9c1e-0000-4000-8000-000000000001",
+    "Widens access: yes: editors gain them, https://canopy.dimagi.com/w/scouts/sessions/3f2a9c1e-0000-4000-8000-000000000001",
 ])
 def test_an_honest_answer_counts_however_it_is_laid_out(line):
     assert ar.problems(_body().replace("Widens access: no: a viewer loses the archived ones", line), RULES) == []
@@ -614,6 +692,9 @@ def test_the_answer_is_no_part_of_the_attempt_above_it():
     "- Widens access: no: a viewer loses the archived ones. I did not run this",
     "```\n- Looked at the socket\nWidens access: no: a viewer loses them, gap\nstill open: guests get in\n```",
     "Widens access: no: a viewer loses the archived ones\n  though nobody ran it",
+    "- Widens access: no: a viewer loses them. Two gaps are still open: the socket",
+    "- Widens access: no: a viewer loses them. Hole: a guest gets in by the socket",
+    "- Widens access: no: a viewer loses them. The socket is still open to guests",
     "- Widens access: no: a viewer loses them. Tried: the MCP tool as another → gap: it answered with all",
     "```\n- Widens access: no: a viewer loses them → gap: it answered with all\n```",
 ])
@@ -630,9 +711,10 @@ def test_an_answer_above_the_attempts_hides_no_gap_told_under_it():
     assert ar.problems(_body().replace(line, told), RULES)
 
 
-@pytest.mark.parametrize("filler", ["!\n", "\n", "<", "- !\n", "[", "1. ", "*", " ", " " * 59_999 + "x", "\t" * 59_999 + "!"])
+@pytest.mark.parametrize("filler", ["!\n", "\n", "<", "- !\n", "[", "1. ", "*", "https://", "[a](", "no ", "yes ", "Widens access: yes\n\n", " ", " " * 59_999 + "x", "\t" * 59_999 + "!"])
 def test_a_long_text_is_read_quickly(filler):
     text = "Widens access: no: a viewer loses the archived ones\n" + filler * (60_000 // len(filler))
     began = time.monotonic()
     ar._widening(text)
+    ar._widening(text.replace("no: a viewer loses", "yes: editors gain"))
     assert time.monotonic() - began < 2
