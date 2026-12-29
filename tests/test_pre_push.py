@@ -87,6 +87,12 @@ def test_the_quick_guards_leave_out_only_the_long_sweeps():
     assert "tests/test_two_tenant_isolation.py" not in quick
 
 
+def test_the_runner_files_size_is_checked_before_a_push_of_the_runner_alone():
+    """Only the merge queue said a change was over the limit, after its own checks had passed."""
+    command = pre_push.checks("main", ["runner/ec2/cloud_runner.py"], 4)["The quick guards"]
+    assert "tests/test_runner_size.py" in command
+
+
 def test_the_longest_quick_guards_start_first():
     """Started last, they ran on alone when everything else was done, and the check was cut off at 97 percent."""
     weights = json.loads((pre_push.ROOT / "tests/fixtures/shard_weights.json").read_text())
