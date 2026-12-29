@@ -22418,7 +22418,7 @@ export interface paths {
          *     turn in the session makes it unknown again until you say it again.
          *
          *     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
-         *     may do that for a turn it is running — or with `session_id` if you may write in it.
+         *     may do that for a turn it is running in a chat, or in a session started to close when finished — or with `session_id` if you may write in it.
          *     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
          *     shortly.
          */

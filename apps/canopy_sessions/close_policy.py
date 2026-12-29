@@ -102,9 +102,12 @@ def drop_work(session: Session) -> None:
 
 
 def adopt_from_turn(session: Session | None, turn: Turn | None) -> bool:
-    """The session a runner made for `turn` takes the turn's setting. Never a session that has one, or that another
-    turn drove first: that is someone else's conversation."""
+    """The session a runner made for `turn` takes the turn's setting. Never a session that has one, that another
+    turn drove first, or that was there before the turn (one a person opened in their own terminal has no turn to show
+    for it): that is someone else's conversation."""
     if session is None or turn is None or turn.close_when_finished is None:
+        return False
+    if session.created_at < turn.created_at:
         return False
     if session.close_when_finished is not None or staleness.driving_turns_of(session).exclude(pk=turn.pk).exists():
         return False
@@ -142,7 +145,7 @@ def judge(session: Session) -> tuple[str, str]:
         return judging.UNSURE, "a session it started is still open"
     if _person_wrote(session):
         return judging.UNSURE, "a person wrote in it since it was set to close when finished"
-    said = session.handback if session.handback_at and session.handback_at >= last.created_at else ""
+    said = last.handback    # what THAT turn said: an earlier one may still say it after a newer one was queued
     asking = _asking(session)
     if said == ASKS:
         return judging.ASKS, asking or "its agent says it needs an answer"
