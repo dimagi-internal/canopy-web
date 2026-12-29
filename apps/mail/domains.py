@@ -16,7 +16,7 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.workspaces import services as wsvc
 
-from . import dns, ses
+from . import dns, ses, threads
 from .models import MailDomain, MailDomainShare, MailRoute
 
 _DOMAIN_RE = re.compile(
@@ -396,6 +396,8 @@ def save_route(domain: MailDomain, *, local_part: str, kind: str, agent_slug: st
         defaults["keep_copy"] = True  # a new forward keeps a copy unless someone says not to
     try:
         with transaction.atomic():
+            if held is not None and held.agent != agent:
+                threads.keep_holder(held)
             route, _ = MailRoute.objects.update_or_create(
                 domain=domain, local_part=local, workspace=workspace, defaults=defaults)
     except IntegrityError:  # another workspace took it between the check and the write

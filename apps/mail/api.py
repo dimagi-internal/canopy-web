@@ -23,6 +23,7 @@ from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
 from apps.agents import turn_context
+from apps.agents.models import Agent
 from apps.api.auth import session_auth
 from apps.api.errors import refusals
 from apps.api.pagination import clamp_offset
@@ -419,11 +420,25 @@ def _need(user, ws, cap):
         raise HttpError(403, "not allowed")
 
 
+def _agent_here(ws, slug: str) -> Agent | None:
+    return Agent.objects.filter(slug=slug, workspace=ws).first() if slug else None
+
+
+def _mailbox_agent(t) -> Agent | None:
+    """The agent whose mail `t` is: its route's or, once the address is removed, the one named on the
+    thread. An agent made after the mail came only reuses the slug, so the mail is not its."""
+    if t.route_id is not None:
+        return t.route.agent
+    agent = _agent_here(t.workspace_id, t.agent_slug)
+    first = t.messages.order_by("created_at").values_list("created_at", flat=True).first()
+    return agent if agent is not None and first is not None and first >= agent.created_at else None
+
+
 def _own_mailbox(user, t) -> bool:
     """`t` is a thread of the agent whose own canopy login `user` is."""
-    r = t.route
-    return (t.owner_id is None and r is not None and r.agent_id is not None
-            and r.agent.user_id is not None and r.agent.user_id == getattr(user, "pk", None))
+    agent = _mailbox_agent(t)
+    return (t.owner_id is None and agent is not None
+            and agent.user_id is not None and agent.user_id == getattr(user, "pk", None))
 
 
 def _need_on_thread(user, ws, t) -> None:
@@ -441,9 +456,13 @@ def _agent_full(user, route) -> None:
         raise HttpError(409, "this address no longer exists")
     if not route.agent_id:
         raise HttpError(409, "this address is not an agent mailbox")
-    d = turn_context.for_asker(route.agent, user, verified=True, channel="email")
+    _need_full(user, route.agent)
+
+
+def _need_full(user, agent) -> None:
+    d = turn_context.for_asker(agent, user, verified=True, channel="email")
     if d.access != turn_context.FULL:
-        raise HttpError(403, d.refusal.message if d.refused else f"you may not act as {route.agent.slug}")
+        raise HttpError(403, d.refusal.message if d.refused else f"you may not act as {agent.slug}")
 
 
 def _presign(a) -> str:
@@ -1024,10 +1043,14 @@ def set_mail_thread_state(request: HttpRequest, workspace: str, uuid: str, paylo
 
 
 def _may_change(user, ws, t) -> None:
-    """Your own forwarded mail needs no agent rights; an agent's needs FULL on that agent."""
+    """Your own forwarded mail needs no agent rights; an agent's needs FULL on that agent, whether or
+    not the address it came to still exists (only sending needs the address)."""
     if t.owner_id is None:
         _need_on_thread(user, ws, t)
-        _agent_full(user, t.route)
+        agent = _mailbox_agent(t)
+        if agent is None:
+            raise HttpError(409, "this mail belongs to no agent")
+        _need_full(user, agent)
 
 
 @router.delete("/threads/{workspace}/{uuid}", response={204: None}, summary="Delete a thread for good")
@@ -1054,8 +1077,18 @@ def empty_mail_folder(request: HttpRequest, workspace: str, folder: str, agent: 
     base = MailThread.objects.filter(workspace=ws)
     if agent:
         _need(request.user, ws, perms.AGENT_WORK)
-        _agent_full(request.user, _agent_route(ws, agent))
-        base = base.filter(agent_slug=agent, owner__isnull=True)
+        holder = _agent_here(ws, agent)
+        if holder is None:
+            raise HttpError(404, f"no agent {agent!r} here")
+        _need_full(request.user, holder)
+        # As `_mailbox_agent`: never mail at an address that is now another agent's, nor (once the
+        # address is no agent's) mail older than this agent, which only reuses the slug.
+        messages = MailMessage.objects.filter(thread=OuterRef("pk"))
+        base = base.filter(
+            Q(route__agent=holder)
+            | Q(Exists(messages), ~Exists(messages.filter(created_at__lt=holder.created_at)),
+                route__agent__isnull=True),
+            agent_slug=agent, owner__isnull=True)
     else:
         base = base.filter(owner=request.user)
     ids = list(_in_folder(base, folder, False).values_list("pk", flat=True))

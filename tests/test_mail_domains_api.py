@@ -308,9 +308,6 @@ def test_threads_without_a_route_still_list_read_and_refuse_replies(owner, ws):
     rep = c.post(f"/api/mail/threads/marshellis/{t.uuid}/reply", {"text": "x"},
                  content_type="application/json")
     assert rep.status_code == 409 and rep.json()["detail"] == "this address no longer exists"
-    st = c.post(f"/api/mail/threads/marshellis/{t.uuid}/state", {"unread": False},
-                content_type="application/json")
-    assert st.status_code == 409
 
 
 def test_reply_on_a_disabled_route_is_409(owner, ws):
