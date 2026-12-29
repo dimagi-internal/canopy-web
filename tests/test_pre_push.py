@@ -100,3 +100,39 @@ def test_the_longest_quick_guards_start_first():
     assert known == sorted(known, reverse=True)
     command = pre_push.checks("main", ["apps/agents/api.py"], 4)["The quick guards"]
     assert "--no-loadscope-reorder" in command          # or pytest-xdist puts them in its own order
+
+
+def test_a_published_package_changed_without_a_new_version_is_told_before_the_push(clone):
+    """Only CI said so, after the pull request had been handed over as finished."""
+    work, git, _ = clone
+    package = work / "frontend/packages/canopy-ui"
+    (package / "src").mkdir(parents=True)
+    (package / "package.json").write_text('{"version": "0.1.0"}')
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD").stdout.strip()
+    (package / "src/a.ts").write_text("export {}")
+    git("add", "-A")
+    git("commit", "-qm", "source")
+    changed = ["frontend/packages/canopy-ui/src/a.ts"]
+    assert "still 0.1.0" in pre_push.unbumped(base, changed, work)[0]
+    assert not pre_push.unbumped(base, ["frontend/src/a.ts"], work)
+    (package / "package.json").write_text('{"version": "0.2.0"}')
+    git("commit", "-qam", "version")
+    assert not pre_push.unbumped(base, changed, work)
+
+
+def test_changed_frontend_tests_run_with_late_answers_where_the_frontend_is_installed(tmp_path):
+    test = tmp_path / "frontend/src/A.test.tsx"
+    test.parent.mkdir(parents=True)
+    test.write_text("")
+    changed = ["frontend/src/A.test.tsx", "frontend/src/A.tsx", "frontend/src/Deleted.test.tsx"]
+    assert not pre_push.late_answers(changed, tmp_path)         # not installed: CI has the word
+    vitest = tmp_path / "frontend/node_modules/.bin/vitest"
+    vitest.parent.mkdir(parents=True)
+    vitest.write_text('#!/bin/sh\necho "$VITEST_SLOW_MOCKS_MS $@" > ran\n')
+    vitest.chmod(0o755)
+    (command,) = pre_push.late_answers(changed, tmp_path).values()
+    subprocess.run(command, cwd=tmp_path, check=True)
+    assert (tmp_path / "frontend/ran").read_text() == "300 run --passWithNoTests src/A.test.tsx\n"
+    assert not pre_push.late_answers(["frontend/src/A.tsx"], tmp_path)
