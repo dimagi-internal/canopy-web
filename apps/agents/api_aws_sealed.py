@@ -256,9 +256,7 @@ def agent_aws_sealed_credentials(request: HttpRequest, slug: str, payload: AwsSe
     if grant is not None:
         if not aws_sealed.session_ok(grant):
             raise ProblemError(409, "Waiting for the approver's browser",
-                               detail=f"grant {grant.pk} is approved, but its approver's browser has not handed "
-                                      "over a live session yet; it does as they approve (or from the request's "
-                                      "page, 'Make new keys')",
+                               detail=aws_sealed.no_keys_yet(grant),
                                members={"error": "session_pending", "grant": grant.pk})
         return AwsSealedCredentialsOut(kind="session", value_zk=grant.sealed_session,
                                        binding=aws_sealed.session_binding(grant), name=aws_sealed.SESSION_NAME,

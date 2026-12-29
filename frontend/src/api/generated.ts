@@ -10502,7 +10502,7 @@ export interface paths {
         /**
          * End a grant, or withdraw a request still waiting
          * @description An approved grant: ended at once, so `aws-credentials` refuses the role from now (keys already
-         *     handed out last until their own expiry, at most an hour). By whoever holds it (the conversation
+         *     handed out last until their own expiry, at most an hour, or two for a long-running grant). By whoever holds it (the conversation
          *     that asked, with the agent's login there, or the person whose own token asked), so an agent that has
          *     finished hands it back; by the person who approved it, an owner of the agent's workspace, or a
          *     canopy superuser. Another conversation of the agent gets 403. `revoked_by` says who ended it.
@@ -21384,8 +21384,8 @@ export interface paths {
          *     `agent_credentials_add`: new keys for your own agent's vault.
          *
          *     403 says why when there is no one to ask. Poll `GET /api/me/act-as-requests/{id}` until `token_ready`, then
-         *     `POST …/{id}/collect`, from this turn or a later one of yours in the same conversation; the request waits 30
-         *     minutes, past the end of this turn while the conversation is still the person's.
+         *     `POST …/{id}/collect`, from this turn or a later one of yours in the same conversation; the request waits 4
+         *     hours, past the end of this turn while the conversation is still the person's.
          */
         readonly post: operations["create_act_as_request"];
         readonly delete?: never;
@@ -47331,6 +47331,11 @@ export interface components {
              * @default custodial
              */
             readonly delivery: string;
+            /**
+             * Long Running
+             * @default false
+             */
+            readonly long_running: boolean;
             /** Sealed Session Expires At */
             readonly sealed_session_expires_at?: string | null;
             /** Approval Id */
@@ -47420,6 +47425,12 @@ export interface components {
              * @enum {string}
              */
             readonly delivery: "custodial" | "sealed";
+            /**
+             * Long Running
+             * @description True only when one step of the work runs past an hour: each set of keys then lasts up to 2 hours instead of 1. The approver is told. Sealed delivery only.
+             * @default false
+             */
+            readonly long_running: boolean;
             /**
              * Actions
              * @description The AWS actions you will call, and on what. One this role can never take is refused before anybody is asked. It limits nothing: the grant is the whole role.

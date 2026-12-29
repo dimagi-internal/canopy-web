@@ -80,7 +80,7 @@ class ActAsCreatedOut(Schema):
     #: Where the person approves, with their passkey: the request's approval page. Sent to them
     #: as every approval is (a push, Slack, email).
     approve_url: str
-    #: When the request lapses if nobody acts on it (30 minutes).
+    #: When the request lapses if nobody acts on it (4 hours).
     expires_at: datetime
     #: What the permission is bound to, as stored (empty: a general permission). A client that
     #: sent bound actions and reads none back is talking to a canopy that does not bind them.
@@ -209,8 +209,8 @@ def create_act_as_request(request: HttpRequest, payload: ActAsRequestIn):
     `agent_credentials_add`: new keys for your own agent's vault.
 
     403 says why when there is no one to ask. Poll `GET /api/me/act-as-requests/{id}` until `token_ready`, then
-    `POST …/{id}/collect`, from this turn or a later one of yours in the same conversation; the request waits 30
-    minutes, past the end of this turn while the conversation is still the person's."""
+    `POST …/{id}/collect`, from this turn or a later one of yours in the same conversation; the request waits 4
+    hours, past the end of this turn while the conversation is still the person's."""
     try:
         with transaction.atomic():
             grant = act_as.ask(request.user, getattr(request, "auth_credential", None),
