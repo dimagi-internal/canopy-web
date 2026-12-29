@@ -1,4 +1,4 @@
-"""Which conversation a message belongs to: RFC 5322 reply headers, scoped to one route."""
+"""Which conversation a message belongs to: RFC 5322 reply headers, scoped to one route and whoever holds it now."""
 from __future__ import annotations
 
 import re
@@ -26,10 +26,19 @@ def cited(references: str, in_reply_to: str) -> Q | None:
     return match
 
 
+def held(route: MailRoute) -> dict:
+    """The threads that are the address's holder's own, as MailThread lookups: the agent's, or the person's it
+    forwards to. A route is edited in place, so one an earlier holder left names it too, and new mail in there
+    would reach whoever may read theirs."""
+    if route.kind == MailRoute.FORWARD:
+        return {"route": route, "workspace": route.workspace_id, "owner": route.forward_to_id}
+    return {"route": route, "workspace": route.workspace_id, "owner__isnull": True, "agent_slug": route.agent.slug}
+
+
 def place(route: MailRoute, parsed) -> MailThread:
     match = cited(" ".join(parsed.references), parsed.in_reply_to)
     if match is not None:
-        hit = (MailMessage.objects.filter(match, thread__route=route)
+        hit = (MailMessage.objects.filter(match, thread__in=MailThread.objects.filter(**held(route)))
                .select_related("thread").order_by("-created_at").first())
         if hit is not None:
             return hit.thread
