@@ -12,6 +12,9 @@ mean no check ever lasted a day. Only `ok` clears one (or `FORGET_AFTER` without
 A FLEET replaces its machine every day, so a count kept by the machine alone never reaches a day:
 a check new on a member goes on from the count of a machine of its fleet that still said so
 `HANDED_ON_WITHIN` ago (`_fleet_since`). A machine that reports `ok` starts its own next time.
+
+A SPARE counts nothing. It is up only for the minutes of its first setup, when checks are still red
+because the setup is not over, and each new spare would go on from the last one's count.
 """
 from __future__ import annotations
 
@@ -71,6 +74,8 @@ def _fleet_since(runner, names: set[str], now) -> dict[str, datetime]:
 
 def stamp(runner, now) -> list[str]:
     """Called by the heartbeat when it carries a health report. Returns the fields it changed."""
+    if runner.fleet_id is not None and runner.power == runner.POWER_STOPPED:
+        return []                                               # a spare, or a machine being deleted
     held = _read(runner.checks_failing)
     kept = {n: f for n, f in held.items() if now - f.seen < FORGET_AFTER}
     checks = (runner.health or {}).get("checks") or []

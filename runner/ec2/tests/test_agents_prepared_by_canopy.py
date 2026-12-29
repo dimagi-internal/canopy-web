@@ -34,7 +34,7 @@ def test_step3_prepares_each_agent_with_canopy(tmp_path, credentials_only):
 set -uo pipefail
 export PATH="{stub}:/usr/bin:/bin"
 AGENT_ROOT={root}; AGENT_SLUGS=ace,hal; CREDENTIALS_ONLY={credentials_only}
-READY_AGENTS=(); FAILED_AGENTS=()
+READY_AGENTS=(); FAILED_AGENTS=(); WAITING_AGENTS=()
 ok() {{ :; }}; warn() {{ :; }}; log() {{ :; }}; fail() {{ :; }}
 ensure_plugin_runtime() {{ :; }}
 {_fn("step3_agents")}
@@ -48,6 +48,36 @@ echo "READY=${{READY_AGENTS[*]}} FAILED=${{FAILED_AGENTS[*]:-}}"
         f"{root} agent prepare --runner --slug ace{extra}",
         f"{root} agent prepare --runner --slug hal{extra}"]
     assert ("READY=ace hal FAILED=" if credentials_only else "READY=ace FAILED=hal") in out
+
+
+NO_LOGIN = "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+NO_NETWORK = "fatal: unable to access 'https://github.com/x/y.git/': Could not resolve host: github.com"
+
+
+@pytest.mark.skipif(BASH is None, reason="needs bash 4+")
+@pytest.mark.parametrize("why,code", [(NO_LOGIN, 0), (NO_NETWORK, 1)])
+def test_a_box_whose_only_agent_is_private_is_set_up(tmp_path, why, code):
+    """The box-wide pass is never given an agent's GitHub token, so its first turn clones a private
+    one. That is not a failed setup; an agent that cannot be cloned for any other reason is."""
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "canopy").write_text(f'#!/usr/bin/env bash\necho "  repo: clone failed: {why}"\nexit 1\n')
+    (stub / "canopy").chmod(0o755)
+    script = f"""
+set -uo pipefail
+export PATH="{stub}:/usr/bin:/bin"
+AGENT_ROOT={tmp_path / "agents"}; AGENT_SLUGS=solo; CREDENTIALS_ONLY=0
+READY_AGENTS=(); FAILED_AGENTS=(); WAITING_AGENTS=()
+ok() {{ :; }}; warn() {{ :; }}; log() {{ :; }}; fail() {{ :; }}
+ensure_plugin_runtime() {{ :; }}
+{_fn("hold_claims")}
+{_fn("release_claims")}
+{_fn("step3_agents")}
+{_fn("step5_summary")}
+step3_agents
+step5_summary
+"""
+    assert subprocess.run([BASH, "-c", script], timeout=60).returncode == code
 
 
 @pytest.mark.skipif(BASH is None, reason="needs bash 4+")

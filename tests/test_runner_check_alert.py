@@ -222,6 +222,18 @@ def test_a_fault_every_new_fleet_machine_has_again_is_told_after_a_day(box):
     assert r.title == "fleet-1-c: a problem with disk space for 1 day"
 
 
+def test_a_spares_first_setup_counts_nothing(box):
+    """Every new spare is red for the minutes of its setup, then stops: not one fault lasting days."""
+    fleet = _fleet(box)
+    spare = _member(box, fleet, "fleet-1-spare", power=Runner.POWER_STOPPED)
+    _beat(box, DISK, runner=spare)
+    assert spare.checks_failing == {} and _raised() == []
+    Runner.objects.filter(pk=spare.pk).update(power=Runner.POWER_ON)
+    spare.refresh_from_db()
+    _beat(box, DISK, runner=spare)
+    assert set(spare.checks_failing) == {"disk"}
+
+
 def test_a_new_failure_does_not_take_an_older_machines_count(box):
     """Only a machine of the same fleet that was still saying so until now passes its count on."""
     fleet = _fleet(box)
