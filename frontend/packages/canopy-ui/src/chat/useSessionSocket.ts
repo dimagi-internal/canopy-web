@@ -106,7 +106,9 @@ export interface UseSessionSocketOptions {
    * The HTTP route for a USER's send, used only when a socket send gets no
    * receipt (see `SEND_RECEIPT_TIMEOUT_MS`). Must pass `clientId` through as the
    * send's `client_id`: the server derives the turn's idempotency key from it,
-   * so a socket frame that did arrive late and this resend make ONE turn.
+   * so a socket frame that did arrive late and this resend make ONE turn. Reject with
+   * `fetch`'s own TypeError, or an error carrying the HTTP `status`: a send that found
+   * canopy away (502, 503, 504) is kept and tried again, any other answer is final.
    * Without it a send on a dead socket is marked "not sent" instead.
    */
   resendOverHttp?: (text: string, clientId: string) => Promise<unknown>;
@@ -306,6 +308,7 @@ export function useSessionSocket({
   const receipts = useSendReceipts({
     send,
     setState,
+    stateRef,
     setAwaitingReply,
     setLastError,
     resendOverHttp: resendRef,

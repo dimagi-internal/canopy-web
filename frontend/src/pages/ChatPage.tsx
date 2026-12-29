@@ -32,6 +32,7 @@ import {
 import { ChatSessionMenu } from '@/components/chat/ChatSessionMenu'
 import { ParentSessionLink } from '@/components/chat/ParentSessionLink'
 import { OpenInSlackButton } from '@/components/chat/OpenInSlackButton'
+import { SlackReplyNote } from '@/components/chat/SlackReplyNote'
 import { SlackThreadChip } from '@/components/chat/SlackThreadChip'
 import { MessageContextMenu } from '@/components/chat/MessageContextMenu'
 import { useSessionMemory } from '@/components/chat/SessionMemoryToggles'
@@ -742,6 +743,7 @@ function ChatPageInner({
           }
         />
       </div>
+      {meta?.slack && !callers && <SlackReplyNote thread={meta.slack} className="shrink-0 px-4 pb-2" />}
     </div>
   )
 }

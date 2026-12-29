@@ -1,7 +1,8 @@
 import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 
+import { jittered } from "../jitter";
 import type { SessionState, WsEvent } from "./protocol";
-import { markSendDelivered, markSendFailed, withPendingSend } from "./sessionReducer";
+import { markSendDelivered, markSendFailed, markSendHeld, withPendingSend } from "./sessionReducer";
 import type { DraftSync } from "./useDraftSync";
 
 /** How long a socket send may go without the server's receipt before the page
@@ -11,6 +12,25 @@ import type { DraftSync } from "./useDraftSync";
 const SEND_RECEIPT_TIMEOUT_MS = 4_000;
 const NOT_SENT =
   "Not sent: the connection dropped before canopy got it. Your words are kept here, so copy them and send again.";
+/** Shown on a message that waits for canopy to answer again. */
+const HELD =
+  "Canopy is updating, or your connection dropped. This message is kept and goes by itself once you are connected again.";
+/** Between tries of a kept send; a reconnect tries at once. */
+const RESEND_DELAYS_MS: readonly number[] = [2_000, 5_000, 10_000, 20_000];
+/** How long a send is kept. A deploy is over well before this; a laptop opened the
+ *  next morning must not send yesterday's message by surprise. */
+export const HOLD_SEND_MS = 10 * 60_000;
+
+/** Nothing answered, or what stands in front of canopy did because canopy was away. Any
+ *  other answer is canopy's own, and is final. */
+function connectionDropped(err: unknown): boolean {
+  if (err instanceof TypeError) return true; // how `fetch` reports a network failure
+  const status = (err as { status?: unknown } | null)?.status;
+  return typeof status === "number" && [408, 502, 503, 504].includes(status);
+}
+
+type Post = (text: string, clientId: string) => Promise<unknown>;
+interface KeptSend { clientId: string; text: string; since: number; post: Post }
 
 /** A send the server refused outright: it is not resent. */
 export interface RefusedSend {
@@ -55,10 +75,15 @@ let clientIdCounter = 0;
  * Socket sends carry their text and a client id; without the server's receipt
  * in `SEND_RECEIPT_TIMEOUT_MS` (or when the socket closes) they are resent over
  * HTTP under the same id, so a late socket frame and the resend make one turn.
+ *
+ * An HTTP send that finds nobody there (a deploy, a dropped line) is kept, in order, and
+ * tried again on every reconnect and on a timer for `HOLD_SEND_MS`, always under its first
+ * id, so the server answers a repeat with the turn it already made.
  */
 export function useSendReceipts({
   send,
   setState,
+  stateRef,
   setAwaitingReply,
   setLastError,
   resendOverHttp,
@@ -67,17 +92,77 @@ export function useSendReceipts({
   onRefusedRef,
 }: {
   send: Send;
+  stateRef: MutableRefObject<SessionState>;
   setState: Dispatch<SetStateAction<SessionState>>;
   setAwaitingReply: (v: boolean) => void;
   setLastError: (v: string | null) => void;
-  resendOverHttp: MutableRefObject<((text: string, clientId: string) => Promise<unknown>) | undefined>;
-  sendOverHttp?: (text: string, clientId: string) => Promise<unknown>;
+  resendOverHttp: MutableRefObject<Post | undefined>;
+  sendOverHttp?: Post;
   drafts: DraftSync;
   /** Told of a send the server refused, with its reason's code and the words. */
   onRefusedRef: MutableRefObject<((refused: RefusedSend) => void) | undefined>;
 }) {
-  // Sends awaiting the server's receipt: client_id -> {text, timer}.
-  const unconfirmedRef = useRef(new Map<string, { text: string; timer: number | null }>());
+  // Sends awaiting the server's receipt: client_id -> {text, since, timer, post}.
+  const unconfirmedRef = useRef(new Map<string, {
+    text: string; since: number; timer: number | null; post: Post | undefined;
+  }>());
+  // Sends on their way over HTTP, oldest first: one at a time, so they arrive in order.
+  const keptRef = useRef<KeptSend[]>([]);
+  const flushingRef = useRef(false);
+  const retryRef = useRef<{ timer: number | null; tries: number }>({ timer: null, tries: 0 });
+
+  const flushKept = useCallback(async () => {
+    if (flushingRef.current) return; // the loop below takes whatever was added
+    const retry = retryRef.current;
+    if (retry.timer != null) window.clearTimeout(retry.timer);
+    retry.timer = null;
+    flushingRef.current = true;
+    const done = (kept: KeptSend) => {
+      keptRef.current = keptRef.current.filter((k) => k !== kept);
+    };
+    const failed = (kept: KeptSend, why: string) => {
+      done(kept);
+      setAwaitingReply(false);
+      setState((prev) => markSendFailed(prev, kept.clientId, why));
+    };
+    let away = false;
+    while (!away && keptRef.current.length > 0) {
+      const kept = keptRef.current[0];
+      if (Date.now() - kept.since > HOLD_SEND_MS) {
+        failed(kept, NOT_SENT);
+        continue;
+      }
+      try {
+        await kept.post(kept.text, kept.clientId);
+        done(kept);
+        retry.tries = 0;
+        // Not when its line already landed: then its reply may be over too.
+        const waiting = stateRef.current.messages.find((m) => m.content?.client_id === kept.clientId);
+        if (waiting?.status === "pending") setAwaitingReply(true);
+        setState((prev) => markSendDelivered(prev, kept.clientId));
+      } catch (err) {
+        if (!connectionDropped(err)) {
+          const why = (err as { status?: unknown } | null)?.status && err instanceof Error ? err.message : "";
+          failed(kept, why ? `Not sent: ${why}` : NOT_SENT);
+          continue;
+        }
+        away = true;
+      }
+    }
+    flushingRef.current = false;
+    if (keptRef.current.length === 0) return;
+    setAwaitingReply(false);
+    const ids = keptRef.current.map((k) => k.clientId);
+    setState((prev) => ids.reduce((acc, id) => markSendHeld(acc, id, HELD), prev));
+    const delay = RESEND_DELAYS_MS[Math.min(retry.tries, RESEND_DELAYS_MS.length - 1)];
+    retry.tries += 1;
+    retry.timer = window.setTimeout(() => void flushKept(), jittered(delay));
+  }, [setAwaitingReply, setState, stateRef]);
+
+  const keep = useCallback((send: KeptSend) => {
+    keptRef.current.push(send);
+    void flushKept();
+  }, [flushKept]);
 
   // A send that got no receipt: resend it over HTTP under the same client_id,
   // or, with no HTTP route, say plainly that it did not go.
@@ -86,20 +171,13 @@ export function useSendReceipts({
     if (!entry) return; // the receipt got here first
     if (entry.timer != null) window.clearTimeout(entry.timer);
     unconfirmedRef.current.delete(clientId);
-    const resend = resendOverHttp.current;
-    if (!resend) {
+    if (!entry.post) {
       setAwaitingReply(false);
       setState((prev) => markSendFailed(prev, clientId, NOT_SENT));
       return;
     }
-    resend(entry.text, clientId).then(
-      () => setState((prev) => markSendDelivered(prev, clientId)),
-      () => {
-        setAwaitingReply(false);
-        setState((prev) => markSendFailed(prev, clientId, NOT_SENT));
-      },
-    );
-  }, [resendOverHttp, setAwaitingReply, setState]);
+    keep({ clientId, text: entry.text, since: entry.since, post: entry.post });
+  }, [keep, setAwaitingReply, setState]);
 
   /** The server's receipt for one of OUR sends: stop waiting on it. */
   const handleFrame = useCallback((frame: WsEvent) => {
@@ -107,6 +185,13 @@ export function useSendReceipts({
       const entry = unconfirmedRef.current.get(frame.data.client_id);
       if (entry?.timer != null) window.clearTimeout(entry.timer);
       unconfirmedRef.current.delete(frame.data.client_id);
+      const received = frame.data.client_id;
+      keptRef.current = keptRef.current.filter((k) => k.clientId !== received);
+    }
+    // Connected again: what was kept goes now.
+    if (frame.event === "session.state") {
+      retryRef.current.tries = 0;
+      void flushKept();
     }
     // The server refused this send and says why: final, so it is not resent.
     const refused = frame.event === "session.error"
@@ -119,7 +204,7 @@ export function useSendReceipts({
       setState((prev) => markSendFailed(prev, refused, why ? `Not sent: ${why}` : NOT_SENT));
       onRefusedRef.current?.({ code: frame.data.code, text: entry.text, clientId: refused });
     }
-  }, [onRefusedRef, setState]);
+  }, [flushKept, onRefusedRef, setState]);
 
   /** The socket closed: a send still waiting for its receipt will not get one on it. */
   const rescueAll = useCallback(() => {
@@ -133,7 +218,14 @@ export function useSendReceipts({
     const clientId = newClientId();
     setAwaitingReply(true);
     setState((prev) => withPendingSend(prev, { clientId, text: body }));
-    unconfirmedRef.current.set(clientId, { text: body, timer: null });
+    unconfirmedRef.current.set(clientId, {
+      text: body, since: Date.now(), timer: null, post: resendOverHttp.current,
+    });
+    // Behind one that is still kept: over the socket it would arrive first.
+    if (keptRef.current.length > 0 && resendOverHttp.current) {
+      rescueSend(clientId);
+      return;
+    }
     const sent = send({ action: "chat.send", data: { client_id: clientId, text: body } });
     if (!sent) {
       rescueSend(clientId);
@@ -141,7 +233,7 @@ export function useSendReceipts({
     }
     const entry = unconfirmedRef.current.get(clientId);
     if (entry) entry.timer = window.setTimeout(() => rescueSend(clientId), SEND_RECEIPT_TIMEOUT_MS);
-  }, [takeBody, send, rescueSend, setAwaitingReply, setState]);
+  }, [takeBody, send, rescueSend, resendOverHttp, setAwaitingReply, setState]);
 
   /** A send the HOST already made over HTTP: shown, as delivered, and a reply
    *  awaited. The transcript's echo later adopts the row (by client id, else by
@@ -165,9 +257,21 @@ export function useSendReceipts({
     setAwaitingReply(true);
     setState((prev) => withPendingSend(prev, { clientId, text: body }));
     clearLocalDraft();
+    const kept = { clientId, text: body, since: Date.now(), post: sendOverHttp };
+    if (keptRef.current.length > 0) {
+      keep(kept);
+      return;
+    }
     sendOverHttp(body, clientId).then(
       () => setState((prev) => markSendDelivered(prev, clientId)),
       (err: unknown) => {
+        if (connectionDropped(err)) {
+          setState((prev) => markSendHeld(prev, clientId, HELD));
+          setAwaitingReply(false);
+          keptRef.current.push(kept);
+          retryRef.current.timer ??= window.setTimeout(() => void flushKept(), jittered(RESEND_DELAYS_MS[0]));
+          return;
+        }
         const detail = err instanceof Error && err.message ? err.message : "the message could not be sent";
         setAwaitingReply(false);
         setLastError(detail);
@@ -176,7 +280,7 @@ export function useSendReceipts({
         restoreFailedLocalDraft(body);
       },
     );
-  }, [localDraft, sendOverHttp, clearLocalDraft, restoreFailedLocalDraft, setAwaitingReply, setLastError, setState]);
+  }, [localDraft, sendOverHttp, keep, flushKept, clearLocalDraft, restoreFailedLocalDraft, setAwaitingReply, setLastError, setState]);
 
   return { sendChat, sendChatOverHttp, noteLocalSend, handleFrame, rescueAll };
 }

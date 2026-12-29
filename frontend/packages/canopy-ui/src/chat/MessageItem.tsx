@@ -284,7 +284,7 @@ export function MessageItem({
         </div>
       )}
       {message.role === "user" && isPending && (
-        <div className="mt-1 text-[11px] opacity-70" role="status">Sending…</div>
+        <div className="mt-1 text-[11px] opacity-70" role="status">{message.error_detail || "Sending…"}</div>
       )}
       {message.role === "user" && isError && (
         <div className="mt-1 flex items-start gap-1 text-[11px] font-medium" role="alert">

@@ -85,7 +85,9 @@ describe('SessionFeed', () => {
     renderFeed()
     const card = await screen.findByTestId('feed-card-a')
     expect(within(card).getByRole('button', { name: 'Open in Slack' })).toBeTruthy()
+    expect(within(card).getByTestId('slack-reply-note').textContent).toContain('Slack thread (#support)')
     expect(within(screen.getByTestId('feed-card-b')).queryByRole('button', { name: 'Open in Slack' })).toBeNull()
+    expect(within(screen.getByTestId('feed-card-b')).queryByTestId('slack-reply-note')).toBeNull()
   })
 
   it('tells the agent panel what is on the feed, and hands it those sessions to review', async () => {

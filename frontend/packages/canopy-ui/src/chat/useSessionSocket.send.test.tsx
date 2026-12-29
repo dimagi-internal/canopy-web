@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FakeSocket, installFakeSocket, makeMessage, snapshot } from './testing'
+import { HOLD_SEND_MS } from './useSendReceipts'
 import { useSessionSocket } from './useSessionSocket'
 
 /**
@@ -228,6 +229,103 @@ describe('a send the server refuses with a reason', () => {
     const row = hook.result.current.state.messages.at(-1)!
     expect([row.status, row.error_detail]).toEqual(['error', "Not sent: this is Otto's"])
     expect(onSendRefused).toHaveBeenCalledWith({ code: 'caller_conversation', text: 'look', clientId: client_id })
+  })
+})
+
+describe('a send while canopy is updating', () => {
+  beforeEach(() => void vi.useFakeTimers())
+
+  const DOWN = Object.assign(new Error('Request failed (503)'), { status: 503 })
+  const last = (hook: ReturnType<typeof user>) => hook.result.current.state.messages.at(-1)!
+  /** The deploy: the socket closes, and what the page does next settles. */
+  const drop = () => act(async () => { FakeSocket.last.onclose?.({ code: 1012 }) })
+  const reconnect = () => act(async () => {
+    await vi.advanceTimersByTimeAsync(1_600)
+    FakeSocket.last.onopen?.()
+    FakeSocket.last.receive(snapshot())
+  })
+
+  it.each([['a 503', DOWN], ['a network failure', new TypeError('Failed to fetch')]])(
+    'after %s it is kept, says why, and goes once reconnected under the SAME client_id', async (_what, err) => {
+      const resend = vi.fn().mockRejectedValueOnce(err).mockResolvedValue({})
+      const hook = user(resend)
+      act(() => hook.result.current.sendChat('deploy it'))
+      const { client_id } = sentSend()
+      await drop()
+      expect(last(hook)).toMatchObject({ status: 'pending', plaintext: 'deploy it' })
+      expect(last(hook).error_detail).toMatch(/Canopy is updating/)
+      await reconnect()
+      expect(resend.mock.calls).toEqual([['deploy it', client_id], ['deploy it', client_id]])
+      expect(last(hook)).toMatchObject({ status: 'complete', error_detail: null })
+      expect(hook.result.current.awaitingReply).toBe(true)
+      await act(() => vi.advanceTimersByTimeAsync(120_000))
+      expect(resend).toHaveBeenCalledTimes(2)      // delivered: never sent again
+    })
+
+  it('two sends arrive in the order they were written', async () => {
+    const order: string[] = []
+    let up = false
+    const hook = user((text) => {
+      if (!up) return Promise.reject(DOWN)
+      order.push(text)
+      return Promise.resolve({})
+    })
+    act(() => hook.result.current.sendChat('first'))
+    act(() => hook.result.current.sendChat('second'))
+    await drop()
+    up = true
+    await reconnect()
+    expect(order).toEqual(['first', 'second'])
+    expect(hook.result.current.state.messages.map((m) => m.status)).toEqual(['complete', 'complete'])
+  })
+
+  it('tries again by itself while the socket stays open, and a late receipt ends the trying', async () => {
+    const resend = vi.fn().mockRejectedValue(DOWN)
+    const hook = user(resend)
+    act(() => hook.result.current.sendChat('hello'))
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    expect(resend.mock.calls.length).toBeGreaterThan(1)
+    act(() => FakeSocket.last.receive({
+      event: 'draft.committed', data: { draft_id: 'd1', user_message_id: 'transient:abc', client_id: sentSend().client_id },
+    }))
+    const tried = resend.mock.calls.length
+    await act(() => vi.advanceTimersByTimeAsync(120_000))
+    expect(resend).toHaveBeenCalledTimes(tried)
+    expect(last(hook).status).toBe('complete')
+  })
+
+  it('one canopy turns down once it is back is marked not sent, with its reason, and not tried again', async () => {
+    const resend = vi.fn().mockRejectedValueOnce(DOWN)
+      .mockRejectedValue(Object.assign(new Error('You may only read this chat'), { status: 403 }))
+    const hook = user(resend)
+    act(() => hook.result.current.sendChat('hello'))
+    await drop()
+    await reconnect()
+    expect(last(hook)).toMatchObject({ status: 'error', error_detail: 'Not sent: You may only read this chat' })
+    await act(() => vi.advanceTimersByTimeAsync(120_000))
+    expect(resend).toHaveBeenCalledTimes(2)
+  })
+
+  it('one still kept long after is given up, not sent as a surprise', async () => {
+    const resend = vi.fn().mockRejectedValue(DOWN)
+    const hook = user(resend)
+    act(() => hook.result.current.sendChat('hello'))
+    await act(() => vi.advanceTimersByTimeAsync(HOLD_SEND_MS + 60_000))
+    expect(last(hook)).toMatchObject({ status: 'error', plaintext: 'hello' })
+    const tried = resend.mock.calls.length
+    await reconnect()
+    expect(resend).toHaveBeenCalledTimes(tried)
+  })
+
+  it("a contact's send is kept and sent again too, and its words are not also put back in the box", async () => {
+    const { hook, sendOverHttp } = contact(vi.fn().mockRejectedValueOnce(DOWN).mockResolvedValue({}))
+    act(() => hook.result.current.updateDraft('are we on track?'))
+    await act(async () => hook.result.current.sendChat())
+    expect(last(hook)).toMatchObject({ status: 'pending' })
+    expect(hook.result.current.state.active_draft).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(5_000))
+    expect(sendOverHttp.mock.calls[1]).toEqual(sendOverHttp.mock.calls[0])
+    expect(last(hook).status).toBe('complete')
   })
 })
 

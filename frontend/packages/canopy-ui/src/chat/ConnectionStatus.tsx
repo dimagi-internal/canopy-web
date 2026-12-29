@@ -11,7 +11,7 @@ export function ConnectionStatus({ connected }: Props) {
     return (
       <span
         className="inline-flex items-center gap-1.5 rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-xs text-warning"
-        title="Trying to reconnect to the chat server."
+        title="Canopy is updating, or your connection dropped. It reconnects by itself."
       >
         <span className="h-2 w-2 animate-pulse rounded-full bg-warning" />
         Reconnecting…
