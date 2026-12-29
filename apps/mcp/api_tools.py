@@ -762,12 +762,17 @@ class CanopyAPITool(OpenAPITool):
             _current_call.reset(token)
         await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,
                           args_summary=summary, ok=True, **logged)
+        if self.name == list_answers.RAW_TOOL and result.content:
+            raw = list_answers.shorten_raw("".join(getattr(part, "text", "") for part in result.content))
+            return result if raw is None else ToolResult(content=raw, meta=result.meta)
         if isinstance(result.structured_content, dict):
             short = None
             if self.name in list_answers.ONE_THING:
                 short = list_answers.ONE_THING[self.name](result.structured_content)
             elif self.name == list_answers.SESSION_TOOL:
                 short = list_answers.shorten_session(result.structured_content, args.get("view") or "")
+            elif self.name == list_answers.APP_TOOL:
+                short = list_answers.shorten_app(result.structured_content, args.get("code"))
             elif list_answers.is_list_tool(self.name, method):
                 short = list_answers.shorten(result.structured_content, self.name)
             if short is not None:

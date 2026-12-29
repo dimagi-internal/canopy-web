@@ -113,6 +113,59 @@ def test_turn_events_that_fit_once_clipped_are_all_there():
     assert len(got["events"]) == 20 and "left out" not in got["shortened"]
 
 
+def _said(n, text="word " * 600):
+    return {"messages": _session(n, text)["messages"], "truncated": False, "note": ""}
+
+
+def test_what_was_said_in_a_long_turn_stops_early_and_says_where_to_read_on():
+    assert list_answers.shorten_turn_messages(_said(4)) is None
+    got = list_answers.shorten_turn_messages(_said(300))
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and got["truncated"] is True
+    kept = [m["turn_index"] for m in got["messages"]]
+    assert kept == list(range(kept[-1] + 1)) and f"`after` {kept[-1]}" in got["shortened"]
+    said = [m["plaintext"] for m in got["messages"] if m["role"] in ("user", "assistant")]
+    assert said and all("characters]" not in p for p in said)
+
+
+def test_one_message_longer_than_an_answer_is_clipped():
+    got = list_answers.shorten_turn_messages(_said(2, "x" * 90_000))
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and len(got["messages"]) == 1
+
+
+@pytest.mark.parametrize("content", [
+    {"parts": [{"type": "text", "text": f"row {i} " + "z" * 60} for i in range(3000)]},
+    {"input": {"tasks": [{"title": f"t{i}", "body": "word " * 100} for i in range(80)]}},
+    {"input": {f"k{i}": "x" * 90 for i in range(400)}},
+])
+def test_a_tool_row_of_many_small_parts_is_short_too(content):
+    rows = [{"turn_index": i, "role": "tool_result", "plaintext": "", "content": content} for i in range(3)]
+    got = list_answers.shorten_turn_messages({"messages": rows, "truncated": False})
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and len(got["messages"]) == 3
+    assert _len(list_answers.shorten_messages({"messages": rows, "has_more_before": False})) <= list_answers.MAX_LIST_CHARS
+
+
+@pytest.mark.parametrize("char", ["\\", "\n", "é", "😀"])
+def test_one_message_that_grows_when_written_as_json_still_fits(char):
+    got = list_answers.shorten_turn_messages({"messages": [
+        {"turn_index": 0, "role": "user", "plaintext": char * 200_000, "content": {"text": char * 200_000}}], "truncated": False})
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and "this one message" in got["shortened"]
+
+
+def test_a_raw_line_is_cut_at_newlines_only():
+    line = json.dumps({"text": "a\u2028b\u0085c" * 300}, ensure_ascii=False)
+    for one in list_answers.shorten_raw("\n".join([line] * 100)).split("\n"):
+        json.loads(one)
+
+
+def test_a_raw_transcript_keeps_whole_lines_and_names_the_paged_read():
+    line = json.dumps({"type": "assistant", "text": "x" * 5000})
+    assert list_answers.shorten_raw(line) is None
+    got = list_answers.shorten_raw("\n".join([line] * 400) + "\n").split("\n")
+    assert len("\n".join(got)) <= list_answers.MAX_LIST_CHARS and got[1:] == [line] * (len(got) - 1) and len(got) > 2
+    assert "read_turn_messages" in json.loads(got[0])["note"]
+    assert len(list_answers.shorten_raw("y" * 2_000_000).split("\n")) == 1  # one line longer than an answer
+
+
 def _info(n, text="word " * 600):
     return {"session": {"id": "s", "title": "T"}, "turn_count": n, "children": [],
             "turns": [{"id": f"t{i}", "prompt": text, "error": ""} for i in range(n)]}
@@ -150,8 +203,8 @@ def test_a_page_of_messages_that_fits_is_untouched():
     assert list_answers.shorten_messages({"messages": _session(4)["messages"], "has_more_before": True}) is None
 
 
-@pytest.mark.parametrize("name", ["read_turn_events", "get_session_info", "list_messages", "list_machines",
-                                  "get_machine", "get_workspace_project", "get_autonomy", "set_autonomy"])
+@pytest.mark.parametrize("name", ["read_turn_events", "get_session_info", "list_messages", "read_turn_messages", "list_machines",
+                                  "get_machine", "get_workspace_project", "get_project", "get_autonomy", "set_autonomy"])
 def test_the_shortened_single_reads_are_real_tools(name):
     from apps.api.api import api
 

@@ -12,7 +12,7 @@ import uuid
 
 from django.http import HttpRequest, StreamingHttpResponse
 from django.utils import timezone
-from ninja import Status
+from ninja import Query, Status
 from ninja.errors import HttpError
 
 from apps.agents.gates import agent_for_read
@@ -471,24 +471,25 @@ def append_turn_transcript(request: HttpRequest, turn_id: uuid.UUID, payload: Tr
     summary="A turn's transcript as readable messages",
 )
 @gate("turn-content")
-def read_turn_messages(request: HttpRequest, turn_id: uuid.UUID):
+def read_turn_messages(request: HttpRequest, turn_id: uuid.UUID, after: int = Query(-1, ge=-1, le=1_000_000)):
     """The turn's retained transcript parsed into messages (user, assistant,
     tool use, tool result), with secrets scrubbed. Bounded: `truncated` is true
-    when the view stopped early. Empty for a turn that kept no transcript:
+    when the view stopped early; read on with `after`, the last `turn_index` you have. Empty for a turn that kept no transcript:
     `note` then says so, and names the session to read instead if you may open it."""
     # Same gate as the raw route below — a transcript is a LOG
     # (turn_access.can_read_turn_content). Parsing is bounded
     # (services.TRANSCRIPT_VIEW_MAX_MESSAGES) and reads the blob incrementally.
     turn = turn_content_or_404(request, turn_id)
-    messages, truncated = ledger.transcript_messages(turn)
+    messages, truncated = ledger.transcript_messages(turn, after=after)
     return {"messages": messages, "truncated": truncated,
-            "note": "" if messages else ledger.no_messages_note(turn, request.user)}
+            "note": "" if messages or after >= 0 else ledger.no_messages_note(turn, request.user)}
 
 
 @router.get("/turns/{turn_id}/transcript", summary="Raw retained JSONL for a turn")
 @gate("turn-content")
 def read_turn_transcript(request: HttpRequest, turn_id: uuid.UUID):
-    """The byte-for-byte raw transcript, streamed as plain JSONL bytes — a
+    """The byte-for-byte raw transcript, streamed as plain JSONL bytes (as a tool, its first lines
+    when it is long: `read_turn_messages` has all of what was said, in pages) — a
     turn with nothing ever appended reads as an empty 200, not a 404;
     absence of a transcript is not absence of a turn. No `response=` schema
     is declared so Ninja returns this StreamingHttpResponse verbatim instead
