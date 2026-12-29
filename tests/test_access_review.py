@@ -23,6 +23,13 @@ OPEN = "def may_read(user, thing):\n    return thing.owner == user\n"
 WIDER = "def may_read(user, thing):\n    return thing.owner == user or user.is_staff\n"
 
 
+def _git_in(folder: Path):
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=folder,
+                              check=True, capture_output=True, text=True).stdout.strip()
+    return git
+
+
 def _changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
     return list(ar.changed([*before, *after], lambda p: before.get(p, ""), lambda p: after.get(p, "")))
 
@@ -128,7 +135,7 @@ def _changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
     ("apps/things/api.py", "@r.get('/')\n@gate('member')\ndef v(request): ...\n",
      "@r.get('/')\n@gate('member')\ndef w(request): ...\n", []),
     ("apps/things/api.py", "@r.get('/')\n@gate('own')\ndef v(request): ...\n",
-     "@r.post('/')\n@gate('agent.work')\ndef w(request): ...\n", []),
+     "@r.post('/')\n@gate('agent.work')\ndef w(request): ...\n", ["@gate of w"]),  # by another method, too
     # The settings that decide who gets in:
     ("config/settings/base.py", "AUTH_ALLOWED_EMAIL_DOMAIN = env('A', default='a.org')\n",
      "AUTH_ALLOWED_EMAIL_DOMAIN = env('A', default='a.org,b.org')\n", ["AUTH_ALLOWED_EMAIL_DOMAIN"]),
@@ -201,6 +208,137 @@ def test_a_route_that_moves_and_is_renamed_keeps_its_gate_or_is_a_change():
     assert _changed({a: route}, {a: "", b: renamed}) == []
     assert _changed({a: route}, {a: "", b: renamed.replace("own", "agent.work")}) == [f"{b}: @gate of w"]
     assert _changed({a: route}, {a: "", elsewhere: renamed.replace("own", "agent.work")}) == []
+
+
+@pytest.mark.parametrize("before,after,found", [
+    ("@r.post('/{a}/')\n@gate('own')\ndef v(request): ...\n", "@r.put('/{b}/')\n@gate('agent.work')\ndef w(request): ...\n", ["w"]),
+    ("@r.post('/')\n@gate('own')\ndef v(request): ...\n", "@r.put('/')\n@gate('own')\ndef w(request): ...\n", []),
+    # As weak as before is still a new route with a weak gate:
+    ("@r.post('/')\n@gate('member')\ndef v(request): ...\n", "@r.put('/')\n@gate('member')\ndef w(request): ...\n", ["w"]),
+    # The gate of a route that another one took over by its own method says nothing of the one left:
+    ("@r.get('/')\n@gate('self')\ndef a(request): ...\n@r.post('/')\n@gate('own')\ndef b(request): ...\n",
+     "@r.get('/')\n@gate('self')\ndef c(request): ...\n@r.put('/')\n@gate('self')\ndef d(request): ...\n", ["d"]),
+    # A new route beside those that stay replaces none:
+    ("@r.get('/')\n@gate('self')\ndef a(request): ...\n",
+     "@r.get('/')\n@gate('self')\ndef a(request): ...\n@r.put('/')\n@gate('agent.work')\ndef b(request): ...\n", []),
+])
+def test_a_route_whose_method_and_view_both_change_keeps_its_gate_or_is_a_change(before, after, found):
+    path = "apps/things/api.py"
+    assert _changed({path: before}, {path: after}) == [f"{path}: @gate of {v}" for v in found]
+
+
+LABELS = "apps/things/labels.py"
+
+
+@pytest.mark.parametrize("head,gate,labels", [
+    ("from .labels import OWN\n", "@gate(OWN)", "OWN = {}\n"),
+    ("from apps.things.labels import OWN as MINE\n", "@gate(MINE, kind='x')", "OWN = {}\n"),
+    ("from . import labels\n", "@gate(labels.OWN)", "OWN = {}\n"),
+    ("import apps.things.labels\n", "@gate(apps.things.labels.OWN)", "OWN = {}\n"),
+    ("import apps.things.labels as la\n", "@gate('self', *la.OWN)", "OWN = [{}]\n"),
+    ("from .labels import OWN\nMINE = OWN\n", "@gate(MINE)", "OWN = {}\n"),
+    ("from .labels import own\n", "@own", "own = gate({})\n"),
+    ("from .labels import own\n", "@own", "def own(view):\n    return gate({})(view)\n"),
+    ("from .labels import OWN\n", "@gate(OWN)", "BASE = {}\nOWN = BASE\n"),
+    ("from .labels import OWN\n", "@gate(OWN)", "if A:\n    OWN = {}\nelse:\n    OWN = 'self'\n"),
+    ("from .labels import OWN\n", "@gate(OWN)", "OWN, OTHER = {}, 'self'\n"),
+    ("from .labels import *\n", "@gate(OWN)", "OWN = {}\n"),
+    ("def own(view):\n    from .labels import OWN\n    return gate(OWN)(view)\n", "@own", "OWN = {}\n"),
+    ("from .labels import Labels\n", "@gate(Labels.OWN)", "class Labels:\n    OWN = {}\n"),
+])
+def test_a_gate_named_in_another_file_changes_with_it(head, gate, labels):
+    """The view's own file is the same: only what its gate's name stands for moved."""
+    view = f"{head}@r.get('/')\n{gate}\ndef v(request): ...\n"
+    there = {"apps/things/api.py": view, LABELS: labels.format("'own'")}
+    assert _changed(there, {**there, LABELS: labels.format("'agent.work'")}) == ["apps/things/api.py: @gate of v"]
+    assert _changed(there, {**there, LABELS: labels.format("'own'") + "OTHERS = 1\n"}) == []
+
+
+def test_a_gate_named_in_a_file_that_is_not_the_only_one_to_change_is_looked_for(tmp_path, monkeypatch):
+    """git names only the changed file: the views whose gate it decides are found from there."""
+    view = "from .names import OWN\n@r.get('/')\n@gate(\n    OWN,\n)\ndef v(request): ...\n"
+    git = _git_in(tmp_path)
+    git("init", "-qb", "main")
+    for path, text in {"apps/things/api.py": view, "apps/things/names.py": "from .labels import OWN\n", LABELS: "OWN = 'own'\n",
+                       "apps/things/plain.py": "@r.get('/a')\n@gate('own')\ndef w(request): ...\n"}.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    git("add", "-A")
+    git("commit", "-qm", "before")
+    (tmp_path / LABELS).write_text("OWN = 'agent.work'\n")
+    git("commit", "-qam", "after")
+    monkeypatch.setattr(ar, "ROOT", tmp_path)
+    assert list(ar.between("HEAD^", "HEAD")) == ["apps/things/api.py: @gate of v"]
+
+
+@pytest.mark.parametrize("before,after,found", [
+    ("REQUIRE_AUTH, PORT = True, 1\n", "REQUIRE_AUTH, PORT = False, 1\n", ["REQUIRE_AUTH"]),
+    ("PORT, REQUIRE_AUTH = 1, True\n", "PORT, REQUIRE_AUTH = 1, False\n", ["REQUIRE_AUTH"]),
+    ("", "[PORT, (HOST, REQUIRE_AUTH)] = 1, (2, False)\n", ["REQUIRE_AUTH"]),
+    ("REQUIRE_AUTH, *REST = read()\n", "REQUIRE_AUTH, *REST = loose()\n", ["REQUIRE_AUTH"]),
+    ("PORT = REQUIRE_AUTH = True\n", "PORT = REQUIRE_AUTH = False\n", ["REQUIRE_AUTH"]),
+    ("MIDDLEWARE, PORT = ['apps.common.middleware.LoginRequiredMiddleware'], 1\n", "MIDDLEWARE, PORT = [], 1\n", ["MIDDLEWARE"]),
+    ("", "from .loose import REQUIRE_AUTH\n", ["REQUIRE_AUTH"]),
+    ("REQUIRE_AUTH, PORT = True, 1\n", "REQUIRE_AUTH, PORT = True, 2\n", []),
+    ("REQUIRE_AUTH, PORT = True, 1\n", "REQUIRE_AUTH = True\nPORT = 1\n", []),
+])
+def test_settings_assigned_together_are_each_a_setting(before, after, found):
+    path = "config/settings/base.py"
+    assert _changed({path: before}, {path: after}) == [f"{path}: {name}" for name in found]
+
+
+def _group(rules: str, kind: str = "SecurityGroup", rest: str = "") -> str:
+    return f"Resources: {{ G: {{ Type: 'AWS::EC2::{kind}', Properties: {{ {rules} }} }}{rest} }}\n"
+
+
+@pytest.mark.parametrize("before,after,found", [
+    (_group("SecurityGroupIngress: [{ CidrIp: 10.0.0.0/8 }]"), _group("SecurityGroupIngress: [{ CidrIp: 0.0.0.0/0 }]"), ["G"]),
+    (_group("VpcId: a"), _group("VpcId: a, SecurityGroupIngress: [{ CidrIp: 0.0.0.0/0 }]"), ["G"]),
+    (_group("SecurityGroupEgress: [{ CidrIp: 10.0.0.0/8 }]"), _group("VpcId: a"), ["G"]),  # with none, all may go out
+    ("", _group("CidrIp: 0.0.0.0/0", "SecurityGroupIngress"), ["G"]),
+    (_group("CidrIp: 10.0.0.0/8", "SecurityGroupEgress"), _group("CidrIp: 0.0.0.0/0", "SecurityGroupEgress"), ["G"]),
+    *(("Parameters: { C: { Default: 10.0.0.0/8 } }\n" + _group("SecurityGroupIngress: [{ CidrIp: !Ref C }]"),
+       f"Parameters: {{ C: {{ Default: {to} }} }}\n" + _group("SecurityGroupIngress: [{ CidrIp: !Ref C }]"), found)
+      for to, found in (("0.0.0.0/0", ["G"]), ("10.0.0.0/8, Description: words", []))),
+    *((f"{part}: {{ M: {a} }}\n" + _group(f"SecurityGroupIngress: {rule}"), f"{part}: {{ M: {b} }}\n" + _group(f"SecurityGroupIngress: {rule}"), ["G"])
+      for part, a, b, rule in (
+          ("Conditions", "!Equals [a, b]", "!Equals [a, a]", "!If [M, [{ CidrIp: 0.0.0.0/0 }], []]"),
+          ("Mappings", "{ a: { c: 10.0.0.0/8 } }", "{ a: { c: 0.0.0.0/0 } }", "[{ CidrIp: !FindInMap [M, a, c] }]"))),
+    (_group("Entries: [{ Cidr: 10.0.0.0/8 }]", "PrefixList"), _group("Entries: [{ Cidr: 0.0.0.0/0 }]", "PrefixList"), ["G"]),
+    (_group("GroupSet: [a]", "NetworkInterface"), _group("GroupSet: [b]", "NetworkInterface"), ["GroupSet"]),
+    # Which group a machine wears decides as much as what the group says:
+    (_group("SecurityGroupIds: [!Ref A]", "Instance"), _group("SecurityGroupIds: [!Ref B]", "Instance"), ["SecurityGroupIds"]),
+    # What a group is called lets nobody in:
+    (_group("VpcId: a, Tags: [{ Key: a }], GroupDescription: a"), _group("VpcId: a, Tags: [{ Key: b }], GroupDescription: b"), []),
+])
+def test_who_reaches_a_machine_is_a_rule_of_its_template(before, after, found):
+    path = "runner/ec2/x.cfn.yaml"
+    assert _changed({path: before}, {path: after}) == [f"{path}: {name}" for name in found]
+
+
+@pytest.mark.parametrize("name,found", [
+    *((n, True) for n in (
+        "_the_person_themself", "_owner_as_themself", "_superuser", "_machine_may_not", "_kind_gate", "_need", "_need_rights",
+        "_need_full", "_need_on_thread", "_owned_or_404", "_own_or_404", "_own_runner", "_own_domain", "_owner_of", "creating_owner",
+        "runner_or_404", "runner_admin_or_404", "_list_admin_or_404", "_member_or_404", "_session_or_404", "turn_or_404",
+        "_workspace_or_404", "_fleet_or_404", "_writer", "_slot_writer", "_ws_for_write", "usable_agents", "_usable_domain",
+        "admits_runner", "_managed", "_manages_project", "_refuse_outsiders")),
+    *((n, False) for n in (
+        "needs_words", "need_sync", "owner_label", "own_words", "record_gate", "_label_or_404", "_run_or_404", "rewriter",
+        "usable_alg", "managed_cap", "submits_form")),
+])
+def test_a_helper_that_refuses_a_caller_is_a_rule_by_its_name(name, found):
+    path = "apps/things/services.py"
+    assert _changed({path: ""}, {path: f"def {name}(user): ...\n"}) == ([f"{path}: {name}"] if found else [])
+
+
+@pytest.mark.guard
+def test_the_helpers_most_routes_ask_are_rules():
+    """Each decides who gets to what many routes serve, under a name that says nothing of it."""
+    for path, name in (("apps/workspace_apps/api.py", "_installation"), ("apps/brain/actor.py", "of"),
+                       ("apps/embedding/embed_apps.py", "require"), ("apps/agents/api_vaults.py", "_vault"),
+                       ("apps/harness/turn_asker.py", "_check"), ("apps/contacts/contact_api.py", "_bound")):
+        assert name in ar.rules_in(path, (ROOT / path).read_text()), path
 
 
 @pytest.mark.parametrize("alter,found", [
@@ -499,9 +637,7 @@ def test_a_rule_changed_after_its_review_needs_another():
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     """A repository as `actions/checkout` leaves a pull request: HEAD is its merge onto main, which has moved."""
-    def git(*args):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=tmp_path,
-                              check=True, capture_output=True, text=True).stdout.strip()
+    git = _git_in(tmp_path)
 
     def write(path, text):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
