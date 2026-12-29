@@ -296,7 +296,8 @@ class AgentRunnerOut(StrictModel):
     `enabled=False` means the row is kept (rank preserved, shown greyed) but
     never routes — a toggle, not a removal. `cannot_run` says why the box can
     never take this agent's work and who can change that (`routing.why_cannot_run`),
-    "" when nothing stops it."""
+    "" when nothing stops it. `warning` says what will fail there though the box may
+    take the work: it lacks the agent's Google sign-in (`google_sign_in.py`)."""
 
     runner_id: uuid.UUID
     runner_name: str
@@ -306,6 +307,7 @@ class AgentRunnerOut(StrictModel):
     ready: bool
     enabled: bool = True
     cannot_run: str = ""
+    warning: str = ""
 
 
 class AgentPinnableRunnerOut(StrictModel):
@@ -427,6 +429,8 @@ class AgentRunnerRuleOut(StrictModel):
     ready: bool
     enabled: bool = True
     queued_count: int = 0
+    # As `AgentRunnerOut.warning`: the box lacks the agent's Google sign-in.
+    warning: str = ""
 
 
 class AgentRunnerRuleIn(StrictModel):
@@ -472,6 +476,7 @@ class AgentActorRouteRunnerOut(StrictModel):
     runner_name: str
     online: bool
     enabled: bool = True
+    warning: str = ""  # as `AgentRunnerOut.warning`
 
 
 class AgentActorRouteOut(StrictModel):

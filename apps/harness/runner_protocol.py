@@ -124,6 +124,7 @@ def heartbeat(runner: Runner, payload: HeartbeatIn, *, device_key: bool = False)
                         if data_mode_trusted(runner, device_key=device_key) else ""),
         health=payload.health.model_dump() if payload.health is not None else None,
         mailboxes_readable=payload.mailboxes_readable,
+        mailboxes_unreadable=payload.mailboxes_unreadable,
         agents_unprepared=payload.agents_unprepared,
     )
 

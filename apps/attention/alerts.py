@@ -85,6 +85,7 @@ SOURCES: list[str] = [
     "apps.harness.alerts.reply_latency",
     "apps.canopy_sessions.alerts_handoff",
     "apps.agents.alerts_agent_token",
+    "apps.agents.alerts_google_sign_in",
     "apps.agents.alerts_vault_key",
     "apps.agents.alerts_vault_read",
     "apps.agents.alerts_vault_grant",

@@ -42,12 +42,15 @@ RETRY_SECONDS = 60
 #: shared OAuth app. The agent's own slug comes next (the older per-agent apps).
 PREFERRED_CLIENT = "canopy"
 
-_state: dict = {"next_at": 0.0, "discovered": {}, "readable": None, "candidates": []}
+_state: dict = {"next_at": 0.0, "discovered": {}, "readable": None, "candidates": [], "unreadable": [], "probed_at": 0.0}
+
+#: How long a probe's word that a mailbox may not be read is repeated: a few probes. After it the box says nothing.
+NAMED_SECONDS = 1800
 
 
 def reset() -> None:
     """Forget the last probe (startup, and between tests)."""
-    _state.update(next_at=0.0, discovered={}, readable=None, candidates=[])
+    _state.update(next_at=0.0, discovered={}, readable=None, candidates=[], unreadable=[], probed_at=0.0)
 
 
 def readable() -> list[str] | None:
@@ -58,6 +61,14 @@ def readable() -> list[str] | None:
     """
     r = _state["readable"]
     return None if r is None else list(r)
+
+
+def unreadable(*, now: float | None = None) -> list[str]:
+    """The addresses the last probe found this box may not read: Google refused its sign-in, or it holds none.
+    canopy-web gives such a box no email of theirs (``mailboxes_unreadable``). Never one it failed to reach."""
+    if (time.time() if now is None else now) - _state["probed_at"] > NAMED_SECONDS:
+        return []
+    return list(_state["unreadable"])
 
 
 def candidates() -> list[dict]:
@@ -138,19 +149,22 @@ def _client_order(clients: set[str], slug: str) -> list[str]:
     return head + sorted(c for c in clients if c not in head)
 
 
-def probe(candidates: list[dict], overrides: dict, *, runner=subprocess.run) -> tuple[dict, list[str]]:
-    """Find which candidates this box can read. Returns ``(discovered, readable)``.
+def probe(candidates: list[dict], overrides: dict, *, runner=subprocess.run,
+          unreadable: set | None = None) -> tuple[dict, list[str]]:
+    """Find which candidates this box can read. Returns ``(discovered, readable)``, and adds to
+    ``unreadable`` the ones whose sign-in is missing or was refused.
 
     ``candidates`` are runner-mailboxes rows (``address``, ``agent_slug``);
     ``overrides`` are the non-empty runner.json entries, probed with their own
     pinned client so the readable list covers them too. Never raises: one line
     per mailbox says what was found.
     """
-    from .inbox import search_threads
+    from .inbox import search_threads, sign_in_refused
 
     pairs, why = token_pairs(runner=runner)
     discovered: dict = {}
     readable: set[str] = set()
+    refused: set[str] = set() if unreadable is None else unreadable
 
     def confirm(address: str, client: str) -> str:
         """Empty when ``client`` reads ``address``, else the error."""
@@ -165,6 +179,8 @@ def probe(candidates: list[dict], overrides: dict, *, runner=subprocess.run) -> 
         client = (box.get("client") or "").strip() or PREFERRED_CLIENT
         err = confirm(address, client)
         if err:
+            if sign_in_refused([err]):
+                refused.add(address)
             logger.info("mailbox %s: runner.json override, but search failed: %s", address, err)
         else:
             readable.add(address)
@@ -177,10 +193,14 @@ def probe(candidates: list[dict], overrides: dict, *, runner=subprocess.run) -> 
         if not address or not slug or slug in overrides:
             continue
         if pairs is None:
+            # A keyring that does not open reads no mail; one that was slow to answer may.
+            if "timed out" not in why and "non-JSON" not in why:
+                refused.add(address)
             logger.info("mailbox %s: not readable — token store unreadable: %s", address, why)
             continue
         clients = {c for c, m in pairs if m == address}
         if not clients:
+            refused.add(address)
             logger.info("mailbox %s: no token", address)
             continue
         errors = []
@@ -195,6 +215,8 @@ def probe(candidates: list[dict], overrides: dict, *, runner=subprocess.run) -> 
                 break
             errors.append(f"{client}: {err}")
         else:
+            if sign_in_refused(errors):
+                refused.add(address)
             logger.info("mailbox %s: token but search failed: %s", address, "; ".join(errors))
     return discovered, sorted(readable)
 
@@ -215,7 +237,9 @@ def maybe_probe(cfg, client, *, now_fn=time.time, runner=subprocess.run) -> bool
                        "retrying in %ss", exc, RETRY_SECONDS)
         _state["next_at"] = now + RETRY_SECONDS
         return False
-    discovered, found = probe(candidates, _overrides(cfg), runner=runner)
+    unread: set[str] = set()
+    discovered, found = probe(candidates, _overrides(cfg), runner=runner, unreadable=unread)
     _state.update(discovered=discovered, readable=found, candidates=list(candidates or []),
+                  unreadable=sorted(unread - set(found)), probed_at=now,
                   next_at=now + float(getattr(cfg, "mailbox_probe_seconds", 600) or 600))
     return True

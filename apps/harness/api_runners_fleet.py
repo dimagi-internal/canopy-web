@@ -148,6 +148,7 @@ def update_runner_capabilities(request: HttpRequest, runner_id: uuid.UUID, paylo
                     and runner.kind == Runner.CLOUD)
     jobs_said = {k: payload.capabilities.pop(k, None) for k in JOB_CAPABILITIES}
     reported = ("projects", "profiles", "envelope", "midturn", "isolated", "stored_projects", "sync", "pack_check", "unprepared",
+                "mail_unreadable",
                 "data_mode",
                 "data_mode_hash", "claude_model", "clis", "clis_unknown")
     payload.capabilities = {k: v for k, v in payload.capabilities.items()
@@ -160,7 +161,7 @@ def update_runner_capabilities(request: HttpRequest, runner_id: uuid.UUID, paylo
             "routable, open it as a project in emdash on that runner (or set "
             "RUNNER_PROJECTS on a cloud runner). PATCH `agents`/`sessions` freely.",
         )
-    for key in ("profiles", "envelope", "midturn", "isolated", "stored_projects", "sync", "pack_check", "unprepared", "data_mode",
+    for key in ("profiles", "envelope", "midturn", "isolated", "stored_projects", "sync", "pack_check", "unprepared", "mail_unreadable", "data_mode",
                 "data_mode_hash",
                 "claude_model", "clis", "clis_unknown"):
         if key in payload.capabilities:

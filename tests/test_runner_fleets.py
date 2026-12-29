@@ -852,6 +852,20 @@ def test_a_behind_member_keeps_running_its_own_sessions_and_pins(world, two_memb
     assert claim.claim_next_turn(behind).pk == pinned.pk
 
 
+def test_a_behind_member_keeps_mail_the_current_one_says_it_cannot_read(world, two_members):
+    behind, current = two_members
+    box = "agent@example.org"
+    Runner.objects.filter(pk=current.pk).update(capabilities={**current.capabilities, "mail_unreadable": [box]},
+                                                mailboxes_checked_at=timezone.now())
+    current.refresh_from_db()
+    mail = _turn(world["agent"], "mail", origin_ref={"backend": "gmail", "mailbox": box})
+    Turn.objects.filter(pk=mail.pk).update(origin=Turn.ORIGIN_EMAIL)
+    other = _turn(world["agent"], "other")
+    assert claim.claim_next_turn(current).pk == other.pk
+    Turn.objects.filter(pk=other.pk).update(status=Turn.DONE)
+    assert claim.claim_next_turn(behind).pk == mail.pk
+
+
 def test_a_laptop_or_standalone_box_behind_its_code_is_unchanged(world, settings, org):
     settings.RUNNER_CODE_SHA = CURRENT_SHA
     laptop = Runner.objects.create(name="jj-mbp", kind=Runner.EMDASH, owner=org["user"], workspace=org["ws"],

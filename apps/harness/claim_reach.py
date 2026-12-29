@@ -19,6 +19,7 @@ from apps.harness import actors, clis
 from apps.harness import runner_requirements as rr
 from apps.workspaces import services as wsvc
 
+from . import mail_reading
 from .models import (
     FleetHold,
     Runner,
@@ -90,7 +91,7 @@ def _refined_allows(r: Runner, t: Turn, defaults: dict, priorities: dict,
                     *, ignore_requirements: bool = False, orders: dict | None = None,
                     ignore_hold: bool = False, holds: dict | None = None,
                     ignore_serve: bool = False, admins: dict | None = None,
-                    ignore_cli: bool = False) -> bool:
+                    ignore_cli: bool = False, ignore_mail: bool = False) -> bool:
     """The per-candidate refinements claim_next_turn applies after the coarse
     target match — same checks, same ORDER, so coverage can't overstate what
     claiming will do.
@@ -100,7 +101,8 @@ def _refined_allows(r: Runner, t: Turn, defaults: dict, priorities: dict,
     a requirement is what BLOCKS a turn, never to route one. `ignore_hold` is
     the same counterfactual for `runner_may_hold_agent`, and `ignore_serve` for a
     box's own report that it cannot run the agent (`routing.cannot_serve`), and
-    `ignore_cli` for the agent CLI (`clis.choose`). Sign-in is not asked here: like
+    `ignore_cli` for the agent CLI (`clis.choose`), and `ignore_mail` for a box's report
+    that it cannot read an email's mailbox (`mail_reading`). Sign-in is not asked here: like
     a box's liveness, `turn_reach` reads it on top (a signed-out box still covers)."""
     reqs = frozenset() if ignore_requirements else rr.requirements_of(t)
     if not rr.runner_satisfies(r, reqs):
@@ -109,6 +111,8 @@ def _refined_allows(r: Runner, t: Turn, defaults: dict, priorities: dict,
         return False  # a job: only a cloud box that runs them, pin or no pin
     if project_repo_refusal(r, t) is not None:
         return False  # a repo it cannot fetch, likewise
+    if not ignore_mail and mail_reading.refusal(r, t) is not None:
+        return False  # an email it says it cannot read, likewise
     if not ignore_hold and not _may_hold(r, t, holds):
         return False  # likewise above the pin and the binding
     if not ignore_serve and turn_serves_refusal(r, t):
@@ -159,13 +163,15 @@ def _refined_allows(r: Runner, t: Turn, defaults: dict, priorities: dict,
     rows = assignment_rows_for(
         routed_agent, t.origin, actors.actor_of(t), defaults, priorities, requires=reqs,
         serves=None if ignore_serve else routed_agent_of(t, routed_agent),
+        mailbox="" if ignore_mail else mail_reading.mailbox_of(t),
     )
     return any(row_runner.id == r.id for _rank, row_runner in rows)
 
 
 def _coverage(ids, runners, defaults: dict, priorities: dict,
               *, ignore_requirements: bool = False, ignore_hold: bool = False,
-              ignore_serve: bool = False, ignore_cli: bool = False) -> dict:
+              ignore_serve: bool = False, ignore_cli: bool = False,
+              ignore_mail: bool = False) -> dict:
     """{runner: {turn pk it could claim}} over `ids` — the coverage half of both
     `unclaimable_queued_turns` and `turn_reach`, one implementation so the web
     warning and the Slack acknowledgement cannot disagree about the same turn.
@@ -173,7 +179,8 @@ def _coverage(ids, runners, defaults: dict, priorities: dict,
     `ignore_requirements=True` is the counterfactual used only to diagnose: which
     runners would take the turn if its conversation required nothing;
     `ignore_hold=True` likewise, if every runner's owner could hold the agent;
-    `ignore_serve=True`, if no box had reported it cannot run the agent."""
+    `ignore_serve=True`, if no box had reported it cannot run the agent;
+    `ignore_mail=True`, if none had reported it cannot read the mailbox."""
     out: dict = {}
     holds: dict = {}
     admins: dict = {}
@@ -210,7 +217,7 @@ def _coverage(ids, runners, defaults: dict, priorities: dict,
                                ignore_requirements=ignore_requirements, orders=orders,
                                ignore_hold=ignore_hold, holds=holds,
                                ignore_serve=ignore_serve, admins=admins,
-                               ignore_cli=ignore_cli):
+                               ignore_cli=ignore_cli, ignore_mail=ignore_mail):
                 covered.add(t.pk)
         out[r] = covered
     return out
@@ -257,7 +264,8 @@ class Reach:
     held_until: dt.datetime | None = None
     #: For UNROUTED: why nothing will take it, when the rules can say more than
     #: "no runner" — an unbound project chat names its workspace's order and the
-    #: person (`routing.project_session_waits_why`).
+    #: person (`routing.project_session_waits_why`), and an email names the machines
+    #: that cannot read its mailbox (`_unread_said`; said for OFFLINE and PARKED too).
     reason: str = ""
     #: For SIGNED_OUT: the agent CLI none of its runners has signed in ("codex").
     cli: str = ""
@@ -357,17 +365,39 @@ def turn_reach(turn: Turn) -> Reach:
             without = [r for r in without if r.live_status == Runner.ONLINE]
         return bool(without)
 
+    unread = _unread_said([turn], runners, defaults, priorities, {turn.pk} if covering else set()).get(turn.pk, "")
     parked, held_until = _parked(covering)
     if parked:
         return Reach(PARKED, covering, blocked_by_requirements(live_only=True),
-                     held_until=held_until)
+                     held_until=held_until, reason=unread)
     if covering:
         # Its own runners are merely offline; the requirement is the blocker
         # only if a runner that IS live would otherwise have taken it.
-        return Reach(OFFLINE, covering, blocked_by_requirements(live_only=True))
+        return Reach(OFFLINE, covering, blocked_by_requirements(live_only=True), reason=unread)
     return Reach(UNROUTED, [], blocked_by_requirements(live_only=False),
                  reason=(project_session_waits_why(turn, _orders_for([turn]))
-                         if is_project_session_turn(turn) else ""))
+                         if is_project_session_turn(turn) else unread))
+
+
+def _unread_said(turns, runners, defaults: dict, priorities: dict, covered: set) -> dict:
+    """{turn pk: why} for each email of `turns` that machines would take but for their own report that they
+    cannot read its mailbox (`mail_reading`). `covered`: the turns some other machine takes once it is up;
+    of those only the ones a machine that is up now would take, since for the rest being off is the reason."""
+    ids = {t.pk for t in turns if mail_reading.mailbox_of(t)}
+    blind = [r for r in runners if any(mail_reading.refusal(r, t) for t in turns if t.pk in ids)] if ids else []
+    if not blind:
+        return {}
+    would = _coverage(ids, blind, defaults, priorities, ignore_mail=True)
+    out = {}
+    for t in turns:
+        those = [r for r, pks in would.items() if t.pk in pks and mail_reading.refusal(r, t)]
+        if those and (t.pk not in covered or any(_is_up(r) for r in those)):
+            out[t.pk] = mail_reading.said(t, those)
+    return out
+
+
+def _is_up(r: Runner) -> bool:
+    return r.live_status in (Runner.ONLINE, Runner.DEGRADED) or r.wakeable
 
 
 def _cli_may_block(queued, unserved: set, runners) -> bool:
@@ -517,7 +547,7 @@ def unclaimable_queued_turns(user=None, *, ws_slugs=None, turn_q=None) -> list[d
     ids = {t.id for t in queued}
     defaults, priorities = _assignment_rows_for_turns(queued)
 
-    reachable = [r for r in runners if r.live_status in (Runner.ONLINE, Runner.DEGRADED) or r.wakeable]
+    reachable = [r for r in runners if _is_up(r)]
     claimable_now = set().union(*_coverage(ids, reachable, defaults, priorities).values())
     # Would ANY paired runner take it if it were up? Separates "misconfigured" from
     # "temporarily unreachable" — the difference between "fix the routing matrix"
@@ -549,6 +579,8 @@ def unclaimable_queued_turns(user=None, *, ws_slugs=None, turn_q=None) -> list[d
     by_cli = (_coverage(unserved, runners, defaults, priorities, ignore_cli=True)
               if unserved and _cli_may_block(queued, unserved, runners) else {})
     blocked_by_cli = set().union(*by_cli.values()) if by_cli else set()
+    unread = _unread_said([t for t in queued if t.pk not in claimable_now], runners, defaults, priorities,
+                          claimable_ever)
     orders = _orders_for(queued)
 
     out = []
@@ -589,6 +621,9 @@ def unclaimable_queued_turns(user=None, *, ws_slugs=None, turn_q=None) -> list[d
             reason = (f"pinned to {pin.name}, which has been retired — it will never run"
                       if pin.status == Runner.RETIRED else
                       f"pinned to {pin.name}, which is not in this workspace — it will never run")
+        elif t.pk in unread:
+            # Though another machine might take it once it is up: a person can renew a sign-in now.
+            kind, reason = "config", unread[t.pk]
         elif reqs and t.pk in blocked_by_reqs:
             kind = "config"
             reason = (f"this conversation's site requires a {rr.describe(reqs)} runner, and "

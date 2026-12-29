@@ -359,6 +359,59 @@ def test_what_came_back_is_a_result(came_back, ok):
     assert (ar.problems(body, RULES) == []) is ok
 
 
+@pytest.mark.parametrize("line,ok", [
+    *((w, True) for w in (
+        "Tried: the tool as another workspace's admin → refused: 404",
+        "Tried: the tool as another workspace's admin → refused, 404 from the rule",
+        "Tried: the tool as another workspace's admin → refused (404, not found)",
+        "Tried: the tool as another workspace's admin → refused — 404 from the rule",
+        "Tried: the tool as another workspace's admin → refused with 404 from the rule",
+        "Tried: the tool as another workspace's admin → **refused**, 403",
+        "Tried the tool as another workspace's admin → refused: 404 from the rule",
+        "Tried the tool as another workspace's admin → refused, 403",
+        "Tried: the tool as another workspace's admin → gap, it answered; fixed: the tool asks the rule, test_x holds it",
+    )),
+    *((w, False) for w in (
+        "Tried: the tool as another workspace's admin → refused",
+        "Tried: the tool as another workspace's admin → refused: no",
+        "Tried: the tool as another workspace's admin → refused: 404?",
+        "Tried: the tool as another workspace's admin → refused, not run",
+        "Tried: the tool as another workspace's admin → refused (expected to be, by the rule)",
+        "Tried: the tool as another workspace's admin → refused with 404 in theory",
+        "Tried: the tool as another workspace's admin → refused, 404, though nobody ran it",
+        "Tried: the tool as another workspace's admin → gap, it answered with everything",
+        "Tried the tool as another workspace's admin → gap: it answered with everything",
+        "Tried: the tool as another workspace's admin → not refused: it answered with everything",
+        "Tried: the tool as another workspace's admin → answered with everything",
+        "Tried: the tool as another workspace's admin. Refused: 404 for the others",
+        "Tried: the tool as another workspace's admin → it answered with everything. Refused: 404 for the others",
+        "Tried: the tool as another workspace's admin → a gap: it answered. Refused: 404 for the others",
+        "Tried: the tool as another workspace's admin → not run yet. Refused: 404 from the rule",
+        "Tried: the tool as another workspace's admin → refused: 200",
+        "Tried: the tool as another workspace's admin → refused: 302",
+        "Tried: the tool as another workspace's admin → denied: it answered 200",
+        "Tried: the tool as another workspace's admin → denied nothing: it answered",
+        "Tried: the tool as another workspace's admin → refused by nobody",
+        "Tried: the tool as another workspace's admin → refused, but the write went through",
+        "Tried: the tool as another workspace's admin → refused (still open for guests)",
+        "Tried: the tool as another workspace's admin → refused, and gaps for a guest",
+        "Tried: the tool as another workspace's admin → refused values were let through",
+        "Tried: the tool as another workspace's admin → refused by my reading of the code",
+        "Tried: the tool as another workspace's admin → refused, I think",
+        "Tried: the tool as another workspace's admin → refused as expected",
+        "Tried: the tool as another workspace's admin → gap, it answered → refused, 404 for others",
+        "Tried: the tool as another workspace's admin → gap (still open) → refused, 404 for others",
+        "Tried: the tool as another workspace's admin → refused, not run → refused, 404 from the rule",
+        "Tried: the tool as another workspace's admin → refused by may_read → refused, 404 there",
+        "Tried: the tool as another workspace's admin → refused: `404`?",
+        "Tried? No, the tool as another workspace's admin → refused, 404 from the rule",
+        "Tried - not - the tool as another workspace's admin → refused, 404 from the rule",
+    )),
+])
+def test_an_attempt_counts_in_the_ordinary_ways_of_writing_it(line, ok):
+    assert (ar.problems(_body(items=(line, *THREE)), RULES) == []) is ok, ar.problems(_body(items=(line, *THREE)), RULES)
+
+
 @pytest.mark.parametrize("who", ["<name>", "self", "I did", "not yet", "the same agent", "Claude (author of this PR)", "the PR author",
                                  "TBC", "???", "[name]", "unknown", "awaiting a reviewer"])
 def test_a_reviewer_is_named(who):
@@ -494,6 +547,7 @@ def test_a_changed_rule_without_a_review_stops_the_pull_request_and_says_what_to
     out = capsys.readouterr().out
     assert f"{RULE}: may_read" in out and "apps/agents/access.py" not in out  # only this pull request's
     assert "Fingerprint: " in out and "gh run rerun 4242 --failed" in out and "fresh agent" in out
+    assert "scripts/access_review.py --body <file>" in out, "the text can be checked before it is sent again"
 
 
 def test_the_review_it_asks_for_lets_it_through(repo, monkeypatch, tmp_path, capsys):
@@ -717,4 +771,11 @@ def test_a_long_text_is_read_quickly(filler):
     began = time.monotonic()
     ar._widening(text)
     ar._widening(text.replace("no: a viewer loses", "yes: editors gain"))
+    assert time.monotonic() - began < 2
+
+
+@pytest.mark.parametrize("filler", [" –", " - ", " →", "→ refused, ", ", ", "Tried ", "refused "])
+def test_a_long_attempt_is_read_quickly(filler):
+    began = time.monotonic()
+    ar._told("Tried: " + filler * (4_000 // len(filler)))
     assert time.monotonic() - began < 2

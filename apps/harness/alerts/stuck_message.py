@@ -52,7 +52,7 @@ from django.utils import timezone
 from apps.attention import plain
 from apps.attention.alerts import DISMISS, Action, Inform, Raise
 from apps.canopy_sessions import faults, feed, staleness
-from apps.harness import claim_reach, login_refusal, sensitivity, turn_asker
+from apps.harness import claim_reach, login_refusal, mail_reading, sensitivity, turn_asker
 from apps.harness.models import FailureInvestigation, FleetHold, Runner, Turn
 from apps.harness.routing import EXECUTING
 from apps.harness.routing_orders import blocking_turn
@@ -354,6 +354,8 @@ def _why_waiting(turn: Turn, reach) -> str:
     if reach.kind == claim_reach.SIGNED_OUT:
         return (f"The computer that runs {name} ({names}) is on, but {reach.cli or 'Claude'} is signed out "
                 f"there, so it cannot start.")
+    if reach.reason and mail_reading.mailbox_of(turn):
+        return f"No computer that is on can read {name}'s mailbox: its Google sign-in there has to be renewed."
     return f"{name} has no computer set up that can run it."
 
 

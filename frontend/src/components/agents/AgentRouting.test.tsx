@@ -27,7 +27,7 @@ const fleet = [
 function rule(over: Partial<AgentRunnerRuleOut>): AgentRunnerRuleOut {
   return {
     source: 'email', actor: '', rank: 0, runner_id: 'r-cloud', runner_name: 'cloud-1',
-    kind: 'cloud', strict: false, online: true, ready: true, enabled: true, queued_count: 0,
+    kind: 'cloud', strict: false, online: true, ready: true, enabled: true, queued_count: 0, warning: '',
     ...over,
   }
 }
@@ -62,6 +62,15 @@ describe('AgentRouting', () => {
     expect(rows.slice(1)).toEqual([
       'runner-rule-email-beth@dimagi.com', 'runner-rule-email', 'routing-default-row',
     ])
+  })
+
+  it('says what fails on a runner that lacks the agent\'s Google sign-in, on its own rule', async () => {
+    getAgentRunnerRules.mockResolvedValue([
+      rule({ warning: "cloud-1 does not have Echo's Google sign-in" }),
+      rule({ source: 'slack', runner_id: 'r-mbp', runner_name: 'jj-mbp' }),
+    ])
+    render(<AgentRouting agentSlug="echo" />)
+    expect(await screen.findAllByText(/does not have Echo's Google sign-in/)).toHaveLength(1)
   })
 
   it('has no mode column: mode is the turn-mode table, not routing', async () => {

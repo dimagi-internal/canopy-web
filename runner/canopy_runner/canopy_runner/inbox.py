@@ -134,6 +134,17 @@ class GogFailed(InboxError, subprocess.SubprocessError):
     `error_report.NOT_OURS` covers it; a mailbox that stays unreadable shows in the runner's `mailboxes_readable`."""
 
 
+#: What gog says when Google will not take a stored sign-in, or there is none.
+_REFUSED = re.compile(r"\bno auth\b|invalid_grant|expired or revoked|\berror 401\b|invalid credentials|"
+                      r"\b(?:unauthorized|invalid|deleted|disabled)_client\b|gog not installed", re.I)
+
+
+def sign_in_refused(errors: list) -> bool:
+    """Whether a mailbox that failed under every client tried cannot be read for want of a sign-in. One
+    failure of another kind (a lost network, a limit, a timeout) leaves it unknown: it may read again."""
+    return all(_REFUSED.search(str(e)) for e in errors)
+
+
 def search_threads(mailbox: str, gog_client: str, query: str = DEFAULT_QUERY,
                    max_threads: int = 15, *, runner=subprocess.run) -> list[dict]:
     try:
