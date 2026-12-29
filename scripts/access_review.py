@@ -215,6 +215,7 @@ RULE_NAME = re.compile(r"_*(?:" + "|".join((
     r"\w*themself", r"superuser", r"\w+_may_not", r"(?:kind|change)_gate", r"need(?:_(?:rights|full|on_thread))?",
     r"own(?:ed)?_(?:runner|domain)", r"owner_of", r"creating_owner", r"(?:slot_|check_)?writer", r"(?:\w+_)?for_write",
     r"usable_(?:agents?|domains?|q)", r"admits_\w+", r"managed|managing|manages(?:_\w+)?", r"refuse_outsiders",
+    r"(?:check|assert|verify|ensure)_(?:\w+_)?(?:access|admin|owner|member|permission)",
     r"\w+_or_superuser", r"\w+_unless_(?:\w+_)?(?:superuser|admin|owner|member|operator)",
 )) + ")")
 #: A constant, in a file listed for some of its names, that holds who may or what they reach.
@@ -224,7 +225,7 @@ GUARD = re.compile(rf"\w+_required|user_passes_test|csrf_exempt|{RULE_NAME.patte
 #: How the gate of a route starts when it is not a literal `@gate("…")`.
 UNREAD = "not a literal:"
 ROUTE_DECORATORS = ("get", "post", "put", "patch", "delete", "api_operation")
-#: How many names what a gate stands for is followed through, at most.
+#: How many names what a gate stands for is followed through, at most: a change behind more of them is not seen.
 STEPS = 400
 #: Who may call each tool written by hand; each entry is a gate, like a route's.
 TOOL_GATES = ("apps/api/route_gates.py", "HAND_TOOL_GATES")
@@ -359,10 +360,11 @@ def _asked(*nodes: ast.AST | None) -> list[tuple[str, ...]]:
 
 
 def _leads_to(n: ast.stmt) -> list[tuple[str, ...]]:
-    """The names that decide what a statement gives the name it binds. Of a function, what it hands to `gate`: the rest
-    of what it calls would lead through half the repository."""
+    """The names that decide what a statement gives the name it binds. Of a function, what it hands to `gate`, its
+    defaults and a name it returns: the rest of what it calls would lead through half the repository."""
     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        return _asked(*(a for c in ast.walk(n) if isinstance(c, ast.Call) and _name(c) == "gate"
+        returned = (r.value for r in ast.walk(n) if isinstance(r, ast.Return) and r.value and _dotted(r.value))
+        return _asked(*n.args.defaults, *n.args.kw_defaults, *returned, *(a for c in ast.walk(n) if isinstance(c, ast.Call) and _name(c) == "gate"
                         for a in (*c.args, *(k.value for k in c.keywords))))
     if isinstance(n, ast.ClassDef):
         return _asked(*n.bases, *(one for one in n.body if isinstance(one, (ast.Assign, ast.AnnAssign))))
@@ -374,7 +376,7 @@ def _leads_to(n: ast.stmt) -> list[tuple[str, ...]]:
 
 def _means(nodes: list[ast.expr], path: str, source: str, read: Read) -> list[str]:
     """What the names in a gate are bound to, and what decides that, through the imports of the files under apps/; as
-    far as STEPS, which only a name that goes round in circles reaches."""
+    far as STEPS."""
     out, seen = [], set()
     todo: list[tuple[str, tuple[str, ...]]] = [(path, name) for n in nodes for name in _asked(n)]
 

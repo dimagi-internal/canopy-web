@@ -246,6 +246,8 @@ LABELS = "apps/things/labels.py"
     ("from .labels import OWN\n", "@gate(OWN)", "if A:\n    OWN = {}\nelse:\n    OWN = 'self'\n"),
     ("from .labels import OWN\n", "@gate(OWN)", "OWN, OTHER = {}, 'self'\n"),
     ("from . import labels\nla = labels\n", "@gate(la.OWN)", "OWN = {}\n"),
+    ("from .labels import own\n", "@gate(own())", "OWN = {}\ndef own():\n    return OWN\n"),
+    ("from .labels import own\n", "@own", "OWN = {}\ndef own(v, label=OWN):\n    return gate(label)(v)\n"),
     ("from .labels import STEP\n", "@gate('own', step_up=STEP)", "STEP = {}\n"),
     ("from .labels import OWN\n", "@gate(OWN)", "for OWN in ({},):\n    pass\n"),
     ("from .labels import OWN\n", "@gate(OWN)", "match A:\n    case 1:\n        OWN = {}\n"),
@@ -379,7 +381,7 @@ def test_who_reaches_a_machine_is_a_rule_of_its_template(before, after, found):
         "_need_full", "_need_on_thread", "_owned_or_404", "_own_or_404", "_own_runner", "_own_domain", "_owner_of", "creating_owner",
         "runner_or_404", "runner_admin_or_404", "_list_admin_or_404", "_member_or_404", "_session_or_404", "turn_or_404",
         "_workspace_or_404", "_fleet_or_404", "_tree_or_404", "_get_for_write", "_writer", "_slot_writer", "_ws_for_write", "usable_agents", "_usable_domain",
-        "admits_runner", "_managed", "_manages_project", "_refuse_outsiders")),
+        "admits_runner", "_managed", "_manages_project", "check_access", "ensure_admin", "_refuse_outsiders")),
     *((n, False) for n in (
         "needs_words", "need_sync", "owner_label", "own_words", "record_gate", "_label_or_404", "_run_or_404", "rewriter",
         "usable_alg", "managed_cap", "submits_form")),
