@@ -1,6 +1,7 @@
 """scripts/pre_push.py: the quick rules run before a push, in a clone that was never set up."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -82,5 +83,14 @@ def test_what_fails_is_named_and_what_is_slow_is_cut_short(clone, capfd):
 
 def test_the_quick_guards_leave_out_only_the_long_sweeps():
     quick = pre_push.quick_guards()
-    assert "tests/test_message_readers_are_registered.py" in quick
+    assert "tests/test_every_route_declares_its_gate.py" in quick
     assert "tests/test_two_tenant_isolation.py" not in quick
+
+
+def test_the_longest_quick_guards_start_first():
+    """Started last, they ran on alone when everything else was done, and the check was cut off at 97 percent."""
+    weights = json.loads((pre_push.ROOT / "tests/fixtures/shard_weights.json").read_text())
+    known = [weights[f] for f in pre_push.quick_guards() if f in weights]
+    assert known == sorted(known, reverse=True)
+    command = pre_push.checks("main", ["apps/agents/api.py"], 4)["The quick guards"]
+    assert "--no-loadscope-reorder" in command          # or pytest-xdist puts them in its own order

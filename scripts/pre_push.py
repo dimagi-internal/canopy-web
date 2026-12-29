@@ -31,7 +31,7 @@ LIMIT = 80
 #: What it first waits for another test run on the machine to end; with LIMIT still inside those two minutes.
 TURN = 30
 #: A guard file that takes longer than this in CI (tests/fixtures/shard_weights.json) is not a quick one.
-QUICK = 20
+QUICK = 3
 MARKER = "canopy-web: scripts/pre_push.py"
 #: What it ends with to stop the push. Any other end lets it go: a rule broke, not uv or the network.
 REFUSED = 9
@@ -78,7 +78,8 @@ def install(root: Path = ROOT) -> bool:
 
 def quick_guards(root: Path = ROOT) -> list[str]:
     weights = json.loads((root / "tests/fixtures/shard_weights.json").read_text())
-    return [f for f in guards.guard_files(root) if weights.get(f, 0) <= QUICK]
+    # The longest first, or one worker is left with them at the end while the others have nothing to do.
+    return sorted((f for f in guards.guard_files(root) if weights.get(f, 0) <= QUICK), key=lambda f: -weights.get(f, QUICK))
 
 
 def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
@@ -93,7 +94,7 @@ def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
         "Lint": [*python, "ruff", "check", ".", "--quiet", "--select", "F", "--ignore", "F403,F405"],
         "The docs' own checks": [*new, "--only-new-fail", "-q", "--no-header", *ci_scope.DOC_CHECKS],
         "The quick guards": [*new, "-v", "--no-header", "-n", str(max(1, min(4, cores) - 1)), "--dist", "loadfile",
-                             "-m", "guard and not slow_guard and not needs_migrations", *files],
+                             "--no-loadscope-reorder", "-m", "guard and not slow_guard and not needs_migrations", *files],
     }
 
 
