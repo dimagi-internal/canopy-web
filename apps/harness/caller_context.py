@@ -612,7 +612,8 @@ def _managed_children(turn) -> dict | None:
         "do": ("You manage these. Close one as soon as its work is finished and nothing more is queued "
                "(close_session with take_reports: its unread reports come in the answer). Answer one waiting on a decision (answer_menu) when it is yours to make, or put "
                "it to the person here. One that went silent: read where it stands, then close it, send it "
-               "what it needs, or tell the person what is waiting on them."),
+               "what it needs, or tell the person what is waiting on them. One with a `note` is not in your reach: the note "
+               "says what you can do."),
     }
 
 
