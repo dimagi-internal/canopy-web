@@ -21413,8 +21413,9 @@ export interface paths {
          *     same conversation for the same person): `token`, which signs in as the person until
          *     `expires_at`, while the turn runs or the conversation is still theirs. It is handed out ONCE and
          *     only its hash is kept, so store it before anything else. 409 says why there is none to
-         *     collect: not decided yet, already collected, or over. 403: an unreviewed turn that person did not write
-         *     to start may not collect a write a reviewed turn asked for.
+         *     collect: not decided yet, already collected, or over. 403: in an unreviewed turn that is
+         *     not only that person's own message, a write a reviewed turn asked for is not handed out; it still waits for the
+         *     turn their next message starts.
          */
         readonly post: operations["collect_act_as_token"];
         readonly delete?: never;

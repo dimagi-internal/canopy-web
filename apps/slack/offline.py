@@ -186,7 +186,7 @@ def take_offline(parent: Session, user, ask: str = "", *, slack_user_id: str = "
     prompt = lineage.context_prompt(parent, ask, how="OFFLINE WORK taken", after=after)
     dm_inbound = Inbound(team_id=installation.team_id, channel_id=dm, slack_user_id=slack_user_id,
                          text=ask, ts=root_ts, thread_ts=root_ts, is_dm=True)
-    outcome = _send(child, True, agent, principal, prompt, dm_inbound)
+    outcome = _send(child, True, agent, principal, prompt, dm_inbound, out_of=origin_turn)
     if outcome.status != SENT:
         return OfflineResult(FAILED, outcome.message, http=409, session=child, outcome=outcome,
                              dm_channel=dm, dm_permalink=dm_link)

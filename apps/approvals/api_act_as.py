@@ -247,9 +247,13 @@ def get_act_as_request(request: HttpRequest, request_id: uuid.UUID) -> ActAsStat
         raise ProblemError(404, "Not found", type_=TYPE_NOT_FOUND)
     if _is_asking_login(request, grant):
         act_as.settle(grant)
-        token = (act_as.collect_token(grant)
-                 if grant.status == ActAsGrant.APPROVED and act_as.collects_by_reading(request)
-                 and not _may_not_collect(request, grant) else None)
+        token = None
+        if act_as.collects_by_reading(request) and act_as.token_ready(grant):
+            # Told "approved" with no token, that command gives the token up for lost. A refusal it reports in these
+            # words and stores nothing, so its next `status` asks again.
+            if why := _may_not_collect(request, grant):
+                raise ProblemError(403, "Not allowed", type_=TYPE_FORBIDDEN, detail=why)
+            token = act_as.collect_token(grant)
         return ActAsStatusOut(**_out(grant).model_dump(), token=token)
     if _is_the_person(request, grant):
         act_as.settle(grant)
@@ -283,8 +287,9 @@ def collect_act_as_token(request: HttpRequest, request_id: uuid.UUID) -> ActAsSt
     same conversation for the same person): `token`, which signs in as the person until
     `expires_at`, while the turn runs or the conversation is still theirs. It is handed out ONCE and
     only its hash is kept, so store it before anything else. 409 says why there is none to
-    collect: not decided yet, already collected, or over. 403: an unreviewed turn that person did not write
-    to start may not collect a write a reviewed turn asked for."""
+    collect: not decided yet, already collected, or over. 403: in an unreviewed turn that is
+    not only that person's own message, a write a reviewed turn asked for is not handed out; it still waits for the
+    turn their next message starts."""
     grant = _row(request_id)
     if grant is None or not _is_asking_login(request, grant):
         raise ProblemError(404, "Not found", type_=TYPE_NOT_FOUND)

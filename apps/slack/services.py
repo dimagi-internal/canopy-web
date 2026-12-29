@@ -43,7 +43,7 @@ from apps.canopy_sessions import services as session_services
 from apps.canopy_sessions.models import Session
 from apps.events import services as events_services
 from apps.events.models import Event
-from apps.harness import clis, sensitivity
+from apps.harness import clis, repeat, sensitivity
 from apps.harness import initiator as who
 from apps.harness import runner_requirements as rr
 from apps.harness.ledger import append_events
@@ -1528,7 +1528,8 @@ def _remember_location(session: Session, inbound: Inbound) -> None:
 
 
 def _send(session: Session, created: bool, agent: Agent | None, principal: Principal, prompt: str,
-          inbound: Inbound, *, named: bool = True) -> Outcome:
+          inbound: Inbound, *, named: bool = True, out_of: Turn | None = None) -> Outcome:
+    """`out_of`: the turn this one takes on the work of (`offline`), whose limits it keeps."""
     refused = private_refusal(session, agent=agent)
     if refused is not None:
         return refused
@@ -1558,6 +1559,10 @@ def _send(session: Session, created: bool, agent: Agent | None, principal: Princ
         prompt = "\n\n".join(p for p in (prompt, *notes) if p) or "(sent an attachment)"
     if principal.identity is not None:
         origin_ref = {**(origin_ref or {}), "slack_identity": principal.identity}
+    initiator = principal.initiator(inbound.team_id)
+    if out_of is not None:
+        initiator, held = repeat.again(out_of, as_=initiator)
+        origin_ref = {**(origin_ref or {}), **held}
     _remember_location(session, inbound)
     _message, turn = send_paths.send_from(
         "slack",
@@ -1575,7 +1580,7 @@ def _send(session: Session, created: bool, agent: Agent | None, principal: Princ
         # collapse onto the same turn rather than asking the agent twice.
         client_id=f"slack:{inbound.channel_id}:{inbound.delivery_key or inbound.ts}",
         origin=Turn.ORIGIN_SLACK,
-        initiator=principal.initiator(inbound.team_id),
+        initiator=initiator,
         # What the status line needs from THIS request, written onto the turn so
         # the line can be posted from the enqueue signal like every other
         # channel's — see `status.adoption`.
@@ -1719,12 +1724,13 @@ def _requeue_stranded(session: Session, user, via: str) -> tuple[list[Turn], lis
             closed.append(last)
     asked: list[Turn] = []
     for turn in closed:
+        initiator, held = repeat.again(turn, as_=who.for_user(user, via=via, assurance=""))
         _msg, again = send_paths.send_from(
             "slack", session=session, text=turn.prompt, user=user, runner_requirements=(),
             chat_surface=False,
             # Idempotent per lost turn: a double click re-asks once.
             client_id=f"requeue:{turn.pk}", origin=turn.origin,
-            initiator=who.for_user(user, via=via, assurance=""),
+            initiator=initiator, origin_ref=held or None,
             # The re-ask comes FROM the lost turn whose words it repeats.
             parent={"turn": turn},
         )

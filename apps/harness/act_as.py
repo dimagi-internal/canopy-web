@@ -77,9 +77,9 @@ import datetime as dt
 import logging
 import re
 import secrets
-import uuid
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.common.token_hash import hash_token
@@ -506,13 +506,7 @@ def session_of(turn, login=None):
     """The conversation a turn (or the session-scoped login serving it) belongs to, or None."""
     if login is not None and login.session_id:
         return login.session_id
-    if turn.chat_session_id:
-        return turn.chat_session_id
-    sid = (turn.origin_ref or {}).get("chat_session_id") if isinstance(turn.origin_ref, dict) else None
-    try:
-        return uuid.UUID(str(sid)) if sid else None
-    except ValueError:
-        return None
+    return turn_asker.named_conversation(turn)
 
 
 def agent_turn(user, credential: dict | None):
@@ -587,8 +581,6 @@ def settle(grant: ActAsGrant) -> ActAsGrant:
 def expire_due() -> int:
     """The off-request clock's sweep: settle every request or approval that ran out."""
     now = timezone.now()
-    from django.db.models import Q  # noqa: PLC0415 — the tick's only import
-
     due = (ActAsGrant.objects.select_related("person", "agent", "turn")
            .filter(Q(status=ActAsGrant.PENDING, request_expires_at__lte=now)
                    | Q(status=ActAsGrant.PENDING) & ~Q(turn__status__in=EXECUTING)
@@ -701,7 +693,7 @@ def ask(user, credential: dict | None, *, reason: str, scope: str, bound_actions
             login_session_id=session_id,
             login_runner_id=ob.login.runner_id if ob.login is not None and ob.login.session_id else None,
             reason=reason, requested_scope=scope, request_expires_at=now + REQUEST_TTL,
-            bound_actions=bound)
+            bound_actions=bound, asked_in_mode=ob.turn.turn_mode)
     _requested(grant)
     return grant
 
@@ -759,7 +751,7 @@ def _chat_ask(user, credential: dict | None, *, reason: str, scope: str, bound_a
         grant = ActAsGrant.objects.create(
             person=user, agent=None, turn=turn, login_token_id=int(credential["id"]),
             login_session_id=turn.chat_session_id, reason=reason, requested_scope=scope,
-            request_expires_at=now + REQUEST_TTL, bound_actions=bound)
+            request_expires_at=now + REQUEST_TTL, bound_actions=bound, asked_in_mode=turn.turn_mode)
     _requested(grant)
     return grant
 
@@ -888,19 +880,40 @@ def _working_turn(user, credential: dict | None) -> Turn | None:
     return turn_asker.serving_turn(user, credential=credential, session_login_live=True)
 
 
+def asked_under_review(grant: ActAsGrant) -> bool:
+    """Whether the turn that asked was reviewed: as it was when it asked, or as it is now (a turn put back in the
+    queue is given its mode again). Only one that was unreviewed throughout is not."""
+    return (grant.asked_in_mode or AUTO) != AUTO or grant.turn.turn_mode != AUTO
+
+
+#: `Turn.origin_ref` keys of a turn canopy wrote to move or carry on a conversation, whoever it runs for.
+_CANOPY_CARRIED = ("continues_turn", "transfer_from", "handoff")
+
+
+def person_wrote(turn: Turn, person) -> bool:
+    """Whether `person` themselves, verified, wrote the message `turn` answers: not another agent, a colleague, a
+    schedule, an agent's report, or canopy moving the conversation or carrying on after a cut."""
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    return (turn.initiator_kind == who.USER and turn.initiator_user_id == person.pk and is_verified(turn)
+            and who.written_by(turn) is None and turn.origin != Turn.ORIGIN_CANOPY_SCHEDULER
+            and not any(ref.get(k) for k in _CANOPY_CARRIED))
+
+
 def collect_refusal(user, credential: dict | None, grant: ActAsGrant) -> str | None:
     """Why the turn collecting now may not have `grant`'s token, or None: a write asked for by a reviewed turn is
-    not handed to an unreviewed (`auto`) one that the person did not start by writing: an agent's report, canopy's
-    own message, or canopy starting the turn (a laptop's login collects in whatever turn is newest there)."""
-    if grant.scope != ActAsGrant.WRITE or grant.turn.turn_mode == AUTO:
+    handed to an unreviewed (`auto`) one only when the grant's own person wrote all of it, a message typed into it
+    while it ran included. A laptop's login collects in whatever turn is newest there."""
+    if grant.scope != ActAsGrant.WRITE or not asked_under_review(grant):
         return None
     turn = _working_turn(user, credential)
-    if turn is None or turn.turn_mode != AUTO:
-        return None
-    if who.written_by(turn) is None and turn.initiator_kind != who.SYSTEM:
-        return None
-    return ("this turn runs unreviewed (auto) and the person did not write to start it, so it may not collect a write "
-            "permission a reviewed turn asked for: it waits for that person's next message")
+    if turn is not None:
+        together = list(Turn.objects.filter(Q(pk=turn.rides_turn_id or turn.pk)
+                                            | Q(rides_turn_id=turn.rides_turn_id or turn.pk)))
+        if all(t.turn_mode != AUTO for t in together) or all(person_wrote(t, grant.person) for t in together):
+            return None
+    return ("this turn runs unreviewed (auto) and is not only that person's own message, so it may not collect a write "
+            "permission a reviewed turn asked for. The token still waits: collect it in the turn their next message "
+            "starts")
 
 
 def collect_token(grant: ActAsGrant) -> str | None:

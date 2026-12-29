@@ -9,7 +9,7 @@ the approval, when the person has written since, or when the conversation is clo
 that is over before the turn starts leaves nothing to run (`act_as.news_is_over`, at the claim).
 
 The turn is the asking turn again (`carry_on.as_run`): the same person and profile, the lower of the roles the
-conversation has run in, and never less reviewed than the asking turn (`turn_mode.HELD_TO`, decided at the claim), so
+conversation has run in, and never less reviewed than the asking turn or the person's newest (`turn_mode.HELD_TO`, decided at the claim), so
 it can do nothing the conversation could not. canopy wrote it, and it says so (`initiator.BY_CANOPY`): it is never
 the person's own words, so it attends no unreviewed write (`act_as.attended_by`) and carries no yes of
 theirs to another agent (`dispatch_approval.check`).
@@ -74,8 +74,9 @@ def _tell(grant_id):
     ref[act_as.NEWS_OF] = [str(g.pk) for g in waiting]
     if cap := _role(waiting):
         ref["acts_as"] = cap
-    # What a reviewed turn asked for goes on under review, whatever the rules say by the time it is claimed.
-    if reviewed := next((g.turn for g in waiting if g.turn.turn_mode != turn_mode.AUTO), None):
+    # What a reviewed turn asked for goes on under review, whatever the rules say by the time it is claimed; so does
+    # anything here once the person's own newest turn is reviewed.
+    if reviewed := _reviewed(waiting):
         ref[turn_mode.HELD_TO] = str(reviewed.pk)
     _message, turn = send_paths.send_from(
         "canopy", session=session, user=grant.person, runner_requirements=(), chat_surface=False,
@@ -92,12 +93,26 @@ def _alike(one: ActAsGrant, other: ActAsGrant) -> bool:
                 other.turn.capability))
 
 
+def _reviewed(grants: list[ActAsGrant]) -> Turn | None:
+    """A turn whose review the follow-up may not run without: an asking turn's, or the person's newest here (the
+    newest that runs for them, and the newest they wrote themselves, which a report may have come after)."""
+    if asked := next((g.turn for g in grants if act_as.asked_under_review(g)), None):
+        return asked
+    theirs = _theirs(grants[0])
+    newest = (theirs.first(), theirs.exclude(origin_ref__has_key=who.WRITTEN_BY).first())
+    return next((t for t in newest if t is not None and t.turn_mode != turn_mode.AUTO), None)
+
+
+def _theirs(grant: ActAsGrant):
+    """The turns in this conversation that run for its person, newest first."""
+    return staleness.driving_turns_of(grant.login_session).filter(
+        initiator_user_id=grant.person_id).order_by("-created_at")
+
+
 def _role(grants: list[ActAsGrant]) -> str:
     """The lowest of the roles the asking turns and the person's newest turn here ran in."""
-    newest = (staleness.driving_turns_of(grants[0].login_session).filter(initiator_user_id=grants[0].person_id)
-              .order_by("-created_at").first())
     out = ""
-    for turn in (newest, *(g.turn for g in grants)):
+    for turn in (_theirs(grants[0]).first(), *(g.turn for g in grants)):
         if turn is not None:
             out = role_cap.stronger(out, role_cap.cap_from((turn.origin_ref or {}).get("acts_as")))
     return out

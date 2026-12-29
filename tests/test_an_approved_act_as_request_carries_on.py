@@ -345,10 +345,122 @@ def test_an_unreviewed_turn_the_person_did_not_write_collects_no_reviewed_write(
     assert refused.status_code == 403 and "unreviewed" in refused.json()["detail"]
     old_cli = Client().get(f"/api/me/act-as-requests/{gid}", HTTP_X_CANOPY_CLIENT="canopy-cli/0.2.1",
                            HTTP_ACCEPT="application/json", **bearer_headers(_login(w, report)))
-    assert old_cli.status_code == 200 and old_cli.json()["token"] is None
+    # Not "approved" with no token, which its releases take for one already handed out: they report this and ask again.
+    assert old_cli.status_code == 403 and "still waits" in old_cli.json()["detail"]
     Turn.objects.filter(pk=report.pk).update(turn_mode="manual")
     report.refresh_from_db()
     assert _collect(_login(w, report), gid).status_code == 200
+
+
+def _reviewed_write(w):  # noqa: F811
+    """A write a reviewed turn asked for, approved, in a conversation that now runs unreviewed."""
+    session, gid = _auto_chat_asked_from_manual(w)
+    ActAsGrant.objects.filter(pk=gid).update(status=ActAsGrant.APPROVED, scope="write", approved_at=timezone.now(),
+                                             expires_at=timezone.now() + dt.timedelta(minutes=9))
+    return session, gid
+
+
+@pytest.mark.parametrize("by", ["another agent's message", "another agent", "a schedule", "a colleague's words",
+                                "canopy moving it", "canopy carrying on"])
+def test_an_unreviewed_turn_someone_else_started_collects_no_reviewed_write(w, by):  # noqa: F811
+    session, gid = _reviewed_write(w)
+    turn = _chat_turn(w, session)
+    login = _login(w, turn)
+    for_jj = {"on_behalf_of": {"user_id": w["jj"].pk, "email": w["jj"].email, "agent": "eva", "turn": "t"}}
+    Turn.objects.filter(pk=turn.pk).update(turn_mode="auto", **{
+        "another agent's message": {"initiator_user": w["eva"].user, "origin": Turn.ORIGIN_API, "origin_ref": for_jj},
+        "another agent": {"initiator_kind": who.AGENT, "initiator_user": None, "initiator_agent": "eva",
+                          "initiator_assurance": who.INTERNAL, "origin_ref": for_jj},
+        "a schedule": {"origin": Turn.ORIGIN_CANOPY_SCHEDULER},
+        "a colleague's words": {"initiator_user": w["col"], "origin_ref": for_jj},
+        "canopy moving it": {"origin_ref": {"transfer_from": "an old box"}},
+        "canopy carrying on": {"origin_ref": {"continues_turn": "t"}},
+    }[by])
+    assert _collect(login, gid).status_code in (403, 404)
+    assert not ActAsGrant.objects.get(pk=gid).token_hash
+    # The person's own next message does, unreviewed as it is.
+    _end(turn)
+    theirs = _chat_turn(w, session)
+    Turn.objects.filter(pk=theirs.pk).update(turn_mode="auto")
+    assert _collect(_login(w, theirs), gid).status_code == 200
+
+
+@pytest.mark.parametrize("theirs", ["the running turn", "the message typed into it"])
+def test_a_message_another_agent_typed_into_the_turn_counts(w, theirs):  # noqa: F811
+    session, gid = _reviewed_write(w)
+    running = _chat_turn(w, session)
+    login = _login(w, running)
+    typed = _turn(w, chat_session=session, rides_turn=running)
+    Turn.objects.filter(pk__in=[running.pk, typed.pk]).update(turn_mode="auto")
+    others = typed if theirs == "the running turn" else running
+    Turn.objects.filter(pk=others.pk).update(origin_ref={"written_by": {"name": "Eva", "agent": "eva"}})
+    assert _collect(login, gid).status_code == 403
+    Turn.objects.filter(pk=others.pk).update(origin_ref={})
+    assert _collect(login, gid).status_code == 200
+
+
+def test_the_mode_a_turn_asked_in_is_kept_with_the_request(w):  # noqa: F811
+    """The asking turn may be given another mode later: put back in the queue, it is claimed afresh."""
+    session = _chat(w)
+    first = _chat_turn(w, session)
+    Turn.objects.filter(pk=first.pk).update(turn_mode="manual")
+    gid = _ask(_login(w, first), scope="write").json()["id"]
+    grant = ActAsGrant.objects.get(pk=gid)
+    assert grant.asked_in_mode == "manual"
+    Turn.objects.filter(pk=first.pk).update(turn_mode="auto")
+    assert act_as.asked_under_review(ActAsGrant.objects.get(pk=gid))
+    # One made before this was kept is judged by its turn, as it was.
+    ActAsGrant.objects.filter(pk=gid).update(asked_in_mode="")
+    assert not act_as.asked_under_review(ActAsGrant.objects.get(pk=gid))
+
+
+@pytest.mark.parametrize("a_report_after_it", [False, True])
+def test_asked_unreviewed_it_is_followed_up_reviewed_once_the_persons_newest_turn_is(
+        w, approve, a_report_after_it):  # noqa: F811
+    w["hal"].turn_mode = "auto"
+    w["hal"].save(update_fields=["turn_mode"])
+    session = _chat(w)
+    first = _chat_turn(w, session)
+    Turn.objects.filter(pk=first.pk).update(turn_mode="auto")
+    gid = _ask(_login(w, first), scope="read").json()["id"]
+    _end(first)
+    later = _chat_turn(w, session, status=Turn.DONE)
+    Turn.objects.filter(pk=later.pk).update(turn_mode="manual")
+    if a_report_after_it:
+        report = _chat_turn(w, session, status=Turn.DONE)
+        Turn.objects.filter(pk=report.pk).update(turn_mode="auto",
+                                                 origin_ref={"written_by": {"name": "Eva", "agent": "eva"}})
+    approve(gid)
+    claimed = _claim(w)
+    assert claimed.pk == _news(session).get().pk and claimed.turn_mode == "manual"
+
+
+def test_the_command_line_refused_once_still_gets_the_token_in_the_persons_next_turn(w):  # noqa: F811
+    session, gid = _reviewed_write(w)
+    cli = {"HTTP_X_CANOPY_CLIENT": "canopy-cli/0.2.1", "HTTP_ACCEPT": "application/json"}
+    report = _chat_turn(w, session)
+    Turn.objects.filter(pk=report.pk).update(turn_mode="auto", origin_ref={"written_by": {"name": "Eva", "agent": "eva"}})
+    first = Client().get(f"/api/me/act-as-requests/{gid}", **cli, **bearer_headers(_login(w, report)))
+    assert first.status_code == 403 and "token" not in first.json()
+    _end(report)
+    theirs = _chat_turn(w, session)
+    Turn.objects.filter(pk=theirs.pk).update(turn_mode="auto")
+    then = Client().get(f"/api/me/act-as-requests/{gid}", **cli, **bearer_headers(_login(w, theirs)))
+    assert then.json()["token"].startswith(act_as.PREFIX)
+
+
+def test_a_turn_that_names_somebody_elses_conversation_is_no_part_of_it(w):  # noqa: F811
+    """`origin_ref.chat_session_id` can come from whoever posted the turn."""
+    session = _chat(w)
+    theirs = _chat_turn(w, session)
+    named = {"origin_ref": {"chat_session_id": str(session.pk)}}
+    stranger = _turn(w, by=w["col"], **named)
+    assert turn_asker.newest_turn(session.pk) == theirs and act_as.session_of(stranger) is None
+    gid = _ask(_login(w, stranger), scope="read").json()["id"]
+    assert ActAsGrant.objects.get(pk=gid).login_session_id is None
+    own = _turn(w, **named)
+    assert turn_asker.newest_turn(session.pk) == own and act_as.session_of(own) == session.pk
+    assert act_as.session_of(_turn(w, origin_ref={"chat_session_id": "not an id"})) is None
 
 
 @pytest.mark.parametrize("started_by", ["a report", "canopy"])
