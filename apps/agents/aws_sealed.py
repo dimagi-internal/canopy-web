@@ -238,6 +238,8 @@ def store_session(grant: AgentAwsRoleRequest, value: str, expires_at: dt.datetim
         expires_at = expires_at.replace(tzinfo=dt.timezone.utc)
     if grant.expires_at is not None and expires_at > grant.expires_at + dt.timedelta(minutes=5):
         raise SealedError("the session ends after the grant does; ask STS for no longer than the grant's time left")
+    if expires_at > timezone.now() + dt.timedelta(minutes=grant.keys_minutes + 5):
+        raise SealedError(f"this grant's keys last at most {grant.keys_minutes} minutes at a time; ask STS for no longer")
     grant.sealed_session, grant.sealed_session_expires_at = value, expires_at
     grant.save(update_fields=["sealed_session", "sealed_session_expires_at"])
     return grant

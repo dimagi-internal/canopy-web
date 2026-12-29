@@ -378,6 +378,17 @@ def test_the_machine_opens_the_session_and_the_approver_renews_it_sealed_to_its_
     assert custodial == []
 
 
+def test_keys_longer_than_the_approver_read_are_not_stored(w):
+    row = _approved_sealed_grant(w)
+    AgentAwsRoleRequest.objects.filter(pk=row.pk).update(expires_at=timezone.now() + dt.timedelta(hours=8))
+    ends = timezone.now() + dt.timedelta(minutes=115)
+    value = _seal_to_device(w, w.ace, _session(ends), binding=aws_sealed.session_binding(row),
+                            name=aws_sealed.SESSION_NAME)
+    assert _hand_over(_browser(w.owner), w, row, value, ends).status_code == 422
+    AgentAwsRoleRequest.objects.filter(pk=row.pk).update(long_running=True)
+    assert _hand_over(_browser(w.owner), w, row, value, ends).status_code == 200
+
+
 def test_an_expired_session_waits_for_the_approver_to_renew_it(w):
     row = _approved_sealed_grant(w)
     AgentAwsRoleRequest.objects.filter(pk=row.pk).update(sealed_session_expires_at=timezone.now())
