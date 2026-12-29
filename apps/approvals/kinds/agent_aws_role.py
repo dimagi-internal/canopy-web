@@ -110,7 +110,8 @@ def already_held(row: AgentAwsRoleRequest) -> str:
               for each in aws_grants.live_grants(row.agent, row.role, asker, delivery=delivery) if each.pk != row.pk]
     if not grants:
         return ""
-    held = next((each for each in grants if not each.limits or each.limits == row.limits), None)
+    held = (next((each for each in grants if not each.limits), None)
+            or next((each for each in grants if each.limits == row.limits), None))
     if held is not None:
         limited = " limited to these same calls" if held.limits else ""
         return (f"When this was asked, whoever asked already held {row.role}{limited}, until "
@@ -124,10 +125,10 @@ def already_held(row: AgentAwsRoleRequest) -> str:
 
 def _calls(row: AgentAwsRoleRequest) -> str:
     """What the title calls the named actions."""
-    loose = aws_limits.changes_anything(row.limits)
+    loose = aws_limits.loosely_held(row.limits)
     if len(row.limits) == 1:
-        return row.limits[0]["action"] + (" on anything" if loose else "")
-    return f"{len(row.limits)} named AWS actions" + (f" ({', '.join(loose[:3])}{' and more' if len(loose) > 3 else ''} on anything)"
+        return loose[0] if loose else aws_limits.short(row.limits[0]["action"])
+    return f"{len(row.limits)} named AWS actions" + (f" ({', '.join(loose[:2])}{' and more' if len(loose) > 2 else ''})"
                                                      if loose else "")
 
 

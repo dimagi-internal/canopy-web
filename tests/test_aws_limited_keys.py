@@ -153,14 +153,40 @@ def test_one_action_named_twice_is_one_limit_as_aws_reads_it():
     ("states:StartExecution", True), ("iam:DeleteRolePolicy", True), ("sts:AssumeRole", True), ("ssm:GetParameter", True),
     ("secretsmanager:GetSecretValue", True), ("s3:PutBucketPolicy", True), ("ec2:StopInstances", False),
     ("ecs:DescribeServices", False), ("logs:PutRetentionPolicy", False), ("iam:GetRolePolicy", False),
-    ("rds:ModifyDBInstance", False), ("secretsmanager:PutSecretValue", False)])
+    ("rds:CreateDBSnapshot", False), ("rds:AddRoleToDBInstance", True), ("secretsmanager:RotateSecret", True),
+    ("logs:PutSubscriptionFilter", True), ("redshift:GetClusterCredentials", True), ("secretsmanager:PutSecretValue", False)])
 def test_what_may_set_something_else_off_is_said(action, further):
     assert aws_limits.reaches_further(aws_limits.limits_for([(action, "")])) == ([action] if further else [])
 
 
 def test_the_asker_is_told_what_some_calls_also_need():
-    said = aws_limits.tell_asker("labs-readwrite", aws_limits.limits_for([("ssm:StartSession", INSTANCE)]))
-    assert "ssm:StartSession (document" in said
+    def told(*action):
+        return aws_limits.tell_asker("labs-readwrite", aws_limits.limits_for([action]))
+    assert "ssm:StartSession (document)" in told("ssm:StartSession", INSTANCE)
+    assert "more kinds" not in told("s3:GetObject", "arn:aws:s3:::a/b") + told("ssm:SendCommand", INSTANCE)
+    assert "and others)" in told("ec2:CreateTags", INSTANCE)
+
+
+def test_a_misspelt_case_is_still_the_same_action():
+    (limit,) = aws_limits.limits_for([("batch:SubmitJob", "arn:aws:batch:us-east-1:1:job-queue/x"), ("batch:submitjob", "")])
+    assert limit["resources"] == ["*"]
+
+
+def test_a_tasks_own_cluster_is_allowed_whatever_cluster_was_named():
+    cluster = f"arn:aws:ecs:us-east-1:{ACCOUNT}:cluster/"
+    (limit,) = aws_limits.limits_for([("ecs:ExecuteCommand", f"{TASK}, {cluster}other")])
+    assert limit["resources"] == [TASK, cluster + "other", cluster + "labs-jj-cluster"] and "its cluster" in aws_limits.says(limit)
+
+
+@pytest.mark.parametrize(("action", "on", "title"), [
+    ("secretsmanager:GetSecretValue", "app", "secretsmanager:GetSecretValue on anything"),
+    ("ec2:TerminateInstances", "arn:aws:ec2:*:*:instance/i-*", "ec2:TerminateInstances by a pattern"),
+    ("ec2:TerminateInstances", INSTANCE, "ec2:TerminateInstances"),
+    ("foo:" + "A" * 120, "", "foo:" + "A" * 45 + "… on anything")])
+def test_the_title_says_how_loosely_an_action_is_held(w, sts, action, on, title):
+    card = _ask(w.talk(), (action, on)).json()
+    said = ApprovalRequest.objects.get(pk=card["approval_id"]).title
+    assert said == f"Let ACE call {title} with the AWS role labs-readwrite for 1 hour"
 
 
 # --- asking ---------------------------------------------------------------------------------------
@@ -303,6 +329,11 @@ def test_a_whole_role_grant_delivered_the_other_way_is_said_too(w, sts, settings
     a = w.talk()
     held = _granted(w, a)
     AgentAwsRoleRequest.objects.filter(pk=held["id"]).update(delivery="sealed")
+    card = _ask(a, ("ssm:SendCommand", INSTANCE)).json()
+    # Nor does a narrower one, for these same calls, hide it.
+    _granted(w, a, ("ecs:UpdateService", SERVICE))
+    card = _ask(a, ("ecs:UpdateService", SERVICE)).json()
+    assert any("already held labs-readwrite, until" in x for x in ApprovalRequest.objects.get(pk=card["approval_id"]).plan)
     card = _ask(a, ("ssm:SendCommand", INSTANCE)).json()
     assert any("already held labs-readwrite, until" in x for x in ApprovalRequest.objects.get(pk=card["approval_id"]).plan)
 

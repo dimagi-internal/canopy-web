@@ -42,11 +42,13 @@ _ALSO = {"ec2:RunInstances": ("volume",)}
 #: has its own rights and not these limits, so the approver is told, an action canopy does not know included.
 _READS = tuple(f"*:{verb}*" for verb in ("Get", "BatchGet", "List", "Describe", "Head", "Lookup", "Filter", "Search", "Query",
                                          "Scan", "Select", "View", "StartQuery", "StopQuery"))
-_CONTAINED = (*_READS, "*:Stop*", "*:Terminate*", "*:Delete*", "*:Reboot*", "*:Cancel*", "*:Untag*", "logs:*", "rds:*",
-              "secretsmanager:*")
+_CONTAINED = (*_READS, "*:Stop*", "*:Terminate*", "*:Delete*", "*:Reboot*", "*:Cancel*", "*:Untag*",
+              "logs:Create*", "logs:Put*Events", "logs:PutRetentionPolicy", "logs:Tag*", "rds:CreateDB*Snapshot",
+              "secretsmanager:CreateSecret", "secretsmanager:PutSecretValue", "secretsmanager:TagResource",
+              "secretsmanager:UpdateSecret")
 #: Not contained, whatever the line above says: a secret or a login that opens something else, or who may do what.
 _NOT_CONTAINED = ("secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "ssm:GetParameter*", "*:Get*Token",
-                  "*:GetCredentials*", "*:Get*Password*", "ec2:GetPasswordData", "iam:Delete*", "*:*Policy")
+                  "*:Get*Credential*", "*:Get*Password*", "*:Get*AccessDetails*", "lambda:GetFunction*", "iam:Delete*", "*:*Policy")
 _NOT_POLICY = ("*:Get*Policy", "*:List*Policy", "*:Describe*Policy", "logs:*RetentionPolicy")
 
 
@@ -154,12 +156,16 @@ def _limit(action: str, on: str) -> dict:
             resources.append("arn:aws:ssm:*:*:document/*")
             have.add("document")
             out["with"] = "any command document"
-        if action == "ecs:ExecuteCommand" and "cluster" not in have and "task" in have:
+        if action == "ecs:ExecuteCommand" and "task" in have:
             # The cluster a task's ARN names; any, where it names none for certain. The task is still held to its ARN.
-            named = [re.fullmatch(r"(.+):task/([^/*?]+)/.+", arn) for arn in given]
-            resources += [f"{m[1]}:cluster/{m[2]}" if m else "arn:aws:ecs:*:*:cluster/*" for m in named]
+            tasks = [re.fullmatch(r"(.+):task/([^/*?]+)/.+", arn) for arn in given if ":task/" in arn]
+            clusters = [f"{m[1]}:cluster/{m[2]}" for m in tasks if m]
+            if not all(tasks) and "cluster" not in have:
+                clusters.append("arn:aws:ecs:*:*:cluster/*")
+            if any(each not in resources for each in clusters):
+                out["with"] = "its cluster" if all(tasks) or "cluster" in have else "any cluster"
+            resources += clusters
             have.add("cluster")
-            out["with"] = "its cluster" if all(named) else "any cluster"
         missing = [kind for kind in kinds if (kinds[kind] or kind in _ALSO.get(action, ())) and kind not in have]
         if action in _ONE_OF and not have & set(_ONE_OF[action]):
             missing += _ONE_OF[action][:1]
@@ -176,9 +182,10 @@ def _together(same: list[dict]) -> dict:
         return same[0]
     on = ", ".join(each["on"] for each in same if each["on"])
     if not all(each["exact"] for each in same):
-        return next(each for each in same if not each["exact"]) | {"on": on}
+        return next(each for each in same if not each["exact"]) | {"on": on, "partly": any(each["exact"] for each in same)}
     given = list(dict.fromkeys(resource for each in same for resource in each["resources"]))
-    beside = sorted({each["with"] for each in same if each.get("with")})
+    beside = {each["with"] for each in same if each.get("with")}
+    beside = sorted(beside - ({"its cluster"} if "any cluster" in beside else set()))
     return same[0] | {"on": on, "resources": given} | ({"with": " and ".join(beside)} if beside else {})
 
 
@@ -188,8 +195,8 @@ def limits_for(actions: list[tuple[str, str]]) -> list[dict]:
     named: dict[str, list[dict]] = {}
     for action, on in actions:
         limit = _limit(action, on)
-        if limit not in named.setdefault(limit["action"], []):
-            named[limit["action"]].append(limit)
+        if limit not in named.setdefault(limit["action"].lower(), []):     # AWS ignores case
+            named[limit["action"].lower()].append(limit)
     limits = [_together(sorted(each, key=lambda one: one["on"])) for _, each in sorted(named.items())]
     if limits and (size := len(session_policy(limits))) > MAX_POLICY:
         raise LimitError("limits_too_long", f"AWS takes at most {MAX_POLICY} characters of limits and these need {size}. Ask "
@@ -215,8 +222,9 @@ def session_policy(limits: list[dict]) -> str:
 
 def _quoted(on: str) -> str:
     """The asker's own words for a target, plainly a quotation: no quotes, links or line breaks of theirs."""
-    plain = "".join(c if c.isprintable() and unicodedata.category(c) not in ("Pi", "Pf") else " " for c in on)
-    words = " ".join(re.sub(r"[\"'`„‚″〝〞〟❛❜❝❞＂]|\w+://\S*", " ", plain).split())
+    plain = "".join(c if unicodedata.category(c) in ("Lu", "Ll", "Lo", "Mn", "Mc", "Nd") or c in " -_./:,=*#@()+" else " "
+                    for c in re.sub(r"\w+://\S*", " ", on))
+    words = " ".join(plain.split())
     return f"“{words[:80]}{'…' if len(words) > 80 else ''}”" if words else ""
 
 
@@ -234,7 +242,8 @@ def says(limit: dict) -> str:
         if limit.get("no_target"):
             out += ": AWS cannot limit this action to one thing"
         elif quoted := _quoted(limit["on"]):
-            out += f": the agent says it is for {quoted}, but gave no ARN, so AWS will not hold it to that"
+            out += (f": the agent says it is for {quoted}, but gave {'an ARN for only part of it' if limit.get('partly') else 'no ARN'}"
+                    ", so AWS will not hold it to that")
     if limit.get("unknown"):
         out += " (canopy does not know this action's name; if it is misspelled it allows nothing)"
     return out
@@ -252,24 +261,38 @@ def reaches_further(limits: list[dict]) -> list[str]:
             or not _like(each["action"], _CONTAINED)]
 
 
-def changes_anything(limits: list[dict]) -> list[str]:
-    """The named actions that change things and are held to no target."""
-    return [each["action"] for each in limits if not each["exact"] and not _like(each["action"], _READS)]
+def loosely_held(limits: list[dict]) -> list[str]:
+    """The named actions that are more than reading and not held to things named one by one, and how loosely, for a title."""
+    out = []
+    for each in limits:
+        if _like(each["action"], _READS) and not _like(each["action"], _NOT_CONTAINED):
+            continue
+        if not each["exact"] or re.search(r"[*?]", each["on"]):
+            out.append(short(each["action"]) + (" by a pattern" if each["exact"] else " on anything"))
+    return out
+
+
+def short(action: str) -> str:
+    return action if len(action) <= 50 else action[:49] + "…"
 
 
 def _may_also_need(limit: dict) -> list[str]:
-    """The kinds AWS checks an exact limit's action against only for some calls, and which it was not given."""
-    if not limit["exact"] or limit["action"] == "ssm:SendCommand":
+    """The kinds AWS checks an exact limit's action against only for some calls, and which it was not given: a hint for
+    the asker, never part of the limits."""
+    action = limit["action"]
+    if not limit["exact"] or action == "ssm:SendCommand":
         return []
-    _, _, arns = _known(limit["action"])
-    return [kind for kind, shape in arns.items() if not any(_is_a(arn, shape) for arn in limit["resources"])]
+    _, _, arns = _known(action)
+    kinds = [kind for kind, shape in arns.items() if kind not in _ONE_OF.get(action, ()) and "accesspoint" not in kind
+             and not any(_is_a(arn, shape) for arn in limit["resources"])]
+    return kinds if len(kinds) <= 5 else [*kinds[:5], "and others"]
 
 
 def tell_asker(role: str, limits: list[dict]) -> str:
     """What the request's answer says its keys will do."""
     if not limits:
         return f"These keys carry everything {role} can do. Name the AWS actions you will call to limit them."
-    also = [f"{each['action']} ({', '.join(kinds)})" for each in limits if 0 < len(kinds := _may_also_need(each)) <= 5]
+    also = [f"{each['action']} ({', '.join(kinds)})" for each in limits if (kinds := _may_also_need(each))]
     loose = [each["action"] for each in limits if not each["exact"] and not each.get("no_target")]
     return ("These keys can make only the calls listed, each on what it says; AWS refuses every other call, reads "
             "included (it says 'no session policy allows'). Need another call? Make a new request naming it."
@@ -284,4 +307,5 @@ def grant_words(grant) -> str:
     return "; ".join(says(each) for each in grant.limits) or f"everything {grant.role} can do"
 
 
-__all__ = ["LimitError", "MAX_POLICY", "changes_anything", "grant_words", "limits_for", "reaches_further", "says", "session_policy", "tell_asker"]
+__all__ = ["LimitError", "MAX_POLICY", "grant_words", "limits_for", "loosely_held", "reaches_further", "says", "session_policy",
+           "short", "tell_asker"]
