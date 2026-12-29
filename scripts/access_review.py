@@ -241,7 +241,7 @@ SETTINGS_FILE = re.compile(r"config/settings/(?!(?:test|pgtest|e2e_sqlite|develo
 #: In a CloudFormation template, the property that says which security groups a machine wears.
 WEARS = re.compile(r"\w*SecurityGroup(?:Id)?s|GroupSet")
 #: Of a security group, what is words.
-GROUP_WORDS = ("Tags", "GroupDescription", "GroupName", "Description")
+GROUP_WORDS = ("Tags", "GroupDescription", "Description")
 #: A CloudFormation template: where the deployment gives those settings their values, and AWS its roles and policies.
 DEPLOYED = re.compile(r"(?!.*\btests/).*\.cfn\.ya?ml")
 IMAGE = "Dockerfile"
@@ -298,7 +298,7 @@ def _assigned(node: ast.Assign | ast.AnnAssign | ast.AugAssign) -> list[tuple[st
 
 def _bound(tree: ast.Module) -> dict[str, list[ast.stmt]]:
     """name -> the statements at the top of a file that bind it or add to it, under an `if` or a `try` there with all of
-    that; of a name only bound inside a function or a class, those."""
+    that, and inside a function or a class."""
     def visit(body: list[ast.stmt]) -> tuple[dict[str, list[ast.stmt]], dict[str, list[ast.stmt]]]:
         found: dict[str, list[ast.stmt]] = {}
         within: dict[str, list[ast.stmt]] = {}
@@ -321,9 +321,11 @@ def _bound(tree: ast.Module) -> dict[str, list[ast.stmt]]:
             else:
                 parts = [getattr(n, part, None) or [] for part in ("body", "orelse", "finalbody")]
                 parts += [part.body for part in (*getattr(n, "handlers", ()), *getattr(n, "cases", ()))]
-                names = [(t.id, n) for t in ast.walk(getattr(n, "target", ast.Pass())) if isinstance(t, ast.Name)]
+                sets = [getattr(n, "target", None), *(i.optional_vars for i in getattr(n, "items", ()))]
+                names = [(t.id, n) for to in sets if to for t in ast.walk(to) if isinstance(t, ast.Name)]
                 for there, inside in map(visit, parts):
-                    add(found, there)
+                    add(found, {name: [one for one in nodes if not hasattr(one, "body") or hasattr(one, "name")]
+                                for name, nodes in there.items()})  # an inner `if` is in this one
                     add(within, inside)
                     names += [(name, n) for name in there]  # when, too
             for name, one in names:
@@ -331,7 +333,7 @@ def _bound(tree: ast.Module) -> dict[str, list[ast.stmt]]:
         return found, within
 
     found, within = visit(_without_words(tree).body)
-    return within | found
+    return {name: [*found.get(name, ()), *within.get(name, ())] for name in found | within}
 
 
 @functools.lru_cache(maxsize=256)
@@ -342,10 +344,16 @@ def _bound_in(source: str) -> dict[str, list[ast.stmt]]:
         return {}  # said where the file itself is compared
 
 
+def _dotted(node: ast.AST) -> tuple[str, ...]:
+    """`labels.OWN` -> `("labels", "OWN")`; () for what is no name."""
+    if isinstance(node, ast.Attribute):
+        return (*of, node.attr) if (of := _dotted(node.value)) else ()
+    return (node.id,) if isinstance(node, ast.Name) else ()
+
+
 def _asked(node: ast.AST) -> set[tuple[str, ...]]:
-    """The names in some code, each with the attributes read off it: `labels.OWN` -> `("labels", "OWN")`."""
-    return {tuple(ast.unparse(n).split(".")) for n in ast.walk(node)
-            if re.fullmatch(r"\w+(?:\.\w+)*", ast.unparse(n)) and isinstance(n, (ast.Name, ast.Attribute))}
+    """The names in some code, each with the attributes read off it."""
+    return {name for n in ast.walk(node) if (name := _dotted(n))}
 
 
 def _means(nodes: list[ast.expr], path: str, source: str, read: Read) -> list[str]:
@@ -385,8 +393,9 @@ def _means(nodes: list[ast.expr], path: str, source: str, read: Read) -> list[st
                         todo.append((there, name[1:]))
             else:
                 todo += [(where, inner) for inner in _asked(n)]
-                if isinstance(n, ast.Assign) and name[1:]:  # `l = labels`, for `l.OWN`
-                    todo += [(where, (*inner, *name[1:])) for inner in _asked(n.value)]
+                also = _dotted(n.value) if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value else ()
+                if also and name[1:] and len(also) + len(name) < 8:  # `l = labels`, for `l.OWN`; `l = l.x` would not end
+                    todo.append((where, (*also, *name[1:])))
     return sorted(set(out))
 
 
@@ -732,7 +741,7 @@ def _git(*args: str, ok_missing: bool = False) -> str:
 def _named_gates(ref: str) -> list[str]:
     """The files with a gate that is not a literal, which another file can change. Looked for where a route is followed
     by something else than `@gate("…")` said whole on its line."""
-    whole = re.compile(r"""@(?:\w+\.)?gate\((?:(?:"[^"]*"|'[^']*')(?:, )?)+(?:\)|\w+=(?!.*(?:\*|step_up=(?!True|["']))).*\)\s*(?:#.*)?$)""")
+    whole = re.compile(r"""(?!.*(?:\*|step_up=(?!True[,)]|["'])))@(?:\w+\.)?gate\((?:(?:"[^"]*"|'[^']*')(?:, )?)+(?:\)|\w+=.*\)\s*(?:#.*)?$)""")
     found, file, route = set(), "", False
     for line in _git("grep", "-E", r"^\s*@", ref, "--", "apps/*.py", ok_missing=True).splitlines():
         path, _, decorator = line.removeprefix(f"{ref}:").partition(":")

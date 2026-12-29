@@ -267,10 +267,24 @@ def test_a_gate_named_in_another_file_changes_with_it(head, gate, labels):
     ("OWN = 'own'\nOWN = 'self'\n", "OWN = 'self'\nOWN = 'own'\n"),
     ("from .a import gate\nOWN = 1\n", "from .b import gate\nOWN = 1\n"),
     ("def f():\n    OWN = 'own'\n", "def f():\n    OWN = 'self'\n"),
+    ("OWN = 1\ndef f():\n    OWN = 'own'\n", "OWN = 1\ndef f():\n    OWN = 'self'\n"),
+    ("with a() as OWN:\n    pass\n", "with b() as OWN:\n    pass\n"),
 ])
 def test_when_and_in_what_order_a_gates_name_is_bound_counts(before, after):
     path, view = "apps/things/api.py", "@r.get('/')\n@gate(OWN)\ndef v(request): ...\n"
     assert _changed({path: before + view}, {path: after + view}) == [f"{path}: @gate of v"]
+
+
+@pytest.mark.parametrize("text", [
+    "def own(v):\n    qs = v\n    qs = qs.filter(a=1)\n    return qs.exists()\n", "own = own.x\nown = own.y.z\n",
+    "a = b.c\nb = a.d\nown = a.x\n",
+    "if A:\n    own = 0\n" + "".join(f"elif A == {n}:\n    own = {n}\n" for n in range(150)),
+])
+def test_what_a_gates_name_stands_for_is_read_quickly(text):
+    began = time.monotonic()
+    path = "apps/things/api.py"
+    assert _changed({path: ""}, {path: f"{text}@r.get('/')\n@own.a.b\n@own\ndef v(request): ...\n"}) == [f"{path}: @gate of v"]
+    assert time.monotonic() - began < limit(2)
 
 
 def test_a_gate_named_in_a_file_that_is_not_the_only_one_to_change_is_looked_for(tmp_path, monkeypatch):
@@ -280,6 +294,7 @@ def test_a_gate_named_in_a_file_that_is_not_the_only_one_to_change_is_looked_for
     git("init", "-qb", "main")
     for path, text in {"apps/things/api.py": view, "apps/things/names.py": "from .labels import OWN\n", LABELS: "OWN = 'own'\n",
                        "apps/things/b.py": "from .labels import OWN\n@api.r.get('/b')\n@gate('self', kind='x', *OWN)\ndef x(request): ...\n",
+                       "apps/things/c.py": "from .labels import OWN\n@r.get('/c')\n@gate('self', step_up=OWN)\ndef y(request): ...\n",
                        "apps/api/route_gates.py": "from apps.things.labels import OWN\nHAND_TOOL_GATES = {'t': ((OWN,), 'read')}\n",
                        "apps/things/plain.py": "@r.get('/a')\n@gate('own')\ndef w(request): ...\n"}.items():
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
@@ -290,7 +305,8 @@ def test_a_gate_named_in_a_file_that_is_not_the_only_one_to_change_is_looked_for
     git("commit", "-qam", "after")
     monkeypatch.setattr(ar, "ROOT", tmp_path)
     assert list(ar.between("HEAD^", "HEAD")) == [
-        "apps/api/route_gates.py: @gate of tool t", "apps/things/api.py: @gate of v", "apps/things/b.py: @gate of x"]
+        "apps/api/route_gates.py: @gate of tool t", "apps/things/api.py: @gate of v", "apps/things/b.py: @gate of x",
+        "apps/things/c.py: @gate of y"]
 
 
 @pytest.mark.parametrize("before,after,found", [
@@ -339,6 +355,7 @@ def _group(rules: str, kind: str = "SecurityGroup", rest: str = "") -> str:
      "Mappings: { M: { 123456789012: { c: b }, default: { c: b } } }\n" + _group("SecurityGroupIngress: [!FindInMap [M, a, c]]"), ["G"]),
     ("Parameters: { G2: { Description: a } }\n" + _group("SecurityGroupIngress: [{ CidrIp: a, Description: a }]"),
      "Parameters: { SecurityGroupIds: { Description: b } }\n" + _group("SecurityGroupIngress: [{ CidrIp: a, Description: b }]"), []),
+    (_group("GroupName: a", "SecurityGroupIngress"), _group("GroupName: b", "SecurityGroupIngress"), ["G"]),  # whose rule it is
     # What a group is called lets nobody in:
     (_group("VpcId: a, Tags: [{ Key: a }], GroupDescription: a"), _group("VpcId: a, Tags: [{ Key: b }], GroupDescription: b"), []),
 ])
