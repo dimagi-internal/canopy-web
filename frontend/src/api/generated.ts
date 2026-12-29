@@ -8881,7 +8881,10 @@ export interface paths {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** Get one task with everything done to it */
+        /**
+         * Get one task with everything done to it
+         * @description `notes_to`: only the notes before that character (`get_task_by_key` says when to use it).
+         */
         readonly get: operations["get_task"];
         readonly put?: never;
         readonly post?: never;
@@ -12691,7 +12694,11 @@ export interface paths {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** Get one task by key: its fields, history, relations, subtasks and turn */
+        /**
+         * Get one task by key: its fields, history, relations, subtasks and turn
+         * @description `notes_to`: only the notes before that character. As a tool, a long card's answer holds the end of
+         *     its notes and says which `notes_to` reads the part before.
+         */
         readonly get: operations["get_task_by_key"];
         readonly put?: never;
         readonly post?: never;
@@ -90284,7 +90291,9 @@ export interface operations {
     };
     readonly get_task: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly notes_to?: number | null;
+            };
             readonly header?: never;
             readonly path: {
                 readonly slug: string;
@@ -95396,7 +95405,9 @@ export interface operations {
     };
     readonly get_task_by_key: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly notes_to?: number | null;
+            };
             readonly header?: never;
             readonly path: {
                 readonly key: string;

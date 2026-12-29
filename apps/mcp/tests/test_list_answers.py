@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -204,7 +205,7 @@ def test_a_page_of_messages_that_fits_is_untouched():
 
 
 @pytest.mark.parametrize("name", ["read_turn_events", "get_session_info", "list_messages", "read_turn_messages", "list_machines",
-                                  "get_machine", "get_workspace_project", "get_project", "get_autonomy", "set_autonomy"])
+                                  "get_machine", "get_workspace_project", "get_project", "get_autonomy", "set_autonomy", "get_task", "get_task_by_key"])
 def test_the_shortened_single_reads_are_real_tools(name):
     from apps.api.api import api
 
@@ -296,6 +297,51 @@ def test_what_learning_may_fix_fits_and_keeps_its_level(tool):
 @pytest.mark.parametrize("tool", ["list_machines", "get_machine", "get_workspace_project"])
 def test_a_machine_or_project_that_fits_is_untouched(tool):
     assert list_answers.ONE_THING[tool]({"machines": [{"points": _points(3)}], "tasks": _rows(1)}) is None
+
+
+def _card(notes=60_000, events=80, **fields):
+    said = notes if isinstance(notes, str) else "".join(f"{i:07d}\n" for i in range(notes // 8))
+    return {"key": "DIM-7", "title": "A card worked for months", "next_action": "Check again", "due": None, "notes": said,
+            "events": [{"id": i, "kind": "field", "field": "next_action", "old": "o" * 400, "new": "n" * 400, "comment": ""}
+                       for i in range(events)],
+            "actions": [{"id": i, "action": "reply", "comment": "c" * 1900} for i in range(7, 0, -1)],
+            "subtasks": [], "relations": [], **fields}
+
+
+@pytest.mark.parametrize("tool", list_answers.TASK_TOOLS)
+def test_a_long_card_keeps_its_fields_and_its_newest_notes_and_history(tool):
+    card = _card()
+    got = list_answers.ONE_THING[tool](card)
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    assert (got["title"], got["next_action"]) == (card["title"], card["next_action"])
+    assert got["notes"].endswith(card["notes"][-10_000:])
+    assert [e["id"] for e in got["events"]] == list(range(80 - len(got["events"]), 80))
+    assert [a["id"] for a in got["actions"]] == [7, 6, 5, 4, 3, 2, 1]
+
+
+def test_the_older_notes_of_a_long_card_can_be_read_to_the_start_with_none_lost():
+    card, read, end, asked = _card(), "", None, 0
+    while end != 0:
+        page = {**card, "notes": card["notes"][:end]}
+        got = list_answers.shorten_task(page) or page
+        found = re.match(r"\[\d+ earlier characters: `notes_to` (\d+)\] …", got["notes"])
+        read, asked = got["notes"][found.end() if found else 0:] + read, asked + 1
+        end = int(found[1]) if found else 0
+        assert not end or f"`notes_to` {end}" in got["shortened"]
+    assert read == card["notes"] and asked < 8
+
+
+def test_a_card_that_fits_is_untouched():
+    assert list_answers.shorten_task(_card(notes=8000, events=5)) is None
+
+
+@pytest.mark.parametrize("fields", [
+    {"plan": "p" * 60_000, "ask_body": "a" * 60_000}, {"on_approve": [{"prompt": "x" * 90_000}]},
+    {"subtasks": [{"key": f"DIM-{i}", "title": "t" * 200, "notes": "n" * 900} for i in range(200)]},
+    {"notes": "\u2028\"\\" * 20_000, "events": 0}])
+def test_a_card_that_is_long_for_another_reason_fits_too(fields):
+    got = list_answers.shorten_task(_card(**fields))
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and "too long for one answer" in got["shortened"]
 
 
 #: Pages that answer in full, and why.
