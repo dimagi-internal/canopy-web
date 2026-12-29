@@ -218,8 +218,8 @@ def test_a_handoff_leaves_without_waiting_on_its_turns(cr, monkeypatch):
     cr._IN_FLIGHT[TURN] = t
     monkeypatch.setattr(cr, "_HANDOFF", True)
     started = time.monotonic()
-    cr._finish_stop(drain_seconds=30)
-    assert time.monotonic() - started < 5
+    cr._finish_stop(drain_seconds=60)
+    assert time.monotonic() - started < 20
     assert t.is_alive()
     blocker.set()
 

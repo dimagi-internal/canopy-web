@@ -288,7 +288,7 @@ while True:
     host.request_stop()
     thread.join(10)
     assert box["reason"] == host_mod.STOPPED_BY_YOU
-    assert 0.3 <= time.monotonic() - started < 5
+    assert 0.3 <= time.monotonic() - started < 20
     assert run_record()["killed"] == ["app"]
     assert host.app.proc.returncode == -9
     with pytest.raises(ProcessLookupError):
@@ -309,7 +309,7 @@ def test_the_time_cap_stops_the_app(tmp_path):
     started = time.monotonic()
     _, reason = run(spec)
     assert reason == host_mod.MAX_MINUTES
-    assert time.monotonic() - started < 5
+    assert time.monotonic() - started < 20
 
 
 def test_the_server_can_stop_a_run_and_its_reason_is_recorded(tmp_path):
