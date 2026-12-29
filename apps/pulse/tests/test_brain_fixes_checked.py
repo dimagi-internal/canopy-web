@@ -55,9 +55,16 @@ def test_a_test_reference_names_a_repo_a_path_and_maybe_the_test():
                                            "apps/brain/tests/test_x.py#test_y%5Ba-b%5D"},
                    {"kind": "test", "url": "https://github.com/a/b/blob/HEAD/src/x.test.ts"}]
     assert evidence.proven(got + [{"kind": "pr", "url": "https://github.com/a/b/pull/1"}]) == 2
-    for bad in ("test:canopy-web:x.py", "test:a/b:../etc/passwd", "test:a/b:", "test:a/b:x.py::"):
+    for bad in ("test:canopy-web:x.py", "test:a/b:../etc/passwd", "test:a/b:", "test:a/b:x.py::", "test:a/b:x y.py::t",
+                "test:a/b:x.ts::a\nb", "test:a/b:x.ts:: a"):
         with pytest.raises(evidence.RefRefusedError):
             evidence.normalize([bad], user=owner)
+
+
+def test_a_test_named_by_a_sentence_is_a_reference():
+    """Frontend tests are named so: the list > what it says."""
+    got = evidence.normalize(["test:a/b:src/x.test.ts::the list > says why"], user=user("o"))
+    assert got == [{"kind": "test", "url": "https://github.com/a/b/blob/HEAD/src/x.test.ts#the%20list%20%3E%20says%20why"}]
 
 
 def test_a_fix_done_with_a_test_says_so_on_its_fact_and_the_graph_takes_no_test_as_the_change():
