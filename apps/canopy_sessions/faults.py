@@ -257,7 +257,8 @@ def _canopys_message_in_a_persons_chat(session, turn: Turn) -> bool:
 def _resumable(session, turn: Turn) -> bool:
     """`turn` was cut off with nobody asking, or by its runner's Claude usage limit, in a chat a person is waiting on, and they may
     still write there. Mail and Slack answer through their own channel, and a managed child's
-    parent is told and starts it again (`child_failed`): neither is resumed here."""
+    parent is told and starts it again (`child_failed`; not one somebody else took up, `reopened`): neither is
+    resumed here."""
     from apps.harness import turn_status  # noqa: PLC0415 — turn_status reaches harness services, which import this app
 
     from . import carry_on, person_wrote  # noqa: PLC0415 — both reach harness services, which import this app
@@ -269,7 +270,7 @@ def _resumable(session, turn: Turn) -> bool:
 def may_carry_on_here(session, turn: Turn) -> bool:
     """May canopy have `session` carry on from `turn` by itself, where it is? (See `_resumable`.) Never in a private
     conversation, never a second time in a row, and only while whoever asked still has an account and may write there."""
-    from . import access, ownership  # noqa: PLC0415 — both reach feed's importers
+    from . import access, ownership, reopened  # noqa: PLC0415 — both reach feed's importers
     from .send import default_origin  # noqa: PLC0415 — send reaches placement, which imports this package
 
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
@@ -278,7 +279,7 @@ def may_carry_on_here(session, turn: Turn) -> bool:
     if turn.initiator_user is None or not turn.initiator_user.is_active:
         return False
     return (turn.chat_session_id == session.pk
-            and turn.origin == default_origin(session) and session.ownership != ownership.MANAGED
+            and turn.origin == default_origin(session) and (session.ownership != ownership.MANAGED or reopened.by_others(session))
             and persons_run(session, turn)
             and access.can_write(turn.initiator_user, session))
 

@@ -662,6 +662,7 @@ def _close_if_quiet(leave: RunnerLeave, session: Session) -> str | None:
     if last is None or last >= floor:
         return None
     control.archive_session(session, by=ownership.REAPER, user=leave.started_by)
+    ownership.note_closed(session, leave.started_by)
     return f"closed, not moved: quiet since {last:%Y-%m-%d} (over {leave.close_quiet_after_days} days)"
 
 

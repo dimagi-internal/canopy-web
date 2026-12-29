@@ -273,7 +273,7 @@ def side_send_note(sender: Session | None, target: Session) -> str:
     (the parent hears of it if the child then goes quiet, `tell_idle`) and return the note the
     sender is answered with. "" for any other send."""
     if (sender is None or sender.ownership != ownership.MANAGED or not sender.parent_session_id
-            or target.pk in (sender.pk, sender.parent_session_id)):
+            or target.pk in (sender.pk, sender.parent_session_id) or reopened.by_others(sender)):
         return ""
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=sender.pk)
@@ -334,6 +334,8 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     newest = staleness.driving_turns_of(child).order_by("-created_at").first()
     if newest is None or newest.pk != turn.pk or turn.status != Turn.DONE:
         return None
+    if reopened.closed_since(child, turn.created_at):
+        return None  # opened again and no turn in it since: the end of that one is no news
     meta = child.metadata or {}
     if meta.get(IDLE_TOLD_KEY) == str(turn.pk):
         return None

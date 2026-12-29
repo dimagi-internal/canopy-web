@@ -12,7 +12,9 @@ from django.utils import timezone
 from apps.canopy_sessions import (
     child_failed,
     child_signals,
+    close_review,
     control,
+    faults,
     housekeeping,
     lineage_api,
     ownership,
@@ -22,6 +24,7 @@ from apps.canopy_sessions import (
 )
 from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionParticipant
 from apps.harness import caller_context
+from apps.harness import initiator as who
 from apps.harness.models import Runner, Turn
 from apps.harness.turn_close import close_turn
 from tests.fixtures.accounts import logged_in as _as
@@ -162,6 +165,36 @@ def test_a_person_may_still_report_it_themselves(w):
     assert lineage_api.report_back(child, asker=w["jj"], summary="worth knowing").chat_session_id == w["parent"].pk
 
 
+def test_what_it_did_before_the_close_is_no_news_after_it(w):
+    child = _close(w, _worked(w))
+    control.unarchive_session(child)
+    child_signals.idle_tick()
+    assert not _heard(w).exists()
+
+
+def test_canopys_own_message_in_it_does_not_give_it_back_to_the_parent(w):
+    child, _turn = _reopened(w)
+    child_failed.send_paths.send_from(
+        "canopy", session=child, user=w["ada_login"], runner_requirements=(), chat_surface=False, text="it failed",
+        initiator=who.system(via=child_failed.VIA, accountable=w["ada_login"]), client_id="x")
+    assert reopened.by_others(child)
+
+
+@pytest.mark.parametrize("how", ["review", "runner"])
+def test_every_way_a_person_closes_it_counts(w, how):
+    child = _worked(w)
+    if how == "review":
+        SessionParticipant.objects.filter(session=child, user=w["mate"]).update(role="owner")
+        assert close_review.close(w["mate"], [str(child.pk)])["closed"] == 1
+    else:
+        RunnerBinding.objects.create(session=child, runner=w["box"], session_key="k", live_seen_at=timezone.now(),
+                                     reported_at=timezone.now())
+        r = _as(w["jj"]).post(f"/api/harness/runners/{w['box'].pk}/sessions/{child.pk}/close")
+        assert r.json()["ok"] is True, r.content
+    _write(_as(w["mate"]), child)
+    assert reopened.by_others(Session.objects.get(pk=child.pk))
+
+
 # -- the parent takes it up again ------------------------------------------------------------
 
 @pytest.mark.parametrize("somebody_wrote_first", [False, True])
@@ -216,6 +249,19 @@ def test_a_child_never_closed_reports_whoever_writes_in_it(w, django_capture_on_
     child = _worked(w)
     _end(django_capture_on_commit_callbacks, _write(_as(w["mate"]), child))
     assert _heard(w).count() == 1
+
+
+def test_a_turn_cut_off_there_is_canopys_to_carry_on_as_in_the_writers_own_chat(w):
+    child, turn = _reopened(w)
+    assert faults.may_carry_on_here(child, turn)
+    again = _write(pat_client(w["ada_login"]), child, **_from_parent(w))
+    assert not faults.may_carry_on_here(child, again)
+
+
+def test_its_agent_is_not_sent_to_the_parent_after_a_message_elsewhere(w):
+    child, _turn = _reopened(w)
+    other = Session.objects.create(workspace=w["ws"], agent=w["ada"], created_by=w["jj"])
+    assert child_signals.side_send_note(child, other) == ""
 
 
 # -- who looks after it ----------------------------------------------------------------------

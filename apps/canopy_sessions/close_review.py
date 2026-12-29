@@ -21,6 +21,7 @@ import uuid
 
 from . import access
 from . import control
+from . import ownership
 from . import session_state, transcript_read
 from .models import Session
 from .session_row import session_out
@@ -141,6 +142,8 @@ def close(user, session_ids) -> dict:
         else:
             reason = _blocked(user, session, session_out(session, reply=True, viewer=user))
             outcome = "blocked" if reason else control.close_session(session=session)
+            if outcome in ("closed", "closing"):
+                ownership.note_closed(session, user)
         results.append({"id": str(i), "title": session.title if session else "",
                          "outcome": outcome, "reason": reason})
     return {"results": results,
