@@ -7,11 +7,12 @@ import pytest
 from tests import _speed
 
 ROOT = Path(__file__).resolve().parents[1]
-CLOCKS = {"monotonic", "process_time", "perf_counter", "thread_time"}
+CLOCKS = {"monotonic", "process_time", "perf_counter", "thread_time", "time"}
 #: From here on a limit is loose enough by itself.
 LOOSE = 15
-#: The Django suite. The SDK and the runner are tested by themselves and cannot import the helper.
-FILES = [*(ROOT / "tests").rglob("*.py"), *(ROOT / "apps").glob("*/tests/**/*.py")]
+#: The SDK, the packages and the runner are tested by themselves and cannot import the helper: they take a loose limit.
+FILES = [*(ROOT / "tests").rglob("*.py"),
+         *(path for part in ("apps", "packages", "runner", "sdk") for path in (ROOT / part).glob("*/tests/**/*.py"))]
 
 
 def _reads_a_clock(node) -> bool:
@@ -39,14 +40,14 @@ def tight_limits(source: str) -> list[int]:
 def test_no_test_holds_a_busy_machine_to_a_few_seconds():
     tight = [f"{path.relative_to(ROOT)}:{line}" for path in sorted(FILES)
              for line in tight_limits(path.read_text(encoding="utf-8"))]
-    assert not tight, "use tests/_speed.py: assert time.process_time() - start < limit(3)\n" + "\n".join(tight)
+    assert not tight, f"use tests/_speed.py: assert time.process_time() - start < limit(3); outside the Django suite, {LOOSE} s or more\n" + "\n".join(tight)
 
 
 def test_a_bare_limit_is_seen_and_a_loose_or_shared_one_is_not():
     def lines(check):
         return tight_limits(f"def test_a():\n    start = time.monotonic()\n    took = time.monotonic() - start\n    assert {check}\n")
 
-    assert lines("time.process_time() - start < 3") == lines("took <= 3 and tried") == lines("0 < took < 2.5") == [4]
+    assert lines("time.process_time() - start < 3") == lines("took <= 3 and tried") == lines("0 < took < 2.5") == lines("time.time() - start < 5") == [4]
     assert not lines("took < limit(3)") and not lines("took < 60") and not lines("took > 1") and not lines("count < 3")
 
 

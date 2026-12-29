@@ -222,10 +222,10 @@ def test_a_failed_check_stops_the_start_and_says_how_to_fix_it(tmp_path, monkeyp
 
 def test_a_check_that_hangs_fails_at_the_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(commands, "CHECK_SECONDS", 0.2)
-    check = {"label": "x", "run": ["{python}", "-c", "import time; time.sleep(30)"], "fix": "y"}
+    check = {"label": "x", "run": ["{python}", "-c", "import time; time.sleep(60)"], "fix": "y"}
     started = time.monotonic()
     assert commands._run_check(check, tmp_path) is False
-    assert time.monotonic() - started < 10
+    assert time.monotonic() - started < 20
 
 
 def test_a_check_gets_the_scrubbed_environment(tmp_path, monkeypatch):

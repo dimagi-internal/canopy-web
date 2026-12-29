@@ -299,11 +299,11 @@ def test_what_is_left_is_sent_at_the_end_and_waits_only_so_long(reporter, client
     assert client.sent[0]["problems"][0]["count"] == 1
     reporter.flush()
     assert len(client.sent) == 1
-    client.report_errors = lambda report: time.sleep(5)
+    client.report_errors = lambda report: time.sleep(60)
     _job()
     start = time.monotonic()
     reporter.flush(timeout=0.1)
-    assert time.monotonic() - start < 2
+    assert time.monotonic() - start < 20
 
 
 def _report(**kw):
