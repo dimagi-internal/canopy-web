@@ -55,7 +55,7 @@ from apps.harness.models import (
 from apps.harness.signals import session_content_deleted
 from apps.realtime import groups
 
-from . import attachment_storage, lifecycle, session_state, transcript_ingest
+from . import attachment_storage, lifecycle, own_chat_notes, session_state, transcript_ingest
 from . import services as chat_services
 from .models import (
     AppViewSubscription,
@@ -196,6 +196,7 @@ def _drop_words(session, *, binding, turn_ids, now) -> dict:
     for model in (Draft, PageAction, SessionSecret, ChatKey, SessionKeyWrap, SessionKey,
                   AppViewSubscription, PendingMail):
         model.objects.filter(session=session).delete()
+    own_chat_notes.forget(session)
     TransferRequest.objects.filter(session=session).update(brief="", note="")
     HandoffArchive.objects.filter(handoff__session=session).delete()
     SessionHandoff.objects.filter(session=session).update(

@@ -17,6 +17,7 @@ from apps.api.auth import session_auth
 from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
 from apps.canopy_sessions.models import Session
+from apps.events import audit
 from apps.harness import sensitivity, turn_asker
 from apps.passkeys import services as passkeys
 from apps.passkeys import stepup
@@ -34,17 +35,29 @@ LIST_MAX = 100
 
 def _visible(request: HttpRequest, pk: int) -> ApprovalRequest:
     """A workspace's request, to its members; a personal kind's, to its one person only — whatever
-    their workspaces, and to nobody else in that workspace."""
+    their workspaces, and to nobody else in that workspace; a `browser_only` kind's, to that person in their own
+    browser, never to a token, which is told the same whether or not the request is there."""
     req = (ApprovalRequest.objects.select_related("workspace", "requested_by_agent", "requested_by_user",
                                                   "decided_by", "session").filter(pk=pk).first())
+    gone = f"approval request {pk} not found"
+    if not stepup.is_browser(request):
+        gone += ". Some requests open only in the browser of the person they are for"
     if req is None:
-        raise HttpError(404, f"approval request {pk} not found")
+        raise HttpError(404, gone)
     if kinds.is_personal(req.kind):
         if req.for_user_id is None or req.for_user_id != request.user.pk:
-            raise HttpError(404, f"approval request {pk} not found")
+            raise HttpError(404, gone)
     elif req.workspace_id not in visible_agent_workspaces(request):
-        raise HttpError(404, f"approval request {pk} not found")
+        raise HttpError(404, gone)
+    if kinds.is_browser_only(req.kind) and not stepup.is_browser(request):
+        raise HttpError(404, gone)
     return req
+
+
+def _keep_comment_out_of_the_log(request: HttpRequest, req: ApprovalRequest) -> None:
+    """A comment on a `browser_only` request may quote it, and tokens read the settings log (`kept_out`)."""
+    if kinds.is_browser_only(req.kind):
+        audit.withhold(request, "comment")
 
 
 def _personal_kinds() -> list[str]:
@@ -93,9 +106,10 @@ def list_approvals(request: HttpRequest, status: str = "pending", scope: str = "
     could have approved; `scope` narrows to one (`workspace:dimagi`, `agent:hal`). A card with `step_up`
     is approved only on its page (`page_url`), with a passkey."""
     personal = _personal_kinds()
+    unseen = [] if stepup.is_browser(request) else [k.slug for k in kinds.all_kinds() if k.browser_only]
     qs = (ApprovalRequest.objects.filter(
               (Q(workspace_id__in=visible_agent_workspaces(request)) & ~Q(kind__in=personal))
-              | Q(kind__in=personal, for_user=request.user))
+              | Q(kind__in=personal, for_user=request.user)).exclude(kind__in=unseen)
           .select_related("workspace", "requested_by_agent", "requested_by_user", "decided_by", "session")
           .order_by("-created_at")[:400])
     out = []
@@ -117,7 +131,7 @@ def list_approvals(request: HttpRequest, status: str = "pending", scope: str = "
 def file_approval(request: HttpRequest, payload: ApprovalFileIn):
     """File a request of one kind. 422 says what is wrong with the kind or params, or that nobody can
     approve it (nobody approves their own: for `agent.outbound`, leave `asked_by` out when the approver is
-    the one who asked). Replaying `idempotency_key` returns the original (200). The preview people read is
+    the one who asked). Replaying `idempotency_key` returns the original (200), and with another kind is a 409. The preview people read is
     rendered from `params`; your `reason` and `evidence` are shown as yours.
 
     This is how work an agent handed you gets the person's yes: file `agent.outbound` for the one act, from your own
@@ -128,6 +142,9 @@ def file_approval(request: HttpRequest, payload: ApprovalFileIn):
         kind, params = kinds.parse(payload.kind, payload.params)
         if kind.personal or kind.own_route:
             raise kinds.KindError(f"{kind.slug} is filed by its own route, never here")
+        if owner := kinds.key_reserved_for(payload.idempotency_key):
+            raise kinds.KindError(f"idempotency_key may not start with {owner}: canopy names its own requests that way. "
+                                  "Choose another")
         # Before anything is described: what is wrong with a request tells of what it names.
         _named_is_visible(request, params)
         workspace = kind.describe(params).workspace
@@ -173,6 +190,7 @@ def decide_approval(request: HttpRequest, approval_id: int, payload: ApprovalDec
     a passkey touch made for that request (`approve/begin` + `approve/finish`); here it is 403
     `passkey_for_this_request`. Declining needs no passkey."""
     seen = _visible(request, approval_id)
+    _keep_comment_out_of_the_log(request, seen)
     if seen.is_pending and not (services.settle(seen.pk) or seen).is_pending:
         # An answer, not a 409: an error would roll the close back with the rest of the request.
         return cards.build(_visible(request, seen.pk), viewer=request.user)
@@ -245,6 +263,7 @@ def finish_approve_approval(request: HttpRequest, approval_id: int, payload: App
     `client_step` takes what that step made as `attachment` (422 otherwise, the request left waiting). A
     browser session only; no token can. 400 when the passkey does not verify."""
     req = _passkey_kind_i_may_approve(request, approval_id)
+    _keep_comment_out_of_the_log(request, req)
     try:
         passkeys.finish_assertion(request, payload.credential, slot=_slot(req, request.user))
     except passkeys.CeremonyError as exc:

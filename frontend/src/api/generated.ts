@@ -22048,7 +22048,7 @@ export interface paths {
          * File a request
          * @description File a request of one kind. 422 says what is wrong with the kind or params, or that nobody can
          *     approve it (nobody approves their own: for `agent.outbound`, leave `asked_by` out when the approver is
-         *     the one who asked). Replaying `idempotency_key` returns the original (200). The preview people read is
+         *     the one who asked). Replaying `idempotency_key` returns the original (200), and with another kind is a 409. The preview people read is
          *     rendered from `params`; your `reason` and `evidence` are shown as yours.
          *
          *     This is how work an agent handed you gets the person's yes: file `agent.outbound` for the one act, from your own
@@ -22709,6 +22709,60 @@ export interface paths {
          *     `stopped: false` when it was not waiting for it.
          */
         readonly post: operations["stop_watching_pull_request"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/own-chat-notes": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Ask your person to pass a note on to another of your own chats with them
+         * @description Tell another chat of yours something it needs: a shared server is free, the person decided something here. For
+         *     an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise).
+         *
+         *     The other chat must be yours, open, in the same workspace, and answer to the same person as this one, with nobody
+         *     else in it or able to read it who cannot read this one. Private (sealed), confined, learning, Slack, email and
+         *     host-site conversations neither leave nor take notes. For any of these about the other chat the answer is one 404,
+         *     which does not say which.
+         *
+         *     Every note waits for the person: they read its exact words and approve it with their passkey at `approve_url`, or
+         *     decline it, and it goes no further if they do neither within three days. Their yes passes the words on and approves
+         *     nothing the words ask for. Then that chat's agent is given it, as yours, when it next works or its running turn
+         *     reads `who_is_asking`; it starts no turn there. Secrets and invisible characters are taken out. 422 when empty or
+         *     too long, 429 when too many. To report a dispatched session's result use `report_back_to_parent`, which needs no
+         *     yes and does start the parent.
+         */
+        readonly post: operations["leave_note_in_own_chat"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/{session_id}/own-chat-notes": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The notes you passed on to your chat from the agent's other chats with you
+         * @description Newest first. Only the person who passed them on is shown any: the list is empty for everybody else who may read
+         *     the session.
+         */
+        readonly get: operations["list_own_chat_notes"];
+        readonly put?: never;
+        readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -67783,6 +67837,92 @@ export interface components {
             /** Number */
             readonly number: number;
         };
+        /** OwnChatNoteAskedOut */
+        readonly OwnChatNoteAskedOut: {
+            /**
+             * Status
+             * @constant
+             */
+            readonly status: "waiting_for_their_yes";
+            /** Approve Url */
+            readonly approve_url: string;
+            /**
+             * Secrets Removed
+             * @default 0
+             */
+            readonly secrets_removed: number;
+            /** Note */
+            readonly note: string;
+        };
+        /** OwnChatNoteIn */
+        readonly OwnChatNoteIn: {
+            /**
+             * Session Id
+             * Format: uuid
+             * @description Your other chat, the one to leave the note in
+             */
+            readonly session_id: string;
+            /**
+             * Text
+             * @description What it needs to know, in at most 1000 characters. Kept as data: it asks for nothing and approves nothing
+             */
+            readonly text: string;
+        };
+        /**
+         * OwnChatNoteOut
+         * @description A note from another chat of the same agent with you, which you passed on. `state`: waiting (its agent has not
+         *     been given it), shown, or expired (it waited too long and is no longer given to it).
+         */
+        readonly OwnChatNoteOut: {
+            /** Id */
+            readonly id: number;
+            /** Text */
+            readonly text: string;
+            /**
+             * Written At
+             * Format: date-time
+             */
+            readonly written_at: string;
+            /**
+             * Passed On At
+             * Format: date-time
+             */
+            readonly passed_on_at: string;
+            /** Shown At */
+            readonly shown_at?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "waiting" | "shown" | "expired";
+            /** From Session Id */
+            readonly from_session_id?: string | null;
+        };
+        /**
+         * OwnChatNoteToAnswerOut
+         * @description A note for this chat that waits for your yes. Its words are on its approval's page only.
+         */
+        readonly OwnChatNoteToAnswerOut: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Written At
+             * Format: date-time
+             */
+            readonly written_at: string;
+            /** Approval Id */
+            readonly approval_id: number;
+        };
+        /** OwnChatNotesOut */
+        readonly OwnChatNotesOut: {
+            /** Notes */
+            readonly notes: readonly components["schemas"]["OwnChatNoteOut"][];
+            /**
+             * Waiting For You
+             * @default []
+             */
+            readonly waiting_for_you: readonly components["schemas"]["OwnChatNoteToAnswerOut"][];
+        };
         /**
          * ConversationKeyIn
          * @description A key pair for this conversation, made in your browser: its public half, and its
@@ -107754,6 +107894,52 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["PullRequestWatchStoppedOut"];
+                };
+            };
+        };
+    };
+    readonly leave_note_in_own_chat: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["OwnChatNoteIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["OwnChatNoteAskedOut"];
+                };
+            };
+        };
+    };
+    readonly list_own_chat_notes: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly session_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["OwnChatNotesOut"];
                 };
             };
         };

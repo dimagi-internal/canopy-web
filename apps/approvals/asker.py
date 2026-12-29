@@ -127,6 +127,9 @@ def _say(req: ApprovalRequest, client_id: str, text: str):
 
 def _outcome(req: ApprovalRequest) -> str:
     said = f" They said: “{req.comment}”." if req.comment and req.decided_by_id else ""
+    if (req.status == ApprovalRequest.FAILED or cards.lapsed_why(req)) and not kinds.get(req.kind).tells_asker_why:
+        return ("it could not be done, and nothing was changed. The person can read why on its page. Do not do it "
+                "another way or ask again unless the person here wants that.")
     if req.status == ApprovalRequest.DONE and {"turn", "turns"} & set(req.result or {}):
         return (f"{cards.outcome_line(req)}{said} canopy started that work in a session of its own, so do not do it "
                 "here. It may not be finished yet: check before you go on with anything that needs it.")

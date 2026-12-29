@@ -1094,6 +1094,48 @@ class PullRequestWatchStoppedOut(Schema):
     stopped: bool
 
 
+class OwnChatNoteIn(Schema):
+    session_id: uuid.UUID = Field(description="Your other chat, the one to leave the note in")
+    text: str = Field(description="What it needs to know, in at most 1000 characters. Kept as data: it asks for "
+                                  "nothing and approves nothing")
+
+
+class OwnChatNoteAskedOut(Schema):
+    #: Nothing is passed on yet: the person has been asked.
+    status: Literal["waiting_for_their_yes"]
+    #: The page the person reads it on and answers. Canopy has sent it to them too.
+    approve_url: str
+    secrets_removed: int = 0
+    note: str
+
+
+class OwnChatNoteOut(Schema):
+    """A note from another chat of the same agent with you, which you passed on. `state`: waiting (its agent has not
+    been given it), shown, or expired (it waited too long and is no longer given to it)."""
+    id: int
+    text: str
+    written_at: dt.datetime
+    passed_on_at: dt.datetime
+    shown_at: dt.datetime | None = None
+    state: Literal["waiting", "shown", "expired"]
+    #: Null when you may not open it any more.
+    from_session_id: uuid.UUID | None = None
+
+
+class OwnChatNoteToAnswerOut(Schema):
+    """A note for this chat that waits for your yes. Its words are on its approval's page only."""
+    id: int
+    written_at: dt.datetime
+    approval_id: int
+
+
+class OwnChatNotesOut(Schema):
+    #: The ones you passed on, newest first.
+    notes: list[OwnChatNoteOut]
+    #: The ones that wait for you. Only ever filled for you in your own browser: a token gets an empty list.
+    waiting_for_you: list[OwnChatNoteToAnswerOut] = []
+
+
 class SettleRunIn(Schema):
     """Settle the finished unattended top-level sessions active since `since` (default 24h
     ago), optionally one agent's (`agent`, a slug)."""

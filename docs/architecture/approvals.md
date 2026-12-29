@@ -60,6 +60,25 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   `api_work_requests.py`) starts one turn of that agent as the person's own request, after they read the whole brief
   and what their yes covers: [dispatch-approval.md](dispatch-approval.md) § Another organisation. A person may let one
   pair of their agents skip the passkey while they are in the conversation (`live_yes.py`, same section).
+- **A note between two of an agent's chats is passed on by the person both are with.** `agent.own_chat_note`
+  (`kinds/agent_own_chat_note.py`, personal, `own_route`, `step_up`, `browser_only`, waits
+  `own_chat_notes.WAIT_HOURS`) is filed by `leave_note_in_own_chat` alone, for a note that passed every rule between
+  the two chats ([access-sessions-and-people.md](access-sessions-and-people.md) § Notes between an agent's own chats).
+  The page shows the exact stored text, whole and as plain text, as the agent's own words (`evidence`), with links to
+  both chats. `execute` hands back what the request showed: the note is passed on only if its text is the same and every
+  rule still holds, else the request is `failed` with the reason. The yes passes the words on; it starts nothing and
+  approves nothing they ask for. The chat that asked hears the outcome, without the reason a yes was refused, which is
+  about the other chat (`Kind.tells_asker_why`). Chat titles are quoted cleaned (`own_chat_notes.title_of`). When the note is deleted with either chat's words, or by retention, the
+  request loses its text whatever was decided, and closes if it waited (`signals.py::_forget_note`).
+- **A `browser_only` kind is shown to no token.** The API answers one of its person's tokens, an agent's login and
+  a chat's token alike, as if the request did not exist (`api.py::_visible`); it raises no alert, which tokens read and
+  the event log copies; its Slack message, push and email say that something waits, without its words
+  (`delivery.outside`); and the settings log, which tokens and admins read, keeps the ids of its rows and neither its
+  text, the approver's comment nor why it failed (`kept_out.py`). So canopy does not hand its words to an agent before
+  the yes. What an agent can read elsewhere is unchanged.
+- **A key names one kind's request.** Replaying an `idempotency_key` with another kind is a 409 (`services._filed_under`),
+  and `POST /api/approvals/` refuses keys that start with the name of a kind only its own route files
+  (`kinds.key_reserved_for`), since those end in a row id anyone can guess.
 - **Connecting a site is filled in by an agent and signed by an owner.** `workspace.host_site.connect`
   (`kinds/host_site_connect.py`, `step_up`) stands in for registering a host site and linking it to a product. An owner
   of the workspace approves it. The agent reads the values with `discover_site` before it files (a workspace admin's
@@ -150,6 +169,6 @@ Once per person per channel (push and Slack first, email only to someone neither
 and expires the undecided. A request in a workspace below another uses the organisation's Slack.
 After any decision every Slack copy is rewritten.
 
-A pending request is also an alert of kind `approval_request` (`alerts_approval.py`), scoped by its
+A pending request, unless its kind is `browser_only`, is also an alert of kind `approval_request` (`alerts_approval.py`), scoped by its
 kind, with the kind's Approve / Decline as server actions (`via: alert`); a person who could not
 approve it has no actions and so does not see it.

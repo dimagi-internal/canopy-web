@@ -37,7 +37,9 @@ def raise_for(req: ApprovalRequest) -> Raise:
 
 
 def reconcile(now) -> list[Raise]:
-    pending = ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING).select_related(
+    # Not one for its person's browser alone (`Kind.browser_only`): tokens read alerts, and an admin the event log.
+    pending = ApprovalRequest.objects.filter(status=ApprovalRequest.PENDING).exclude(
+        kind__in=[k.slug for k in kinds.all_kinds() if k.browser_only]).select_related(
         "requested_by_agent", "requested_by_user")
     return [raise_for(r) for r in pending]
 

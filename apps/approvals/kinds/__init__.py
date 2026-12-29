@@ -76,9 +76,16 @@ class Kind:
     #: Filed only by its own route, which checks rails the params alone cannot carry (who is asking,
     #: for which agent's vault); `POST /api/approvals/` refuses it.
     own_route: bool = False
+    #: Its page is for its one person's own browser alone, with `personal`: to any token (their own, an agent's, one that
+    #: reads as them) the request is not there, it raises no alert, and a Slack message, push or email about it says that
+    #: something waits, never the words (`delivery.outside`); the settings log keeps its key alone (`kept_out`). For one whose
+    #: words canopy must not hand an agent before the yes. It hides nothing the agent can read elsewhere.
+    browser_only: bool = False
     #: The conversation it was filed from is told how it ended (`asker.tell`). False for a kind that says
     #: it its own way, and only for a yes (`act_as_news`).
     tells_asker: bool = True
+    #: ... and, when it could not be done or lapsed, why. False when the reason is for the person's eyes only.
+    tells_asker_why: bool = True
 
     def describe(self, p) -> Described:  # pragma: no cover — abstract
         raise NotImplementedError
@@ -205,6 +212,21 @@ def is_personal(key: str) -> bool:
         return False
 
 
+def is_browser_only(key: str) -> bool:
+    """Whether a request of kind `key` is shown to its person's own browser alone (`Kind.browser_only`)."""
+    try:
+        return get(key).browser_only
+    except KindError:
+        return False
+
+
+def key_reserved_for(idempotency_key: str) -> str:
+    """The start of `idempotency_key` when it names requests only a kind's own route files (`<slug>:`), else "". Such a
+    key can be guessed (it ends in a row's id), so nobody else may file a request under it first."""
+    return next((f"{k.slug}:" for k in all_kinds() if (k.personal or k.own_route)
+                 and idempotency_key.startswith(f"{k.slug}:")), "")
+
+
 def needs_step_up(key: str) -> bool:
     """Whether approving a request of kind `key` needs a passkey (`Kind.step_up`); an unknown kind does not."""
     try:
@@ -264,7 +286,7 @@ def _load() -> None:
         return
     from . import (  # noqa: F401, PLC0415 — registers the kinds
         agent_act_as, agent_admin, agent_aws_role, agent_credential_change, agent_outbound, agent_turns,
-        agent_work_request,
+        agent_own_chat_note, agent_work_request,
         fleet_new_key, host_site_connect,
         test_account_adopt, vault_attach, workspace_members)
 

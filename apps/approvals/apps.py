@@ -23,6 +23,19 @@ class ApprovalsConfig(AppConfig):
         from .api_credential_changes import file_approval  # noqa: PLC0415 — ready(): models loaded
 
         credential_changes.register_filer(file_approval)
+        # As above, for a note between an agent's own chats (canopy_sessions sits below approvals).
+        from apps.canopy_sessions import own_chat_notes  # noqa: PLC0415 — ready(): models loaded
+
+        from .kinds import agent_own_chat_note  # noqa: PLC0415 — ready(): models loaded
+
+        own_chat_notes.register_filer(agent_own_chat_note.file)
+        # The settings log is read by tokens and admins: what a browser-only request says stays out of it.
+        from apps.events import audit  # noqa: PLC0415 — ready(): models loaded
+
+        from . import kept_out  # noqa: PLC0415 — ready(): models loaded
+
+        audit.register_recordable("approvals.approvalrequest", kept_out.recordable_requests)
+        audit.register_recordable("approvals.approvalevent", kept_out.recordable_events)
 
 
 def _backstop() -> None:

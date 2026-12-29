@@ -212,7 +212,7 @@ export function ApprovalPage(): JSX.Element | null {
             {card.reason && <p className="mt-1 text-[13px] text-foreground whitespace-pre-wrap">{card.reason}</p>}
             {card.evidence.map((e, i) => (
               <blockquote key={i} className="mt-2 border-l-2 border-border pl-3 text-[13px] text-foreground">
-                <span className="whitespace-pre-wrap">{e.quote}</span>
+                <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{e.quote}</span>
                 <footer className="mt-0.5 text-[12px] text-muted-foreground">
                   {e.who || 'someone'}
                   {e.source_url && (

@@ -39,17 +39,17 @@ def confirm(raw_token: str, auth: SoftAuthenticator, window_seconds: int | None 
 
 
 def approve_approval(user, approval_id: int, *, comment: str = "", auth: SoftAuthenticator | None = None,
-                     choice: str = "", attachment: dict | None = None):
+                     choice: str = "", attachment: dict | None = None, api: str = "/api"):
     """Approve a passkey kind's approval request as `user` in their browser, as its page does: begin,
     sign the challenge made for that request, finish. Gives `user` a passkey unless `auth` is theirs.
-    Returns the first refusal (begin's) or finish's response."""
+    Returns the first refusal (begin's) or finish's response. `api`: `/api/w/<workspace>` to pin the calls to one."""
     browser = Client()
     browser.force_login(user)
     auth = auth or give_passkey(user)
-    started = browser.post(f"/api/approvals/{approval_id}/approve/begin", content_type="application/json")
+    started = browser.post(f"{api}/approvals/{approval_id}/approve/begin", content_type="application/json")
     if started.status_code != 200:
         return started
-    return browser.post(f"/api/approvals/{approval_id}/approve/finish",
+    return browser.post(f"{api}/approvals/{approval_id}/approve/finish",
                         data=json.dumps({"credential": auth.get(started.json()["options"]), "comment": comment,
                                          "choice": choice, "attachment": attachment}),
                         content_type="application/json")

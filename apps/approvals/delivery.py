@@ -53,6 +53,23 @@ def recipients(req: ApprovalRequest) -> list:
     return k.recipients(p, k.describe(p))[:MAX_RECIPIENTS]
 
 
+#: What a copy of a `Kind.browser_only` request says in place of its plan.
+ON_ITS_PAGE = "Open it in canopy to read exactly what it is: this message does not show it"
+
+
+def outside(req: ApprovalRequest, card: dict) -> dict:
+    """`card` as it may leave canopy: without the words of a kind only its person's browser is shown. A sent copy could
+    not be taken back when they are deleted, and an agent may read the person's mail."""
+    if not kinds.is_browser_only(req.kind):
+        return card
+    outcome = card["outcome"]
+    if req.status == ApprovalRequest.FAILED or cards.lapsed_why(req):   # why may tell of what only the page shows
+        outcome = "It could not be done, and nothing was changed. Its page in canopy says why."
+    decided = {**card["decided"], "comment": ""} if card["decided"] else None
+    return {**card, "plan": [ON_ITS_PAGE], "evidence": [], "reason": "", "outcome": outcome, "error": "", "result": {},
+            "decided": decided}
+
+
 def deliver(request_id: int) -> dict[str, int]:
     """Deliver the request to its approvers. Returns {channel: copies sent}."""
     req = (ApprovalRequest.objects.select_related("workspace", "requested_by_agent", "requested_by_user", "for_user")
@@ -64,7 +81,7 @@ def deliver(request_id: int) -> dict[str, int]:
     # waits minutes, not days: it reaches them whatever their approval-card preference.
     personal = kinds.is_personal(req.kind)
     for user in (u for u in recipients(req) if personal or wants(u)):
-        card = cards.build(req, viewer=user)
+        card = outside(req, cards.build(req, viewer=user))
         have = set(ApprovalDelivery.objects.filter(request=req, user=user).values_list("channel", flat=True))
         for channel in FIRST_WAVE:
             if channel in have:
@@ -99,7 +116,7 @@ def raise_alert_safely(request_id: int) -> None:
 
     try:
         req = ApprovalRequest.objects.filter(pk=request_id, status=ApprovalRequest.PENDING).first()
-        if req is not None:
+        if req is not None and not kinds.is_browser_only(req.kind):
             alerts.raise_now(alerts_approval.KIND, alerts_approval.raise_for(req))
     except Exception:  # noqa: BLE001
         logger.exception("approvals: could not raise the alert for request %s", request_id)
@@ -111,7 +128,7 @@ def settle(request_id: int) -> int:
                                                   "decided_by").filter(pk=request_id).first())
     if req is None or req.is_pending:
         return 0
-    card = cards.build(req)
+    card = outside(req, cards.build(req))
     n = 0
     for d in ApprovalDelivery.objects.filter(request=req, settled_at__isnull=True).select_related("user"):
         try:

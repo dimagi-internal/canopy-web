@@ -121,6 +121,21 @@ describe('ApprovalPage', () => {
     expect(before(allow, screen.getByTestId('approval-if-decline'))).toBe(true)
   })
 
+  it('a note to pass on is shown whole, as plain text and as the agent’s words, above a passkey approval', async () => {
+    const words = `<b>free</b> [a](https://x.example)\n${'y'.repeat(900)}`
+    get.mockResolvedValue({
+      ...CARD, kind: 'agent.own_chat_note', step_up: true, reason: '', requested_by: 'Hal',
+      evidence: [{ quote: words, who: 'Hal, in the chat it comes from', source_url: '' }],
+    })
+    open('/approvals/7', '/approvals/:approvalId')
+    const theirs = await screen.findByTestId('approval-theirs')
+    expect(theirs.textContent).toContain('In Hal’s own words')
+    expect(theirs.textContent).toContain(words)
+    expect(theirs.querySelector('b, a')).toBeNull()
+    expect(before(theirs, screen.getByTestId('approval-approve'))).toBe(true)
+    expect(screen.getByTestId('approval-approve').textContent).toBe('Approve with your passkey')
+  })
+
   it('any other kind keeps what approving does above the buttons, and only the standard text below', async () => {
     get.mockResolvedValue(CARD)
     open()

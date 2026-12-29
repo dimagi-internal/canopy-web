@@ -62,6 +62,8 @@ READERS: dict[str, str] = {
                                              "finished, to keep it open if so; keeps and sends no word"),
     "apps/canopy_sessions/judging.py": ("the sweeps ask whether a finished session's last reply asks anything, "
                                         "to keep it open if so; keeps and sends no word"),
+    "apps/canopy_sessions/own_chat_notes.py": ("an agent leaving a note between two chats of one person: asks whether "
+                                               "anybody else wrote in either, to refuse it if so; reads who, no word"),
     "apps/canopy_sessions/person_wrote.py": ("a line typed in the terminal withdraws what waits to carry on after a "
                                              "usage limit: reads who wrote it and when, keeps and sends no word"),
     "apps/canopy_sessions/still_in_use.py": ("an agent's close or archive asks whether a person typed in the session "

@@ -312,9 +312,13 @@ def make(code: str, *, agent=None, session=None, subject: str = "", **facts) -> 
 
 def cannot_write_message(session, user=None) -> str:
     """What every send path says to someone who may read `session` but not write in it. `user`: the request's, so
-    an agent working for someone who may write there is told how to do it as them (`_as_the_asker`)."""
-    return make(Code.CANNOT_WRITE, agent=getattr(session, "agent", None), session=session,
-                act_as=_as_the_asker(session, user)).message
+    an agent working for someone who may write there is told how to do it as them (`_as_the_asker`), and one whose own
+    chat it is, of the note it may ask its person to pass on (`canopy_sessions.own_chat_notes`)."""
+    agent = getattr(session, "agent", None)
+    said = make(Code.CANNOT_WRITE, agent=agent, session=session, act_as=_as_the_asker(session, user)).message
+    if agent is not None and user is not None and agent.is_own_login(user):
+        said += " To have the person you work for pass this chat of yours a note instead, use leave_note_in_own_chat."
+    return said
 
 
 def cannot_move_message(session, user=None) -> str:

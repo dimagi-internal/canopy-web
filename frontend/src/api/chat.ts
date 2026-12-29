@@ -129,6 +129,13 @@ export function getSession(
   );
 }
 
+export type OwnChatNotes = components["schemas"]["OwnChatNotesOut"];
+
+/** The notes you passed on to this chat from the agent's other chats with you, newest first, and those waiting for you. */
+export function listOwnChatNotes(id: string): Promise<OwnChatNotes> {
+  return request<OwnChatNotes>(`/api/canopy-sessions/${encodeURIComponent(id)}/own-chat-notes`);
+}
+
 export type SessionState = "active" | "archived" | "all";
 
 /**
