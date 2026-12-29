@@ -121,15 +121,20 @@ class WorkspaceMemberSetRole(Kind):
         if current is None:
             raise KindError(other_address_of_member(email, ws.slug)
                             or f"{email} is not a member of {ws.slug}; ask to add them instead")
-        if not WorkspaceMembership.objects.filter(workspace=ws, user=target).exists():
-            raise KindError(f"{email} is {current} of {ws.slug} through a workspace above it; ask to change their role "
-                            "there")
         return Described(
             workspace=ws.slug,
             title=f"Change {email} from {current} to {p.role} in {ws.display_name}",
             summary=f"{email} is {current} of {ws.display_name} ({ws.slug}) today.",
             plan=[f"{email}'s role in {ws.display_name} changes from {current} to {p.role}"],
             scopes=[f"workspace:{ws.slug}"], about_email=email)
+
+    def cannot_work(self, p: SetRoleParams) -> str:
+        target = user_by_email(_email(p.email))
+        role = wsvc.member_role(target, p.workspace) if target is not None else None
+        # authz-exempt: whether the TARGET's role is held here or from a workspace above, not who may do anything
+        if role is None or WorkspaceMembership.objects.filter(workspace_id=p.workspace, user=target).exists():
+            return ""
+        return f"{p.email} is {role} of {p.workspace} through a workspace above it; ask to change their role there"
 
     def may_approve(self, user, p: SetRoleParams, d: Described) -> bool:
         target = user_by_email(d.about_email)
@@ -146,6 +151,6 @@ class WorkspaceMemberSetRole(Kind):
             wsvc.set_member_role(workspace=ws, user_id=target.pk, role=p.role, by=user)
         except wsvc.MemberError as exc:
             raise ExecError({"last_owner": "that would leave the workspace with no owner",
-                             "not_found": f"{p.email} is not a member of {ws.slug}",
+                             "not_found": self.cannot_work(p) or f"{p.email} is not a member of {ws.slug}",
                              "invalid_role": f"{p.role} is not a role"}.get(exc.code, exc.code)) from exc
         return {"email": p.email, "role": p.role}

@@ -36,21 +36,21 @@ def is_coached(user_id) -> bool:
 
 
 #: The prompt of a schedule that runs the coaching pass over everyone enrolled (canopy's `coach-sweep`).
-PASS_PROMPTS = (["/canopy:coach"], ["/canopy:coach", "--dry-run"])
+PASS_PROMPTS = [[f"/canopy:{name}", *flags] for name in ("coach", "coach-sweep") for flags in ((), ("--dry-run",))]
 
 
 def nobody_enrolled(schedule) -> str:
     """Why a slot of `schedule` needs no turn (`harness.schedule_hooks`): it is the coaching pass and its list of
     people would be empty, asked of the one rule (`access.review_grantors`) as that turn would ask it. "" for any other
-    schedule, a pass with more in its prompt, or an agent that is no coach (its turn says so)."""
+    schedule and a pass with more in its prompt."""
     from apps.harness import schedule_turns, turn_asker  # noqa: PLC0415 — harness imports this app
     from apps.harness.models import Turn  # noqa: PLC0415 — as above
 
     agent = schedule.agent
-    if schedule.job or (schedule.prompt or "").split() not in PASS_PROMPTS or agent.user is None:
+    if schedule.job or (schedule.prompt or "").split() not in PASS_PROMPTS:
         return ""
-    if not coach_scope(agent.user):
-        return ""
+    if agent.user is None or not coach_scope(agent.user):
+        return f"{agent.display_name} is no workspace's coach, so it has nobody to coach"
     by = schedule_turns.schedule_initiator(schedule)
     login = copy.copy(agent.user)       # this copy alone answers as the turn would; nothing is saved
     turn = Turn(agent=agent, initiator_kind=by.kind, initiator_user=by.user, initiator_via=by.via)

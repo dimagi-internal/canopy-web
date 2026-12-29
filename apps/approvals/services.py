@@ -15,6 +15,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.canopy_sessions.child_signals import caller_session
+from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
 from . import asker, cards, delivery, kinds
@@ -68,6 +69,8 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
         described = k.describe(p)
     except kinds.KindError as exc:
         raise ApprovalError(str(exc), 422) from exc
+    if why := k.cannot_work(p):
+        raise ApprovalError(why, 422)
     approvers = k.approvers(p, described)
     for_user = None
     if for_email:
@@ -76,9 +79,11 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
             why = why_not_them(k, p, described, for_email)
             raise ApprovalError(f"{for_email.strip()} cannot approve this kind of request ({why})", 422)
     if not approvers:
-        owners = [m.user for m in wsvc.effective_memberships(described.workspace) if m.user.is_active]
-        about = any((u.email or "").lower() == (described.about_email or "").lower() for u in owners)
-        why = (next(filter(None, (k.lacks(u, p, described) for u in owners)), "")
+        members = [m.user for m in wsvc.effective_memberships(described.workspace) if m.user.is_active]
+        # "Nobody approves a request about themselves" is the reason only for somebody who approves others.
+        about = any((u.email or "").lower() == (described.about_email or "").lower()
+                    and perms.can(u, described.workspace, perms.MEMBERS_MANAGE) for u in members)
+        why = (next(filter(None, (k.lacks(u, p, described) for u in members)), "")
                or (k.own_request(p, described) if about else ""))
         raise ApprovalError(f"nobody can approve this: {k.label.lower()} needs {k.needs}"
                             + (f" ({why})" if why else ""), 422)

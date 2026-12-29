@@ -20,6 +20,7 @@ Each target's runs, what they read and what they found are its own: a workspace 
 workspace, a project's or a group's about that, scoped to its workspace (`subject_of`)."""
 from __future__ import annotations
 
+import datetime as dt
 import logging
 
 from canopy_cron import validate_cron, validate_timezone
@@ -216,11 +217,15 @@ def follow(cap: BrainCapability) -> int:
     return AgentSchedule.objects.filter(brain_target__capability=cap).update(**fields)
 
 
-def nothing_was_due(target: BrainTarget) -> bool:
-    """Did the latest slot of the target's schedule that started no run have nothing to read?"""
-    said = (Event.objects.filter(workspace_id=target.workspace_id, source="brain.target",
-                                 key=f"brain-target:{target.pk}:target.skipped").values_list("summary", flat=True).first())
-    return bool(said) and said.endswith(f"did not run: {NOTHING_NEW}")
+def no_start_was_lost(target: BrainTarget) -> bool:
+    """Did the latest slot of the target's schedule (`last_slot`) start no run for a reason that stood then: nothing to
+    read, or a refusal (`why_not`)? Not when a start that should have worked did not."""
+    said = Event.objects.filter(workspace_id=target.workspace_id, source="brain.target",
+                                key=f"brain-target:{target.pk}:target.skipped").only("summary", "payload").first()
+    at, last = (said.payload or {}).get("slot") if said is not None else None, target.schedule.last_slot
+    if not at or last is None or dt.datetime.fromisoformat(at) != last:
+        return False
+    return said.payload.get("lost") is False or said.summary.endswith(f"did not run: {NOTHING_NEW}")
 
 
 def _record(target: BrainTarget, kind: str, summary: str, *, aside: bool = False, **payload) -> None:
@@ -277,10 +282,14 @@ def _probe(target: BrainTarget) -> BrainRun:
                     scope=scope, target=target)
 
 
+def _accountable(target: BrainTarget):
+    return target.schedule.created_by or registry.accountable(target.capability)
+
+
 def start(target: BrainTarget, *, slot=None, accountable=None) -> tuple[BrainRun | None, str]:
     """Start a run for this target if one may start and there is something new: `(run, "")`, else `(None, why)`."""
     runs.abandon_stale()
-    accountable = accountable or target.schedule.created_by or registry.accountable(target.capability)
+    accountable = accountable or _accountable(target)
     why = why_not(target, accountable=accountable)
     if not why and not has_new(target):
         why = NOTHING_NEW
@@ -311,7 +320,8 @@ def announce(schedule: AgentSchedule, slot, *, manual: bool = False) -> tuple[Br
     if run is None:
         _record(target, "target.skipped", f"{target.capability.slug} for {label(target)} did not run: {why}",
                 aside=manual or (schedule.last_slot is not None and slot < schedule.last_slot),
-                slot=slot.isoformat() if slot else None, manual=manual)
+                slot=slot.isoformat() if slot else None, manual=manual,
+                lost=why != NOTHING_NEW and not why_not(target, accountable=_accountable(target)))
         return None, False
     _record(target, "target.run", f"{target.capability.slug} for {label(target)}: run {run.pk} started",
             run=run.pk, manual=manual)

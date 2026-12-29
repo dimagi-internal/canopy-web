@@ -152,6 +152,11 @@ class Kind:
         some requests; "" when the rule itself is the reason. `to_them`: said to that person instead."""
         return ""
 
+    def cannot_work(self, p) -> str:
+        """Why `execute` would refuse this one however it is approved, "" when it would not: asked only when a request
+        is filed, so one already waiting can still be declined."""
+        return ""
+
     def approvers(self, p, d: Described) -> list:
         """The people who could approve it, strongest authority first."""
         ws = Workspace.objects.filter(slug=d.workspace).first()

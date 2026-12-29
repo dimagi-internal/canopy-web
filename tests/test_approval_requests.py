@@ -657,3 +657,21 @@ def test_an_agents_login_is_told_that_only_a_person_approves(world):
     from apps.approvals import authority
     req = ApprovalRequest.objects.get(pk=file(world, ADD)["id"])
     assert "only a person approves" in authority.why_not_you(req, world["hal_login"])
+
+
+def test_a_role_that_moved_to_the_workspace_above_can_still_be_declined(world):
+    boss = a_user("above@dimagi.com")
+    wsvc.ensure_member(world["ws"], boss, WorkspaceMembership.ADMIN)
+    wsvc.ensure_member(world["connect"], boss, WorkspaceMembership.VIEWER)
+    card = file(world, {"kind": "workspace.member.set_role", "params": {
+        "workspace": "connect", "email": "above@dimagi.com", "role": "editor"}})
+    WorkspaceMembership.objects.filter(user=boss, workspace=world["connect"]).delete()
+    r = _post(_client(world["alice"]), f"/api/approvals/{card['id']}/decide", {"decision": "decline"})
+    assert r.status_code == 200, r.content
+
+
+def test_nobody_can_approve_does_not_blame_a_viewer(world):
+    WorkspaceMembership.objects.filter(role=WorkspaceMembership.OWNER).update(role=WorkspaceMembership.EDITOR)
+    said = file(world, {"kind": "workspace.member.set_role", "params": {
+        "workspace": "connect", "email": "vic@dimagi.com", "role": "owner"}}, expect=422)["detail"]
+    assert "nobody can approve this" in said and "about them" not in said

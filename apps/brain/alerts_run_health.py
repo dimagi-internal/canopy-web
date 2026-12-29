@@ -75,8 +75,8 @@ def _in_hand(inv: FailureInvestigation, before: BrainRun, run: BrainRun) -> bool
 
 
 def _waits_for_its_next_slot(t: BrainTarget, now) -> bool:
-    """Is no slot of `t` owed yet, and did the latest one have nothing to read? Then what is due now came since, and
-    the next slot starts it: nobody has anything to repair. A schedule that was paused, retimed or switched on again
+    """Is no slot of `t` owed yet, and did the latest one lose no start: nothing to read then, or refused for a reason
+    that is gone? Then the next slot reads what is due now: nobody has anything to repair. A schedule that was paused, retimed or switched on again
     counts from then (`fire_after_of`), and `last_slot` is then no slot of its own: none has fired since."""
     s = t.schedule
     owed = next_slots(s.cron, s.timezone, now=schedule_turns.fire_after_of(s), count=1)
@@ -84,12 +84,12 @@ def _waits_for_its_next_slot(t: BrainTarget, now) -> bool:
         return False
     fired = s.last_slot is not None and next_slots(s.cron, s.timezone, now=s.last_slot - timedelta(microseconds=1),
                                                    count=1) == [s.last_slot]
-    return not fired or targets.nothing_was_due(t)
+    return not fired or targets.no_start_was_lost(t)
 
 
 def _never_ran(t: BrainTarget, now) -> Raise | None:
     """`t`, on and with no run of any state, once its first slot is `FIRST_RUN_WITHIN` past. With nothing to read there
-    is nothing to repair, so that is only shown; what became due since its latest slot waits for the next one; a refusal is
+    is nothing to repair, so that is only shown; what its latest slot had good reason to leave waits for the next one; a refusal is
     its operator agent's work."""
     s = t.schedule
     first = next_slots(s.cron, s.timezone, now=t.created_at, count=1)

@@ -71,13 +71,25 @@ def test_any_other_schedule_starts_its_turn(w, prompt):
     assert created and turn is not None
 
 
-def test_an_agent_that_is_no_coach_run_now_and_a_one_off_still_start(w):
+def test_run_now_and_a_one_off_still_start(w):
     s = _pass(w)
     assert schedule_turns.run_schedule_now(s) is not None
     once = _pass(w, name="Once", cron="0 9 10 7 *", run_once_at=SLOT)
     assert schedule_turns.fire_schedule(once, SLOT)[1]
-    CoachingRole.objects.update(revoked_at=timezone.now())
-    assert schedule_turns.fire_schedule(s, SLOT)[1]
+
+
+@pytest.mark.parametrize("prompt", ["/canopy:coach", "/canopy:coach-sweep", "/canopy:coach-sweep --dry-run"])
+@pytest.mark.parametrize("lost", ["role", "login"])
+def test_an_agent_that_is_no_coach_has_nobody_to_coach(w, prompt, lost):
+    CoachingOptIn.objects.create(user=w["person"])
+    s = _pass(w, prompt)
+    if lost == "role":
+        CoachingRole.objects.update(revoked_at=timezone.now())
+    else:
+        Agent.objects.filter(pk=w["agent"].pk).update(user=None)
+    s = AgentSchedule.objects.get(pk=s.pk)
+    assert schedule_turns.fire_schedule(s, SLOT) == (None, False)
+    assert "no workspace's coach" in Event.objects.get(kind="schedule.nothing_to_do").summary
 
 
 def test_a_check_that_breaks_never_stops_a_schedule(w, monkeypatch):

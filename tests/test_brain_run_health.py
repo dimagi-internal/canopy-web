@@ -419,3 +419,38 @@ def test_a_lost_start_is_still_told_after_an_empty_run_now(w):
         mp.setattr(targets, "start", lambda *a, **k: (None, targets.NOTHING_NEW))
         targets.announce(AgentSchedule.objects.get(pk=w["target"].schedule_id), None, manual=True)
     assert len(_raised()) == 1
+
+
+def test_an_empty_slot_that_was_also_refused_is_still_an_empty_slot(w):
+    _aimed_ago(w, days=16)
+    w["sys"].enabled = False
+    w["sys"].save()
+    _fired(w, _latest_slot(w), sessions_due=False)
+    w["sys"].enabled = True
+    w["sys"].save()
+    assert targets.has_new(w["target"]) and _raised() == []
+
+
+def test_a_slot_refused_with_sessions_due_is_told_until_the_refusal_is_gone(w):
+    _aimed_ago(w, days=16)
+    w["sys"].enabled = False
+    w["sys"].save()
+    schedule_turns.fire_schedule(AgentSchedule.objects.get(pk=w["target"].schedule_id), _latest_slot(w))
+    (a,) = _raised()
+    assert "Why no run starts: " in a.details
+    w["sys"].enabled = True
+    w["sys"].save()
+    assert _raised() == []                                  # the next slot reads them
+
+
+def test_a_start_that_broke_after_an_empty_slot_is_told(w):
+    _aimed_ago(w, days=16)
+    _fired(w, _latest_slot(w, back=1), sessions_due=False)
+
+    def broken(*_a, **_k):
+        raise RuntimeError("no")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(targets, "start", broken)
+        with pytest.raises(RuntimeError):
+            targets.announce(AgentSchedule.objects.get(pk=w["target"].schedule_id), _latest_slot(w))
+    assert len(_raised()) == 1

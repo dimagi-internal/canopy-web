@@ -177,11 +177,11 @@ def _dispatch_onto(w, ext_id, prompt="Send the test message"):
 
 
 def test_two_dispatches_onto_one_card_hear_of_each_other(w):
-    card = _card(w, "T27")
+    _card(w, "T27")
     _card(w, "T28")
     assert _dispatch_onto(w, "T27", "Send ONE test message") == []
     first = Turn.objects.get()
-    assert [(o["turn_id"], o["about"]) for o in _dispatch_onto(w, "T27")] == [(str(first.pk), [card.key])]
+    assert [(o["turn_id"], o["about"]) for o in _dispatch_onto(w, "T27")] == [(str(first.pk), ["T27"])]
     assert _dispatch_onto(w, "T28") == []                   # another card
 
 
@@ -189,8 +189,8 @@ def test_two_dispatches_onto_one_card_hear_of_each_other(w):
 def test_a_card_is_the_same_thing_however_each_turn_names_it(w, prompt):
     card = _card(w, "T27")
     _open(w, prompt.format(key=card.key))
-    assert [o["about"] for o in _dispatch_onto(w, "T27")] == [[card.key]]
-    assert [o["about"] for o in _dispatch(w, "Close T27")][0] == [card.key]
+    assert [o["about"] for o in _dispatch_onto(w, "T27")] == [["T27"]]
+    assert [o["about"] for o in _dispatch(w, "Close T27")][0] == ["T27"]
 
 
 @pytest.mark.parametrize("prompt", ["PT27", "T27-b", "x-T27", "T270", "T99"])
@@ -208,12 +208,12 @@ def test_another_agents_card_with_the_same_number_is_another_card(w):
 
 
 def test_the_session_already_on_a_card_hears_of_the_second_one(w):
-    card = _card(w, "T27")
+    _card(w, "T27")
     older, newer = _session(w), _session(w)
     here = _open(w, "Send it", canopy_session=older, task_ext_ids=["T27"])
     _open(w, "Send it again", canopy_session=newer, task_ext_ids=["T27"])
     [line] = _told(here)
-    assert str(newer.pk) in line and card.key in line
+    assert str(newer.pk) in line and "T27" in line
 
 
 @pytest.mark.parametrize("first, second", [("t27", "T27"), ("t27", "t27"), ("{key}", "T27"), ("{key}", "{key}"),
@@ -222,16 +222,15 @@ def test_a_dispatch_names_the_card_as_the_board_finds_it(w, first, second):
     card = _card(w, "T27")
     first, second = (x.format(key=card.key, low=card.key.lower()) for x in (first, second))
     assert _dispatch_onto(w, first) == []
-    assert [o["about"] for o in _dispatch_onto(w, second)] == [[card.key]]
+    assert [o["about"] for o in _dispatch_onto(w, second)] == [[second.upper()]]      # in the sender's own words
 
 
 @pytest.mark.parametrize("prompt", [None, "Finish T27"])
 def test_a_card_another_agent_filed_for_this_one_is_the_same_card(w, prompt):
-    card = AgentTask.objects.create(agent=w["hal"], created_by_agent=w["eva"], ext_id="T27", title="Card",
-                                    workspace=w["ws"])
+    AgentTask.objects.create(agent=w["hal"], created_by_agent=w["eva"], ext_id="T27", title="Card", workspace=w["ws"])
     first = (_dispatch_onto(w, "T27") if prompt is None else _dispatch(w, prompt))
     again = (_dispatch_onto(w, "T27") if prompt is None else _dispatch(w, prompt))
-    assert first == [] and [o["about"] for o in again] == [[card.key]]
+    assert first == [] and [o["about"] for o in again] == [["T27"]]
 
 
 def test_its_own_card_comes_before_one_it_was_given_with_the_same_number(w):
@@ -241,3 +240,12 @@ def test_its_own_card_comes_before_one_it_was_given_with_the_same_number(w):
     _open(w, f"Do {given.key}")
     assert _dispatch_onto(w, "T27") == []
     assert [o["about"] for o in _dispatch(w, f"Do {own.key}")] == [[own.key]]
+
+
+@pytest.mark.parametrize("prompt", ["Report on card T27 on eva's board", "Report on T27 on Eva\u2019s board ({theirs})",
+                                    "Report on T27 ({theirs})"])
+def test_a_number_said_of_another_board_is_not_this_agents_card(w, prompt):
+    _card(w, "T27")
+    theirs = _card(w, "T27", agent="eva")
+    _open(w, "Do T27")
+    assert _dispatch(w, prompt.format(theirs=theirs.key)) == []
