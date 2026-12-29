@@ -279,13 +279,14 @@ def test_a_session_an_agent_opened_as_a_person_is_the_agents(w):  # noqa: F811
     assert info["started_by"] == {"kind": "agent", "name": "Ada", "for_name": "jj@dimagi.com"}
 
 
-def test_a_session_whose_first_turn_an_agent_sent_as_a_person_is_the_agents(w):  # noqa: F811
+@pytest.mark.parametrize("credential", ["act_as", "caller_token"])
+def test_a_session_whose_first_turn_an_agent_sent_as_a_person_is_the_agents(w, credential):  # noqa: F811
     s = Session.objects.create(workspace=w["ws"], agent=w["hal"], origin=Session.ORIGIN_RUNNER, title="run")
     SessionParticipant.objects.create(session=s, user=w["mate"], role=SessionParticipant.VIEWER)
     Turn.objects.create(canopy_session=s, agent=w["hal"], origin=Turn.ORIGIN_API, prompt="x", status=Turn.DONE,
                         idempotency_key=uuid.uuid4().hex, initiator_kind="user", initiator_user=w["jj"],
-                        initiator_assurance="act_as", provenance={"credential": {
-                            "type": "act_as", "id": "g", "label": "ada as jj@dimagi.com", "acting_agent": "ada"}})
+                        initiator_assurance=credential, provenance={"credential": {
+                            "type": credential, "id": "g", "label": "ada as jj@dimagi.com", "acting_agent": "ada"}})
     url = f"/api/canopy-sessions/{s.pk}/info"
     assert pat_client(w["jj"]).get(url).json()["started_by"] == {
         "kind": "agent", "name": "Ada", "for_name": "jj@dimagi.com"}
@@ -522,6 +523,51 @@ def test_in_a_visitors_chat_the_lender_is_not_named(w, name, who):  # noqa: F811
     said = r.json()["detail"]
     assert r.status_code == 409 and r.json()["error"] == "contact_chat", said
     assert f"Don't ask for {name} in the conversation" in said and "@" not in said and "github.com" not in said
+
+
+def _turn_asked_by(w, person, **fields):  # noqa: F811
+    return Turn.objects.create(**{
+        "agent": None if "chat_session" in fields else w["ada"], "origin": Turn.ORIGIN_API, "prompt": "x",
+        "status": Turn.RUNNING, "idempotency_key": uuid.uuid4().hex, "initiator_kind": "user",
+        "initiator_user": person, **fields})
+
+
+@pytest.mark.parametrize("name", ["GITHUB_TOKEN", "google-token"])
+@pytest.mark.parametrize("how", ["guest in a member's chat", "guest and no chat", "for a guest", "only the chat is named",
+                                 "a turn's login", "outsider"])
+def test_whoever_asked_the_turn_decides_whether_the_lender_is_named(w, name, how):  # noqa: F811
+    from apps.harness import turn_agent_tokens  # noqa: PLC0415 — only this one needs it
+
+    _lend(w, w["jj"])
+    _lend(w, w["jj"], name="google-token", provider="google")
+    guest = User.objects.create_user("g", "guest@else.org")
+    if how != "outsider":
+        WorkspaceMembership.objects.create(user=guest, workspace=w["ws"], role=WorkspaceMembership.GUEST)
+    chat = Session.objects.create(workspace=w["ws"], agent=w["ada"], title="team", created_by=w["jj"])
+    client, head = pat_client(w["ada_login"]), {}
+    if how == "for a guest":  # another agent sent it on, with whom it was for
+        turn = _turn_asked_by(w, w["hal"].user or w["ada_login"], origin_ref={"on_behalf_of": {"user_id": guest.pk}})
+    elif how in ("guest and no chat", "a turn's login", "outsider"):
+        turn = _turn_asked_by(w, guest, claimed_by=w["box"])
+    else:
+        turn = _turn_asked_by(w, guest, chat_session=chat)
+    if how == "a turn's login":
+        client = bearer_client(turn_agent_tokens.issue(turn, w["box"])["token"])
+    elif how == "only the chat is named":
+        head = {"HTTP_X_CANOPY_PARENT_SESSION": str(chat.pk)}
+    else:
+        head = {"HTTP_X_CANOPY_PARENT_TURN": str(turn.pk)}
+    r = client.post("/api/agents/ada/secret-requests", data={"name": name, "reason": "leaked"}, content_type=JSON, **head)
+    said = r.json()["detail"]
+    assert r.status_code == 409 and "@" not in said and "github.com" not in said, said
+
+    # A member's own turn, there or with no chat, is told whom to ask.
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+    for where in ({"chat_session": chat}, {}):
+        turn = _turn_asked_by(w, w["mate"], **where)
+        r = pat_client(w["ada_login"]).post("/api/agents/ada/secret-requests", data={"name": name, "reason": "leaked"},
+                                            content_type=JSON, HTTP_X_CANOPY_PARENT_TURN=str(turn.pk))
+        assert r.status_code == 422 and "jj@dimagi.com" in r.json()["detail"], r.content
 
 
 def test_another_lent_credential_names_who_lent_it(w):  # noqa: F811

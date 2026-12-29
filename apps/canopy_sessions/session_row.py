@@ -474,7 +474,8 @@ def _acting_agent(provenance_: dict | None, turn=None) -> str | None:
     cred = (provenance_ or {}).get("credential") or {}
     kind = kinds.KINDS.get(cred.get("type"))
     if kind is None or not kind.speaks_for_a_turn:
-        return "" if turn is not None and turn.initiator_assurance == kinds.ACT_AS else None
+        how = kinds.KINDS.get(turn.initiator_assurance) if turn is not None else None
+        return "" if how is not None and how.speaks_for_a_turn else None
     agent = ownership.turn_agent(provenance.resolve_turn(cred.get("turn_id")))
     if agent is None and cred.get("acting_agent"):
         agent = Agent.objects.filter(slug=cred["acting_agent"]).first()

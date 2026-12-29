@@ -31,12 +31,13 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
-from apps.canopy_sessions import access
+from apps.canopy_sessions import access, staleness
 from apps.canopy_sessions.models import Message
-from apps.harness import provenance, turn_asker
+from apps.harness import initiator, provenance, turn_asker
 from apps.workspaces import links
 from apps.workspaces import services as wsvc
 
@@ -62,7 +63,7 @@ def is_agent_login(user) -> bool:
 
 
 def _declared(agent, name: str, *, visitors: bool = False) -> str:
-    """`name` when the agent declares it, else the refusal. `visitors`: asked in a visitor's chat (`_visitors_chat`),
+    """`name` when the agent declares it, else the refusal. `visitors`: asked for a visitor, or in their chat (`_visitors_chat`),
     where a lent credential's refusal names no person."""
 
     name = (name or "").strip()
@@ -72,7 +73,7 @@ def _declared(agent, name: str, *, visitors: bool = False) -> str:
         github = _is_github_token(agent, name)
         if visitors and (github or lent is not None):
             raise RequestError(409, "contact_chat",
-                               f"this chat is with a visitor, who can't be asked for {agent.slug}'s secrets, and {name} "
+                               f"a visitor asked for this, or reads this chat, and can't be asked for {agent.slug}'s secrets, and {name} "
                                f"is a person's own, lent to {agent.slug}. Don't ask for {name} in the conversation, or "
                                f"say whose it is; tell them it isn't set up yet, and have an admin of {agent.slug} "
                                f"replace it at {_accounts_page(agent)}")
@@ -151,19 +152,34 @@ def _lent_github(agent, name: str) -> str:
 
 
 def _visitors_chat(agent, session, user) -> bool:
-    """Was this asked in a conversation with somebody outside the agent's workspace: a contact's chat or mail, or a
-    chat a guest started. From the parent the headers name, and from the turn the login was issued for."""
+    """Would the answer reach somebody outside the agent's workspace? Whoever asked the turn decides: a contact, a
+    guest, an outsider, or an agent working for one, in whosever chat or in none. The turn is the parent the headers
+    name, the one the login was issued for, or else the newest of the chat they name. A chat that belongs to a visitor
+    counts for a member's turn too: the visitor reads it."""
     fields, _ = provenance.parent_fields()
     served = turn_asker.turn_id_of(getattr(user, turn_asker.CREDENTIAL_ATTR, None))
     turns = [t for t in (fields.get("parent_turn"), provenance.resolve_turn(served)) if t is not None]
-    if any(t.initiator_contact_id for t in turns):
+    if not turns and session is not None:
+        turns = list(staleness.driving_turns_of(session).order_by("-created_at")[:1])
+    if any(_a_visitor_asked(agent, t) for t in turns):
         return True
-    for chat in [session, *(t.chat_session for t in turns)]:
-        if chat is None:
-            continue
-        if chat.contact_id or (chat.created_by_id and not wsvc.is_member(chat.created_by, agent.workspace_id)):
-            return True
-    return False
+    chats = [chat for chat in (session, *(t.chat_session for t in turns)) if chat is not None]
+    return any(chat.contact_id or (chat.created_by_id and _is_outside(agent, chat.created_by)) for chat in chats)
+
+
+def _a_visitor_asked(agent, turn) -> bool:
+    if turn.initiator_contact_id:
+        return True
+    if turn.initiator_kind == initiator.USER and turn.initiator_user_id and _is_outside(agent, turn.initiator_user):
+        return True
+    # An agent's turn carries whom it is for (`turn_asker`).
+    behind = (initiator.describe(turn).get("on_behalf_of") or {}).get("user") or {}
+    person = get_user_model().objects.filter(pk=behind["id"]).first() if behind else None
+    return person is not None and _is_outside(agent, person)
+
+
+def _is_outside(agent, person) -> bool:
+    return not (agent.is_own_login(person) or wsvc.is_member(person, agent.workspace_id))
 
 
 def _session_of_caller(agent):
