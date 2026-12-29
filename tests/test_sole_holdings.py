@@ -245,6 +245,10 @@ def test_only_who_administers_the_machine_reads_the_list(w):
     WorkspaceMembership.objects.create(workspace=w.ws, user=ed, role=WorkspaceMembership.EDITOR)
     c = Client()
     c.force_login(ed)
+    got = c.get(f"/api/harness/runners/{w.live.pk}/sole-holdings")
+    # Their list shows the machine: they are told who may, and nothing it holds.
+    assert got.status_code == 403 and "holdings" not in got.json() and "SECRET_NAME" not in str(got.json())
+    c.force_login(User.objects.create_user("stranger", "stranger@example.org", "pw"))
     assert c.get(f"/api/harness/runners/{w.live.pk}/sole-holdings").status_code == 404
 
 
