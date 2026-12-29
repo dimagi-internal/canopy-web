@@ -180,10 +180,22 @@ def doc_readers(files: Iterable[str]) -> dict[str, list[str]]:
     return found
 
 
+def _packages(files: Iterable[str]) -> list[re.Pattern[str]]:
+    """How code imports each shared package whose own code changed."""
+    names = {m[1] for f in files if (m := re.match(r"(?:packages|sdk)/(?:[^/]+/)(?:src/)?(\w+)/(?!.*(?:^|/)tests/).+\.py$", f))}
+    return [re.compile(rf"^\s*(?:from|import) {name}\b", re.M) for name in sorted(names - {"tests"})]
+
+
 def suites_of(files: Iterable[str]) -> list[str]:
-    """The runner and package folders whose code or tests changed, each with a suite of its own."""
+    """The runner and package folders whose code or tests changed, or that import a shared package that did, each
+    with a suite of its own."""
+    files = list(files)
     suites = {m[1] for path in _tracked() if (m := _SUITE_TEST.fullmatch(path))}
-    return sorted(suites & {"/".join(f.split("/")[:2]) for f in files if not is_doc(f)})
+    found = suites & {"/".join(f.split("/")[:2]) for f in files if not is_doc(f)}
+    for package in _packages(files):
+        found |= {suite for path in _tracked() if path.endswith(".py") and (suite := "/".join(path.split("/")[:2])) in suites - found
+                  and (ROOT / path).is_file() and package.search((ROOT / path).read_text(encoding="utf-8"))}
+    return sorted(found)
 
 
 @functools.cache
@@ -209,6 +221,7 @@ def about(files: Iterable[str]) -> dict[str, float]:
     tests = [t for t in _tracked() if _BACKEND_TEST.fullmatch(t) and (ROOT / t).is_file()
              and not _RUNS_ANYWAY.search(_text(t))]
     score: Counter[str] = Counter()
+    files = list(files)
     for f in files:
         if is_doc(f) or "/migrations/" in f or re.search(r"(^|/)tests/", f):
             continue
@@ -222,6 +235,10 @@ def about(files: Iterable[str]) -> dict[str, float]:
         for group in groups:
             for test in group:
                 score[test] += 1 / len(group)
+    for package in _packages(files):
+        users = [t for t in tests if package.search(_text(t))]
+        for test in users:
+            score[test] += 1 / len(users)
     return dict(score)
 
 

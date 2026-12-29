@@ -150,6 +150,14 @@ def test_a_pr_runs_the_whole_suite_of_each_runner_folder_it_changed(monkeypatch,
     assert ci_scope.suites_of(["runner/ec2/README.md", "runner/menubar/x.swift", "apps/agents/models.py"]) == []
 
 
+def test_a_shared_package_also_runs_the_suites_and_tests_that_import_it():
+    """A renamed name passed the package's own suite, and broke the runner that imports it."""
+    changed = ["packages/canopy_transcript/canopy_transcript/__init__.py"]
+    assert {"packages/canopy_transcript", "runner/canopy_runner", "runner/ec2"} <= set(ci_scope.suites_of(changed))
+    assert "tests/test_runner_signed_out.py" in ci_scope.about(changed)
+    assert ci_scope.suites_of(["packages/canopy_transcript/tests/test_x.py"]) == ["packages/canopy_transcript"]
+
+
 @pytest.mark.parametrize("changed, test", [
     ("apps/harness/sole_holdings.py", "tests/test_sole_holdings.py"),
     ("apps/workspace_apps/services.py", "apps/workspace_apps/tests/test_workspace_apps_setup.py"),
