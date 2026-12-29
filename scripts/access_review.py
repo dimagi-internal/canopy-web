@@ -224,6 +224,8 @@ GUARD = re.compile(rf"\w+_required|user_passes_test|csrf_exempt|{RULE_NAME.patte
 #: How the gate of a route starts when it is not a literal `@gate("…")`.
 UNREAD = "not a literal:"
 ROUTE_DECORATORS = ("get", "post", "put", "patch", "delete", "api_operation")
+#: How many names what a gate stands for is followed through, at most.
+STEPS = 400
 #: Who may call each tool written by hand; each entry is a gate, like a route's.
 TOOL_GATES = ("apps/api/route_gates.py", "HAND_TOOL_GATES")
 #: Gates (apps/api/route_gates.py) that let in anyone, anyone signed in, or anyone in the workspace at all. A new route
@@ -351,13 +353,28 @@ def _dotted(node: ast.AST) -> tuple[str, ...]:
     return (node.id,) if isinstance(node, ast.Name) else ()
 
 
-def _asked(node: ast.AST) -> set[tuple[str, ...]]:
-    """The names in some code, each with the attributes read off it."""
-    return {name for n in ast.walk(node) if (name := _dotted(n))}
+def _asked(*nodes: ast.AST | None) -> list[tuple[str, ...]]:
+    """The names in some code, each with the attributes read off it, in an order that is the same in every run."""
+    return sorted({name for node in nodes if node for n in ast.walk(node) if (name := _dotted(n))})
+
+
+def _leads_to(n: ast.stmt) -> list[tuple[str, ...]]:
+    """The names that decide what a statement gives the name it binds. Of a function, what it hands to `gate`: the rest
+    of what it calls would lead through half the repository."""
+    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return _asked(*(a for c in ast.walk(n) if isinstance(c, ast.Call) and _name(c) == "gate"
+                        for a in (*c.args, *(k.value for k in c.keywords))))
+    if isinstance(n, ast.ClassDef):
+        return _asked(*n.bases, *(one for one in n.body if isinstance(one, (ast.Assign, ast.AnnAssign))))
+    if hasattr(n, "body") or hasattr(n, "cases"):  # its statements are followed on their own
+        return _asked(*(getattr(n, part, None) for part in ("test", "iter", "subject")),
+                      *(i.context_expr for i in getattr(n, "items", ())))
+    return _asked(n)
 
 
 def _means(nodes: list[ast.expr], path: str, source: str, read: Read) -> list[str]:
-    """What the names in a gate are bound to, and the names in that, through the imports of this repository's files."""
+    """What the names in a gate are bound to, and what decides that, through the imports of the files under apps/; as
+    far as STEPS, which only a name that goes round in circles reaches."""
     out, seen = [], set()
     todo: list[tuple[str, tuple[str, ...]]] = [(path, name) for n in nodes for name in _asked(n)]
 
@@ -365,8 +382,8 @@ def _means(nodes: list[ast.expr], path: str, source: str, read: Read) -> list[st
         there = ["/".join(parts) + end for end in (".py", "/__init__.py")] if parts[:1] == ["apps"] else []
         return next((f for f in there if read(f)), "")
 
-    while todo:
-        where, name = todo.pop()
+    while todo and len(seen) < STEPS:
+        where, name = todo.pop(0)
         if (where, name) in seen:
             continue
         seen.add((where, name))
@@ -392,7 +409,7 @@ def _means(nodes: list[ast.expr], path: str, source: str, read: Read) -> list[st
                     if name[1:] and (there := module([*parts, a.name])):
                         todo.append((there, name[1:]))
             else:
-                todo += [(where, inner) for inner in _asked(n)]
+                todo += [(where, inner) for inner in _leads_to(n)]
                 also = _dotted(n.value) if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value else ()
                 if also and name[1:] and len(also) + len(name) < 8:  # `l = labels`, for `l.OWN`; `l = l.x` would not end
                     todo.append((where, (*also, *name[1:])))

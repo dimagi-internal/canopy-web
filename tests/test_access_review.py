@@ -251,6 +251,7 @@ LABELS = "apps/things/labels.py"
     ("from .labels import OWN\n", "@gate(OWN)", "match A:\n    case 1:\n        OWN = {}\n"),
     ("from .labels import *\n", "@gate(OWN)", "OWN = {}\n"),
     ("def own(view):\n    from .labels import OWN\n    return gate(OWN)(view)\n", "@own", "OWN = {}\n"),
+    ("from .labels import Labels\nclass Mine(Labels):\n    pass\n", "@gate(Mine.OWN)", "class Labels:\n    OWN = {}\n"),
     ("from .labels import Labels\n", "@gate(Labels.OWN)", "class Labels:\n    OWN = {}\n"),
 ])
 def test_a_gate_named_in_another_file_changes_with_it(head, gate, labels):
@@ -278,12 +279,20 @@ def test_when_and_in_what_order_a_gates_name_is_bound_counts(before, after):
 @pytest.mark.parametrize("text", [
     "def own(v):\n    qs = v\n    qs = qs.filter(a=1)\n    return qs.exists()\n", "own = own.x\nown = own.y.z\n",
     "a = b.c\nb = a.d\nown = a.x\n",
+    "".join(f"own = own.x{n}\n" for n in range(12)),
+    "from apps.agents.agent_state import may_read as own\n",
+    "from apps.harness.topology import _usage as own\n",
     "if A:\n    own = 0\n" + "".join(f"elif A == {n}:\n    own = {n}\n" for n in range(150)),
 ])
 def test_what_a_gates_name_stands_for_is_read_quickly(text):
     began = time.monotonic()
     path = "apps/things/api.py"
-    assert _changed({path: ""}, {path: f"{text}@r.get('/')\n@own.a.b\n@own\ndef v(request): ...\n"}) == [f"{path}: @gate of v"]
+    view = f"{text}@r.get('/')\n@own.a.b\n@own\ndef v(request): ...\n"
+
+    def there(name: str) -> str:
+        return view if name == path else (ROOT / name).read_text() if (ROOT / name).is_file() else ""
+
+    assert list(ar.changed([path], lambda p: "", there)) == [f"{path}: @gate of v"]
     assert time.monotonic() - began < limit(2)
 
 
