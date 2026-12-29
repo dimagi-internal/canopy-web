@@ -822,6 +822,8 @@ def test_a_note_never_takes_a_request_that_already_holds_its_key(w, same_kind):
     key = f"agent.own_chat_note:{first.pk + 1}"
     other, _ = approvals.create(kind="workspace.member.add", requested_by_agent=w.hal, idempotency_key=key, params={
         "workspace": "dimagi", "email": "new@dimagi.com", "role": "viewer"})
+    # Made to look like the note's own: asked of its person, quoting its words.
+    ApprovalRequest.objects.filter(pk=other.pk).update(for_user=w.jo, evidence=[{"quote": WORDS, "who": "Hal"}])
     if same_kind:
         ApprovalRequest.objects.filter(pk=other.pk).update(kind="agent.own_chat_note", params={"note": first.pk + 1})
     said = _leave(w, status=409)
