@@ -20946,8 +20946,9 @@ export interface paths {
          *     is how the people who debug a failure can still tell one kind of turn from
          *     another.
          *
-         *     An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) reads it inside that turn; `sample_note`, the raw
-         *     note, is withheld from it unless it may read the turn it came from.
+         *     An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) reads it inside that turn; the notes, which
+         *     can quote a conversation, are withheld from it unless it may read the turn they came from, and so is what a person
+         *     was asked.
          */
         readonly get: operations["get_failure_investigation"];
         readonly put?: never;
