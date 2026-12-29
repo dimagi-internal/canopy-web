@@ -17,7 +17,7 @@ from tests.fixtures.runners import online_runner
 pytestmark = pytest.mark.django_db
 User = get_user_model()
 
-CONFINING = {"signed_in": True, "profiles": 3, "envelope": 2}
+CONFINING = {"signed_in": True, "profiles": 5, "envelope": 2}
 
 
 @built_once
@@ -61,7 +61,7 @@ def test_confined_turn_needs_confining_cli(ws):
     turn = _agent_turn(ws, ["codex", "claude-code"], capability="ask")
     runner = _runner({"claude-code": CONFINING, "codex": {"signed_in": True, "profiles": 0}})
     assert clis.choose(turn, runner) == "claude-code"
-    runner = _runner({"claude-code": {"signed_in": True, "profiles": 3, "envelope": 1},
+    runner = _runner({"claude-code": {"signed_in": True, "profiles": 5, "envelope": 1},
                       "codex": {"signed_in": True}})
     assert clis.choose(turn, runner) is None
 
