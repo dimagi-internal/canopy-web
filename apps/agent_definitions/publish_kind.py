@@ -66,7 +66,7 @@ class AgentDefinitionPublish(Kind):
             plan.append(f"… and {len(changed) - 40} more files")
         if checks.needed(definition_store.files_of(rev)):
             plan.append("It has tests: a cloud runner runs them first, and it goes live only if they pass. "
-                        "Where none can, your approval publishes it without them")
+                        "Until one can, it stays a draft")
         plan.append(f"Exact draft: revision {rev.number}, sha256 {rev.root_sha256}")
         plan.append("Read every change: "
                     + scoped_url(agent.workspace, f"/agents/{agent.slug}/definition?revision={rev.number}"))

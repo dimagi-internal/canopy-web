@@ -9,6 +9,7 @@ import { usePolled } from '@/hooks/usePolled'
 import { relativeAge } from '@/lib/relativeAge'
 import { CLOSE_POLL_MS, closeFailure, closeIntent, closeResultMessage, settleClosing } from '@/components/chat/closeAction'
 import { CloseFailedNote } from '@/components/chat/CloseFailedNote'
+import { SlackReplyNote } from '@/components/chat/SlackReplyNote'
 import { OpenInSlackButton } from '@/components/chat/OpenInSlackButton'
 import { SessionTitle, sessionTitle } from '@/components/chat/privateConversation'
 import { NewChatMenu } from '@/components/chat/NewChatMenu'
@@ -527,6 +528,7 @@ function FeedCard({
           // 3:1): muted alone reaches only ~2.1 on a dark input.
           className="text-[13px] placeholder:text-placeholder"
         />
+        {s.slack && <SlackReplyNote thread={s.slack} />}
         {err && <p className="text-[12px] text-destructive">{err}</p>}
         {closeFailed && !closing ? (
           <CloseFailedNote
