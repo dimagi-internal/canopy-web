@@ -156,6 +156,16 @@ def test_a_live_turn_is_adopted_and_reported_as_the_old_daemon_would(cr, tmp_pat
     assert not (cr.TURN_STATE_ROOT / TURN).exists()
 
 
+def test_an_adopted_turns_finish_says_which_plugins_it_loaded(cr, monkeypatch):
+    """Noted by the daemon that started it, in the turn's own state: the next one has no memory of it."""
+    _quiet_conclusion(cr, monkeypatch)
+    loaded = {"canopy@canopy": {"version": "0.2.1190", "sha": "b" * 40}}
+    cr._conclude_adopted("r-1", TURN, {"id": TURN}, {"loaded_plugins": loaded}, True, "done", "sess-1", None, "")
+    cr._conclude_adopted("r-1", TURN, {"id": TURN}, {}, True, "done", "sess-1", None, "")
+    first, unrecorded = _finishes(cr)
+    assert first["loaded_plugins"] == loaded and "loaded_plugins" not in unrecorded
+
+
 def test_a_turn_whose_process_is_gone_fails_with_the_reason(cr, tmp_path, monkeypatch):
     _quiet_conclusion(cr, monkeypatch)
     d = _state(cr, tmp_path, cli_session_id="sess-9")

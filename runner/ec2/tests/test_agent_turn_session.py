@@ -231,7 +231,10 @@ def test_finish_carries_the_plugins_read_before_the_agent_started(run, monkeypat
     monkeypatch.setattr(mod, "_loaded_plugins",
                         lambda home=None, only=None: timeline.append(("<plugins read>", None)) or loaded)
     monkeypatch.setattr(mod, "execute_prompt", _execute_that_starts_a_session(mod, timeline))
+    kept, keep = [], mod._update_turn_state
+    monkeypatch.setattr(mod, "_update_turn_state", lambda tid, **f: (kept.append(f), keep(tid, **f)))
     mod._run_turn("r-1", _agent_turn())
+    assert {"loaded_plugins": loaded} in kept        # what a daemon that takes the turn over reads
     paths = [p for p, _ in timeline]
     assert paths.index("<plugins read>") < paths.index("<agent working>")
     finish = [b for p, b in timeline if p == f"/turns/{TID}/finish"]
