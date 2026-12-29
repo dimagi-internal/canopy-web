@@ -218,6 +218,25 @@ def person_mail_q() -> Q:
     return Q(Exact(origin, Turn.ORIGIN_EMAIL)) & Q(Exact(kind, "user")) & ~Q(Exact(by_agent, True))
 
 
+def worked_in_since_decided_q() -> Q:
+    """Under a Session queryset: no sweep ever closed it, or a turn was created in it since one did. A session
+    somebody reopened by hand is theirs to read until then, so no sweep closes it again."""
+    since = driving_turns().filter(created_at__gt=OuterRef("reaped_at"))
+    return Q(reaped_at__isnull=True) | Q(Exists(since))
+
+
+def answered_mail_q() -> Q:
+    """Under a Session queryset: mail a member sent (`person_mail_q`), worked in auto mode, whose
+    agent said it finished, and which no person has written in here. Their answer is in their
+    inbox, so nothing is left for them in the session (`housekeeping.settle` closes it). Not in
+    manual mode, where the reply is a draft waiting for a yes, and not once somebody chats in it:
+    then it is a conversation, and idles out like one."""
+    Turn = apps.get_model("harness", "Turn")
+    mode = Coalesce(Subquery(first_driving_turn().values("turn_mode")[:1]), Value(""))
+    wrote_here = driving_turns().filter(person_turn_q()).exclude(origin=Turn.ORIGIN_EMAIL)
+    return Q(handback="finished") & Q(Exact(mode, "auto")) & person_mail_q() & ~Q(Exists(wrote_here))
+
+
 def stale_cutoff(now=None):
     """The live_seen_at floor for `state=active`. A binding last seen before this is
     treated as archived — derived, never written, so it un-archives itself the moment

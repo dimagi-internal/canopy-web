@@ -20,6 +20,7 @@ changes after the turn ended; the settle's clock is the backstop.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -157,6 +158,33 @@ def judge(session: Session) -> tuple[str, str]:
     return judging.UNSURE, outcome.why if not outcome.done else "its agent has not said it finished"
 
 
+def judge_answered_mail(session: Session) -> tuple[str, str]:
+    """`(verdict, why)` for a person's mail its agent says it finished (`staleness.answered_mail_q`), with no
+    `close_when_finished` set. INERT needs all of: its last turn was mail, ran in auto mode, ended cleanly and said
+    `finished`; nothing queued, waiting or at work under it, and no newer mail on the thread; no person typed in it;
+    and its last words, readable, ask nothing. A question beside a `finished` is a doubt, and stays open. Never ASKS: the person already has the reply, so there is no one
+    to hand it to."""
+    busy, last = judging.unsettled(session)
+    if busy:
+        return judging.UNSURE, busy
+    if last.origin != Turn.ORIGIN_EMAIL or last.turn_mode != "auto" or last.handback != FINISHED:
+        return judging.UNSURE, "its agent has not said it finished answering the newest email"
+    if last.chat_session_id and Turn.objects.filter(     # mail with no thread id has no anchor
+            chat_session=last.chat_session_id, status__in=list(Turn.NON_TERMINAL)).exists():
+        return judging.UNSURE, "a newer email on its thread is waiting"
+    if _child_at_work(session):
+        return judging.UNSURE, "a session it started is still open"
+    prompts = {_prompt_of(t.prompt) for t in staleness.driving_turns_of(session).only("prompt")}
+    if _typed_here(session, prompts):
+        return judging.UNSURE, "a person typed in it"
+    text, agent_last = judging.last_words(session)
+    if not agent_last or not text:
+        return judging.UNSURE, "its last reply is not an agent's, or could not be read"
+    if judging.asks_something(text):
+        return judging.UNSURE, f"its agent said it finished, but its last words ask: {judging.asking_line(text)}"
+    return judging.INERT, "answered by email, and its agent says it finished"
+
+
 def outcome_of(session: Session) -> Outcome:
     if not session.work_kind:
         return Outcome(True, "its agent says the work is done")
@@ -189,10 +217,32 @@ def _person_wrote(session: Session) -> bool:
         person = t.initiator_contact_id or (t.initiator_kind == "user"
                                             and getattr(t.initiator_user, "agent_identity", None) is None)
         if i == 0 or not person or t.initiator_via in CANOPYS_OWN_VIAS or t.initiator_via.startswith(_CHILD_NEWS):
-            canopys.append(transcript_read._normalized_prompt(t.prompt))
+            canopys.append(_prompt_of(t.prompt))
         elif t.created_at >= since:
             theirs = True
     if theirs:
         return True
-    typed = session.messages.filter(role=Message.USER, typed=True, created_at__gte=since)
-    return any(transcript_read._normalized_prompt(m.plaintext) not in canopys for m in typed.only("plaintext"))
+    return _typed_here(session, canopys, since=since)
+
+
+def _typed_here(session: Session, prompts, *, since=None) -> bool:
+    """Whether a person typed a line on the session's machine (since `since`): one that is no turn's prompt in
+    `prompts` (normalized)."""
+    typed = session.messages.filter(role=Message.USER, typed=True)
+    if since is not None:
+        typed = typed.filter(created_at__gte=since)
+    return any(_prompt_of(m.plaintext) not in prompts for m in typed.only("plaintext"))
+
+
+_COMMAND_LINE = re.compile(r"\s*(?:<command-message>[^<]*</command-message>\s*)?<command-name>([^<]*)</command-name>\s*"
+                           r"(?:<command-message>[^<]*</command-message>\s*)?"
+                           r"(?:<command-args>((?:(?!</command-args>).)*)</command-args>\s*)?", re.DOTALL)
+
+
+def _prompt_of(line: str) -> str:
+    """A transcript's user line as the prompt that was sent, normalized, spacing aside. Claude Code logs a slash
+    command ("/ada:turn --thread x") as tags around its name and arguments, without the space between them."""
+    command = _COMMAND_LINE.fullmatch(line or "")
+    if command is not None:
+        line = f"{command[1].strip()} {(command[2] or '').strip()}"
+    return " ".join(transcript_read._normalized_prompt(line).split())

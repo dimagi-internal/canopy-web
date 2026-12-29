@@ -9,23 +9,33 @@ merge queue, on a push and on a schedule it passes: the pull request had to pass
 What is an access rule is declared below:
   - RULE_FILES, and every `access.py` and `gates.py` under apps/;
   - anything under apps/ whose name asks who may (RULE_NAME: `may_…`, `visible_to`, `_require_superuser`, …);
+  - any other function or method under apps/ that itself refuses a caller, up to its last refusal: it raises or returns
+    something with a literal 403 in it, or takes the request or the user and raises or returns a 404 that comes first or as
+    the status (`_refusal`), before the change or after it;
   - in a file listed for some of its names, the constants that say who or what (CONSTANT);
   - the gate of a route or tool that exists (its `@gate`, `auth=` and guards such as `@login_required`), followed by
-    the view's name and by the route's path, so a renamed view keeps it; and a new route or tool whose gate is only a
-    weak one (WEAK_GATES), has `auth=None`, or cannot be read here because it is not a literal `@gate("…")`;
+    the view's name and by the route's path, so a renamed view keeps it, by another HTTP method too; and a new route or
+    tool whose gate is only a weak one (WEAK_GATES), has `auth=None`, or cannot be read here because it is not a literal
+    `@gate("…")` (tests/test_every_route_declares_its_gate.py refuses such a gate, so no other file can change one);
   - the `auth=` of a router that exists, and a new router with `auth=None`;
-  - the settings that decide who gets in (SETTING), where the deployment sets them, and the roles and policies of every
-    CloudFormation template;
+  - the settings that decide who gets in (SETTING), where the deployment sets them, and in every CloudFormation template
+    the roles, the policies, the security groups and which of them a machine wears;
   - the CI jobs that run this check and wait for it, and a file in scripts/ that would be imported in place of a module
     this check uses.
 Only code counts: a comment, a docstring or a moved line is no change. So a new rule in a new file is caught by its
-name: call it `may_…`, or list its file.
+name or by its refusal: call it `may_…`, or list its file.
+Above a refusal all code counts but a line that logs, so a `select_related` there stops though it decides nothing.
 
-Left alone, on purpose: a view's body and the queries in it, a filter under a name RULE_NAME does not know, a data
-migration that changes who holds what, a value set outside this repository, and how the required CI job weighs the
-jobs it waits for. Nor can this check guard itself in CI: a pull request that takes its step out of the workflow, or
-whose own code (a test, a local action) rewrites this file in an earlier step, is not checked there, only by running
-this script on the branch and by tests/test_access_review.py, which holds the step in place.
+Left alone, on purpose: a view's body and the queries in it, a filter or a helper that answers yes, no or nothing
+under a name RULE_NAME does not know in a file not listed, a refusal whose 403 is not written where it is raised or
+returned (an exception under a name that does not say so, or whose class holds the status), a 404 from a helper that
+takes neither `request` nor `user`, or that comes after other arguments, a 401, a route whose path and view name both
+change (it is a new one), a setting put in place by something else than an assignment or an import, or changed
+through another name, a data migration that changes who holds what, a value set outside this repository, and how the
+required CI job weighs the jobs it waits for. Nor can this check guard itself in CI: a pull request that takes its
+step out of the workflow, or whose own code (a test, a local action) rewrites this file in an earlier step, is not
+checked there, only by running this script on the branch and by tests/test_access_review.py, which holds the step in
+place.
 
 The review is a section of the pull request's text that carries a fingerprint of the changed rules as they are
 now. Change a rule again and the fingerprint moves, so a review of an earlier version does not count; a rebase
@@ -39,13 +49,14 @@ from __future__ import annotations
 
 import argparse
 import ast
+import copy
 import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,7 +81,8 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
         "member_roles", "member_roles_of", "_raw_roles_of", "member_role", "guest_scope", "guest_app_roles",
         "has_role_at_least", "pinned_read_scope", "read_scope", "write_scope", "tree_scope", "member_scope",
         "_site_outsider", "request_workspace_slugs", "request_write_slugs", "request_member_slugs",
-        "request_workspace_slugs_at_least", "set_member_role", "add_tree_member", "_grant"),
+        "request_workspace_slugs_at_least", "set_member_role", "add_tree_member", "_grant",
+        "creation_workspace"),
     # Agents: who may use, change or run one.
     "apps/agents/grants.py": EVERYTHING,
     "apps/agents/roles.py": EVERYTHING,
@@ -90,14 +102,22 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/agents/models/agent.py": ("is_admin", "is_own_login"),
     "apps/agents/api.py": ("_admin_change_gate", "_license_target"),
     "apps/agents/services/projects.py": ("project_read_q", "task_read_q", "shared_with_q"),
+    "apps/agents/api_kb.py": ("_steward",),
+    "apps/agent_runs/api.py": ("_store_for",),
+    "apps/approvals/api_aws_roles.py": ("_sealed_grant",),
     # Sessions, turns and what a login or a token may reach.
-    "apps/canopy_sessions/api.py": ("_session_or_404",),
+    "apps/canopy_sessions/api.py": ("_session_or_404", "_session_by_key_or_404"),
+    "apps/canopy_sessions/lineage_api.py": ("_session_by",),
     "apps/canopy_sessions/housekeeping.py": ("require_operator",),
     "apps/canopy_sessions/consumers.py": ("_EDIT_ROLES", "_EDIT_ACTIONS"),
     "apps/canopy_sessions/page_access.py": EVERYTHING,
     "apps/harness/turn_access.py": EVERYTHING,
     "apps/harness/turn_queries.py": ("visible_sessions", "visible_turns_qs"),
-    "apps/harness/runner_queries.py": ("runner_read_q",),
+    "apps/harness/runner_queries.py": (
+        "runner_read_q", "_runner_owned_q", "_runners_serving_q", "listed_runners", "machine_runners"),
+    "apps/harness/dispatch_approval.py": ("check",),
+    "apps/harness/schedule_services.py": ("_creator",),
+    "apps/harness/turn_asker.py": EVERYTHING,
     "apps/harness/turn_gates.py": EVERYTHING,
     "apps/harness/act_as.py": EVERYTHING,
     "apps/harness/acting_person.py": EVERYTHING,
@@ -114,12 +134,20 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
         "_apply_acting_cap"),
     "apps/mcp/act_as_scope.py": ("refusal",),
     "apps/embedding/delegation.py": EVERYTHING,
+    "apps/embedding/embed_apps.py": ("require", "apps_for", "resolve_site"),
     "apps/host_grants/self_host.py": ("SCOPE_TOOLS", "WRITABLE_SCOPES", "PAGE_SCOPES"),
     "apps/slack/services.py": ("_reaches_through_a_workspace_line", "private_refusal"),
+    "apps/slack/ingest_api.py": ("_agent_reads",),
     "apps/agents/agent_card.py": ("_contact_token_reaches",),
     "apps/contacts/hcp_api.py": ("_principal", "_person_principal"),
     "apps/contacts/hcp/grants.py": ("within_grant",),
+    "apps/contacts/contact_api.py": ("_bound", "_tenant_for", "_app_viewer"),
+    "apps/contacts/contact_hcp_api.py": ("_person",),
     "apps/mail/caller_thread.py": EVERYTHING,
+    "apps/mail/api.py": ("_set_sign_in",),
+    "apps/connections/api_turns.py": ("_turn_agent",),
+    "apps/meetings/api.py": ("_actor",),
+    "apps/runs/api.py": ("_workspace_slugs",),
     # Who gets in at all.
     "apps/api/auth.py": EVERYTHING,
     "apps/common/auth_domains.py": EVERYTHING,
@@ -138,6 +166,14 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "config/asgi.py": EVERYTHING,
     # Apps, and who learns from what.
     "apps/workspace_apps/scope.py": EVERYTHING,
+    "apps/workspace_apps/api.py": ("_public", "_space"),
+    "apps/workspace_apps/api_email.py": ("_maintained",),
+    "apps/brain/actor.py": EVERYTHING,
+    "apps/brain/person.py": EVERYTHING,
+    "apps/brain/knowledge/visibility.py": EVERYTHING,
+    "apps/brain/api_knowledge.py": ("_vis",),
+    "apps/brain/api_run.py": ("_run_of",),
+    "apps/brain/api_state.py": ("_viewer",),
     "apps/brain/consent.py": EVERYTHING,
     "apps/brain/eligibility.py": EVERYTHING,
     "apps/brain/readers.py": EVERYTHING,
@@ -150,7 +186,8 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
 #: A file (or a package) of this name anywhere under apps/ is access rules and nothing else.
 RULE_FILE_NAMES = ("access.py", "gates.py")
 #: The names this code gives the question "who may": a function so named is a rule wherever it is. A word that also
-#: names something else here (`refusal`, `grant`, `…_q`, `…_or_404`, `require_…`) counts only beside a person or a role.
+#: names something else here (`refusal`, `grant`, `…_q`, `…_or_404`, `require_…`) counts only beside a person, a role or one
+#: of the things access is given to.
 RULE_NAME = re.compile(r"_*(?:" + "|".join((
     r"(?:may|can)(?:_\w+)?",
     r"(?:\w+_)?(?:person|user|agent|actor|owner|creator|operator|caller|device|runner|role|site|check|still|require)"
@@ -162,8 +199,12 @@ RULE_NAME = re.compile(r"_*(?:" + "|".join((
     r"holder|member|rights)(?:_\w+)?",
     r"(?:is_)?manager", r"is_(?:\w+_)?(?:admin|member|owner|eligible|authorized)", r"\w+_administers", r"holds_role",
     r"(?:agent|runner|project|capability|canopy|vault|workspace)_admin",
-    r"authority", r"authorize", r"authenticate(?:_\w+)?", r"has_(?:\w+_)?(?:access|permission)",
+    r"authority", r"authorize", r"authenticate(?:_\w+)?", r"(?:\w+_)?has_(?:\w+_)?(?:access|permission)",
     r"(?:\w+_)?(?:owner|admin|editor|writer)_slugs", r"\w+_or_403", r"own_\w+_or_404",
+    r"(?:\w+_)?(?:session|turn|runner|agent|fleet|workspace|member|admin|own|owned|tree|thread|theirs|key|attachment|review)_or_404",
+    r"need(?:_(?:rights|full|on_thread))?", r"own(?:ed)?_(?:runner|domain)", r"(?:slot_|check_)?writer", r"(?:\w+_)?for_write",
+    r"usable_(?:agents?|domains?|q)", r"admits_\w+", r"managed|managing|manages(?:_\w+)?", r"refuse_outsiders",
+    r"(?:check|assert|verify|ensure)_(?:\w+_)?(?:access|admin|owner|member|permission)",
     r"\w+_or_superuser", r"\w+_unless_(?:\w+_)?(?:superuser|admin|owner|member|operator)",
 )) + ")")
 #: A constant, in a file listed for some of its names, that holds who may or what they reach.
@@ -172,6 +213,13 @@ CONSTANT = re.compile(r"_*(?:[A-Z]+_)*(?:ROLES|CREDENTIALS|PERMISSIONS|SCOPES|KI
 GUARD = re.compile(rf"\w+_required|user_passes_test|csrf_exempt|{RULE_NAME.pattern}")
 #: How the gate of a route starts when it is not a literal `@gate("…")`.
 UNREAD = "not a literal:"
+#: How a function refuses a caller, beside a literal 403 or 404: the exceptions and helpers that say so by their names.
+FORBIDS = re.compile(r"PermissionDenied|PermissionError|NotAllowed|\w*[Ff]orbidden\w*")
+NOT_THERE = re.compile(r"Http404|_*not_found|\w*NotFound")
+#: A line that only logs.
+LOGS = re.compile(r"\w*log(?:ger)?\.(?:debug|info|warning|error|exception|critical|log)\(")
+#: The parameters that say a function is asked about a caller.
+ASKERS = {"request", "user"}
 ROUTE_DECORATORS = ("get", "post", "put", "patch", "delete", "api_operation")
 #: Who may call each tool written by hand; each entry is a gate, like a route's.
 TOOL_GATES = ("apps/api/route_gates.py", "HAND_TOOL_GATES")
@@ -187,6 +235,10 @@ SETTING = (r"(?:AUTH|ACCOUNT|SOCIALACCOUNT|MFA|CORS|CSRF)_\w+|AUTHENTICATION_BAC
            r"SESSION_COOKIE_SAMESITE|_passkey_origins|CANOPY_(?:APP_JOB_)?AWS_ROLES|CANOPY_AWS_SEALED_ONLY_ROLES|"
            r"_AWS_READ_NEVER")
 SETTINGS_FILE = re.compile(r"config/settings/(?!(?:test|pgtest|e2e_sqlite|development)\.py)\w+\.py")
+#: In a CloudFormation template, the property that says which security groups a machine wears.
+WEARS = re.compile(r"\w*SecurityGroup(?:Id)?s|GroupSet")
+#: Of a security group, what is words.
+GROUP_WORDS = ("Tags", "GroupDescription", "Description")
 #: A CloudFormation template: where the deployment gives those settings their values, and AWS its roles and policies.
 DEPLOYED = re.compile(r"(?!.*\btests/).*\.cfn\.ya?ml")
 IMAGE = "Dockerfile"
@@ -220,6 +272,27 @@ def _routes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.Call]:
             and d.func.attr in ROUTE_DECORATORS]
 
 
+def _assigned(node: ast.Assign | ast.AnnAssign | ast.AugAssign) -> list[tuple[str, ast.stmt]]:
+    """Each name an assignment sets, with the assignment of it alone where that can be told: `A, B = x, y` is two."""
+    def names(target: ast.expr) -> list[str]:
+        target = target.value if isinstance(target, ast.Starred) else target
+        return [n for t in target.elts for n in names(t)] if isinstance(target, (ast.Tuple, ast.List)) and target.elts else [
+            ast.unparse(target)]
+
+    def split(target: ast.expr, value: ast.expr) -> list[tuple[str, ast.stmt]]:
+        to, ones = getattr(target, "elts", ()), getattr(value, "elts", ())
+        used = {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
+        if isinstance(target, (ast.Tuple, ast.List)) and to and len(to) == len(ones) and not used & {
+                n.id for n in ast.walk(target) if isinstance(n, ast.Name)} and not any(
+                isinstance(e, ast.Starred) for e in (*to, *ones)):
+            return [pair for t, v in zip(to, ones, strict=True) for pair in split(t, v)]
+        whole = ast.copy_location(ast.Assign([target], value), node)
+        return [(name, whole) for name in names(target)]
+
+    return [pair for t in node.targets for pair in split(t, node.value)] if isinstance(node, ast.Assign) else [
+        (ast.unparse(node.target), node)]
+
+
 def _bound(tree: ast.Module) -> dict[str, str]:
     """name -> the statement that binds it, for a file's imports and constants."""
     return {name: ast.unparse(n) for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign, ast.ImportFrom))
@@ -243,6 +316,51 @@ def _gate(node: ast.FunctionDef | ast.AsyncFunctionDef, bound: dict[str, str]) -
         said = [UNREAD, *map(ast.unparse, others), *(bound[n] for n in names)]
     said += sorted({f"auth={ast.unparse(k.value)}" for d in routes for k in d.keywords if k.arg == "auth"})
     return " ".join(said + [ast.unparse(d) for d in node.decorator_list if GUARD.fullmatch(_name(d))])
+
+
+def _refusal(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    """What a function that itself refuses a caller does, up to the last statement that refuses; "" for any other. Refusing
+    is a 403 anywhere in what is raised or returned, or in one that takes the request or the user a 404, first or as the
+    status. A refusal's wording and what is logged are left out."""
+    asked = any(a.arg in ASKERS for a in ast.walk(node.args) if isinstance(a, ast.arg))
+    status = ("status", "status_code", "code")
+
+    def value(n: ast.AST) -> object:
+        return getattr(n, "value", None) if isinstance(n, ast.Constant) else getattr(n, "attr", None)
+
+    def says_403(n: ast.AST) -> bool:  # but for a comparison: that reads somebody else's refusal
+        return not isinstance(n, ast.Compare) and (
+            value(n) in (403, "FORBIDDEN") or any(map(says_403, ast.iter_child_nodes(n))))
+
+    def refuses(n: ast.AST) -> bool:
+        if isinstance(n, (ast.Raise, ast.Return)) and says_403(n):
+            return True
+        if isinstance(n, ast.Raise) and n.exc:
+            name, said = _name(n.exc), set()
+        elif isinstance(n, ast.Call):
+            name, said = _name(n), {value(a) for a in (*n.args[:1], *(k.value for k in n.keywords if k.arg in status))}
+        else:
+            return False
+        return bool(said & {403, "FORBIDDEN"} or FORBIDS.fullmatch(name)
+                    or asked and (said & {404, "NOT_FOUND"} or NOT_THERE.fullmatch(name)))
+
+    def words(n: ast.AST) -> bool:
+        return isinstance(n, ast.JoinedStr) or isinstance(n, ast.Constant) and " " in str(n.value)
+
+    class Unlogged(ast.NodeTransformer):
+        def visit_Expr(self, n: ast.Expr) -> ast.Expr | None:
+            return None if LOGS.match(ast.unparse(n)) else n
+
+    body = Unlogged().visit(copy.deepcopy(node)).body
+    last = max((i for i, part in enumerate(body) if any(map(refuses, ast.walk(part)))), default=-1)
+    if last < 0:
+        return ""
+    for n in [n for part in body for n in ast.walk(part) if refuses(n)]:
+        call = n.exc if isinstance(n, ast.Raise) else n.value if isinstance(n, ast.Return) else n
+        if isinstance(call, ast.Call):
+            call.args = [a for a in call.args if not words(a)]
+            call.keywords = [k for k in call.keywords if not words(k.value)]
+    return "\n".join(map(ast.unparse, (*node.decorator_list, node.args, *body[:last + 1])))
 
 
 def _gatekeepers(node: ast.Assign) -> str:
@@ -305,28 +423,58 @@ def _yaml(path: str, source: str) -> dict:
 
 
 def _deployed_rules(path: str, source: str) -> dict[str, str]:
-    """The settings a template gives a container, however they are written, and each resource that is a role or a
-    permission or carries a policy; with the parameters it names."""
+    """The settings a template gives a container, however they are written, the security groups its machines wear, and each
+    resource that is a role, a permission or a security group's rules or carries a policy; with the parameters, conditions and mappings it names."""
     template, found = _yaml(path, source), {}
     parameters = template.get("Parameters") or {}
+    chosen = {name: value for part in ("Conditions", "Mappings") for name, value in (template.get(part) or {}).items()}
+
+    def said(value: object) -> str:
+        return json.dumps(_plain(value), sort_keys=True, default=str)
 
     def add(name: str, value: object) -> None:
-        code = json.dumps(value, sort_keys=True, default=str)
-        named = {p: parameters[p].get("Default") for p in sorted(parameters) if re.search(rf"\b{p}\b", code)}
-        found[name] = found.get(name, "") + code + (json.dumps(named, default=str) if named else "")
+        code, more = said(value), True
+        named: dict[str, object] = {}
+        while more:  # a condition names others
+            more = {c: chosen[c] for c in sorted(chosen.keys() - named.keys()) if f'"{c}"' in code}
+            named |= more
+            code += said(more) if more else ""
+        defaults = {p: (parameters[p] or {}).get("Default") for p in sorted(parameters) if re.search(rf"\b{p}\b", code)}
+        found[name] = found.get(name, "") + code + (json.dumps(defaults, default=str) if defaults else "")
 
-    def visit(value: object) -> None:
-        if isinstance(value, dict) and re.fullmatch(SETTING, str(value.get("Name"))):
+    for value in _mappings(template):
+        if re.fullmatch(SETTING, str(value.get("Name"))):
             add(value["Name"], value)
-        for inner in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
-            visit(inner)
-
-    visit(template)
     for name, resource in (template.get("Resources") or {}).items():
+        properties = resource.get("Properties")
+        for value in _mappings(properties):
+            for key in filter(WEARS.fullmatch, map(str, value)):
+                add(key, value[key])
         if re.match(r"AWS::IAM::|.*::Permission$", str(resource.get("Type"))) or re.search(
                 r'Statement\\*":', json.dumps(resource, default=str)):
+            tags = (properties or {}).get("Tags")  # a tag decides nothing, unless a condition asks for it by its key
+            keys = [t["Key"] for t in _mappings(tags) if "Key" in t]
+            if isinstance(tags, list) and not any(not isinstance(k, str) or f"Tag/{k}" in source for k in keys):
+                resource = {**resource, "Properties": {k: v for k, v in properties.items() if k != "Tags"}}
             add(name, resource)
+        elif str(resource.get("Type")).startswith(("AWS::EC2::SecurityGroup", "AWS::EC2::PrefixList")):
+            add(name, {**resource, "Properties": _plain(properties, GROUP_WORDS)})
     return found
+
+
+def _mappings(value: object) -> Iterator[dict]:
+    """Every mapping in a template's value, itself first."""
+    if isinstance(value, dict):
+        yield value
+    for inner in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+        yield from _mappings(inner)
+
+
+def _plain(value: object, but: tuple[str, ...] = ()) -> object:
+    """A template's value with text for keys, which YAML also reads as numbers and dates, and without some of them."""
+    if isinstance(value, dict):
+        return {str(k): _plain(v, but) for k, v in value.items() if k not in but}
+    return [_plain(v, but) for v in value] if isinstance(value, list) else value
 
 
 def _workflow_rules(source: str) -> dict[str, str]:
@@ -379,6 +527,16 @@ def rules_in(path: str, source: str) -> dict[str, str]:
         return bool(RULE_NAME.fullmatch(name)) or (
             listed and (whole or name in names or bool(CONSTANT.fullmatch(name))))
 
+    def assigned(name: str, node: ast.Assign | ast.AnnAssign | ast.AugAssign, prefix: str, top: bool) -> None:
+        if (path, name) == TOOL_GATES and isinstance(node.value, ast.Dict):
+            for tool, gate in zip(node.value.keys, node.value.values, strict=True):
+                add(f"@gate of tool {getattr(tool, 'value', tool)}", ast.unparse(gate))
+        elif top and not prefix and (is_rule(name) or name.endswith(".auth")):
+            add(name, _gatekeepers(node) if settings and name == "MIDDLEWARE" else ast.unparse(node))
+        elif isinstance(node.value, ast.Call) and _name(node.value).endswith(("Router", "NinjaAPI")):
+            auth = [ast.unparse(k.value) for k in node.value.keywords if k.arg == "auth"]
+            add(f"@gate of router {prefix}{name}", f"auth={auth[0] if auth else 'unset'}")
+
     def visit(body: list[ast.stmt], prefix: str, top: bool) -> None:
         for node in body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -388,6 +546,8 @@ def rules_in(path: str, source: str) -> dict[str, str]:
                 if is_rule(node.name) and judged and (top or RULE_NAME.fullmatch(node.name)):
                     add(prefix + node.name, ast.unparse(node))
                 else:
+                    if top and _app_code(path) and not _routes(node) and (refusal := _refusal(node)):
+                        add(prefix + node.name, refusal)
                     visit(node.body, f"{prefix}{node.name}.", False)
             elif isinstance(node, ast.ClassDef):
                 visit(node.body, f"{prefix}{node.name}.", top)
@@ -399,17 +559,12 @@ def rules_in(path: str, source: str) -> dict[str, str]:
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
                 for a in node.names if whole else ():
                     add(f"import {a.asname or a.name}", f"{getattr(node, 'module', '')}.{a.name}")
+                for a in node.names if settings else ():
+                    if is_rule(a.asname or a.name):
+                        add(a.asname or a.name, f"{getattr(node, 'module', '')}.{a.name}")
             elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
-                target = (node.targets if isinstance(node, ast.Assign) else [node.target])[0]
-                name = ast.unparse(target)
-                if (path, name) == TOOL_GATES and isinstance(node.value, ast.Dict):
-                    for tool, gate in zip(node.value.keys, node.value.values, strict=True):
-                        add(f"@gate of tool {getattr(tool, 'value', tool)}", ast.unparse(gate))
-                elif top and not prefix and (is_rule(name) or name.endswith(".auth")):
-                    add(name, _gatekeepers(node) if settings and name == "MIDDLEWARE" else ast.unparse(node))
-                elif isinstance(node.value, ast.Call) and _name(node.value).endswith(("Router", "NinjaAPI")):
-                    auth = [ast.unparse(k.value) for k in node.value.keywords if k.arg == "auth"]
-                    add(f"@gate of router {prefix}{name}", f"auth={auth[0] if auth else 'unset'}")
+                for name, one in _assigned(node):
+                    assigned(name, one, prefix, top)
             elif settings and isinstance(node, ast.Expr) and is_rule(ast.unparse(node)):  # `MIDDLEWARE.insert(…)`
                 add(re.match(r"\w+", ast.unparse(node))[0], ast.unparse(node))
             elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and _name(node.value) == "add_router" and any(
@@ -492,7 +647,14 @@ def changed(files: list[str], before: Callable[[str], str], after: Callable[[str
                 new.add((path, name))
     #: a view -> the gates of the routes it now serves in place of another
     took_over: dict[tuple[str, str], set[str]] = {}
+    #: app and path -> the gates of the routes gone from it that no route of the same method took over
+    left: dict[tuple[str, str], set[str]] = {}
+    for app, route in routes_were.keys() - {(path.split("/")[1], route) for path, route, _, _ in routes_now}:
+        left.setdefault((app, route.partition(" ")[2]), set()).update(routes_were[app, route])
     for path, route, view, gate in routes_now:
+        by_path = left.get((path.split("/")[1], route.partition(" ")[2]), set())
+        if by_path - {gate} and (path.split("/")[1], route) not in routes_were:
+            now[path, f"@gate of {view}"] = gate
         were = routes_were.get((path.split("/")[1], route), set())
         took_over.setdefault((path, view), set()).update(were)
         if were and gate not in were:
@@ -771,8 +933,12 @@ def problems(body: str, rules: dict[str, str]) -> list[str]:
                 UNDONE.search(parts[2]) or UNDONE.search(parts[3]) or NOT_RUN.search(line)):
             out.append(f"this attempt was not done: try it, and say what came back: {said}")
         elif parts[1].lower() == "gap" and _is_open(line):
-            out.append(f"a gap is still open: fix it, and name the test in this repo that holds it "
-                       f"(`→ gap: …; fixed: …, test_…`): {said}")
+            files = [f for f in re.findall(r"[\w/.-]*\btest_\w+\.py\b", line) if (ROOT / f).is_file()]
+            names = [n for f in files for n in re.findall(r"^ *(?:async )?def (test_\w+)", (ROOT / f).read_text(), re.M)]
+            out.append((f"a gap names a test file, {files[0]}, where the name of the test function that holds the fix is wanted"
+                        f"{': ' + ', '.join(names) if 0 < len(names) <= 10 else ''}" if files else
+                        "a gap is still open: fix it, and name the test function in this repo that holds it")
+                       + f" (`→ gap: …; fixed: …, test_…`): {said}")
         elif not any(_alike(parts[0], t) for t in tried):
             tried.append(parts[0])
     if len(tried) < ATTEMPTS:
@@ -835,7 +1001,7 @@ def _body_now(event: dict) -> str:
 def _report(rules: dict[str, str]) -> None:
     print(f"This change adds or alters {len(rules)} access rule(s) (fingerprint {fingerprint(rules)}):")
     for name, code in rules.items():
-        print(f"  {name}{'' if code else ' (removed)'}")
+        print(f"  {name}{'' if code else ' (removed, or refuses nobody now)'}")
 
 
 def in_ci(event: dict) -> int:

@@ -389,7 +389,7 @@ def _close_if_done(child: Session) -> str | None:
 
 def _on_done(turn_id) -> None:
     turn = Turn.objects.select_related("chat_session", "canopy_session").filter(pk=turn_id).first()
-    child = turn and (turn.chat_session or turn.canopy_session)
+    child = turn and turn.home_session
     if child is not None and child.ownership == ownership.MANAGED:
         tell_idle(child, turn)
 

@@ -69,7 +69,7 @@ def _reply(child, text, index=1):
 
 def _end(capture, turn, status=Turn.DONE, *, reply_landed=True):
     """End `turn`. `reply_landed`: the runner's note is what the session last said."""
-    child = turn.chat_session or turn.canopy_session
+    child = turn.home_session
     last = child.messages.filter(role=Message.ASSISTANT).order_by("-turn_index").first()
     note = last.plaintext if reply_landed and last else "the closing words"
     with capture(execute=True):

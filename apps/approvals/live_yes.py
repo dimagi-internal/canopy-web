@@ -105,7 +105,7 @@ def stop(request_id: int, person) -> ApprovalRequest:
         by = control.person_name(person)
         if turn is not None:
             dispatch_approval.withdraw(turn)
-            session = turn.canopy_session or turn.chat_session
+            session = turn.home_session
             if session is None or not control.stop_session(session, by=by, user=person):
                 if turn.status in Turn.NON_TERMINAL:
                     harness.cancel_turn(turn, by=by)
