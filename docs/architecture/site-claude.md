@@ -42,6 +42,8 @@ To answer calls some other way, replace `model_calls.answer`; nothing before it 
   cleared when the site's signing keys or Signing keys URL change, and read on every call.
 - **Agents come first.** A runner answers at most `SITE_CALLS_MAX` of these at once (0 turns it off there),
   beside its turns. The plan's usage itself is shared: nothing holds a part of it back for agents.
+- **Counted as usage.** Each answered call also writes a `UsageRecord` for the site ([analytics.md](analytics.md) § Usage
+  and metering).
 - **Logged without content.** One `SiteClaudeCall` row per call offered to a runner: site, model, tokens,
   outcome. The request waits in the cache for `OFFER_SECONDS` at most, and on the runner in a private
   temporary folder until the call ends.

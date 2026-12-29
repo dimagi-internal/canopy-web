@@ -2,6 +2,14 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.57.0 — 2026-12-29
+
+**A site can read what its visitors spent, to meter or charge them.**
+
+- `canopy_sdk.host.usage`: `usage_summary` (totals, days, and the spend per person, agent, model, day or conversation) and
+  `usage_records` (every record as it changes). Signed with the site's own key; only its own visitors are returned.
+- `canopy_sdk.usage` is the wire, for a site that is not Python.
+
 ## 0.56.0 — 2026-12-27
 
 **A product can send its own automatic mail.**
