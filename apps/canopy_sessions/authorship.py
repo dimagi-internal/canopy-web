@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import re
 
+from apps.harness import initiator as who
+
 _MARKER = re.compile(
     r'^\[canopy from="(?P<name>(?:[^"\\]|\\.)*)" '
     r'(?:user=(?P<user>\d+)|contact=(?P<contact>\d+)) '
@@ -128,10 +130,16 @@ _CHAT_ORIGINS = frozenset({"canopy_web_chat", "slack", "ace_web", "site_message"
 _SEND_KEY_PREFIX = "chat:"
 
 
+def is_automatic(turn) -> bool:
+    """No person wrote this turn's words: canopy started it (`initiator.system`), or an agent's
+    session or canopy wrote them on a turn that runs for a person (`initiator.WRITTEN_BY`). Its
+    `initiator_user` is who the work is accountable to, never who said it."""
+    return (getattr(turn, "initiator_kind", "") or "") == who.SYSTEM or who.written_by(turn) is not None
+
+
 def is_canopys(turn) -> bool:
-    """Canopy itself sent this (`initiator.system`: a child session's news, a report
-    back). Its `initiator_user` is who the work is accountable to, never who said it."""
-    return (getattr(turn, "initiator_kind", "") or "") == "system"
+    """Automatic, and canopy's own words (a child session's news, a schedule), not an agent's report."""
+    return is_automatic(turn) and who.written_by(turn) in (None, who.BY_CANOPY)
 
 
 #: Who a line canopy sent is from, where a list of sends names one.
@@ -143,8 +151,18 @@ def canopy_said(message) -> bool:
     return bool(getattr(message, "source_turn_id", None)) and not message.author and not message.typed
 
 
+def automatic_name(author) -> str:
+    """How a line an agent's session wrote is signed, from its stored author ("" for a person's):
+    such an author names no person (`author_of`)."""
+    if not isinstance(author, dict) or not author.get("name"):
+        return ""
+    if author.get("user_id") is not None or author.get("contact_id") is not None:
+        return ""
+    return f"{author['name']} (automatic)"
+
+
 def is_chat_send(turn) -> bool:
-    """A line sent through the chat: a person's own, or canopy's (`is_canopys`).
+    """A line sent through the chat: a person's own, or an automatic one (`is_automatic`).
     The only kind of turn whose line is matched to its transcript row, and the only
     kind the queued list shows."""
     if not turn.chat_session_id:
@@ -160,9 +178,10 @@ def is_chat_send(turn) -> bool:
 
 
 def author_of(turn) -> dict | None:
-    """The person who said a turn's line, in the marker's own shape — or None."""
-    if is_canopys(turn):
-        return None
+    """Who said a turn's line: the person, in the marker's own shape; the agent whose session wrote
+    it, `{"name", "agent"}` with no person's id; or None (canopy's own, or nobody known)."""
+    if is_automatic(turn):
+        return None if is_canopys(turn) else who.written_by(turn)
     if turn.initiator_user_id:
         return {"name": " ".join(_display_name(turn.initiator_user).split()),
                 "user_id": turn.initiator_user_id}

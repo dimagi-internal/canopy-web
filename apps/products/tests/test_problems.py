@@ -756,3 +756,80 @@ def test_the_turn_is_told_how_to_read_the_logs_and_whether_it_must_ask(world, se
     report(world, problem(file="shop/orders/pay.py"))
     asks = turns().last().prompt
     assert "canopy aws request --role labs-read" in asks and "with no approval" not in asks
+
+
+# ---- after a deploy: what is wrong since it ----------------------------------------
+
+
+OLD, NEW = "a" * 40, "b" * 40
+
+
+def _since(user, release, **kw):
+    return as_user(user).get("/api/products/shop/problems", {"since_release": release, **kw})
+
+
+def test_what_is_new_since_a_release_and_what_went_on_happening(world):
+    start = timezone.now() - dt.timedelta(hours=3)
+    hour = dt.timedelta(hours=1)
+    report(world, problem(function="over_before"), problem(function="goes_on", at=start), release=OLD, now=start)
+    # The first report of a release holds what went wrong in the minutes before it.
+    report(world, problem(function="made_by_it", at=start + hour - dt.timedelta(minutes=3)),
+           problem(function="goes_on", at=start + hour), release=NEW, now=start + hour)
+    fixed = ProductProblem.objects.get(function="made_by_it")
+    _decide(fixed, "fixed")                                     # a status hides nothing here
+    got = _since(world["login"], NEW).json()
+    assert [(p["function"], p["new_since_release"]) for p in got["problems"]] == [("made_by_it", True), ("goes_on", False)]
+    assert (got["since"]["release"], got["since"]["new"], got["since"]["seen"]) == (NEW, 1, 2)
+    assert dt.datetime.fromisoformat(got["since"]["first_heard_at"]) == start + hour
+    assert _since(world["login"], NEW[:9]).json()["problems"] == got["problems"]     # a short commit id will do
+    plain = as_user(world["login"]).get("/api/products/shop/problems").json()
+    assert plain["since"] is None and {p["new_since_release"] for p in plain["problems"]} == {None}
+
+
+def test_a_clean_release_answers_clean_and_one_not_heard_from_never_does(world):
+    report(world, problem(), release=OLD, now=timezone.now() - dt.timedelta(hours=1))
+    r = _since(world["viewer"], NEW)
+    assert r.status_code == 409 and r.json()["error"] == "release_not_heard"
+    assert OLD in r.json()["detail"] and "five minutes" in r.json()["detail"]
+    report(world, release=NEW)
+    got = _since(world["viewer"], NEW).json()
+    assert (got["problems"], got["since"]["new"], got["state"]) == ([], 0, "reporting")
+    assert got["since"]["running"] is True and _since(world["viewer"], OLD).json()["since"]["running"] is False
+
+
+def test_a_release_only_an_installed_copy_has_is_not_called_running(world):
+    report(world, release=OLD)
+    report(world, release=NEW, source="installed")
+    assert _since(world["viewer"], NEW).json()["since"]["running"] is False
+
+
+@pytest.mark.parametrize("release", ["b", "bbbbbb", "%", "zz" * 40])
+def test_a_release_named_too_loosely_is_not_guessed(world, release):
+    report(world, release=NEW)
+    assert _since(world["viewer"], release).status_code in (409, 422)
+
+
+def test_two_releases_that_start_the_same_are_not_mixed_up(world):
+    report(world, release="abcdef0" + "1" * 33)
+    report(world, release="abcdef0" + "2" * 33)
+    assert _since(world["viewer"], "abcdef0").status_code == 409
+
+
+def test_a_late_error_of_the_release_before_is_not_new(world):
+    """Two releases run side by side while one replaces the other, and a report comes minutes after what it tells."""
+    start, minute = timezone.now() - dt.timedelta(hours=2), dt.timedelta(minutes=1)
+    newest = "c" * 40
+    for release, function, after in ((OLD, "", 0), (NEW, "", 1), (OLD, "old_ones", 5), (NEW, "new_ones", 6),
+                                     (newest, "newest_ones", 9), ("", "unsaid", 10)):
+        at = start + after * minute
+        report(world, *([problem(function=function, at=at)] if function else []), release=release, now=at)
+    got = _since(world["login"], NEW).json()
+    assert {p["function"]: p["new_since_release"] for p in got["problems"]} == {
+        "old_ones": False, "new_ones": True, "newest_ones": True, "unsaid": True}
+    assert (got["since"]["new"], got["since"]["seen"]) == (3, 4)
+
+
+def test_what_happened_since_a_release_is_only_for_who_may_read_the_product(world):
+    report(world, problem(), release=NEW)
+    other = User.objects.create(username="other", email="other@x.org")
+    assert _since(other, NEW).status_code == 404

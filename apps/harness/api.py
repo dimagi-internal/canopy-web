@@ -28,7 +28,7 @@ from .models import (
     RunnerDrill,
     Turn,
 )
-from .runner_queries import runner_or_404, runner_read_q
+from .runner_queries import ADMINISTER, CHECK, runner_or_404, runner_read_q, runner_refusal
 from .schedule_services import serialize_schedule
 from .schemas import (
     DrillIn,
@@ -103,10 +103,9 @@ def runner_admin_or_404(request: HttpRequest, runner_id: uuid.UUID) -> Runner:
         .filter(pk=runner_id)
         .first()
     )
-    # 404 rather than 403, matching runner_or_404: the harness must not leak
-    # which runners exist to someone who may not act on them.
+    # A runner their list does not show is a 404: the harness never confirms it exists.
     if runner is None or not harness_runners.can_administer_runner(request.user, runner):
-        raise HttpError(404, "runner not found")
+        raise runner_refusal(request, runner_id, ADMINISTER)
     return runner
 
 
@@ -116,7 +115,7 @@ def _checkable_runner_or_404(request: HttpRequest, runner_id: uuid.UUID) -> Runn
     runner = (Runner.objects.exclude(status=Runner.RETIRED)
               .filter(runner_read_q(request)).filter(pk=runner_id).first())
     if runner is None or not fleet_admins.may_check(request.user, runner):
-        raise HttpError(404, "runner not found")
+        raise runner_refusal(request, runner_id, CHECK)
     return runner
 
 
@@ -154,7 +153,7 @@ def turn_content_or_404(request: HttpRequest, turn_id: uuid.UUID) -> Turn:
         if (turn.chat_session_id and not turn_access.can_read_turn_log(request.user, turn)
                 and not turn_access.is_agents_own_chat(request.user, turn)):
             raise HttpError(404, "turn not found")
-        raise HttpError(403, turn_access.refusal_reason(request.user, turn))
+        raise HttpError(403, turn_access.refusal_reason(request, turn))
     return turn
 
 
@@ -478,14 +477,14 @@ def list_runner_drills(request: HttpRequest, runner_id: uuid.UUID):
     # granted read them (the same tier that STARTS drills), and so does a
     # workspace admin of the runner's tenant (`permissions.LOGS_READ`). It used
     # to be the owner alone, so nobody operating the fleet could see why a box
-    # was failing its drills. A plain member/viewer gets the no-leak 404.
+    # was failing its drills. A plain member/viewer is told who may.
     runner = (Runner.objects.exclude(status=Runner.RETIRED)
               .filter(runner_read_q(request)).filter(pk=runner_id).first())
     if runner is None or not (
         fleet_admins.may_check(request.user, runner)
         or (runner.workspace_id and perms.can(request.user, runner.workspace_id, perms.LOGS_READ))
     ):
-        raise HttpError(404, "runner not found")
+        raise runner_refusal(request, runner_id, CHECK)
     return list(runner.drills.select_related("agent"))
 
 

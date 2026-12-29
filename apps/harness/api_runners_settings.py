@@ -103,7 +103,7 @@ def set_runner_private(request: HttpRequest, runner_id: uuid.UUID, payload: Runn
     # takes, which is the owner's to say.
     from apps.events import audit
 
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     if runner.owner_id != request.user.pk:
         raise HttpError(404, "only the runner's owner can make it private")
     before = {"private": runner.private}

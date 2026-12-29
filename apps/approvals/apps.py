@@ -26,7 +26,7 @@ class ApprovalsConfig(AppConfig):
 
 
 def _backstop() -> None:
-    from . import delivery, services  # noqa: PLC0415 — models are not importable at module load
+    from . import act_as_news, delivery, services  # noqa: PLC0415 — models are not importable at module load
     from .kinds import fleet_new_key  # noqa: PLC0415 — as above
 
     try:
@@ -35,3 +35,4 @@ def _backstop() -> None:
         logger.exception("approvals: could not ask about fleets' new keys")
     delivery.deliver_missed()
     services.expire_due()
+    act_as_news.tell_due()

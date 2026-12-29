@@ -101,6 +101,7 @@ class TurnIn(OwnershipFields, ClosingFields):
     # ("build and deploy the labs data-space fixes"). Accepted only from an agent's login inside
     # a running turn that person started, verified, whose own yes approves this agent's outbound
     # (owner, admin, or a `write` line not manual-only); else 403 (`harness.dispatch_approval`).
+    # The canopy tools (MCP) cannot carry one: `canopy agent dispatch --approved` can.
     # The turn then records who approved, in which turn, the scope and when; its brief and caller
     # envelope say so; it runs `auto` when they may grant it, unless `turn_mode` asks manual; and
     # the parent session lists it.
@@ -122,6 +123,12 @@ class InitiatorOnBehalfOut(Schema):
     turn: str = ""
 
 
+class WrittenByOut(Schema):
+    name: str
+    #: The agent's slug, when an agent's session wrote it.
+    agent: str | None = None
+
+
 class InitiatorOut(Schema):
     """Who asked for this turn, and how that was established."""
 
@@ -130,6 +137,9 @@ class InitiatorOut(Schema):
     assurance: str
     user: InitiatorPersonOut | None = None
     contact: InitiatorPersonOut | None = None
+    # Who WROTE the turn's words when it was not `user`, for whom it runs: the agent whose session
+    # reported back here, or canopy. Its line is automatic, never read as the person's own words.
+    written_by: WrittenByOut | None = None
     agent: str | None = None
     # The user is an AGENT'S OWN LOGIN (its slug), not a person; `self` when it is
     # this turn's own agent — the agent started this turn itself (e.g. testing).

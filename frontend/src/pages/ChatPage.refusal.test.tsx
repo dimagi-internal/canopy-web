@@ -89,6 +89,34 @@ afterEach(() => {
 
 const page = () => renderWithRouter(<ChatPage />, { at: '/ide/s1', path: '/ide/:id' })
 
+describe('the composer of a chat in a Slack thread', () => {
+  const slack = { channel: 'C1', channel_name: 'support', is_dm: false, thread_ts: '1.2', shared: false, url: '', app_url: '' }
+
+  it('says, by the message box, that each reply posts to the thread, and nothing in any other chat', async () => {
+    getSessionContext.mockResolvedValue(partial({ session_context: {}, withheld: '' }))
+    getSession.mockResolvedValue({ ...SESSION, slack })
+    page()
+    expect((await screen.findByTestId('slack-reply-note')).textContent).toBe(
+      'Each reply the agent writes here is also posted to its Slack thread (#support).')
+    cleanup()
+    forgetAll()
+    getSession.mockResolvedValue(SESSION)
+    page()
+    expect(await screen.findByTestId('chat-panel')).toBeTruthy()
+    await waitFor(() => expect(getSession).toHaveBeenCalledTimes(2))
+    expect(screen.queryByTestId('slack-reply-note')).toBeNull()
+  })
+
+  it('is not shown where what you type starts a chat of your own', async () => {
+    getSession.mockResolvedValue({ ...SESSION, slack })
+    getSessionContext.mockResolvedValue(partial({ session_context: {}, withheld: '',
+      turn_context: { access: 'refused', refusal: { ...REFUSAL, code: 'caller_conversation' } } }))
+    page()
+    await waitFor(() => expect(panelProps.sendAs).toBeTruthy())
+    expect(screen.queryByTestId('slack-reply-note')).toBeNull()
+  })
+})
+
 describe('the composer before you type', () => {
   it('refused: says why, how to fix it and who can, above the input, and holds the send', async () => {
     getSessionContext.mockResolvedValue(partial({ session_context: {}, withheld: '',

@@ -8,8 +8,9 @@ import tarfile
 import pytest
 
 from apps.agents.models import AgentAdmin, AgentDefinitionRevision
+from apps.approvals import services as approvals
 from apps.harness import claim, turn_close
-from apps.harness.models import Turn
+from apps.harness.models import Runner, Turn
 from tests.fixtures.accounts import stepped_up as _browser
 from tests.fixtures.stored_agents import SLUG, _draft, _post, _runner_client
 
@@ -185,3 +186,64 @@ def test_only_a_box_that_says_so_takes_it_and_only_it_reads_the_draft(w, agent, 
     assert _browser(w["owner"]).get(url).status_code == 404
     _end(turn, Turn.DONE)
     assert box.client.get(url).status_code == 404
+
+
+def _approved(w):
+    """The agent's own draft, approved by its owner."""
+    req = _draft(_browser(w["bot"])).json()["approval_id"]
+    return approvals.decide(req, w["owner"], "approve", stepped_up=True)
+
+
+def test_an_approval_where_no_runner_can_leaves_a_draft_until_its_tests_pass(w, agent, no_checker):
+    req = _approved(w)
+    assert (req.status, req.result["status"]) == ("done", "draft")
+    agent.refresh_from_db()
+    check = _rev().publish_check
+    assert agent.live_revision.number == 1 and check["status"] == "running"
+    assert "No machine" in check["note"]
+    turn = Turn.objects.get(pk=check["turn"])
+    assert turn.status == Turn.QUEUED
+    Runner.objects.filter(owner=w["owner"]).update(capabilities=CAPS)      # a machine that can comes along
+    assert claim.claim_next_turn(Runner.objects.get(owner=w["owner"])).pk == turn.pk
+    _end(turn, Turn.DONE)
+    agent.refresh_from_db()
+    assert (agent.live_revision.number, agent.live_revision.publish_check["status"]) == (2, "passed")
+    assert agent.live_revision.published_by == w["owner"]
+
+
+def test_an_approved_draft_whose_waiting_tests_fail_stays_a_draft(w, agent, no_checker):
+    _approved(w)
+    _end(Turn.objects.get(pk=_rev().publish_check["turn"]), Turn.FAILED, "assert 1 == 2")
+    agent.refresh_from_db()
+    assert agent.live_revision.number == 1 and _rev().publish_check["status"] == "failed"
+
+
+@pytest.mark.parametrize("how", ["skip_checks", "tested"])
+def test_a_draft_waiting_for_a_machine_can_still_be_published_the_recorded_ways(w, agent, no_checker, how):
+    _approved(w)
+    turn = Turn.objects.get(pk=_rev().publish_check["turn"])
+    owner = _browser(w["owner"])
+    assert _publish(owner).json()["error"] == "no_checker"      # what makes the CLI run them itself
+    assert _rev().publish_check["status"] == "running"
+    body = {"skip_checks": True} if how == "skip_checks" else {"tested": _rev().root_sha256}
+    got = _publish(owner, **body).json()
+    assert (got["status"], got["check"]["status"]) == (
+        "published", "skipped" if how == "skip_checks" else "passed")
+    turn.refresh_from_db()
+    assert turn.status == Turn.CANCELLED                        # nobody waits for a machine any more
+
+
+def test_discarding_a_draft_that_waits_for_a_machine_ends_the_wait(w, agent, no_checker):
+    _approved(w)
+    turn = Turn.objects.get(pk=_rev().publish_check["turn"])
+    assert _post(_browser(w["owner"]), f"/api/agents/{SLUG}/definition/revisions/2/discard", {}).status_code == 200
+    turn.refresh_from_db()
+    assert turn.status == Turn.CANCELLED
+
+
+def test_the_approval_says_an_untested_draft_waits(w, agent, no_checker):
+    from apps.approvals.models import ApprovalRequest
+
+    req = ApprovalRequest.objects.get(pk=_draft(_browser(w["bot"])).json()["approval_id"])
+    plan = "\n".join(req.plan)
+    assert "stays a draft" in plan and "without them" not in plan

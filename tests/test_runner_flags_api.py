@@ -82,8 +82,8 @@ def test_a_runner_admin_may_declare_it(admin_client, runner):
     assert _put(admin_client, runner, ["sensitive_data"]).status_code == 200
 
 
-def test_someone_who_cannot_administer_gets_404(stranger_client, runner):
-    assert _put(stranger_client, runner, ["sensitive_data"]).status_code == 404
+def test_someone_who_cannot_administer_is_refused(stranger_client, runner):
+    assert _put(stranger_client, runner, ["sensitive_data"]).status_code == 403
     assert not RunnerFlag.objects.exists()
 
 

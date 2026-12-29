@@ -101,7 +101,7 @@ def grant_runner_admin(request: HttpRequest, runner_id: uuid.UUID, payload: Runn
     them mint more administrators makes the grant self-propagating, and then the
     explicit list stops being a list of people the owner actually trusted.
     """
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     user = User.objects.filter(email__iexact=payload.email.strip()).first()
     if user is None:
         # No leak either way: the caller already owns this runner, and "no such
@@ -122,7 +122,7 @@ def grant_runner_admin(request: HttpRequest, runner_id: uuid.UUID, payload: Runn
                summary="Revoke administration (owner only)")
 @gate("runner", setting=True)
 def revoke_runner_admin(request: HttpRequest, runner_id: uuid.UUID, user_id: int):
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     user = User.objects.filter(pk=user_id).first()
     if user is None or not harness_runners.revoke_runner_admin(runner, user):
         raise HttpError(404, "no such grant on this runner")

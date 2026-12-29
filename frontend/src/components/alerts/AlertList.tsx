@@ -43,6 +43,7 @@ export const KIND_LABEL: Record<string, string> = {
   agents_out_of_usage: 'Stuck',
   agent_cant_run: 'Agent setup',
   agent_token_expiring: 'Agent setup',
+  google_sign_in_missing: 'Agent setup',
   skill_catalog_empty: 'Agent setup',
   trigger_stopped: 'Agent setup',
   mailbox_waiting: 'Mail waiting',

@@ -21,6 +21,7 @@ from apps.passkeys import stepup
 from . import device_key_notify, device_keys, sole_holdings
 from .device_key_out import agents_key_opens, key_out, zk_agents_to_vouch_for, zk_agents_waiting_on
 from .models import Runner, RunnerAdmin, RunnerDeviceKey, RunnerFleet
+from .runner_queries import ADMINISTER, runner_refusal
 from .runners import can_administer_runner, may_trust_device_keys, set_runner_machine
 from .schemas import (
     RunnerDeviceKeyCreatedOut,
@@ -33,9 +34,9 @@ router = Router(auth=session_auth, tags=["harness"])
 
 def _administered_runner_or_404(request: HttpRequest, runner_id) -> Runner:
     runner = Runner.objects.exclude(status=Runner.RETIRED).filter(pk=runner_id).first()
-    # 404, not 403, like the rest of the harness: do not confirm a runner exists.
+    # Never confirm that a runner their list does not show exists.
     if runner is None or not can_administer_runner(request.user, runner):
-        raise HttpError(404, "runner not found")
+        raise runner_refusal(request, runner_id, ADMINISTER)
     return runner
 
 

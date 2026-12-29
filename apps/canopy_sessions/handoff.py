@@ -40,6 +40,7 @@ clear, which is the one thing a sensitive conversation promises it does not.
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import hashlib
 import logging
@@ -133,7 +134,8 @@ def _initiator_fields(initiator) -> dict | None:
     if initiator is None:
         return None
     return {"kind": initiator.kind, "via": initiator.via, "assurance": initiator.assurance,
-            "user_id": getattr(initiator.user, "pk", None), "agent_slug": initiator.agent_slug}
+            "user_id": getattr(initiator.user, "pk", None), "agent_slug": initiator.agent_slug,
+            "written_by": initiator.written_by}
 
 
 def _initiator_from(fields: dict | None, user):
@@ -143,7 +145,12 @@ def _initiator_from(fields: dict | None, user):
               if fields.get("user_id") else None)
     return who.Initiator(fields.get("kind") or who.UNKNOWN, fields.get("via") or "transfer",
                          fields.get("assurance") or "", user=person,
-                         agent_slug=fields.get("agent_slug") or "")
+                         agent_slug=fields.get("agent_slug") or "", written_by=fields.get("written_by") or None)
+
+
+def _canopys(initiator) -> who.Initiator:
+    """`initiator`, for a turn whose words canopy wrote: nothing in it is that person's yes."""
+    return dataclasses.replace(initiator, written_by=initiator.written_by or who.BY_CANOPY)
 
 
 def begin(*, session: Session, binding: RunnerBinding, source, target, brief: str, user,
@@ -412,6 +419,8 @@ def _speaker(m) -> str:
         return "Agent"
     if authorship.canopy_said(m):
         return authorship.CANOPY["name"]
+    if name := authorship.automatic_name(m.author):
+        return name
     flags = transcript_read.record_flags(m)
     if flags and not m.author and not transcript_read.typed_by_flags(flags):
         return "Automatic message"
@@ -764,8 +773,9 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                 turn = None
         if turn is None:
             turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", origin_ref,
+                           # canopy's words, whatever brief they carry
                            enqueued_by=h.requested_by,
-                           initiator=_initiator_from(h.initiator, h.requested_by))
+                           initiator=_canopys(_initiator_from(h.initiator, h.requested_by)))
         h.turn, h.settled_at, h.resume_planned, h.quiet = turn, timezone.now(), resume, False
         if captured:
             h.restore_status = SessionHandoff.PENDING
@@ -1247,7 +1257,7 @@ def fetch_late_clones() -> int:
                     session=session, origin=_origin(session), prompt=LATE_CLONES_PROMPT, idempotency_key=key,
                     origin_ref={"thread_key": session.runner_binding.thread_key or str(session.id),
                                 "chat_session_id": str(session.id)},
-                    enqueued_by=h.requested_by, initiator=_initiator_from(h.initiator, h.requested_by),
+                    enqueued_by=h.requested_by, initiator=_canopys(_initiator_from(h.initiator, h.requested_by)),
                     parent={"session": session})
                 if opened:
                     services._merge_metadata(session, {OPENED_FOR_CLONES_KEY: str(turn.pk)})
@@ -1330,7 +1340,7 @@ def restore_late(h: SessionHandoff, *, user, initiator=None, retried_by=None, re
                     "chat_session_id": str(session.id),
                     "handoff": {"id": str(h.id), "resume": False}},
         enqueued_by=user, pinned_runner=binding.runner,
-        initiator=placement._initiator(initiator, user, "transfer"),
+        initiator=_canopys(placement._initiator(initiator, user, "transfer")),
         parent={"session": session},
     )
     # Who asked for it: the turn runs as `user`, which for a retry by a box's

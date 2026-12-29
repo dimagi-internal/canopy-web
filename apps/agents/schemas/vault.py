@@ -721,10 +721,17 @@ class SecretRequestIn(StrictModel):
     name: str = Field(max_length=200)
     #: One line for the person answering: why the agent needs it.
     reason: str = Field(default="", max_length=300)
+    used_for: str = Field(max_length=500, description=(
+        "What the value will be used for, exactly: which service, which calls, reading or changing what. "
+        "Shown on the card."))
+    also_opens: str = Field(max_length=500, description=(
+        "What else this value opens beyond that use: every account, project or action its holder could reach, and "
+        "why a narrower one will not do. Look it up where the value is made; write \"nothing else\" only when that "
+        "is so. Shown on the card."))
 
 
 class SecretRequestOut(StrictModel):
-    """A request carries NO value — a name, a reason and a status."""
+    """A request carries NO value — a name, a reason, what it is for, what else it opens, and a status."""
 
     id: str
     #: The same id, under the name the chat's seal card is found by.
@@ -732,6 +739,9 @@ class SecretRequestOut(StrictModel):
     agent: str
     name: str
     reason: str = ""
+    #: What the agent said the value is for, and what else it opens. Blank on a request made before both were asked.
+    used_for: str = ""
+    also_opens: str = ""
     #: open | fulfilled | cancelled | expired
     status: str
     #: Whether the agent holds any value for `name` now.

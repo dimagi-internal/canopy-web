@@ -13,11 +13,12 @@ so it carries the trigger (whose posture it keeps) and never the `schedule_id`.
 """
 from __future__ import annotations
 
+import dataclasses
+
 from apps.agents import turn_context
 from apps.common import redact
-from apps.harness import initiator as who
+from apps.harness import repeat, triggers
 from apps.harness import services as harness_services
-from apps.harness import triggers
 from apps.harness.models import Turn
 
 from .models import RunnerBinding, Session
@@ -187,10 +188,12 @@ def went_on_before(turn: Turn | None) -> bool:
 
 def as_run(turn: Turn) -> tuple[dict, dict]:
     """(`origin_ref` keys, `enqueue_turn` arguments) that make a new turn work for
-    whoever `turn` worked for."""
+    whoever `turn` worked for, held to all it was held to (`repeat.again`). Its words are canopy's."""
+    initiator, held = repeat.again(turn, canopys_words=True)
     was = turn.origin_ref or {}
     ref = {k: was[k] for k in ("agent_task", "on_behalf_of", "trigger_id", "trigger_name",
                                "trigger_kind") if was.get(k)}
+    ref.update(held)
     if was.get("schedule_id") and not ref.get("trigger_id"):
         ref.update(trigger_id=was["schedule_id"], trigger_name=was.get("schedule_name", ""),
                    trigger_kind=triggers.CRON)
@@ -199,10 +202,7 @@ def as_run(turn: Turn) -> tuple[dict, dict]:
     return ref, {
         "continues": turn, "enqueued_by": turn.enqueued_by,
         "capability": turn_context.requested_of(turn),
-        "initiator": who.Initiator(
-            turn.initiator_kind or who.UNKNOWN, turn.initiator_via or "transfer",
-            turn.initiator_assurance, user=turn.initiator_user, contact=turn.initiator_contact,
-            agent_slug=turn.initiator_agent),
+        "initiator": dataclasses.replace(initiator, via=initiator.via or "transfer"),
     }
 
 

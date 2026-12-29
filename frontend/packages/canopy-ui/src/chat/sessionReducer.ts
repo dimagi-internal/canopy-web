@@ -727,6 +727,13 @@ export function markSendFailed(prev: SessionState, clientId: string, detail: str
   return updateSend(prev, clientId, { status: "error", error_detail: detail });
 }
 
+/** A send still pending, waiting for canopy to answer again: `why` shows under its words. */
+export function markSendHeld(prev: SessionState, clientId: string, why: string): SessionState {
+  const row = prev.messages.find((m) => m.content?.client_id === clientId);
+  if (!row || row.status !== "pending" || row.error_detail === why) return prev;
+  return updateSend(prev, clientId, { error_detail: why });
+}
+
 /** Your own sends the snapshot does not hold yet, carried across it.
  *
  *  A snapshot REPLACES the message list, and in a transcript-sourced session

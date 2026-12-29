@@ -4,7 +4,8 @@
 whatever is said after it: the agent closing its turn with a summary is not an answer, so that
 summary (canopy relays it, `lineage_api._relay_closeout`, or the agent sends it as `final`) does not
 count as finished work, and nothing canopy runs by itself closes the session (`reaper.reap`,
-`runner_leave`). It ends when somebody writes in the session (`answers`), when the agent reports
+`runner_leave`). It ends when somebody writes in the session, when the person approves what
+it asked them for and canopy says so there (`_spoken`), when the agent reports
 the decision (`decided`), or when a person or the agent managing it closes it.
 
 It cannot wait unseen: the parent hears it at once, and it is on the list of the person behind the
@@ -14,7 +15,9 @@ from __future__ import annotations
 
 from django.db.models import Exists, OuterRef, Q
 
+from apps.harness import act_as
 from apps.harness import initiator as who
+from apps.harness.models import Turn
 
 from . import staleness
 
@@ -23,11 +26,16 @@ _MOVES = ("transfer:", "handoff-restore:", "late-clones:")
 
 
 def _spoken(turns):
-    """Of `turns`, those somebody sent: not canopy's own news, nor the turns of a move."""
+    """Of `turns`, those somebody sent: not canopy's own news, an agent's report, nor the turns of a move. The
+    message that a person approved what the session asked them for (`act_as.NEWS_OF`) is their answer, unless it was
+    called off before it ran."""
     moves = Q()
     for key in _MOVES:
         moves |= Q(idempotency_key__startswith=key)
-    return turns.exclude(initiator_kind=who.SYSTEM).exclude(moves)
+    approved = Q(origin_ref__has_key=act_as.NEWS_OF)
+    called_off = approved & Q(status=Turn.CANCELLED, claimed_at__isnull=True)
+    return (turns.exclude(initiator_kind=who.SYSTEM).exclude(Q(origin_ref__has_key=who.WRITTEN_BY) & ~approved)
+            .exclude(called_off).exclude(moves))
 
 
 def unanswered_q() -> Q:

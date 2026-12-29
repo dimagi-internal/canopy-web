@@ -5,7 +5,7 @@ import type { Message, SessionState, TypingVisibility, WsEvent } from "./protoco
 import { prependHistory } from "./history";
 import { REDUCER_EVENTS, sessionReducer } from "./sessionReducer";
 import { useDraftSync } from "./useDraftSync";
-import { newClientId, useSendReceipts, type RefusedSend } from "./useSendReceipts";
+import { newClientId, useSendReceipts, type Post, type RefusedSend } from "./useSendReceipts";
 import { jittered } from "../jitter";
 
 export { newClientId };
@@ -101,15 +101,18 @@ export interface UseSessionSocketOptions {
    * the one it already showed, so the sender's own send rendered a second time
    * as an unowned "queued" placeholder.
    */
-  sendOverHttp?: (text: string, clientId: string) => Promise<unknown>;
+  sendOverHttp?: Post;
   /**
    * The HTTP route for a USER's send, used only when a socket send gets no
    * receipt (see `SEND_RECEIPT_TIMEOUT_MS`). Must pass `clientId` through as the
    * send's `client_id`: the server derives the turn's idempotency key from it,
-   * so a socket frame that did arrive late and this resend make ONE turn.
+   * so a socket frame that did arrive late and this resend make ONE turn. Reject with
+   * `fetch`'s own TypeError, or an error carrying the HTTP `status`: a send that found
+   * canopy away (502, 503, 504) is kept and tried again, any other answer is final.
+   * Pass `signal` to `fetch`: it aborts when a try got no answer in time or the message was taken back.
    * Without it a send on a dead socket is marked "not sent" instead.
    */
-  resendOverHttp?: (text: string, clientId: string) => Promise<unknown>;
+  resendOverHttp?: Post;
   /**
    * Keep the composer's draft in this browser: never mirror keystrokes to the server
    * (`draft.update`), even with others present. For a conversation whose words the
@@ -159,6 +162,9 @@ export interface UseSessionSocketResult {
   /** Withdraw one of your own queued sends (a `QueuedMessage.turn_id`). Its row
    *  leaves the screen at once; the server's `session.queued` confirms it. */
   unqueueChat: (turnId: string) => void;
+  /** Take back a message of yours that is kept until canopy answers (`Message.status`
+   *  "pending" with an `error_detail`), by its `content.client_id`: it is not sent. */
+  takeBackChat: (clientId: string) => void;
   updateDraft: (body: string) => void;
   /** @deprecated ignored since 0.13 — everyone has their own draft now, so
    *  there is no lock left to take over. Kept as a no-op so a host still
@@ -306,6 +312,7 @@ export function useSessionSocket({
   const receipts = useSendReceipts({
     send,
     setState,
+    stateRef,
     setAwaitingReply,
     setLastError,
     resendOverHttp: resendRef,
@@ -583,6 +590,14 @@ export function useSessionSocket({
     [send],
   );
 
+  // Taken back here, but an earlier try had reached canopy: withdraw it from the queue too.
+  const { takenBackRef } = receipts;
+  useEffect(() => {
+    for (const q of state.queued ?? []) {
+      if (q.client_id && takenBackRef.current.delete(q.client_id)) unqueueChat(q.turn_id);
+    }
+  }, [state.queued, takenBackRef, unqueueChat]);
+
   // @deprecated no-op: everyone has their own draft, so there is no lock to
   // take over. The server accepts and ignores `draft.take_over` too.
   const takeOverDraft = useCallback(() => undefined, []);
@@ -633,6 +648,7 @@ export function useSessionSocket({
     sendChat: sendOverHttp ? receipts.sendChatOverHttp : receipts.sendChat,
     stopChat,
     unqueueChat,
+    takeBackChat: receipts.takeBack,
     updateDraft: sendOverHttp ? drafts.updateLocalDraft : drafts.updateDraft,
     takeOverDraft,
     discardDraft: drafts.discardDraft,

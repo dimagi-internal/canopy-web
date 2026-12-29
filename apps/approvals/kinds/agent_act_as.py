@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import uuid
 
+from django.db import transaction
+
+from apps.approvals import act_as_news
 from apps.common.schemas import StrictModel
 from apps.harness import act_as
 from apps.harness.models import ActAsGrant
@@ -54,7 +57,7 @@ class AgentActAs(Kind):
     needs = "the person it would act as, with a passkey touch made for this request"
     does = ("Lets the agent use canopy as you, within your own access, for 30 minutes from your passkey touch "
             "and only while its turn or conversation lasts; read-only or read + write, as you choose. It never "
-            "reaches your tokens, passkeys, vaults, memory settings or these permissions. A request bound to "
+            f"reaches {'; '.join(act_as.NEVER_REACHES)}. A request bound to "
             "named actions does only those; adding new credentials to the asking agent's own vault is the "
             "one such action that reaches a vault, and it never changes an existing one.")
     step_up = True
@@ -74,7 +77,8 @@ class AgentActAs(Kind):
             plan=[f"{name} may use canopy as you, within your own access: {_ASKED.get(grant.requested_scope, '')}",
                   "For 30 minutes from your passkey touch, never extended, and only while its turn or "
                   "conversation with you lasts",
-                  "It can never touch your tokens, passkeys, vaults, memory settings or these permissions",
+                  f"It can never reach, whatever you choose: {'; '.join(act_as.NEVER_REACHES)}. If the work needs one "
+                  "of these, decline: approving will not make it possible",
                   "Everything it does is recorded as " + act_as.attribution(grant),
                   "You can stop it at any time (Settings → Act as you)"],
             scopes=[f"agent:{grant.agent.slug}"] if grant.agent_id else [f"session:{grant.login_session_id}"])
@@ -139,6 +143,7 @@ class AgentActAs(Kind):
             grant = act_as.approve(grant, user, choice)
         except act_as.Refused as exc:
             raise ExecError(str(exc)) from exc
+        transaction.on_commit(lambda: act_as_news.tell_safely(grant.pk))
         return {"request": str(grant.pk), "agent": act_as.actor(grant), "scope": grant.scope,
                 "expires_at": grant.expires_at.isoformat()}
 

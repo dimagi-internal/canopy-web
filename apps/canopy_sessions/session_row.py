@@ -6,12 +6,15 @@ import uuid
 
 from django.db.models import Prefetch, prefetch_related_objects
 
+from django.contrib.auth import get_user_model
+
 from apps.agents import app_entries
 from apps.agents.models import Agent
 from apps.common import redact
-from apps.harness import claim_payload, clis, machine_names, provenance, sensitivity, whose_machine
+from apps.harness import claim_payload, clis, initiator, machine_names, provenance, sensitivity, whose_machine
 from apps.harness import runner_requirements as rr
 from apps.harness.models import Runner, RunnerFleet
+from apps.tokens import kinds
 
 from . import (
     access,
@@ -19,6 +22,7 @@ from . import (
     channel_bindings,
     control,
     feed,
+    ownership,
     serializers,
     session_state,
     staleness,
@@ -377,6 +381,7 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         "started_by_name": _started_by_name(session),
         "started_by_you": (session._started_by_you if hasattr(session, "_started_by_you")
                            else viewer is not None and session.pk in access.started_by_you_among(viewer, [session])),
+        "started_by_you_is_about": getattr(viewer, "email", "") or "",
         "runner_requirements": sorted(rr.requirements_of_session(session)),
         "last_reply": last_reply,
         "agent_spoke_last": agent_spoke_last,
@@ -434,6 +439,63 @@ def _brain_scrubbed(session, row: dict, viewer) -> dict:
         if key in row:
             row[key] = ""
     return row
+
+
+def started_by(session: Session, first_turn) -> dict:
+    """`StartedByOut`: who started `session`. Whoever created it, else the asker of the first turn that drove it
+    (what canopy recorded, as the info read's turn rows show it)."""
+    asked = initiator.describe(first_turn) if first_turn is not None else {}
+    by = session.created_by
+    if by is None and asked.get("kind") == initiator.SYSTEM:
+        return _pressed(first_turn, asked)
+    # An agent signed in as a person (an act-as permission, a conversation's caller token) is the one who did it.
+    as_person = by or (first_turn.initiator_user if first_turn is not None and not session.contact_id else None)
+    if as_person is not None and (name := _acting_agent(session.provenance if by is not None else first_turn.provenance,
+                                                        None if by is not None else first_turn)) is not None:
+        return {"kind": "agent", "name": name, "for_name": control.person_name(as_person)}
+    if by is None and not session.contact_id and first_turn is not None:
+        by = first_turn.initiator_user
+    agent = ownership.agent_of_login(by)
+    if agent is not None or (by is None and asked.get("agent")):
+        behind = (asked.get("on_behalf_of") or {}).get("user") or {}
+        return {"kind": "agent", "name": agent.name if agent is not None else asked["agent"],
+                "for_name": behind.get("name", "")}
+    if by is not None:
+        return {"kind": "person", "name": control.person_name(by)}
+    if session.contact_id or asked.get("kind") == initiator.CONTACT:
+        return {"kind": "visitor", "name": "a visitor"}
+    return {}
+
+
+def _acting_agent(provenance_: dict | None, turn=None) -> str | None:
+    """The agent whose login signed in as a person to make what `provenance_` records, by name; None when the person
+    did it. "" when it was an agent the record does not name: a chat with none in it, or a `turn` whose record this
+    reader is not given (`turn_access.redact`), where how it was asked still says a person did not."""
+    cred = (provenance_ or {}).get("credential") or {}
+    kind = kinds.KINDS.get(cred.get("type"))
+    if kind is None or not kind.speaks_for_a_turn:
+        how = kinds.KINDS.get(turn.initiator_assurance) if turn is not None else None
+        return "" if how is not None and how.speaks_for_a_turn else None
+    agent = ownership.turn_agent(provenance.resolve_turn(cred.get("turn_id")))
+    if agent is None and cred.get("acting_agent"):
+        agent = Agent.objects.filter(slug=cred["acting_agent"]).first()
+    return agent.name if agent is not None else cred.get("acting_agent") or ""
+
+
+def _pressed(turn, asked: dict) -> dict:
+    """Who started what canopy's scheduler ran: whoever pressed Run now, else canopy. `clicked_by` is in the turn's
+    record, so a reader it is hidden from (`turn_access.redact`) is told what the schedule itself says."""
+    set_up_by = (asked.get("user") or {}).get("name", "")
+    prov = turn.provenance or {}
+    pressed = prov.get("clicked_by") or ""
+    user = get_user_model().objects.filter(email__iexact=pressed).first() if pressed else None
+    agent = ownership.agent_of_login(user)
+    name = agent.name if agent is not None else _acting_agent(prov) if user is not None else None
+    if name is not None:
+        return {"kind": "agent", "name": name, "for_name": set_up_by if agent is not None else control.person_name(user)}
+    if user is not None:
+        return {"kind": "person", "name": control.person_name(user)}
+    return {"kind": "canopy", "for_name": set_up_by}
 
 
 def _started_by_name(session: Session) -> str:

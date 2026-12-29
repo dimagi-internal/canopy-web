@@ -181,11 +181,13 @@ def _out(w, cap, subject_type, subject, **kw):
 
 def _ids(u, ws=None, **params):
     """The outputs `u` (a person, or a ready client) lists: unpinned (one organisation), or pinned to `ws` (one of
-    several: a list never mixes)."""
+    several: a list never mixes). An agent that could see none is told so (403): it lists nothing."""
     qs = "&".join(f"{k}={v}" for k, v in params.items())
     base = f"/api/w/{ws}/brain/outputs/" if ws else "/api/brain/outputs/"
     c = u if isinstance(u, Client) else client(u)
-    return {o["id"] for o in c.get(f"{base}?{qs}").json()}
+    r = c.get(f"{base}?{qs}")
+    return set() if r.status_code == 403 and "may not read learning's findings" in r.json()["title"] else {
+        o["id"] for o in r.json()}
 
 
 def _coach(w, *also):

@@ -31,7 +31,7 @@ from apps.harness.models import Turn
 from apps.tokens import kinds
 from apps.workspaces import permissions as perms
 
-from . import facts, lineage
+from . import facts, lineage, participants
 from . import person as person_mod
 from .models import BRAIN_RUN_KEY
 
@@ -158,6 +158,43 @@ def _agent(request) -> tuple[Actor | None, str]:
     return Actor(user=user, person=accountable, agent=agent, turn=turn), ""
 
 
+def nobody_answers(what: str) -> ProblemError:
+    """The refusal for an agent's own turn that no person answers for: what it may not do, and who can start one
+    that may. It names no person."""
+    return ProblemError(403, f"No person answers for this turn, so it may not {what}", type_=TYPE_FORBIDDEN,
+                        detail=f"an agent may {what} only in a turn a person answers for: one a workspace "
+                               "owner or admin asked for, or a schedule they set up. A turn the agent started "
+                               "itself answers to no one; ask that person to start it")
+
+
+def reading_refusal(user, acting: Actor | None, why: str, slugs) -> ProblemError | None:
+    """Why the agent behind a request can see no finding in `slugs` (`why`: `resolve`'s), or None when it manages
+    learning there, or is no agent. It names no person."""
+    what = "read learning's findings"
+    if why == "brain_run":
+        return ProblemError(403, "A learning run does not read findings", type_=TYPE_FORBIDDEN,
+                            detail="a learning run's own turn learns from the sessions it is given: what it may know "
+                                   "of earlier findings is in its `open_findings` (who_is_asking, `brain_run`)")
+    if why == "no_accountable_person":
+        return nobody_answers(what)
+    if acting is None:
+        if not participants.is_agent_login(user):
+            return None
+        return ProblemError(403, f"This login may not {what}", type_=TYPE_FORBIDDEN,
+                            detail=f"an agent may {what} only from inside its running turn, with the login canopy "
+                                   "issued for that turn: a stored token, or a turn that has ended, may not. Ask from "
+                                   "a turn a workspace owner or admin asked for")
+    if acting.managed(slugs):
+        return None
+    lacking = (f"{acting.agent.slug}'s own login is" if not _managed(acting.user, set(slugs))
+               else "the person this turn answers to is")
+    return ProblemError(403, f"This turn may not {what}", type_=TYPE_FORBIDDEN,
+                        detail=f"an agent may {what} where both its own login and the person its turn answers to are "
+                               f"an owner or admin of the workspace; here {lacking} not, and "
+                               "nothing here is open to it as a coach or a project's reader. An owner or admin can "
+                               "start the turn themselves, or change the role")
+
+
 def of(request) -> Actor:
     """The actor behind `request`, else a 403. A learning run's own turn is told so, and so is an agent in its own turn
     that no person answers for (it can only be told what to change, never who); anyone else is told nothing."""
@@ -168,11 +205,7 @@ def of(request) -> Actor:
                                detail="a learning run's own turn cannot change what it reads, its budget, its targets "
                                       "or its findings, or run itself")
         if why == "no_accountable_person":
-            raise ProblemError(403, "No person answers for this turn, so it may not manage learning",
-                               type_=TYPE_FORBIDDEN,
-                               detail="an agent manages learning only in a turn a person answers for: one a workspace "
-                                      "owner or admin asked for, or a schedule they set up. A turn the agent started "
-                                      "itself answers to no one; ask that person to start it")
+            raise nobody_answers("manage learning")
         raise ProblemError(403, "Only a person as themselves, or an admin agent in its own turn, may do this",
                            type_=TYPE_FORBIDDEN)
     return actor

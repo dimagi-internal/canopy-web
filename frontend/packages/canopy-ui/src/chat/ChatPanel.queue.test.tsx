@@ -44,6 +44,14 @@ describe("a send waiting in the queue", () => {
   });
 });
 
+it("names an agent's waiting report as automatic, not as somebody's line", () => {
+  render(<Panel onUnqueue={vi.fn()} state={makeState({
+    queued: [queued("t1", "", "REPORT BACK: done", { author: { name: "Hal", agent: "hal" } })],
+  })} />);
+  expect(screen.getByTestId("queued-row").textContent).toContain("Hal (automatic)");
+  expect(screen.queryByTestId("queued-cancel")).toBeNull();
+});
+
 describe("cancelling a queued send", () => {
   it("offers Cancel on my own queued line and withdraws that turn", () => {
     const onUnqueue = vi.fn();

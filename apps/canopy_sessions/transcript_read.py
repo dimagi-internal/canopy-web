@@ -113,7 +113,7 @@ def program_prompts(session: Session) -> set[str]:
     not all of it was typed by a person: a scheduled turn (`/hal:turn`), an
     email turn, an MCP/API caller or a transfer preamble lands there too. The
     turns that drove the session say which: a chat send (`authorship.
-    is_chat_send`) is a person, unless canopy sent it (`authorship.is_canopys`);
+    is_chat_send`) is a person, unless nobody typed it (`authorship.is_automatic`);
     every other turn on the session — a chat-bound
     one, or an agent turn the runner opened this session for (same agent and
     `session_key`, the `with_driving_turn` rule) — is a program, and its prompt
@@ -131,10 +131,10 @@ def program_prompts(session: Session) -> set[str]:
     )
     out = set()
     for t in turns:
-        if not t.prompt or (authorship.is_chat_send(t) and not authorship.is_canopys(t)):
+        if not t.prompt or (authorship.is_chat_send(t) and not authorship.is_automatic(t)):
             continue
         out.add(_normalized_prompt(t.prompt))
-        if authorship.is_canopys(t):
+        if authorship.is_automatic(t):
             # A laptop types it without its line breaks (`transcript_ingest._squash`).
             out.add(transcript_ingest._squash(_normalized_prompt(t.prompt)))
         # A move that planned to resume carries the prompt for a box that could not
@@ -315,7 +315,8 @@ def is_human_input(message, program: set[str], injected: InjectedPrompts | None 
        tool call carried, a skill/command body, and — last resort — the text
        shapes of a compaction summary, peer message or auto-continue.
 
-    Either way a row attributed to a person (`author`) is theirs, and one whose
+    Either way a row attributed to a person (`author`) is theirs, one attributed to an agent's
+    session (`authorship.automatic_name`) is nobody's typing, and one whose
     text is a program's prompt (a scheduled/email turn, an API caller) is not.
     """
     if getattr(message, "role", None) != Message.USER:
@@ -329,8 +330,9 @@ def is_human_input(message, program: set[str], injected: InjectedPrompts | None 
             return False
     elif injected is not None and injected.injected(message):
         return False
-    if getattr(message, "author", None):
-        return True
+    author = getattr(message, "author", None)
+    if author:
+        return not authorship.automatic_name(author)
     said = _normalized_prompt(text)
     return said not in program and transcript_ingest._squash(said) not in program
 
@@ -774,6 +776,8 @@ def _author(author) -> dict | None:
     for key in ("user_id", "contact_id"):
         if author.get(key) is not None:
             return {key: author[key], "name": author.get("name") or ""}
+    if authorship.automatic_name(author):     # an agent's session wrote it (`authorship.author_of`)
+        return {k: author[k] for k in ("name", "agent") if author.get(k)}
     return None
 
 

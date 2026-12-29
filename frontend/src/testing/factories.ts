@@ -56,7 +56,7 @@ export function makeSession(over: Partial<ChatSession> = {}): ChatSession {
     runner_host: '', runner_owner_name: '', runner_signed_out: false, held_why: '', runner_model: '', runner_reported: false,
     runner_requirements: [], session_key: '', cli: '', transferring: false, can_transfer: true,
     waiting_on_you: false, close_error: '', notify_every_completion: false, sensitive: false,
-    started_by_name: '', started_by_you: true, last_reply: '', agent_spoke_last: false,
+    started_by_name: '', started_by_you: true, started_by_you_is_about: 'jj@dimagi.com', last_reply: '', agent_spoke_last: false,
     turn_mode: 'manual', turn_origin: '', feed_status: '', handback: '', close_when_finished: null, prompt_blocked: false,
     provenance: {}, parent_task: '', parent_claude_session: '', relation: '',
     ownership: '', handoff_reason: '', reap_state: '', activity: {},

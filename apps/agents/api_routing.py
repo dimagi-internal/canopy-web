@@ -41,7 +41,7 @@ from apps.harness.routing import (
 from apps.harness.runner_queries import runner_read_q
 from apps.harness.schemas import RoutableSource
 
-from . import services
+from . import google_sign_in, services
 from .access import Standings
 from .gates import (
     agent_for_read,
@@ -211,11 +211,13 @@ def _runner_rows(agent, rows) -> list[AgentRunnerOut]:
     tenants = runner_tenant_slugs_of(runners)
     standings = Standings({r.owner for r in runners if r.owner_id}, [agent])
     prime_machine_runners(runners)
+    warned = google_sign_in.warnings(agent, runners)
     return [
         AgentRunnerOut(
             runner_id=r.pk, runner_name=r.name, kind=r.kind, rank=rank,
             online=r.live_status == r.ONLINE, ready=r.ready, enabled=enabled,
             cannot_run=why_cannot_run(r, agent, tenants=tenants[r.pk], standings=standings),
+            warning=warned.get(r.pk, ""),
         )
         # source="" ONLY (the caller's filter): this is the DEFAULT ordered list. A source
         # rule lives in the same table and would otherwise render as a phantom chip.
@@ -442,10 +444,11 @@ def list_agent_runner_rules(request: HttpRequest, slug: str) -> list[AgentRunner
     ):
         queued[(t.origin, actor_of(t))] += 1
 
-    rows = (
+    rows = list(
         RunnerAssignment.objects.filter(agent=agent).exclude(source="")
         .select_related("runner").order_by("source", "actor", "rank")
     )
+    warned = google_sign_in.warnings(agent, [row.runner for row in rows])
     return [
         AgentRunnerRuleOut(
             source=row.source,
@@ -463,6 +466,7 @@ def list_agent_runner_rules(request: HttpRequest, slug: str) -> list[AgentRunner
             # Every row of a rule repeats its RULE's count: the parked queue belongs
             # to the rule, not to one runner in it.
             queued_count=queued.get((row.source, row.actor), 0),
+            warning=warned.get(row.runner_id, ""),
         )
         for row in rows
     ]
@@ -688,7 +692,7 @@ def list_agent_actor_routes(request: HttpRequest, slug: str) -> list[AgentActorR
                 runners=[
                     AgentActorRouteRunnerOut(
                         runner_id=r.runner_id, runner_name=r.runner_name,
-                        online=r.online, enabled=r.enabled,
+                        online=r.online, enabled=r.enabled, warning=r.warning,
                     )
                     for r in rows
                 ],

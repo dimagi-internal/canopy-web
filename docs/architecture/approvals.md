@@ -22,7 +22,7 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   read that session (`cards.session_url`).
 - **The conversation that asked hears the outcome** (`asker.py`): one canopy message, which starts its next
   turn, for a yes, a no, a failure, an expiry or a supersession. Never for a withdrawal, in an archived
-  session, or for a kind with `Kind.tells_asker` false (`agent.act_as`, whose asking turn reads the answer). New keys
+  session, or for a kind with `Kind.tells_asker` false: `agent.act_as` says only a yes, in its own turn (`act_as_news.py`). New keys
   for an approved AWS role are told the same way, only when the last ones had already run out.
 - **The authority is the approver's own.** Each kind's `may_approve(user, params, described)` is the
   same rule the real route enforces, and `execute` runs as the approver. The person a request is

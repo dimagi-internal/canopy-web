@@ -106,6 +106,7 @@ export function AgentRouting({
             ready: f?.ready ?? existing?.ready ?? false,
             enabled: true,
             queued_count: existing?.queued_count ?? 0,
+            warning: existing?.warning ?? '',
           } as AgentRunnerRuleOut
         }),
       ),

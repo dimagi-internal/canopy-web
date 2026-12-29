@@ -37,6 +37,9 @@ def agrees(classes, cls: str) -> bool:
     named = set(classes or ())
     return cls in named or any(c in named for c in IMPLIED_BY.get(cls, ()))
 
+#: What a run, a target or an output is about.
+SUBJECT_TYPES = ("person", "project", "group", "agent", "system")
+
 
 def person_id(subject_type: str, subject: str) -> int | None:
     """The user id a (`subject_type`, `subject`) pair is about, or None: not about a person, or not a user id."""

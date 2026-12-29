@@ -2313,6 +2313,32 @@ def test_the_heartbeat_reports_the_mailboxes_the_probe_could_read(cloud_runner, 
     assert cloud_runner._heartbeat_body([])["mailboxes_readable"] == ["hal@dimagi-ai.com"]
 
 
+@pytest.mark.parametrize("says,named", [
+    ("No auth for gmail", True), ('oauth2: "invalid_grant" "Token has been expired or revoked."', True),
+    ("dial tcp: no such host", False), ("gog gmail search timed out", False)])
+def test_the_heartbeat_names_a_mailbox_whose_sign_in_was_refused_until_it_reads(cloud_runner, tmp_path, monkeypatch, says, named):
+    """canopy-web gives a box no email of a mailbox it names here; one it merely failed to reach it does not name."""
+    _gog_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
+    monkeypatch.setattr(cloud_runner, "health_report", lambda: {})
+    for state in ("_GOG_CLIENT_LIVE", "_MAILBOX_READABLE", "_MAILBOX_REFUSED"):
+        monkeypatch.setattr(cloud_runner, state, {})
+    boxes = {"hal": {"account": "Hal@dimagi-ai.com", "client": "canopy"}}
+
+    def probe(account, client):
+        raise RuntimeError(says)
+
+    said = lambda: cloud_runner._heartbeat_body([]).get("mailboxes_unreadable")  # noqa: E731
+    cloud_runner._resolve_mailbox_clients(boxes, probe)
+    assert said() == (["hal@dimagi-ai.com"] if named else None)
+    refused = dict(cloud_runner._MAILBOX_REFUSED)
+    cloud_runner._MAILBOX_REFUSED.update({a: at - 3 * cloud_runner.INBOX_POLL_SECONDS - 1 for a, at in refused.items()})
+    assert said() is None, "not looked at for three polls: nothing is known"
+    cloud_runner._MAILBOX_REFUSED.update(refused)
+    cloud_runner._resolve_mailbox_clients(boxes, lambda account, client: None)
+    assert said() is None
+
+
 
 def test_a_browser_minted_mailbox_is_read_under_canopy_web(cloud_runner, tmp_path, monkeypatch):
     """canopy-web's "Connect Google mailbox" button can only mint under

@@ -301,7 +301,7 @@ def delete_attachment(request: HttpRequest, attachment_id: uuid.UUID):
             request.user, attachment.session):
         raise HttpError(404, "attachment not found")
     if not access.can_write(request.user, attachment.session):
-        raise HttpError(403, refusals.cannot_write_message(attachment.session))
+        raise HttpError(403, refusals.cannot_write_message(attachment.session, request.user))
     if attachment.message_id is not None or (attachment.sensitive and attachment.sent_at is not None):
         raise HttpError(409, "this attachment has already been sent")
     if attachment_storage.is_configured():

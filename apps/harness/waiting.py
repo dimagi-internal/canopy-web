@@ -139,6 +139,10 @@ def _parked_phrase(reach, names: str) -> str:
     return said
 
 
+def _and(*said: str) -> str:
+    return " ".join(s if s.endswith(".") else f"{s}." for s in said if s)
+
+
 def explain(turn: Turn, now: datetime | None = None) -> str:
     """One plain sentence (or two) on what a QUEUED turn is waiting for."""
     now = now or timezone.now()
@@ -157,12 +161,12 @@ def explain(turn: Turn, now: datetime | None = None) -> str:
         targets = [turn.pinned_runner] if turn.pinned_runner_id else list(reach.runners)
         return " ".join(_runner_phrase(r, turn, now) for r in targets)
     if reach.kind == claim.OFFLINE:
-        return f"No runner that could take it is online (candidates: {names})."
+        return _and(f"No runner that could take it is online (candidates: {names}).", reach.reason)
     if reach.kind == claim.PARKED:
-        return _parked_phrase(reach, names)
+        return _and(_parked_phrase(reach, names), reach.reason)
     if reach.kind == claim.SIGNED_OUT:
         return f"Runners are online but {reach.cli or 'the agent CLI'} is signed out on all of them ({names})."
-    return reach.reason or "No runner is set up that could ever take it; the agent's routing needs fixing."
+    return _and(reach.reason) or "No runner is set up that could ever take it; the agent's routing needs fixing."
 
 
 def note_waiting_turns(now: datetime | None = None) -> int:

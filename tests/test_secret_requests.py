@@ -85,11 +85,14 @@ def f(client):
     return x
 
 
-def _ask(f, name="GITHUB_TOKEN", token=None, session=True):
+USE = {"used_for": "push fixes to its own repo", "also_opens": "every repo the account can write"}
+
+
+def _ask(f, name="GITHUB_TOKEN", token=None, session=True, **said):
     headers = bearer_headers(token or f.bot_pat)
     if session:
         headers["HTTP_X_CANOPY_PARENT_SESSION"] = str(f.session.pk)
-    return Client().post(f"{BASE}/secret-requests", data={"name": name, "reason": "push to its repo"},
+    return Client().post(f"{BASE}/secret-requests", data={"name": name, "reason": "push to its repo", **USE, **said},
                          content_type="application/json", **headers)
 
 
@@ -110,6 +113,53 @@ def _fulfil(f, rid, value_zk, token=None, kv=0, client=None):
         return client.put(f"{BASE}/secret-requests/{rid}/value", data=body, content_type="application/json")
     return Client().put(f"{BASE}/secret-requests/{rid}/value", data=body, content_type="application/json",
                         **bearer_headers(token or f.sam_pat))
+
+
+# ---- what the value is for, and what else it opens ------------------------------------
+
+@pytest.mark.parametrize("missing", ["used_for", "also_opens"])
+def test_a_request_that_does_not_say_what_the_value_opens_is_refused(f, missing):
+    headers = {**bearer_headers(f.bot_pat), "HTTP_X_CANOPY_PARENT_SESSION": str(f.session.pk)}
+    left_out = {"name": "GITHUB_TOKEN", "reason": "push", **{k: v for k, v in USE.items() if k != missing}}
+    res = Client().post(f"{BASE}/secret-requests", data=left_out, content_type="application/json", **headers)
+    assert res.status_code == 422 and missing in res.content.decode(), res.content
+    for blank in ("", "   ", " - ", "..."):
+        res = _ask(f, **{missing: blank})
+        assert res.status_code == 422 and missing in res.json()["detail"], (blank, res.content)
+    assert not AgentSecretRequest.objects.exists()
+
+
+def test_what_the_value_is_for_and_what_else_it_opens_are_recorded_and_shown(f):
+    asked = _ask(f, also_opens=" nothing else ").json()
+    want = ("push fixes to its own repo", "nothing else")
+    assert (asked["used_for"], asked["also_opens"]) == want
+    req = AgentSecretRequest.objects.get(pk=asked["id"])
+    assert (req.used_for, req.also_opens) == want
+    card = Client().get(f"{BASE}/secret-requests/{req.pk}", **bearer_headers(f.sam_pat)).json()    # the chat's card
+    assert (card["used_for"], card["also_opens"]) == want
+    [tab] = f.client.get(f"{BASE}/secret-requests").json()                                         # the Security tab
+    assert (tab["used_for"], tab["also_opens"]) == want
+
+
+def test_asking_again_in_other_words_never_leaves_the_old_words_on_the_card(f):
+    first = _ask(f, also_opens="nothing else").json()
+    assert _ask(f, also_opens="nothing else").json()["id"] == first["id"]
+    second = _ask(f).json()                                   # it found out the value opens more
+    assert second["id"] != first["id"] and second["also_opens"] == USE["also_opens"]
+    old = AgentSecretRequest.objects.get(pk=first["id"])
+    assert (old.status, old.also_opens) == ("cancelled", "nothing else")          # what was shown stays on record
+    res = _fulfil(f, first["id"], _seal(f))
+    assert res.status_code == 409, res.content
+    assert [r["id"] for r in f.client.get(f"{BASE}/secret-requests").json()] == [second["id"]]
+
+
+@pytest.mark.guard
+def test_the_request_tool_requires_both():
+    from apps.api.api import api
+
+    schema = api.get_openapi_schema()["components"]["schemas"]["SecretRequestIn"]
+    assert {"used_for", "also_opens"} <= set(schema["required"])
+    assert all(schema["properties"][k].get("description") for k in ("used_for", "also_opens"))
 
 
 # ---- §7 endorsements: the reference and the server agree ------------------------------
@@ -202,7 +252,7 @@ def test_asking_is_declared_names_only_and_agent_or_admin_only(f):
 def test_a_session_header_naming_another_agents_chat_is_ignored(f):
     other = Agent.objects.create(slug="other", name="Other", workspace=f.ws, owner=f.jj)
     foreign = Session.objects.create(workspace=f.ws, agent=other, created_by=f.jj, origin=Session.ORIGIN_WEB)
-    res = Client().post(f"{BASE}/secret-requests", data={"name": "GITHUB_TOKEN"}, content_type="application/json",
+    res = Client().post(f"{BASE}/secret-requests", data={"name": "GITHUB_TOKEN", **USE}, content_type="application/json",
                         HTTP_X_CANOPY_PARENT_SESSION=str(foreign.pk), **bearer_headers(f.bot_pat))
     assert res.status_code == 200 and res.json()["session_id"] is None
 

@@ -1103,6 +1103,8 @@ def _heartbeat_body(active_turn_ids: list[str], **extra) -> dict:
     readable = mailboxes_readable()
     if readable is not None:
         body["mailboxes_readable"] = readable
+        if refused := [a for a, at in list(_MAILBOX_REFUSED.items()) if time.time() - at <= 3 * INBOX_POLL_SECONDS]:
+            body["mailboxes_unreadable"] = sorted(refused)
     unprepared = agents_unprepared()
     if unprepared is not None:
         body["agents_unprepared"] = unprepared
@@ -12826,6 +12828,9 @@ def _rider_prompt(turn: dict) -> str:
     person = ini.get("user") or ini.get("contact") or {}
     who = " ".join(x for x in (person.get("name") or "",
                                f"<{person['email']}>" if person.get("email") else "") if x)
+    # Not that person's words, though the turn runs for them: an agent's report, or canopy's own news.
+    if by := (ini.get("written_by") or {}).get("name") or ("Canopy" if ini.get("kind") == "system" else ""):
+        who = f"{' '.join(str(by).split())} (automatic: no person wrote it)"
     who = who or str(ini.get("agent") or "") or "someone in this conversation"
     return (f"[canopy] A message from {who}, sent into this conversation while you were "
             f"working. Take it into account now:\n\n{turn.get('prompt', '')}"
@@ -15879,6 +15884,8 @@ _GOG_CLIENT_LIVE: dict = {}
 #: until the first probe, which is what lets the heartbeat say "unknown" (omit
 #: the field) rather than "reads nothing" before the box has looked.
 _MAILBOX_READABLE: dict = {}
+#: address -> when Google last refused every sign-in tried for it: canopy-web gives this box none of its email.
+_MAILBOX_REFUSED: dict = {}
 
 
 def mailboxes_readable() -> list | None:
@@ -15964,22 +15971,27 @@ def _resolve_mailbox_clients(boxes: dict, probe) -> dict:
         declared = (box.get("client") or "").strip()
         live = _GOG_CLIENT_LIVE.get(account)
         if not live:
-            tried = _candidate_gog_clients(account, declared, slug)
+            tried, errors = _candidate_gog_clients(account, declared, slug), []
             for client in tried:
                 try:
                     probe(account, client)
-                except Exception:  # noqa: BLE001 — this candidate cannot open it
+                except Exception as exc:  # noqa: BLE001 — this candidate cannot open it
+                    errors.append(exc)
                     continue
                 live = client
                 _GOG_CLIENT_LIVE[account] = client
                 _MAILBOX_READABLE[account] = True
+                _MAILBOX_REFUSED.pop(account.lower(), None)
                 if client != declared:
                     _log(f"inbox {slug}: token for {account} lives under client "
                          f"{client!r}, config declares {declared!r} — reading "
                          f"with {client!r}")
                 break
             if not live:
+                from canopy_runner.inbox import sign_in_refused  # noqa: PLC0415
                 _MAILBOX_READABLE[account] = False
+                if sign_in_refused(errors):
+                    _MAILBOX_REFUSED[account.lower()] = time.time()
                 _log(f"inbox {slug}: no gog client can read {account} "
                      f"(tried: {', '.join(tried) or 'none'})")
                 continue

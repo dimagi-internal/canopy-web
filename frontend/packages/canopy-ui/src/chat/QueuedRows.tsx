@@ -1,5 +1,5 @@
 import type { QueuedMessage } from "./protocol";
-import { isMine } from "./identity";
+import { isMine, programName } from "./identity";
 import { authorColor } from "./personColor";
 
 /** Sends that have not reached the agent yet, in send order, for everyone.
@@ -43,7 +43,7 @@ export function QueuedRows({
                   !mine && q.author ? authorColor(q.author).text : "text-foreground"
                 }`}
               >
-                {mine ? "You" : q.author?.name ?? "Someone"}
+                {mine ? "You" : q.author ? `${q.author.name}${programName(q.author) ? " (automatic)" : ""}` : "Someone"}
               </span>
               <span data-testid="queued-state">{queuedLabel(q.state)}</span>
               {mine && q.state === "queued" && onEdit && editableTurnId === q.turn_id && (

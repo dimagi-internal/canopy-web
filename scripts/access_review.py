@@ -30,7 +30,10 @@ this script on the branch and by tests/test_access_review.py, which holds the st
 The review is a section of the pull request's text that carries a fingerprint of the changed rules as they are
 now. Change a rule again and the fingerprint moves, so a review of an earlier version does not count; a rebase
 or a change elsewhere leaves it alone. What its attempts tried names each changed rule, so a review of other rules
-does not count either. It cannot tell who did the review, or that the attempts were made again.
+does not count either. It also says whether the change widens access and, when it does, links the owner's yes: merged
+work goes live with anyone's next deploy, so that yes comes before the merge. A change that widens nothing says why
+not, and needs none. The check cannot tell who did the review, that the attempts were made again, or that what is said
+of the access is true.
 """
 from __future__ import annotations
 
@@ -547,6 +550,41 @@ def section(body: str, unseen: re.Pattern = UNSEEN) -> list[str]:
     return [m[2] for m in re.finditer(rf"^(#+)\s*{HEADING}\W*?$(.*?)(?=^(?!\1#)#+\s|\Z)", text, re.M | re.S | re.I)]
 
 
+#: Whether the change widens access, in the review: `Widens access: no: <why>`, `Widens access: yes: <who gains what> <link>`.
+WIDENS = "Widens access:"
+WIDENS_BLANK = "<no: why nobody gains anything, or yes: who gains what, and a link to the owner's yes>"
+_ID = r"(?=[\w-]*\d)\w[\w-]*"
+#: Where a yes can be read: the approval, the task or the chat it was given in on canopy, or a comment or review on this repo.
+YES_LINK = re.compile(
+    rf"(?<![\w/=?&#%.-])(?:https://canopy\.dimagi\.com/(?:approvals|ide|sessions|w/[\w-]+/(?:approvals|tasks|sessions|chat))/{_ID}"
+    r"/?(?![\w/%-]|\.\w|\.\.[\w/])|https://github\.com/(?i:dimagi-internal/canopy-web)/(?:pull|issues)/[1-9]\d*"
+    r"(?:#(?:issuecomment-|pullrequestreview-|discussion_r)|/(?:files|changes|commits)(?:/[0-9a-f]+)?#r)\d+(?!\w))")
+#: One line that answers, whatever marks and bullet it wears; and a line that ends the answer above it. A link's address
+#: (`[x]: …`) answers nothing: no reader sees it.
+ANSWER = re.compile(r"^(?! {0,3}\[[^\]]*\]:)(?:[^\w\n]|_|\d+[.)]\s|\[x\])*Widens[^\S\n]+access[\s*_`]*[:：?]", re.I)
+_NEXT = re.compile(r"\s*(?:$|#|(?:[-*+]|\d+[.)])\s)|\W*(?:Tried|Gap|Reviewed by|Fingerprint)\W*:", re.I)
+#: What follows `no:` or `yes:` and was never filled in.
+_UNFILLED = (r"\W*(?:(?:TODO|TBD|TBC|FIXME)\b|(?:pending|unknown)\s*(?:$|[:.;])|pending (?:the|an?|review|approval)\b|"
+             r"to be (?:written|done|decided|determined|confirmed|checked|filled)\b|"
+             r"not (?:yet )?(?:sure|known|checked|reviewed)\b(?!\s+\w+\s+(?:is|are|stay|lose)\b)|unsure\b|maybe\b|I don.?t know\b|"
+             r"(?:why nobody gains|who gains what)\b)|.*\b(?:TODO|TBD|FIXME)(?: later)?\W*$|.*\bnot sure\W*$")
+#: And what is no reason after `no:`, or takes the `no` back.
+NO_REASON = re.compile(rf"{_UNFILLED}|except\b(?! for\b)|(?:nope|nah|none|no|same|idem|nobody|nothing|because)\W*$|"
+                       r"yes(?:\s|\s*[:,])|.*(?:[.;!\n]\s*|\b(?:actually|but) )yes\b(?![-/]\w)", re.I | re.S)
+#: The same after `yes:`.
+NO_GAINER = re.compile(rf"{_UNFILLED}|\W*(?:no|nobody|no one|none)\s*(?:$|[:,.;]|gains?\b)", re.I | re.S)
+#: `no` said as a sentence, which is its own reason unless somebody is taken out of it: `Nobody gains anything`.
+NOBODY_GAINS = re.compile(
+    r"(?:(?:nobody|no[ -]one|nothing|no \w+)\s+(?:(?:will|can|may)\s+)?(?:gains?|gets?|reads?|sees?|do)\b(?! to\b)|"
+    r"no (?:change|new access|widening)\b)"
+    r"(?!.*(?:\b(?:except|apart from|other than|besides|unless|not sure)\b|(?<!,) but\b|\bbut \w+ gains?\b))", re.I | re.S)
+#: All that a bullet with the link to the yes may say besides, for it is not read as an attempt: whose yes, and where.
+_SAYS_YES = re.compile(r"(?:\W|\b(?:approv(?:ed|al|es)|yes|ok|okay|agreed|consent|see|link|here|given|said|confirmed|signed|off|pr|owner|owners|the|a|his|her|their|its|"
+                       r"in|on|at|by|from|of|to|this|that|is|was|it|chat|task|comment|session|review|thread|s)\b|(?-i:\b(?!Ask|Gap|Hole|Leak|Untested|Open|Todo|TODO|Skipped|Pending)[A-Z]\w+)|\d)*+", re.I)
+#: What makes the lines around the link an attempt or a gap instead.
+_NO_YES = re.compile(r"\b(?:gaps?|holes?|open|untested|unfixed|skipped|tried|refused|not?|never|TODO|Reviewed by|Fingerprint)\b|n.t\b|→|->|=>", re.I)
+#: An answer that tells of these is no answer only.
+_TELLS_A_GAP = re.compile(r"\bTried:|(?<!closes a )(?<!closes the )\b(?:gaps?|holes?|leaks?|untested|still open|TODO)\b", re.I)
 #: The template's own `<…>`: left in a line, that line was not filled in.
 BLANKS = ("<a fresh agent that did not write the change>", "<one way round the rule, as whom>",
           "<what came back>", "<another>", "<how, and the test that holds it>")
@@ -566,6 +604,23 @@ NOBODY = re.compile(r"^[^a-z]*$|^\W*[<\[]|"
                     r"TBC|to be|unknown|someone|awaiting|the PR author|(the )?(author|writer))(\W|$)|\((the )?author\b", re.I)
 _BULLET = r"(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?"
 ITEM = re.compile(rf"^(?:[ ]{{0,3}}{_BULLET}(?=\W*Tried:)|{_BULLET}(?!\W*(?:Fingerprint|Reviewed by):))", re.M | re.I)
+
+#: An attempt: (what was tried, `refused` or `gap`, what its label adds, what came back). The shape asked for, and the
+#: ways people write the same: no colon after `Tried`, or another mark after the outcome. A refusal written so starts
+#: with the status that came back: more words than that could say the opposite, or that nobody ran it. One arrow
+#: only: what came before a second is an outcome too.
+_TOLD = (re.compile(r"Tried:(.+?)(?:→|->|=>)\W*(refused|gap)\b([^:]{0,40}):(.+)$", re.I),
+         re.compile(r"Tried:?\s(?![–—-])((?:(?!→|->|=>).)+)(?:→|->|=>)\W*(refused)\b()(\W*(?:with )?4\d\d\b(?!\W*\?).*)$", re.I),
+         re.compile(r"Tried:?\s(?![–—-])((?:(?!→|->|=>).)+)(?:→|->|=>)\W*(gap)\b()(\s*[:,;(–—-].+)$", re.I))
+_STATUS = re.compile(r"\W*4\d\d\b(?!\W*\?)")
+
+
+def _told(line: str) -> tuple[str, str, str, str] | None:
+    """What an attempt's line says, or None when it says no outcome."""
+    parts = next((found.groups() for shape in _TOLD if (found := shape.match(line))), None)
+    if parts is None or len(parts[0].strip()) < 15:
+        return None
+    return parts if len(re.sub(r"\W", "", parts[3])) >= 6 or _STATUS.match(parts[3]) else None
 
 
 def called(rule: str) -> str:
@@ -604,12 +659,76 @@ def _is_a_test(name: str) -> bool:
     return bool(_git("grep", "-lE", rf"def {name}\b", "--", "*.py", ok_missing=True))
 
 
+def _links_a_yes(text: str) -> bool:
+    """Whether a reader sees a link to the owner's yes: not in a link's hidden address or a tag, nor inside another address."""
+    seen = re.sub(r"(?m)^ {0,3}\[[^\]\n]*\]:.*$", "", text)
+    seen = re.sub(r"\[([^\]\[\n]{0,300})\]\(([^()\s]{0,500})[^()\n]{0,300}\)", lambda m: f" {m[2]} " if m[1].strip() else " ", seen)
+    seen = re.sub(r"<(?!https?://)[^<>]*>|(?<!\w)[*_`]+|[*_`]+(?!\w)", " ", seen)
+    return any(YES_LINK.match(seen, m.start()) for m in re.finditer(r"(?<![\w/=?&#%.-])https?://[^\s<>\"'\])]+", seen))
+
+
+def _only_says_yes(below: str, bullet: bool) -> bool:
+    besides = re.sub(r"https?://[^\s)>]+", " ", below)
+    return bool(_SAYS_YES.fullmatch(besides) if bullet else not _NO_YES.search(besides))
+
+
+def _answers(text: str) -> list[str]:
+    """What the review says of who gains access, each with the lines that carry it on."""
+    return [said for said, _ in _answers_and_below(text)]
+
+
+def _answers_and_below(text: str) -> list[tuple[str, str]]:
+    """Each answer, and the owner's yes linked right below it: on a bullet of its own, or after a blank line."""
+    lines, out, at = text.split("\n"), [], 0
+
+    def carried_on(at: int) -> int:
+        while at < len(lines) and not _NEXT.match(lines[at]) and not ANSWER.match(lines[at]):
+            at += 1
+        return at
+
+    while at < len(lines):
+        if not (found := ANSWER.match(lines[at])):
+            at += 1
+            continue
+        end = carried_on(at + 1)
+        said, at = "\n".join([lines[at][found.end():], *lines[at + 1:end]]), end
+        while end < len(lines) and not lines[end].strip():
+            end += 1
+        below, bullet = "", None
+        if end < len(lines) and not ANSWER.match(lines[end]) and not lines[end].startswith("#"):
+            below = "\n".join(lines[end:carried_on(end + 1)])
+            bullet = re.match(rf"\s*{_BULLET}", below)
+            below = below[bullet.end():] if bullet else below
+        out.append((said, below if _links_a_yes(below) and _only_says_yes(below, bool(bullet)) else ""))
+    return out
+
+
 def _items(text: str) -> list[str]:
     return [" ".join(re.split(r"\n\n|\n#", item)[0].split()) for item in ITEM.split(text)[1:]]
 
 
 def _is_open(line: str) -> bool:
     return not any(map(_is_a_test, re.findall(r"\btest_\w+", line)))
+
+
+def _widening(text: str) -> list[str]:
+    """What is missing from what the review says of who gains access."""
+    said = _answers_and_below(text)
+    plain = re.sub(r"[*_`]", "", said[0][0]).strip() if len(said) == 1 else ""
+    if NOBODY_GAINS.match(plain):
+        plain = f"no: {plain}"
+    answer = re.match(r"(yes|no(?:ne(?=\s*[:,.;(–—-]))?)\b(?:\s*[:,.;!(–—-]|\s+(?:because|since|(?=it\b))|$)(.*)", plain, re.I | re.S)
+    if answer is None or re.search(r"Widens\s+access\s*[:：?]\s*(?:yes|no)\b", plain, re.I):
+        return [f"the review does not say whether the change widens access: one line, `{WIDENS} no: <why nobody gains "
+                f"anything>` or `{WIDENS} yes: <who gains what>, <link to the owner's yes>`"]
+    words = re.sub(r"https?://\S+|<[^<>]*>|\bn/?a\b|&\w+;|\W", "", answer[2])
+    if answer[1].lower() != "yes":
+        why = answer[2].strip()
+        return [] if len(words) >= 4 and not NO_REASON.match(why) else [f"`{WIDENS} no` does not say why it does not"]
+    return ([] if any(map(_links_a_yes, said[0])) else [
+        "it widens access and does not link the owner's yes. Get it before the merge, since the next deploy ships "
+        "whatever is on main, and link the canopy approval, task or chat, or the comment on this repo, that holds it, on the answer's own line"
+    ]) + ([] if len(words) >= 4 and not NO_GAINER.match(answer[2].strip()) else [f"`{WIDENS} yes` does not say who gains what"])
 
 
 def problems(body: str, rules: dict[str, str]) -> list[str]:
@@ -630,26 +749,32 @@ def problems(body: str, rules: dict[str, str]) -> list[str]:
     who = re.search(r"^\W*Reviewed by:(.*)$", text, re.M | re.I)
     if who is None or len(who[1].strip()) < 3 or NOBODY.search(who[1]) or any(b in who[1] for b in BLANKS):
         out.append("`Reviewed by:` does not say who, other than the author, tried to get round the rule")
+    out += _widening(text)
     tried: list[str] = []
     items = _items(text)
     # A block of code proves no attempt, but a gap told in one is still a gap.
     out += [f"a gap is still open, in a block of code: {line[:120]}" for whole in section(body, COMMENT)
             for line in _items(whole) if line not in items and re.search(r"\bgap\b[^:]{0,40}:", line, re.I) and _is_open(line)]
+    yes_below = {" ".join(below.split()) for said, below in _answers_and_below(text) if re.match(r"[\s*_`]*yes\b", said, re.I)}
     for line in items:
-        parts = re.match(r"Tried:(.+?)(?:→|->|=>)\W*(refused|gap)\b([^:]{0,40}):(.+)$", line, re.I)
+        if line in yes_below:
+            continue  # the owner's yes, on a bullet of its own
+        parts = _told(line)
         said = f"{line[:120]}"
-        if parts is None or len(parts[1].strip()) < 15 or len(re.sub(r"\W", "", parts[4])) < 6:
+        if ANSWER.match(line) and not _TELLS_A_GAP.search(line) and not NOT_RUN.search(line):
+            continue  # who gains access, given a bullet: no attempt, unless it tells of one
+        if parts is None:
             out.append(f"this line is not `- Tried: <what> → refused: <what came back>` (or `→ gap: …`): {said}")
         elif any(b in line for b in BLANKS):
             out.append(f"this line is still the template's: {said}")
-        elif parts[2].lower() == "refused" and (
-                UNDONE.search(parts[3]) or UNDONE.search(parts[4]) or NOT_RUN.search(line)):
+        elif parts[1].lower() == "refused" and (
+                UNDONE.search(parts[2]) or UNDONE.search(parts[3]) or NOT_RUN.search(line)):
             out.append(f"this attempt was not done: try it, and say what came back: {said}")
-        elif parts[2].lower() == "gap" and _is_open(line):
+        elif parts[1].lower() == "gap" and _is_open(line):
             out.append(f"a gap is still open: fix it, and name the test in this repo that holds it "
                        f"(`→ gap: …; fixed: …, test_…`): {said}")
-        elif not any(_alike(parts[1], t) for t in tried):
-            tried.append(parts[1])
+        elif not any(_alike(parts[0], t) for t in tried):
+            tried.append(parts[0])
     if len(tried) < ATTEMPTS:
         out.append(f"it lists {len(tried)} way(s) tried to get round the rule; "
                    f"at least {ATTEMPTS} different ones are needed (by more than a word)")
@@ -663,7 +788,7 @@ def problems(body: str, rules: dict[str, str]) -> list[str]:
 def template(rules: dict[str, str]) -> str:
     return "\n".join((
         f"## {HEADING}", f"Fingerprint: {fingerprint(rules)}",
-        "Reviewed by: <a fresh agent that did not write the change>",
+        "Reviewed by: <a fresh agent that did not write the change>", f"{WIDENS} {WIDENS_BLANK}",
         *["- Tried: <one way round the rule, as whom> → refused: <what came back>"] * (ATTEMPTS - 1),
         "- Tried: <another> → gap: <what came back>; fixed: <how, and the test that holds it>"))
 
@@ -678,11 +803,14 @@ What to do, before this merges:
   2. Fix what it finds, with a test for each gap. That moves the fingerprint: run this script again.
   3. Put this in the pull request's text, filled in, at least {ATTEMPTS} different attempts, which between them name
      {', '.join(' in '.join(names) for names in to_name(rules))}.
+     If anybody or any agent gains something they could not read or do before, say `{WIDENS} yes: …` and link the
+     owner's yes, given before the merge. If nobody does, `{WIDENS} no: …` and why; no yes is needed.
      This repo is public: name the kind of gap, never a working exploit or a person.
 
 {template(rules)}
 
-  4. {again or "Push. `--body <file>` checks the text first."}
+  4. Check that text first, on the branch: `uv run --extra dev python scripts/access_review.py --body <file>`.
+     {again or "Then push."}
 """
 
 
@@ -720,7 +848,7 @@ def in_ci(event: dict) -> int:
     if not wrong:
         print("The review made before the merge is of these rules as they are now.")
         return 0
-    print("::error::This pull request changes an access rule and carries no adversarial review of it as it is now.")
+    print("::error::This pull request changes an access rule, and what its text says of that is missing something.")
     print("\n".join(f"  - {w}" for w in wrong))
     run = os.environ.get("GITHUB_RUN_ID", "<this run>")
     print(how(rules, f"Then `gh run rerun {run} --failed` (it reads the new text), or push."))

@@ -65,6 +65,10 @@ by an admission `auto` rule when the turn's own rungs give the standing posture,
 message is verified and the caller is not confined (`_carried`): the session's posture
 is kept, but which box may answer it is the admission rule's.
 
+**A follow-up runs no less reviewed than the turn it follows** (`held_to`): the turn canopy
+starts when an act-as request is approved is manual when the asking turn was, whatever a rule
+says by the time it is claimed.
+
 `resolve` is pure given `load_rules`' answer: the claim loads the rules once for
 every agent it considers, and any other reader (the envelope) loads them itself.
 """
@@ -319,9 +323,26 @@ def _rule_source(turn) -> str:
     return Turn.ORIGIN_EMAIL if by_mail else turn.origin
 
 
+#: `Turn.origin_ref` key: the reviewed (manual) turn whose follow-up this is (`approvals.act_as_news`). A copy a
+#: caller writes only lowers its own turn.
+HELD_TO = "held_to_mode_of"
+
+
+def held_to(turn) -> Resolved | None:
+    """MANUAL for a turn canopy started to go on with what a manual turn asked for: whatever the rules say when it is
+    claimed, it runs no less reviewed than that one did. Not raisable, so no admission rule lifts it either."""
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    if not ref.get(HELD_TO):
+        return None
+    return Resolved(MANUAL, f"goes on with an act-as request turn {ref[HELD_TO]} made under review: manual")
+
+
 def _own_posture(turn, agent, rules: dict | None) -> Resolved:
-    """The ladder below the session rung: a dispatch's request, a trigger's, the
-    editor cap, then the turn-mode rules and the agent's switch."""
+    """The ladder below the session rung: what holds it to an earlier turn's review, a dispatch's request, a
+    trigger's, the editor cap, then the turn-mode rules and the agent's switch."""
+    held = held_to(turn)
+    if held is not None:
+        return held
     asked = requested(turn, agent)
     if asked is not None:
         return asked

@@ -682,8 +682,9 @@ export interface paths {
          * @description Set the classes of the connection's MCP tools that `agent`, which it is lent to, is given in its turns
          *     (`read`, `change`, `delete`, `reach`). Needs a viewer who may see the
          *     connection and administers that agent; no passkey, because the classes are a guardrail the agent's harness
-         *     enforces, not the limit (the connection's scopes are). 404 when it is not lent to `agent` or the viewer
-         *     may not see it or does not administer `agent`, 422 `bad_tool_classes`. Recorded `grant_tools_changed`.
+         *     enforces, not the limit (the connection's scopes are). 403, saying who may, when the viewer can see `agent`
+         *     and does not administer it, whatever the connection; 404 when it is not lent to `agent`, or the viewer
+         *     may not see the connection or `agent`; 422 `bad_tool_classes`. Recorded `grant_tools_changed`.
          */
         readonly put: operations["set_grant_tools"];
         readonly post?: never;
@@ -9535,8 +9536,10 @@ export interface paths {
         /**
          * Ask a person for one of this agent's declared secrets
          * @description For the agent itself (its own login) or an admin. `name` must be declared
-         *     in the agent's vault (`runtime_secrets`), else 422 `not_declared`. The chat this is called from shows the person a
-         *     card that seals the value in their browser and stores ciphertext only — you
+         *     in the agent's vault (`runtime_secrets`), else 422 `not_declared`. Say what the value will be used for (`used_for`)
+         *     and what else it opens (`also_opens`): the card shows both, and a request without them is refused (422). Find out
+         *     what else it opens before you ask, not after. Asking again in other words replaces the open request, so the card
+         *     never shows words you have taken back. The chat this is called from shows the person a card that seals the value in their browser and stores ciphertext only — you
          *     never receive the value, and must not ask for it in the chat. Read the
          *     request back (`get_agent_secret_request`) for `status: fulfilled`, then
          *     resolve the secret the usual way. Refused in a contact's chat (409
@@ -19312,8 +19315,8 @@ export interface paths {
          *     organisation's tree is left in place and listed in `skipped`.
          *
          *     For whoever administers the runner, owns the fleet (or the fleet's tree for this
-         *     organisation) and may decide routing at the tree's root. 404 for a fleet you
-         *     cannot see; 403 without the rest; 422 when the fleet serves none of the
+         *     organisation) and may decide routing at the tree's root. 404 for a fleet none of
+         *     whose machines you are listed; 403 without the rest; 422 when the fleet serves none of the
          *     organisations the runner serves.
          */
         readonly post: operations["retire_runner_into_fleet"];
@@ -21339,7 +21342,7 @@ export interface paths {
          *     — which agent, why, in which turn, what it may do, and until when. With an agent's turn
          *     login: that agent's waiting and live requests for this conversation's person, in this
          *     conversation (or this turn, outside one), so it can recover one it lost track of; never
-         *     a token (read one with `GET …/{id}`).
+         *     a token (collect one with `POST …/{id}/collect`).
          */
         readonly get: operations["list_my_act_as_requests"];
         readonly put?: never;
@@ -21350,14 +21353,23 @@ export interface paths {
          *     who started the turn (never from the request) and asks them — an approval addressed to them
          *     alone, sent like every approval (a push, Slack, email) and on their supervisor feed and
          *     Settings — to let you act as them for 30 minutes, read-only or read + write, with their
-         *     passkey. Give them `approve_url`. With `bound_actions` the permission is BOUND: the person
-         *     sees exactly those actions, and the token does them and nothing else; the one way past what
-         *     a permission never reaches is `agent_credentials_add`, adding new keys to your own agent's
-         *     vault (422 says what is wrong with a bound action). 403 says why when there is no one to ask (a confined turn, one
-         *     canopy or an agent started, an unverified asker, a stored token). Poll
-         *     `GET /api/me/act-as-requests/{id}` — from this turn or any later one of yours in the
-         *     same conversation; the request waits 30 minutes, past the end of this turn while the
-         *     conversation is still the person's.
+         *     passkey. Give them `approve_url`.
+         *
+         *     It NEVER reaches, whatever they grant: pairing a machine (a runner) or inviting one to pair, its logins and
+         *     credentials; vault values, members and keys, an agent's credentials, an app's encryption key; making, rotating or
+         *     listing tokens (a storyboard's share link included), authorized apps, or making a test person; passkeys;
+         *     approvals, and permissions to act as someone or to use their accounts; memory settings, collections and grants;
+         *     accepting an invitation to a workspace; a conversation's keys, secrets and sealed files, or deleting its words
+         *     for good; a workspace's host sites and their keys, or acting on a host site; managing canopy learning; starting
+         *     or ending a recording, deleting a meeting, asking for its follow-up; apps on the person's computer, and their
+         *     account menu; anything canopy's own tools do not offer.
+         *     Know the calls you will make? Name them in `bound_actions`: each is checked before anyone is asked (422 says what
+         *     is wrong), the person sees exactly those, and the token does nothing else. The one that reaches further is
+         *     `agent_credentials_add`: new keys for your own agent's vault.
+         *
+         *     403 says why when there is no one to ask. Poll `GET /api/me/act-as-requests/{id}` until `token_ready`, then
+         *     `POST …/{id}/collect`, from this turn or a later one of yours in the same conversation; the request waits 30
+         *     minutes, past the end of this turn while the conversation is still the person's.
          */
         readonly post: operations["create_act_as_request"];
         readonly delete?: never;
@@ -21374,15 +21386,41 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * An act-as-you request's status (and, once, its token)
+         * An act-as-you request's status
          * @description For the agent (the login that asked, or any later turn login of the same agent in the
-         *     same conversation for the same person): the status, and — in the first such read after
-         *     the person approves — the token, which signs in as them until `expires_at`, while the
-         *     turn runs or the conversation is still theirs. For the person: the request.
+         *     same conversation for the same person): the status, read as often as you like. `token_ready`
+         *     says the person approved and the token waits: `POST …/{id}/collect` hands it over, once.
+         *     `token` is empty here. For the person: the request.
          */
         readonly get: operations["get_act_as_request"];
         readonly put?: never;
         readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/me/act-as-requests/{request_id}/collect": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Collect an approved act-as-you request's token (once)
+         * @description For the agent (the login that asked, or any later turn login of the same agent in the
+         *     same conversation for the same person): `token`, which signs in as the person until
+         *     `expires_at`, while the turn runs or the conversation is still theirs. It is handed out ONCE and
+         *     only its hash is kept, so store it before anything else. 409 says why there is none to
+         *     collect: not decided yet, already collected, or over. 403: in an unreviewed turn that is
+         *     not only that person's own message, a write a reviewed turn asked for is not handed out; it still waits for the
+         *     turn their next message starts.
+         */
+        readonly post: operations["collect_act_as_token"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -22294,16 +22332,16 @@ export interface paths {
          * Report a session's outcome back to the conversation it came from
          * @description Send this session's outcome to the conversation it was started from — work
          *     taken offline from a Slack thread (`take_session_offline`), a branch, a
-         *     dispatch. The report becomes a turn in that conversation, asked by the person
-         *     whose work this is, and its agent posts it there (in its Slack thread, its web
+         *     dispatch. The report becomes a turn in that conversation, run for the person
+         *     whose work this is and shown as your agent's automatic message, never as theirs, and its agent posts it there (in its Slack thread, its web
          *     chat), so that conversation knows the outcome from then on.
          *
          *     Use it when the person you are working with says to report back, and ALWAYS when
          *     you finish a `managed` child session (one an agent dispatched with
          *     `ownership: managed`): it owns the work to done and reports back to its parent;
          *     a managed child that goes quiet without reporting back is flagged for a
-         *     decision. Name your session with your `turn_id`; the report goes in that turn's
-         *     person's name, and they must be able to write in the parent conversation. In a
+         *     decision. Name your session with your `turn_id`; the report is made for that turn's
+         *     person, who must be able to write in the parent conversation. In a
          *     managed child, your agent's own login reports for it (the turn's agent, or the
          *     agent that dispatched it, by `turn_id` or `session_id`), accountable to the
          *     person behind the turn that dispatched it. A person names the session with
@@ -25838,7 +25876,10 @@ export interface paths {
          *     unpinned, your one organisation's (the read rule every list follows). Never a withdrawn or stale one. `status`
          *     narrows to open, accepted, dismissed, done or duplicate (one merged into another, left out unless asked for), or
          *     to `live` (open or accepted), `closed` (done or dismissed) or `recheck` (live, and a month since it happened or was
-         *     last checked: look whether it still holds; the longest open first).
+         *     last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
+         *     a `subject_type` that is not person, project, group, agent or system. An agent that could see nothing here is
+         *     refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
+         *     answers for, or one where it or that person is no owner or admin.
          *     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones.
          */
         readonly get: operations["list_outputs"];
@@ -25860,7 +25901,8 @@ export interface paths {
         /**
          * One thing learning produced, whole
          * @description One learning output you may read, evidence included, by the rule of the list (`list_outputs`). Not for a
-         *     learning run's own turn, which works from what its context gives of each finding (403).
+         *     learning run's own turn, which works from what its context gives of each finding (403), nor for an agent that
+         *     could see nothing, which is told why (403), as in the list.
          */
         readonly get: operations["get_output"];
         readonly put?: never;
@@ -26675,6 +26717,12 @@ export interface paths {
          *     product at all: `never`, `reporting`, or `stopped`, which is not healthy however short the list; `parts` says it for
          *     its website and its background worker apart. canopy holds no
          *     error's message. The latest 200, most recent first.
+         *
+         *     After a deploy, `since_release` (the commit deployed, or its first 7 characters or more) answers what is wrong since
+         *     it: every error that happened since that release was first heard from, whatever its status, those canopy had never
+         *     seen first (`new_since_release`), and `since` counts them. canopy's own errors are product `canopy`: everything
+         *     canopy-web logs at ERROR or above. 409 `release_not_heard` while canopy has not heard from that release, so an empty
+         *     list with `since.running` is a clean one; a product reports every five minutes, errors or not.
          */
         readonly get: operations["list_product_problems"];
         readonly put?: never;
@@ -34277,6 +34325,7 @@ export interface components {
             readonly assurance: string;
             readonly user?: components["schemas"]["InitiatorPersonOut"] | null;
             readonly contact?: components["schemas"]["InitiatorPersonOut"] | null;
+            readonly written_by?: components["schemas"]["WrittenByOut"] | null;
             /** Agent */
             readonly agent?: string | null;
             /** Agent Login */
@@ -34315,6 +34364,13 @@ export interface components {
             readonly email: string;
             /** Name */
             readonly name: string;
+        };
+        /** WrittenByOut */
+        readonly WrittenByOut: {
+            /** Name */
+            readonly name: string;
+            /** Agent */
+            readonly agent?: string | null;
         };
         /** AppCallIn */
         readonly AppCallIn: {
@@ -42000,7 +42056,8 @@ export interface components {
          *     `enabled=False` means the row is kept (rank preserved, shown greyed) but
          *     never routes — a toggle, not a removal. `cannot_run` says why the box can
          *     never take this agent's work and who can change that (`routing.why_cannot_run`),
-         *     "" when nothing stops it.
+         *     "" when nothing stops it. `warning` says what will fail there though the box may
+         *     take the work: it lacks the agent's Google sign-in (`google_sign_in.py`).
          */
         readonly AgentRunnerOut: {
             /**
@@ -42028,6 +42085,11 @@ export interface components {
              * @default
              */
             readonly cannot_run: string;
+            /**
+             * Warning
+             * @default
+             */
+            readonly warning: string;
         };
         /**
          * AgentRunnerRowIn
@@ -42247,6 +42309,11 @@ export interface components {
              * @default 0
              */
             readonly queued_count: number;
+            /**
+             * Warning
+             * @default
+             */
+            readonly warning: string;
         };
         /**
          * AgentRunnerRuleIn
@@ -42346,6 +42413,11 @@ export interface components {
              * @default true
              */
             readonly enabled: boolean;
+            /**
+             * Warning
+             * @default
+             */
+            readonly warning: string;
         };
         /**
          * AgentActorRouteIn
@@ -45707,7 +45779,7 @@ export interface components {
         };
         /**
          * SecretRequestOut
-         * @description A request carries NO value — a name, a reason and a status.
+         * @description A request carries NO value — a name, a reason, what it is for, what else it opens, and a status.
          */
         readonly SecretRequestOut: {
             /** Id */
@@ -45723,6 +45795,16 @@ export interface components {
              * @default
              */
             readonly reason: string;
+            /**
+             * Used For
+             * @default
+             */
+            readonly used_for: string;
+            /**
+             * Also Opens
+             * @default
+             */
+            readonly also_opens: string;
             /** Status */
             readonly status: string;
             /** Has Value */
@@ -45761,6 +45843,16 @@ export interface components {
              * @default
              */
             readonly reason: string;
+            /**
+             * Used For
+             * @description What the value will be used for, exactly: which service, which calls, reading or changing what. Shown on the card.
+             */
+            readonly used_for: string;
+            /**
+             * Also Opens
+             * @description What else this value opens beyond that use: every account, project or action its holder could reach, and why a narrower one will not do. Look it up where the value is made; write "nothing else" only when that is so. Shown on the card.
+             */
+            readonly also_opens: string;
         };
         /** SecretRequestValueIn */
         readonly SecretRequestValueIn: {
@@ -61532,6 +61624,8 @@ export interface components {
             readonly health?: components["schemas"]["RunnerHealthIn"] | null;
             /** Mailboxes Readable */
             readonly mailboxes_readable?: readonly string[] | null;
+            /** Mailboxes Unreadable */
+            readonly mailboxes_unreadable?: readonly string[] | null;
             /** Agents Unprepared */
             readonly agents_unprepared?: readonly string[] | null;
         };
@@ -65389,6 +65483,13 @@ export interface components {
              * @default
              */
             readonly bound_summary: string;
+            /** Never Reaches */
+            readonly never_reaches?: readonly string[];
+            /**
+             * Advice
+             * @default
+             */
+            readonly advice: string;
         };
         /**
          * BoundCredentialsAdd
@@ -65506,6 +65607,11 @@ export interface components {
              * @default
              */
             readonly bound_summary: string;
+            /**
+             * Token Ready
+             * @default false
+             */
+            readonly token_ready: boolean;
         };
         /** ActAsStatusOut */
         readonly ActAsStatusOut: {
@@ -65574,6 +65680,11 @@ export interface components {
              * @default
              */
             readonly bound_summary: string;
+            /**
+             * Token Ready
+             * @default false
+             */
+            readonly token_ready: boolean;
             /** Token */
             readonly token?: string | null;
         };
@@ -67027,6 +67138,11 @@ export interface components {
              * @default false
              */
             readonly started_by_you: boolean;
+            /**
+             * Started By You Is About
+             * @default
+             */
+            readonly started_by_you_is_about: string;
             /**
              * Origin Resource
              * @default
@@ -69032,6 +69148,11 @@ export interface components {
              */
             readonly started_by_you: boolean;
             /**
+             * Started By You Is About
+             * @default
+             */
+            readonly started_by_you_is_about: string;
+            /**
              * Origin Resource
              * @default
              */
@@ -69440,6 +69561,14 @@ export interface components {
         readonly SessionInfoOut: {
             readonly session: components["schemas"]["SessionOut"];
             /**
+             * @default {
+             *       "kind": "unknown",
+             *       "name": "",
+             *       "for_name": ""
+             *     }
+             */
+            readonly started_by: components["schemas"]["StartedByOut"];
+            /**
              * Metadata
              * @default {}
              */
@@ -69511,6 +69640,27 @@ export interface components {
              * @default []
              */
             readonly carried_approvals: readonly components["schemas"]["CarriedApprovalOut"][];
+        };
+        /**
+         * StartedByOut
+         * @description Who started a session, the same for every reader (`SessionOut.started_by_you` is about the reader).
+         */
+        readonly StartedByOut: {
+            /**
+             * Kind
+             * @default unknown
+             */
+            readonly kind: string;
+            /**
+             * Name
+             * @default
+             */
+            readonly name: string;
+            /**
+             * For Name
+             * @default
+             */
+            readonly for_name: string;
         };
         /** CredentialLineOut */
         readonly CredentialLineOut: {
@@ -75442,6 +75592,8 @@ export interface components {
             readonly with_person: boolean;
             /** Asked For */
             readonly asked_for: string;
+            /** New Since Release */
+            readonly new_since_release?: boolean | null;
         };
         /** ProductProblemsOut */
         readonly ProductProblemsOut: {
@@ -75481,8 +75633,25 @@ export interface components {
             readonly full: boolean;
             /** Quiet Days */
             readonly quiet_days: readonly string[];
+            readonly since?: components["schemas"]["SinceReleaseOut"] | null;
             /** Problems */
             readonly problems: readonly components["schemas"]["ProductProblemOut"][];
+        };
+        /** SinceReleaseOut */
+        readonly SinceReleaseOut: {
+            /** Release */
+            readonly release: string;
+            /**
+             * First Heard At
+             * Format: date-time
+             */
+            readonly first_heard_at: string;
+            /** Running */
+            readonly running: boolean;
+            /** Seen */
+            readonly seen: number;
+            /** New */
+            readonly new: number;
         };
         /** ProblemDecideIn */
         readonly ProblemDecideIn: {
@@ -105730,6 +105899,55 @@ export interface operations {
             };
         };
     };
+    readonly collect_act_as_token: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly request_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ActAsStatusOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly stop_act_as_request: {
         readonly parameters: {
             readonly query?: never;
@@ -111491,6 +111709,24 @@ export interface operations {
                     readonly "application/json": readonly components["schemas"]["BrainOutputOut"][];
                 };
             };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly get_output: {
@@ -113238,6 +113474,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly status?: "open" | "fixed" | "ignored";
+                readonly since_release?: string;
             };
             readonly header?: never;
             readonly path: {
@@ -113258,6 +113495,15 @@ export interface operations {
             };
             /** @description Not Found */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

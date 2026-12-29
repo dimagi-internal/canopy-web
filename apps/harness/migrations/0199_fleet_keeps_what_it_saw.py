@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('harness', '0197_mailbox_triggers_and_job_access'),
+        ('harness', '0198_act_as_asked_in_mode'),
     ]
 
     operations = [

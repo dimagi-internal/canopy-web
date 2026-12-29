@@ -220,6 +220,16 @@ export function SecretSealCard({ slug, name, requestId, onStored }: {
             <span className="font-mono">{name}</span>
           </div>
           {req?.reason && <div className="text-muted-foreground">“{req.reason}”</div>}
+          {req?.used_for && (
+            <div className="text-foreground" data-testid="secret-seal-used-for">
+              <span className="text-muted-foreground">Used for:</span> {req.used_for}
+            </div>
+          )}
+          {req?.also_opens && (
+            <div className="text-foreground" data-testid="secret-seal-also-opens">
+              <span className="text-muted-foreground">It also opens:</span> {req.also_opens}
+            </div>
+          )}
           <div className="text-[11px] text-muted-foreground">
             Sealed in this browser to the machines and people who may read {slug}. The agent never sees it, and
             neither does canopy.

@@ -63,8 +63,8 @@ def base(runner) -> str:
 def test_a_member_cannot_administer_by_default(runner, agent_identity):
     """The starting state, and correct: membership alone is not administration."""
     c = client_for(agent_identity)
-    assert _post(c, f"{base(runner)}/mint").status_code == 404
-    assert c.get(f"{base(runner)}/credential/status").status_code == 404
+    assert _post(c, f"{base(runner)}/mint").status_code == 403
+    assert c.get(f"{base(runner)}/credential/status").status_code == 403
 
 
 def test_a_grant_lets_the_agent_identity_sign_its_own_box_in(runner, runner_owner, agent_identity):
@@ -87,7 +87,7 @@ def test_the_grant_is_per_runner_not_a_blanket(runner, runner_owner, agent_ident
     _post(client_for(runner_owner), f"{base(runner)}/admins", {"email": "ace@dimagi-ai.com"})
     c = client_for(agent_identity)
     assert _post(c, f"{base(runner)}/mint").status_code == 200
-    assert _post(c, f"{base(other)}/mint").status_code == 404
+    assert _post(c, f"{base(other)}/mint").status_code == 403
 
 
 def test_an_ungranted_member_still_gets_nothing(runner, runner_owner, agent_identity, bystander):
@@ -95,8 +95,8 @@ def test_an_ungranted_member_still_gets_nothing(runner, runner_owner, agent_iden
     member, and credentials must not follow membership."""
     _post(client_for(runner_owner), f"{base(runner)}/admins", {"email": "ace@dimagi-ai.com"})
     c = client_for(bystander)
-    assert _post(c, f"{base(runner)}/mint").status_code == 404
-    assert c.get(f"{base(runner)}/credential/status").status_code == 404
+    assert _post(c, f"{base(runner)}/mint").status_code == 403
+    assert c.get(f"{base(runner)}/credential/status").status_code == 403
 
 
 # ── what a grant does NOT buy ──────────────────────────────────────────────
@@ -172,12 +172,12 @@ def test_a_runner_admin_drills_only_the_agents_they_administer(
 
 
 def test_a_plain_member_cannot_start_or_list_drills(runner, bystander, drilled_agent):
-    """No grant → the same no-leak 404 as every runner-admin route, even for an
+    """No grant → the same 403 as every runner-admin route, even for an
     agent admin of the drilled agent."""
     _make_agent_admin(drilled_agent, bystander)
     c = client_for(bystander)
-    assert _drill(c, runner).status_code == 404
-    assert c.get(f"{base(runner)}/drills").status_code == 404
+    assert _drill(c, runner).status_code == 403
+    assert c.get(f"{base(runner)}/drills").status_code == 403
 
 
 def test_a_viewer_cannot_start_or_list_drills(runner, workspace, drilled_agent):
@@ -185,8 +185,8 @@ def test_a_viewer_cannot_start_or_list_drills(runner, workspace, drilled_agent):
     WorkspaceMembership.objects.create(user=viewer, workspace=workspace,
                                        role=WorkspaceMembership.VIEWER)
     c = client_for(viewer)
-    assert _drill(c, runner).status_code == 404
-    assert c.get(f"{base(runner)}/drills").status_code == 404
+    assert _drill(c, runner).status_code == 403
+    assert c.get(f"{base(runner)}/drills").status_code == 403
 
 
 def test_the_owner_still_drills_every_assigned_agent(runner, runner_owner, drilled_agent):
@@ -201,7 +201,7 @@ def test_an_administrator_cannot_mint_more_administrators(runner, runner_owner, 
     other = User.objects.create_user("third", "third@dimagi.com", "pw")  # noqa: F841
     r = _post(client_for(agent_identity), f"{base(runner)}/admins",
               {"email": "third@dimagi.com"})
-    assert r.status_code == 404
+    assert r.status_code == 403
 
 
 # ── grant hygiene ──────────────────────────────────────────────────────────
@@ -226,7 +226,7 @@ def test_revoking_takes_the_access_away(runner, runner_owner, agent_identity):
     _post(c, f"{base(runner)}/admins", {"email": "ace@dimagi-ai.com"})
     assert _post(client_for(agent_identity), f"{base(runner)}/mint").status_code == 200
     assert c.delete(f"{base(runner)}/admins/{agent_identity.id}").status_code == 204
-    assert _post(client_for(agent_identity), f"{base(runner)}/mint").status_code == 404
+    assert _post(client_for(agent_identity), f"{base(runner)}/mint").status_code == 403
 
 
 def test_the_runner_owner_never_loses_administration(runner, runner_owner):
@@ -239,7 +239,7 @@ def test_the_runner_owner_never_loses_administration(runner, runner_owner):
 
 def test_the_flags_are_reported_separately(runner, runner_owner, agent_identity):
     """can_manage and can_administer gate DIFFERENT routes. Reporting one for the
-    other is how a UI renders a control that 404s."""
+    other is how a UI renders a control that is refused."""
     _post(client_for(runner_owner), f"{base(runner)}/admins", {"email": "ace@dimagi-ai.com"})
     row = [r for r in client_for(agent_identity).get("/api/harness/runners/").json()
            if r["name"] == "cloud-ec2-1"][0]

@@ -72,8 +72,8 @@ def test_a_runner_admin_may_switch_it(admin, runner):
     assert _put(_client(admin), runner, "claude-desktop").status_code == 200
 
 
-def test_someone_who_cannot_administer_gets_404(stranger, runner):
-    assert _put(_client(stranger), runner, "claude-desktop").status_code == 404
+def test_someone_who_cannot_administer_is_refused(stranger, runner):
+    assert _put(_client(stranger), runner, "claude-desktop").status_code == 403
     runner.refresh_from_db()
     assert runner.engine == Runner.ENGINE_EMDASH
 

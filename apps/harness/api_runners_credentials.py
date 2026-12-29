@@ -427,6 +427,12 @@ def turn_attachment_content(request: HttpRequest, runner_id: uuid.UUID, turn_id:
     return attachment_storage.http_response(attachment)
 
 
+def _is_the_box(request: HttpRequest) -> bool:
+    """Asked by a runner on its own token, which reads a 403 from these reads as "my login is refused" and waits
+    (`cloud_runner._signed_in`): it keeps the 404."""
+    return getattr(request, "runner_token", None) is not None
+
+
 @router.get("/runners/{runner_id}/github-readiness",
             response=list[RunnerGitHubReadinessOut],
             summary="Can each agent this runner serves open a pull request?")
@@ -437,7 +443,7 @@ def runner_github_readiness(request: HttpRequest, runner_id: uuid.UUID):
     check going red, not a 403 in the middle of a turn."""
     from apps.agents.credentials import delegations
 
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=not _is_the_box(request))
     out = []
     for agent in routing.agents_routed_to(runner):
         if stored_agents.is_stored(agent):
@@ -463,7 +469,7 @@ def runner_agents(request: HttpRequest, runner_id: uuid.UUID) -> list[str]:
     agent it does not run."""
     from . import device_keys
 
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=not _is_the_box(request))
     return [a.slug for a in device_keys.agents_served(runner)]
 
 
