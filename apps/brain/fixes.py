@@ -35,7 +35,7 @@ from . import evidence, facts, findings, fix_done, happened, needs, opinions, ou
 from .models import BrainOutput
 
 #: The session metadata key naming the finding a conversation is about.
-SESSION_KEY = "brain_fix"
+SESSION_KEY = findings.ASKED_ABOUT
 #: What an agent is asked: to fix the finding, to say whether it is already fixed and change nothing, or to talk it over.
 FIX, CHECK, TALK = "fix", "check", "talk"
 TITLES = {FIX: "Fix", CHECK: "Check", TALK: "Talk"}
@@ -309,6 +309,8 @@ def start(out: BrainOutput, *, user, initiator, slug: str = "", purpose: str = F
     closing = close_policy.Setting(True, fix_done.WORK, str(out.pk)) if purpose == FIX else None
     if session is not None and (closing is not None or session.close_when_finished):
         close_policy.set_for(session, closing or close_policy.Setting(None))
+    if session is not None and closing is None:
+        close_policy.drop_work(session)      # asked only to check or talk now: it may no longer mark it done (`fixer`)
     if session is None:
         session = session_services.create_session(
             workspace=agent.workspace, created_by=user, agent=agent,

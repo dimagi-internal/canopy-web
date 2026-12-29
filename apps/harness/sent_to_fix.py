@@ -30,11 +30,13 @@ from .models import SentToFix, Turn
 
 @dataclass(frozen=True)
 class Sender:
-    """Who dispatches (`user`), who answers for it (`person`), and the workspace of the record they may manage."""
+    """Who dispatches (`user`), who answers for it (`person`), the workspace of the record they may manage, and whether
+    an agent sent to fix it could open it, where being a member there is not enough."""
 
     user: object
     person: object
     workspace: str
+    could_open: Callable[[object], bool] = lambda agent: True
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,9 @@ def check(request, payload, agent) -> Assignment | None:
     if agent.user is None or not may_reach(agent, agent.user, sender.workspace):
         raise HttpError(422, f"{agent.slug} is not a member of {sender.workspace}, so it could not open {kind} "
                              f"{record_id}: add it there, or dispatch without `fixes` and close the {kind} yourself")
+    if not sender.could_open(agent):
+        raise HttpError(422, f"{agent.slug} does not read what {kind} {record_id} is about, so it could not open it: put "
+                             f"it on that project, or dispatch without `fixes` and close the {kind} yourself")
     return Assignment(kind, record_id, sender)
 
 

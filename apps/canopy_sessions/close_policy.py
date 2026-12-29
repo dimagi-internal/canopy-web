@@ -94,6 +94,13 @@ def set_for(session: Session, setting: Setting) -> None:
     session.save(update_fields=fields)
 
 
+def drop_work(session: Session) -> None:
+    """The session is no longer for the work it was for."""
+    if session.work_kind:
+        session.work_kind = session.work_ref = ""
+        session.save(update_fields=["work_kind", "work_ref", "updated_at"])
+
+
 def adopt_from_turn(session: Session | None, turn: Turn | None) -> bool:
     """The session a runner made for `turn` takes the turn's setting. Never a session that has one, or that another
     turn drove first: that is someone else's conversation."""

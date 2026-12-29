@@ -7,7 +7,8 @@ Sent means canopy recorded it, one of two ways, never that the agent says so:
 * the conversation a person asked for its fix in (`fixes.start`, whose session is FOR the finding: `work_kind`). There
   the person this turn answers to must be one who may set its status.
 
-Either way whoever sent it must still be able to, and the agent must be a member of the finding's workspace. It may set
+Either way whoever sent it must still be able to, and the agent must be a member of the finding's workspace and, for a
+finding about a project or a group of them, read that learning itself (`_reads_subject`). It may set
 `done` on an open or accepted finding, by the route and with the proof (`evidence`, `proof`) of any agent, and nothing
 else. A learning run's turn, a confined or sensitive one, a contact's, and every token but the turn's own login are
 refused (`actor.in_its_turn`, `sent_to_fix.own_turn`).
@@ -18,12 +19,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from apps.harness import sent_to_fix, turn_asker
+from apps.agents.models import AgentProject
+from apps.agents.services.projects import project_learning_q
+from apps.harness import caller_context, sent_to_fix, turn_asker
 from apps.harness.models import SentToFix
+from apps.workspaces import role_cap
 from apps.workspaces import services as wsvc
 
 from . import actor as actor_mod
-from . import findings
+from . import findings, groups
 from .models import CANOPY_WIDE, PROJECT, BrainOutput
 
 #: The fields of a finding's body its fixer reads, beside the evidence it may read.
@@ -48,10 +52,20 @@ def _fixable(out: BrainOutput) -> bool:
     return out.kind == findings.FINDING and out.capability.purpose_class in (*CANOPY_WIDE, PROJECT)
 
 
+def _reads_subject(user, out: BrainOutput) -> bool:
+    """`user`, an agent's login, reads the learning of what `out` is about: being sent never opens a personal project, or
+    one whose learning is its own people's, to an agent that is not on it."""
+    if out.capability.purpose_class != PROJECT:
+        return True
+    if out.subject_type == "group":
+        return groups.readable(user).filter(pk=out.subject_group_id).exists()
+    return AgentProject.objects.filter(project_learning_q(user), pk=out.subject_project_id).exists()
+
+
 def may_finish(agent, out: BrainOutput) -> bool:
     """Whether `agent`, sent to fix `out`, could open it and mark it done."""
     return (agent.user is not None and _fixable(out)
-            and sent_to_fix.may_reach(agent, agent.user, out.workspace_id))
+            and sent_to_fix.may_reach(agent, agent.user, out.workspace_id) and _reads_subject(agent.user, out))
 
 
 def sender(request, output_id: int) -> sent_to_fix.Sender:
@@ -63,7 +77,8 @@ def sender(request, output_id: int) -> sent_to_fix.Sender:
     allowed, _turn = sent_to_fix.sender_turn(request)
     if not allowed or not _fixable(out):
         raise actor_mod.not_yours_to_send()
-    return sent_to_fix.Sender(user=actor.user, person=actor.person, workspace=out.workspace_id)
+    return sent_to_fix.Sender(user=actor.user, person=actor.person, workspace=out.workspace_id,
+                              could_open=lambda agent: may_finish(agent, out))
 
 
 def sent(request, output_id: int) -> Sent | None:
@@ -96,12 +111,13 @@ def _dispatched_by(request, out: BrainOutput):
 
 
 def _asked_by(turn, agent, out: BrainOutput):
-    """The person this turn answers to, in a conversation opened to fix `out`, while they may set its status."""
+    """The person this turn answers to, in a conversation that is to fix `out`, while they may set its status in the role
+    they started the turn as (`acts_as`)."""
     session = turn.chat_session    # never the one `origin_ref` names, which whoever posted the turn chose
     if session is None or session.agent_id != agent.pk or (session.work_kind, session.work_ref) != (
             findings.FIX_WORK, str(out.pk)):
         return None
-    person = turn_asker.accountable_person(turn)
+    person = role_cap.apply(turn_asker.accountable_person(turn), caller_context.acting_cap(turn))
     return person if person is not None and findings.may_set(person, out) else None
 
 

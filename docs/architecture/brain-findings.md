@@ -58,10 +58,11 @@ kept on the finding's body and shown on its page.
 **An agent sent to fix one finding closes it** (`apps/brain/fixer.py`), though it manages no learning: it reads that one
 finding (`get_output`) and sets it `done` from open or accepted, with the references and proof any agent gives. No other
 status, no other finding, no list. Sent is a fact canopy recorded: a dispatch whose sender may set the status named it
-(`fixes` on `enqueue_turn`, kept as `harness.SentToFix`), or a person asked for the fix in this conversation. A dispatch
+(`fixes` on `enqueue_turn`, kept as `harness.SentToFix`), or a person asked for the fix in this conversation, until they
+ask only to check or talk there. A dispatch
 carries the person who answers for it, so its turn may be one nobody else answers for; it holds for that turn only, and
 ends when the sender may no longer set the status. The agent is a member of the finding's workspace, in its own
-organisation. It reads what a brief carries (`fixer.WORDS`), and of the evidence only quotes from sessions its login may
+organisation, and for a project's or a group's finding reads that learning itself (`fixer._reads_subject`). It reads what a brief carries (`fixer.WORDS`), and of the evidence only quotes from sessions its login may
 read (`source_sessions`); `evidence_withheld` counts the rest. The same link serves a failure investigation →
 [api-turns-and-routing.md](api-turns-and-routing.md) § Auto-debug (`tests/test_an_agent_sent_to_fix_a_record.py`).
 
@@ -93,7 +94,7 @@ one session is a `single session`, in two or more a `pattern` (`findings.breadth
 refused.
 
 **A review of a finding is not a sighting of it** (`apps/brain/reviewing.py`). A session that goes through findings, or
-was asked to fix one, says the problem's words without having the problem. An emit that repeats a finding (or brings back
+was opened about one, says the problem's words without having the problem. An emit that repeats a finding (or brings back
 a done one) and cites such a session is refused, naming it: the words quoted come after the session first opened that
 finding, or their own line names it. What the session went through before it opened the finding still counts.
 

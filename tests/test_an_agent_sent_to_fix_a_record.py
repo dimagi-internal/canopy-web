@@ -10,9 +10,9 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 
-from apps.agents.models import Agent, AgentGrant
+from apps.agents.models import Agent, AgentGrant, AgentProject
 from apps.brain import fixes, sources
-from apps.brain.models import BrainOutput, BrainRun, OutputLineage
+from apps.brain.models import BrainOutput, BrainRun, LearningGroup, LearningGroupMember, OutputLineage
 from apps.canopy_sessions.models import Message, Session
 from apps.events.models import Event
 from apps.harness import act_as, caller_tokens, turn_agent_tokens
@@ -51,7 +51,7 @@ def _finding(w, title, **kw):
 
 def _investigation(w, turn, name):
     return FailureInvestigation.objects.create(
-        fingerprint=name, workspace=w["ws"], normalized_note="it said <text>", sample_note=f'it said "{SECRET}"',
+        fingerprint=name, workspace=w["ws"], normalized_note=f"it said {SECRET}", sample_note=f'it said "{SECRET}"',
         first_seen=timezone.now(), last_seen=timezone.now(), turn_ids=[str(turn.pk)], found="told to its handler")
 
 
@@ -156,10 +156,10 @@ def test_it_reads_only_the_quotes_from_sessions_it_may_read(w):
         assert body["what_happened"] == "Cards keep coming back."
 
 
-def test_it_opens_its_investigation_and_resolves_it_without_the_raw_note(w):
+def test_it_opens_its_investigation_and_resolves_it_without_the_notes(w):
     otto = _login(w, _sent(w, "investigation", w["inv"]))
     r = _open(otto, w["inv"])
-    assert r.status_code == 200 and r.json()["normalized_note"] == "it said <text>", r.content
+    assert r.status_code == 200 and len(r.json()["failed_turns"]) == 1, r.content
     assert _resolve(otto, w["inv"], still_broken=None).status_code == 409        # the same rules as any agent
     assert _resolve(otto, w["inv"], pr="https://github.com/x/y/pull/1", merged=False).status_code == 409
     done = _resolve(otto, w["inv"])
@@ -169,6 +169,21 @@ def test_it_opens_its_investigation_and_resolves_it_without_the_raw_note(w):
     w["inv"].refresh_from_db()
     assert w["inv"].status == FailureInvestigation.RESOLVED and w["inv"].resolved_by == w["otto"].user
     assert SECRET in w["inv"].sample_note and _resolve(otto, w["inv"]).status_code == 409
+
+
+def test_the_runners_own_closing_line_stays(w):
+    FailureInvestigation.objects.filter(pk=w["inv"].pk).update(normalized_note="turn ended: refusal (adapter)")
+    r = _open(_login(w, _sent(w, "investigation", w["inv"])), w["inv"])
+    assert r.json()["normalized_note"] == "turn ended: refusal (adapter)" and SECRET not in r.content.decode()
+
+
+def test_what_a_person_was_asked_is_not_shown(w):
+    FailureInvestigation.objects.filter(pk=w["inv"].pk).update(status=FailureInvestigation.ESCALATED, ask=SECRET)
+    otto = _login(w, _sent(w, "investigation", w["inv"]))
+    for r in (_open(otto, w["inv"]), _resolve(otto, w["inv"])):
+        assert r.status_code == 200 and SECRET not in r.content.decode(), r.content
+    w["inv"].refresh_from_db()
+    assert w["inv"].resolution_note == f"{FIXED['note']} It needed: {SECRET}"      # kept for those who handle it
 
 
 def test_a_person_who_may_manage_it_sends_too(w):
@@ -205,6 +220,53 @@ def test_asked_only_to_check_it_gains_nothing(w):
                                            initiator_assurance="session")
     assert "set_output_status" not in turn.prompt
     _nothing(w, _login(w, _running(turn, w)))
+
+
+def _by_owner(turn, w, **kw):
+    Turn.objects.filter(pk=turn.pk).update(initiator_kind="user", initiator_user=w["owner"],
+                                           initiator_assurance="session", **kw)
+    return _login(w, _running(turn, w))
+
+
+@pytest.mark.parametrize("then", [fixes.CHECK, fixes.TALK])
+def test_asked_only_to_check_or_talk_later_in_that_conversation_ends_it(w, then):
+    session, first = fixes.start(w["finding"], user=w["owner"], slug="otto", initiator=None)
+    assert _get(_by_owner(first, w), w["finding"]).status_code == 200
+    Turn.objects.filter(pk=first.pk).update(status=Turn.DONE)
+    again, turn = fixes.start(w["finding"], user=w["owner"], slug="otto", initiator=None, purpose=then)
+    assert again.pk == session.pk
+    otto = _by_owner(turn, w)
+    assert _get(otto, w["finding"]).status_code in (403, 404) and _set(otto, w["finding"]).status_code == 404
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+    _again, fix = fixes.start(w["finding"], user=w["owner"], slug="otto", initiator=None)
+    assert _set(_by_owner(fix, w), w["finding"]).status_code == 200
+
+
+def test_a_person_acting_as_a_viewer_does_not_carry_their_right(w):
+    _session, turn = fixes.start(w["finding"], user=w["owner"], slug="otto", initiator=None)
+    otto = _by_owner(turn, w, origin_ref={**(turn.origin_ref or {}), "acts_as": "viewer"})
+    assert _get(otto, w["finding"]).status_code in (403, 404) and _set(otto, w["finding"]).status_code == 404
+
+
+@pytest.mark.parametrize("closed", ["personal", "its people only", "group"])
+def test_a_projects_finding_goes_only_to_an_agent_that_reads_its_learning(w, closed):
+    """The owner leads the project; otto is a member of the workspace and not on the project."""
+    kw = {"visibility": AgentProject.PERSONAL} if closed == "personal" else {"learning_people_only": True}
+    project = AgentProject.objects.create(agent=None, workspace=w["ws"], owner_user=w["owner"], name="Plan", **kw)
+    subject = {"subject_type": "project", "subject": str(project.pk)}
+    if closed == "group":
+        group = LearningGroup.objects.create(workspace=w["ws"], handle="g", name="G", created_by=w["owner"])
+        LearningGroupMember.objects.create(group=group, project=project)
+        subject = {"subject_type": "group", "subject": str(group.pk)}
+    f = _finding(w, "about the plan", capability=w["proj"], **subject)
+    owner = logged_in(w["owner"])
+    r = _dispatch(owner, "finding", f, ownership=None)
+    assert r.status_code == 422 and "does not read what finding" in r.json()["detail"], r.content
+    project.member_agents.add(w["otto"])
+    turn = _sent(w, "finding", f, owner)
+    assert _get(_login(w, turn), f).status_code == 200
+    project.member_agents.remove(w["otto"])
+    assert _get(_login(w, turn), f).status_code in (403, 404) and _set(_login(w, turn), f).status_code == 404
 
 
 # ---- what stays refused ---------------------------------------------------------------------------------------

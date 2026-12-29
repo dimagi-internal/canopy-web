@@ -1,19 +1,25 @@
 """The agent dispatched to fix one failure investigation (`sent_to_fix`): what it may do with it, and what it sees.
 
 It reads it and resolves it; handing it to a person stays with whoever handles investigations (`auto_debug.can_handle`).
-The latest raw note can quote a conversation, so it is served only when the agent may read the turn it came from
-(`turn_access.can_read_turn_content`) or when canopy wrote it, as `investigation_view` does for a person. The
-normalized note, which has every quoted string taken out, and the failing machine's own fields are always there."""
+The latest raw note can quote a conversation, or be the agent's own reply in it, so it is served only when the agent may
+read the turn it came from (`turn_access.can_read_turn_content`) or when canopy wrote it, as `investigation_view` does
+for a person. The normalized note is made from the same words and goes with it, except the runner's own closing line
+(`turn ended: …`). What was asked of a person is never shown. The failing machine's own fields and the failed turns'
+metadata always are."""
 from __future__ import annotations
 
+import re
 import uuid
 
 from ninja.errors import HttpError
 
-from . import auto_debug, investigation_view, sent_to_fix, turn_access, turn_asker
+from . import auto_debug, investigation_view, sent_to_fix, turn_access, turn_asker, turn_status
 from .models import FailureInvestigation, SentToFix, Turn
 
-WITHHELD = "(The raw note is not shown: it may quote a conversation you cannot read. Work from the normalized note.)"
+WITHHELD = ("(Not shown: it may quote a conversation you cannot read. Work from `failed_turns`, `evidence` and what "
+            "you were sent with, or ask whoever sent you.)")
+#: Where `auto_debug.resolve` keeps, on the resolution, what a person had been asked to do.
+_ASKED = re.compile(r"\s*\bIt needed: .*", re.DOTALL)
 
 
 def _handles(user, inv: FailureInvestigation) -> bool:
@@ -41,7 +47,10 @@ def shown(user, inv: FailureInvestigation) -> FailureInvestigation:
     """`inv` as the agent sent to fix it sees it. Changes the instance for the answer only: never save it after."""
     if not _reads_note(user, inv):
         inv.sample_note = WITHHELD
-    inv.found, inv.handler = "", None        # what was written to the person it is with, and who that is
+        if not (inv.normalized_note or "").startswith(turn_status.ENDED_PREFIX):
+            inv.normalized_note = WITHHELD
+    inv.ask, inv.found, inv.handler = "", "", None    # what was written to the person it is with, and who that is
+    inv.resolution_note = _ASKED.sub("", inv.resolution_note or "")
     return inv
 
 
