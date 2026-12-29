@@ -588,7 +588,8 @@ def answer_menu(request: HttpRequest, session_id: uuid.UUID, payload: MenuAnswer
 
 @router.post("/{session_id}/close", response=dict, summary="Close a session for good")
 @gate("session-acl", kind="conversation")  # write
-def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: bool = False):
+def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: bool = False,
+                  take_reports: bool = False):
     """End a session — delete its emdash task if a runner is reporting one, or
     archive it outright if nothing exists on a box.
 
@@ -603,8 +604,9 @@ def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: b
     speaking from. `detail` says which. Pass `even_if_in_use` when its person asked for
     this very session to end.
 
-    `reports`: when you close a child your own conversation manages, what it had reported and you had
-    not been given yet. Read them here: they no longer arrive as messages.
+    Pass `take_reports` when you close a child your own conversation manages: `reports` is then what it
+    had reported and you had not been given yet. Read them here: they no longer arrive as messages, each of
+    which would start you again.
 
     There is deliberately no `unbound` refusal: a session with no binding has
     nothing on a box, which is the second branch rather than an error.
@@ -614,10 +616,10 @@ def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: b
         return {"ok": False, "closing": False, "reason": still_in_use.IN_USE, "detail": why}
     outcome = control.close_session(session=session)
     ok = outcome in ("closing", "closed")
-    reports = []
     if ok:
         ownership.note_closed(session, request.user)
-        reports = child_signals.take_reports(session, _speaking_from(request))
+    reports = (child_signals.take_reports(session, _speaking_from(request))
+               if take_reports and (ok or outcome == "already_closed") else [])
     return {"ok": ok, "closing": outcome == "closing", "reason": "" if ok else outcome,
             **({"reports": reports} if reports else {})}
 

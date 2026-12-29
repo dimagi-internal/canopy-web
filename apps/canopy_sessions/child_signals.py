@@ -29,7 +29,7 @@ An `asked` or `idle` message still queued in the parent when the child closes is
 replaces it, so a parent never has two unread about one session. In the same way a child's
 `final` or newer `progress` report withdraws its own `progress` reports the parent has not
 started on (`withdraw_updates`), and a parent that closes the child itself is given its unread
-`progress` and `final` reports in the close's answer, not as messages (`take_reports`).
+`progress` and `final` reports in the close's answer when it asks for them, not as messages (`take_reports`).
 
 `child_failed.py` covers a turn that failed or was lost. Each message is canopy's own
 (`initiator.system`), accountable to the person behind the dispatching turn

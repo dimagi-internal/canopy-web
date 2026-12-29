@@ -642,6 +642,8 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     except caller_conversation.CallerConversation:
         raise ReportRefusedError(409, "the conversation this came from is confined to what its caller may ask, so "
                                  "this report is not posted into it") from None
+    if any(r.get("turn") == str(turn.pk) for r in (child.metadata or {}).get(lineage.REPORTS_KEY) or []):
+        return turn  # the same report sent again (`client_id`): it overtakes nothing, itself least of all
     lineage.record_report(child, kind=kind, final=final, by=asker, turn=turn, relayed=relayed,
                           still_blocked=still_blocked, agent_slug=agent.slug if agent is not None else "",
                           replaces=replaces)
