@@ -102,8 +102,8 @@ def test_a_line_that_names_the_finding_is_about_it(w, first):
     assert _unchanged(first)
 
 
-def test_the_conversation_asked_to_fix_it_is_about_it(w, first):
-    src = _session(w, [SAID], work_kind=findings.FIX_WORK, work_ref=str(first.pk))
+def test_the_conversation_opened_about_it_is_about_it(w, first):
+    src = _session(w, [SAID], metadata={findings.ASKED_ABOUT: str(first.pk)})
     with pytest.raises(emit.EmitRefusedError):
         _emit(_run(w), (src.pk, 0, "permission denied on the ECS role"))
     assert _unchanged(first)
