@@ -36,6 +36,8 @@ def parse_session_file(path: Path) -> ParsedSession:
     """Parse a .jsonl session file and return structured turn data."""
     raw = path.read_bytes()
     lines = raw.decode("utf-8", errors="replace").split("\n")
+    if not lines[-1]:
+        lines.pop()  # what follows the last newline, not a line
     session = parse_lines(lines)
     session.raw_bytes = len(raw)
     session.line_count = len(lines)
