@@ -6,12 +6,13 @@ import logging
 import uuid
 
 from django.http import HttpRequest
-from ninja import Status
+from ninja import Query, Status
 from ninja.errors import HttpError
 
 from apps.agents.credentials import workspace_vaults
 from apps.agents.credentials.zk import ZkError
 from apps.agents.holding import runner_may_hold_agent
+from apps.agents.models import Agent, DeletedAgent
 from apps.agents.route_refusals import zk_problem
 from apps.api.errors import ProblemError
 from apps.api.route_gates import gate
@@ -464,3 +465,18 @@ def runner_agents(request: HttpRequest, runner_id: uuid.UUID) -> list[str]:
 
     runner = runner_or_404(request, runner_id)
     return [a.slug for a in device_keys.agents_served(runner)]
+
+
+@router.get("/runners/{runner_id}/deleted-agents", response=list[str],
+            summary="Which of the agents this runner names were deleted")
+@gate("runner")
+def runner_deleted_agents(request: HttpRequest, runner_id: uuid.UUID,
+                          slug: list[str] = Query(..., max_length=100)) -> list[str]:
+    """Of the slugs the box asks about, those whose agent was DELETED from a workspace
+    this runner serves, so the box takes their plugins off its machine. A slug left out
+    says nothing: its agent may exist, be out of this runner's sight, or never have been."""
+    runner = runner_or_404(request, runner_id)
+    gone = set(DeletedAgent.objects.filter(slug__in=slug, workspace_id__in=routing.runner_tenant_slugs(runner))
+               .values_list("slug", flat=True))
+    # Made again since, wherever it is now.
+    return sorted(gone - set(Agent.objects.filter(slug__in=gone).values_list("slug", flat=True)))

@@ -12100,6 +12100,25 @@ def _clone_missing_agents(rows: list) -> list[str]:
     return done
 
 
+def _import_agent_plugins():
+    import canopy_agent_plugins  # noqa: PLC0415
+    return canopy_agent_plugins
+
+
+def maybe_remove_deleted_agents_plugins() -> bool:
+    """Every HEALTH_SLOW_SECONDS, uninstall the plugins of agents deleted from canopy
+    (packages/canopy_agent_plugins). Not beside a bootstrap, which installs plugins itself and
+    brings the package to this file's commit. True when a pass was started."""
+    if not _RUNNER_ID or bootstrap_running():
+        return False
+    core = _lazy_import("canopy_agent_plugins", _import_agent_plugins, "deleted agents' plugins stay installed")
+    return core is not None and core.maybe_remove_deleted(
+        every=HEALTH_SLOW_SECONDS, lock=_LAZY_BOOTSTRAP_LOCK, agent_root=pathlib.Path(AGENT_ROOT),
+        installed=_installed_plugins, at_work=_agents_at_work,
+        ask=lambda query: _api("GET", f"/runners/{_RUNNER_ID}/deleted-agents?{query}", quiet=True),
+        claude=CLAUDE_BIN, env=_child_safe_env, removed=lambda slug: _OWN_PLUGIN_TRIED.pop(slug, None), log=_log)
+
+
 def _worktrees_of(clone: pathlib.Path, theirs: pathlib.Path) -> list[pathlib.Path]:
     """This runner's own checkouts (not the turn broker's) whose `.git` names a record in `clone`, or
     in `theirs`, which is what git wrote down while `clone` was a link to it."""
@@ -12676,6 +12695,7 @@ def _expose_repo_packages(repo_dir: pathlib.Path) -> None:
     """Only the sys.path half of `_install_transcript_core` — cheap, no network,
     no install — so `main()` can run it before the startup credential probes."""
     _expose_repo_package(repo_dir, "canopy_transcript", "transcript rows")
+    _expose_repo_package(repo_dir, "canopy_agent_plugins", "removing deleted agents' plugins")
     # canopy_acp lives beside the runner programs (runner/canopy_acp), not in
     # packages/ — looking for it there disabled the ACP executor on every boot.
     _expose_repo_package(repo_dir, "canopy_acp", "the ACP executor", parent="runner")
@@ -21312,6 +21332,7 @@ def run_over_rest(runner_id: str) -> None:
         if not sync_in_use():
             _drain_session_interrupts(runner_id)
         maybe_sweep_disk()
+        maybe_remove_deleted_agents_plugins()
         maybe_keep_vaults()
         maybe_sweep_kept(runner_id)
         # Attached viewers are served on this path too — a runner that fell back
@@ -21596,6 +21617,7 @@ def run_over_ws(runner_id: str) -> bool:
             # restart; see maybe_self_refresh.
             maybe_self_refresh(bool((ack or {}).get("refresh_pending")))
             maybe_sweep_disk()
+            maybe_remove_deleted_agents_plugins()
             maybe_keep_vaults()
             maybe_sweep_kept(runner_id)
 

@@ -335,6 +335,24 @@ class Agent(models.Model):
         return f"agent:{self.slug}"
 
 
+class DeletedAgent(models.Model):
+    """A slug whose agent was deleted (`api.delete_agent`), and the workspace it was in then.
+
+    A runner takes a deleted agent's plugin off its machine, and "no such agent" cannot tell it that
+    one was deleted: the same is true of an agent it may not see, and of a plugin that never was an
+    agent. The slug may be in use again, so a reader also asks whether an `Agent` has it."""
+
+    slug = models.SlugField(unique=True, max_length=80)
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="deleted_agents")
+    deleted_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "agents_deleted_agent"
+
+    def __str__(self) -> str:  # pragma: no cover
+        return self.slug
+
+
 class AgentAdmin(models.Model):
     """A person the agent's owner has trusted with the WHOLE agent.
 

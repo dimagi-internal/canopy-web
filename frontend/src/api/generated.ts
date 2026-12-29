@@ -18298,6 +18298,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/deleted-agents": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Which of the agents this runner names were deleted
+         * @description Of the slugs the box asks about, those whose agent was DELETED from a workspace
+         *     this runner serves, so the box takes their plugins off its machine. A slug left out
+         *     says nothing: its agent may exist, be out of this runner's sight, or never have been.
+         */
+        readonly get: operations["runner_deleted_agents"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/mint": {
         readonly parameters: {
             readonly query?: never;
@@ -102157,6 +102179,30 @@ export interface operations {
     readonly runner_agents: {
         readonly parameters: {
             readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly string[];
+                };
+            };
+        };
+    };
+    readonly runner_deleted_agents: {
+        readonly parameters: {
+            readonly query: {
+                readonly slug: readonly string[];
+            };
             readonly header?: never;
             readonly path: {
                 readonly runner_id: string;

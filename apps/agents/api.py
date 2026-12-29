@@ -61,6 +61,7 @@ from .models import (
     AgentAdmin,
     AgentCredentialRead,
     AgentLicense,
+    DeletedAgent,
 )
 from .route_refusals import refuse_auto_unless_admin
 from .schemas import (
@@ -841,6 +842,8 @@ def delete_agent(request: HttpRequest, slug: str):
     # Its sessions would otherwise outlive it: still listed, their emdash tasks
     # still on the box. Closed first, while they can still be told apart by agent.
     close_agent_sessions(agent)
+    # What tells its runners to take its plugin off their machines (`runner_deleted_agents`).
+    DeletedAgent.objects.update_or_create(slug=agent.slug, defaults={"workspace_id": agent.workspace_id})
     agent.delete()
     return Status(204, None)
 
