@@ -11,10 +11,13 @@ from django.utils import timezone
 from apps.agents import aws_limits
 from apps.agents.models import AgentAwsRoleRequest
 from apps.approvals.models import ApprovalRequest
+from tests import test_aws_grant_conversations as conversations
 from tests.fixtures.passkey_confirm import approve_approval
-from tests.test_aws_grant_conversations import _creds, sts, w  # noqa: F401 — the world and the fake STS
 
 pytestmark = pytest.mark.django_db
+
+#: Its world, its fake STS and its call for keys.
+w, sts, _creds = conversations.w, conversations.sts, conversations._creds
 
 INSTANCE = "arn:aws:ec2:us-east-1:858923557655:instance/i-0abc1234def567890"
 
