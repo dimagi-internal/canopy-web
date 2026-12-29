@@ -15,6 +15,7 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
+from apps.harness import fleets
 from apps.harness.alerts import runner_check as src
 from apps.harness.models import Runner, RunnerAccountList, RunnerAssignment, RunnerDrill, RunnerFleet
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -232,6 +233,23 @@ def test_a_spares_first_setup_counts_nothing(box):
     spare.refresh_from_db()
     _beat(box, DISK, runner=spare)
     assert set(spare.checks_failing) == {"disk"}
+
+
+def test_a_spare_switched_on_does_not_bring_the_count_it_was_stopped_with(box):
+    """Its first report in service repeats the result saved before it was stopped."""
+    fleet = _fleet(box)
+    spare = _member(box, fleet, "fleet-1-spare")
+    _beat(box, DISK, runner=spare)
+    _age(spare, "disk", hours=30)
+    for power in (Runner.POWER_STOPPED, Runner.POWER_WAKING):
+        fleets._set_power(spare, power)
+        _beat(box, DISK, runner=spare)
+        assert _raised() == []
+    fleets._set_power(spare, Runner.POWER_ON)
+    _beat(box, DISK, runner=spare)
+    assert _raised() == []
+    _age(spare, "disk", hours=25)                     # still red after a day in service: told
+    assert len(_raised()) == 1
 
 
 def test_a_new_failure_does_not_take_an_older_machines_count(box):
