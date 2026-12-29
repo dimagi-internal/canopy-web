@@ -9,6 +9,8 @@ merge queue, on a push and on a schedule it passes: the pull request had to pass
 What is an access rule is declared below:
   - RULE_FILES, and every `access.py` and `gates.py` under apps/;
   - anything under apps/ whose name asks who may (RULE_NAME: `may_…`, `visible_to`, `_require_superuser`, …);
+  - any other function or method under apps/ that itself refuses a caller, up to its last refusal: it raises or returns a
+    403, or takes the request or the user and raises or returns a 404 (`_refusal`), before the change or after it;
   - in a file listed for some of its names, the constants that say who or what (CONSTANT);
   - the gate of a route or tool that exists (its `@gate`, `auth=` and guards such as `@login_required`), followed by
     the view's name and by the route's path, so a renamed view keeps it, by another HTTP method too; and a new route or
@@ -20,15 +22,16 @@ What is an access rule is declared below:
   - the CI jobs that run this check and wait for it, and a file in scripts/ that would be imported in place of a module
     this check uses.
 Only code counts: a comment, a docstring or a moved line is no change. So a new rule in a new file is caught by its
-name: call it `may_…`, or list its file.
+name or by its refusal: call it `may_…`, or list its file.
 
-Left alone, on purpose: a view's body and the queries in it, a filter or a helper under a name RULE_NAME does not know
-in a file not listed, a route whose path and view name both change (it is a new one), a setting put in place by
-something else than an assignment or an import, or changed through another name, a data migration that changes who
-holds what, a value set outside this repository, and how the required CI job weighs the jobs it waits for. Nor can
-this check guard itself in CI: a pull request that takes its step out of the workflow, or whose own code (a test, a
-local action) rewrites this file in an earlier step, is not checked there, only by running this script on the branch
-and by tests/test_access_review.py, which holds the step in place.
+Left alone, on purpose: a view's body and the queries in it, a filter or a helper that answers yes, no or nothing
+under a name RULE_NAME does not know in a file not listed, a refusal by an exception whose name does not say so, a
+route whose path and view name both change (it is a new one), a setting put in place by something else than an
+assignment or an import, or changed through another name, a data migration that changes who holds what, a value set
+outside this repository, and how the required CI job weighs the jobs it waits for. Nor can this check guard itself in
+CI: a pull request that takes its step out of the workflow, or whose own code (a test, a local action) rewrites this
+file in an earlier step, is not checked there, only by running this script on the branch and by
+tests/test_access_review.py, which holds the step in place.
 
 The review is a section of the pull request's text that carries a fingerprint of the changed rules as they are
 now. Change a rule again and the fingerprint moves, so a review of an earlier version does not count; a rebase
@@ -42,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import copy
 import hashlib
 import json
 import os
@@ -94,17 +98,12 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/agents/models/agent.py": ("is_admin", "is_own_login"),
     "apps/agents/api.py": ("_admin_change_gate", "_license_target"),
     "apps/agents/services/projects.py": ("project_read_q", "task_read_q", "shared_with_q"),
-    "apps/agents/api_vaults.py": ("_vault", "_member_of", "_member_vault"),
-    "apps/agents/api_test_people.py": ("_workspace",),
-    "apps/agents/api_fleet.py": ("_people_to_change",),
     "apps/agents/api_kb.py": ("_steward",),
-    "apps/agents/api_login_requests.py": ("_mine",),
     "apps/agent_runs/api.py": ("_store_for",),
     "apps/approvals/api_aws_roles.py": ("_sealed_grant",),
     # Sessions, turns and what a login or a token may reach.
     "apps/canopy_sessions/api.py": ("_session_or_404", "_session_by_key_or_404"),
     "apps/canopy_sessions/lineage_api.py": ("_session_by",),
-    "apps/canopy_sessions/secrets_api.py": ("_keyed",),
     "apps/canopy_sessions/housekeeping.py": ("require_operator",),
     "apps/canopy_sessions/consumers.py": ("_EDIT_ROLES", "_EDIT_ACTIONS"),
     "apps/canopy_sessions/page_access.py": EVERYTHING,
@@ -112,9 +111,8 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "apps/harness/turn_queries.py": ("visible_sessions", "visible_turns_qs"),
     "apps/harness/runner_queries.py": (
         "runner_read_q", "_runner_owned_q", "_runners_serving_q", "listed_runners", "machine_runners"),
-    "apps/harness/api_session_sync.py": ("_held_agent",),
     "apps/harness/dispatch_approval.py": ("check",),
-    "apps/harness/schedule_services.py": ("_check_person_behind", "_creator"),
+    "apps/harness/schedule_services.py": ("_creator",),
     "apps/harness/turn_asker.py": EVERYTHING,
     "apps/harness/turn_gates.py": EVERYTHING,
     "apps/harness/act_as.py": EVERYTHING,
@@ -132,25 +130,19 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
         "_apply_acting_cap"),
     "apps/mcp/act_as_scope.py": ("refusal",),
     "apps/embedding/delegation.py": EVERYTHING,
-    "apps/embedding/embed_api.py": ("_acting_app",),
     "apps/embedding/embed_apps.py": ("require", "apps_for", "resolve_site"),
-    "apps/host_grants/sign_offs_api.py": ("_mine", "_framed"),
     "apps/host_grants/self_host.py": ("SCOPE_TOOLS", "WRITABLE_SCOPES", "PAGE_SCOPES"),
     "apps/slack/services.py": ("_reaches_through_a_workspace_line", "private_refusal"),
-    "apps/slack/session_api.py": ("_slack_session_for",),
-    "apps/slack/ingest_api.py": ("_ingest_or_404", "_agent_reads"),
+    "apps/slack/ingest_api.py": ("_agent_reads",),
     "apps/agents/agent_card.py": ("_contact_token_reaches",),
     "apps/contacts/hcp_api.py": ("_principal", "_person_principal"),
     "apps/contacts/hcp/grants.py": ("within_grant",),
     "apps/contacts/contact_api.py": ("_bound", "_tenant_for", "_app_viewer"),
-    "apps/contacts/contact_hcp_api.py": ("_from_canopys_frame", "_spend_proof", "_person", "_session"),
-    "apps/contacts/people_api.py": ("_workspace", "_my_session"),
+    "apps/contacts/contact_hcp_api.py": ("_person",),
     "apps/mail/caller_thread.py": EVERYTHING,
-    "apps/mail/api.py": ("_thread", "_set_sign_in", "_check_scoped_recipients"),
-    "apps/mail/job_mail_api.py": ("_holder",),
+    "apps/mail/api.py": ("_set_sign_in",),
     "apps/connections/api_turns.py": ("_turn_agent",),
     "apps/meetings/api.py": ("_actor",),
-    "apps/products/api.py": ("_product",),
     "apps/runs/api.py": ("_workspace_slugs",),
     # Who gets in at all.
     "apps/api/auth.py": EVERYTHING,
@@ -170,15 +162,12 @@ RULE_FILES: dict[str, tuple[str, ...] | None] = {
     "config/asgi.py": EVERYTHING,
     # Apps, and who learns from what.
     "apps/workspace_apps/scope.py": EVERYTHING,
-    "apps/workspace_apps/api.py": ("_installation", "_keyed_app", "_public", "_space"),
+    "apps/workspace_apps/api.py": ("_public", "_space"),
     "apps/workspace_apps/api_email.py": ("_maintained",),
-    "apps/workspace_apps/api_embed.py": ("_site_token",),
     "apps/brain/actor.py": EVERYTHING,
     "apps/brain/person.py": EVERYTHING,
     "apps/brain/knowledge/visibility.py": EVERYTHING,
-    "apps/brain/api.py": ("_my_session", "_project_of"),
     "apps/brain/api_knowledge.py": ("_vis",),
-    "apps/brain/api_project.py": ("_project",),
     "apps/brain/api_run.py": ("_run_of",),
     "apps/brain/api_state.py": ("_viewer",),
     "apps/brain/consent.py": EVERYTHING,
@@ -206,11 +195,10 @@ RULE_NAME = re.compile(r"_*(?:" + "|".join((
     r"holder|member|rights)(?:_\w+)?",
     r"(?:is_)?manager", r"is_(?:\w+_)?(?:admin|member|owner|eligible|authorized)", r"\w+_administers", r"holds_role",
     r"(?:agent|runner|project|capability|canopy|vault|workspace)_admin",
-    r"authority", r"authorize", r"authenticate(?:_\w+)?", r"has_(?:\w+_)?(?:access|permission)",
+    r"authority", r"authorize", r"authenticate(?:_\w+)?", r"(?:\w+_)?has_(?:\w+_)?(?:access|permission)",
     r"(?:\w+_)?(?:owner|admin|editor|writer)_slugs", r"\w+_or_403", r"own_\w+_or_404",
     r"(?:\w+_)?(?:session|turn|runner|agent|fleet|workspace|member|admin|own|owned|tree|thread|theirs|key|attachment|review)_or_404",
-    r"\w*themself", r"superuser", r"\w+_may_not", r"(?:kind|change)_gate", r"need(?:_(?:rights|full|on_thread))?",
-    r"own(?:ed)?_(?:runner|domain)", r"owner_of", r"creating_owner", r"(?:slot_|check_)?writer", r"(?:\w+_)?for_write",
+    r"need(?:_(?:rights|full|on_thread))?", r"own(?:ed)?_(?:runner|domain)", r"(?:slot_|check_)?writer", r"(?:\w+_)?for_write",
     r"usable_(?:agents?|domains?|q)", r"admits_\w+", r"managed|managing|manages(?:_\w+)?", r"refuse_outsiders",
     r"(?:check|assert|verify|ensure)_(?:\w+_)?(?:access|admin|owner|member|permission)",
     r"\w+_or_superuser", r"\w+_unless_(?:\w+_)?(?:superuser|admin|owner|member|operator)",
@@ -221,6 +209,11 @@ CONSTANT = re.compile(r"_*(?:[A-Z]+_)*(?:ROLES|CREDENTIALS|PERMISSIONS|SCOPES|KI
 GUARD = re.compile(rf"\w+_required|user_passes_test|csrf_exempt|{RULE_NAME.pattern}")
 #: How the gate of a route starts when it is not a literal `@gate("…")`.
 UNREAD = "not a literal:"
+#: How a function refuses a caller, beside a literal 403 or 404: the exceptions and helpers that say so by their names.
+FORBIDS = re.compile(r"PermissionDenied|PermissionError|NotAllowed|\w*[Ff]orbidden\w*")
+NOT_THERE = re.compile(r"Http404|_*not_found|\w*NotFound")
+#: The parameters that say a function is asked about a caller.
+ASKERS = {"request", "user"}
 ROUTE_DECORATORS = ("get", "post", "put", "patch", "delete", "api_operation")
 #: Who may call each tool written by hand; each entry is a gate, like a route's.
 TOOL_GATES = ("apps/api/route_gates.py", "HAND_TOOL_GATES")
@@ -319,6 +312,37 @@ def _gate(node: ast.FunctionDef | ast.AsyncFunctionDef, bound: dict[str, str]) -
     return " ".join(said + [ast.unparse(d) for d in node.decorator_list if GUARD.fullmatch(_name(d))])
 
 
+def _refusal(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    """What a function that itself refuses a caller does, up to the last statement that refuses; "" for any other. Refusing
+    is a 403, whatever carries it, or a 404 from one that takes the request or the user. A refusal's wording is left out."""
+    asked = any(a.arg in ASKERS for a in ast.walk(node.args) if isinstance(a, ast.arg))
+    status = ("status", "status_code", "code")
+
+    def refuses(n: ast.AST) -> bool:
+        if isinstance(n, ast.Raise) and n.exc:
+            name, said = _name(n.exc), set()
+        elif isinstance(n, ast.Call):
+            name = _name(n)
+            said = {getattr(a, "value", None) if isinstance(a, ast.Constant) else getattr(a, "attr", None)
+                    for a in (*n.args[:1], *(k.value for k in n.keywords if k.arg in status))}
+        else:
+            return False
+        return bool(said & {403, "FORBIDDEN"} or FORBIDS.fullmatch(name)
+                    or asked and (said & {404, "NOT_FOUND"} or NOT_THERE.fullmatch(name)))
+
+    def words(n: ast.AST) -> bool:
+        return isinstance(n, ast.JoinedStr) or isinstance(n, ast.Constant) and " " in str(n.value)
+
+    last = max((i for i, part in enumerate(node.body) if any(map(refuses, ast.walk(part)))), default=-1)
+    if last < 0:
+        return ""
+    body = copy.deepcopy(node.body[:last + 1])
+    for call in (n for part in body for n in ast.walk(part) if isinstance(n, ast.Call) and refuses(n)):
+        call.args = [a for a in call.args if not words(a)]
+        call.keywords = [k for k in call.keywords if not words(k.value)]
+    return "\n".join(map(ast.unparse, (*node.decorator_list, node.args, *body)))
+
+
 def _gatekeepers(node: ast.Assign) -> str:
     """Of MIDDLEWARE, the entries that decide who gets in, in their order (a rule file's own, and Django's), then the
     others of this repository, in none: what one of those does is its own."""
@@ -408,6 +432,10 @@ def _deployed_rules(path: str, source: str) -> dict[str, str]:
                 add(key, value[key])
         if re.match(r"AWS::IAM::|.*::Permission$", str(resource.get("Type"))) or re.search(
                 r'Statement\\*":', json.dumps(resource, default=str)):
+            tags = (properties or {}).get("Tags")  # a tag decides nothing, unless a condition asks for it by its key
+            keys = [t["Key"] for t in _mappings(tags) if "Key" in t]
+            if isinstance(tags, list) and not any(not isinstance(k, str) or f"Tag/{k}" in source for k in keys):
+                resource = {**resource, "Properties": {k: v for k, v in properties.items() if k != "Tags"}}
             add(name, resource)
         elif str(resource.get("Type")).startswith(("AWS::EC2::SecurityGroup", "AWS::EC2::PrefixList")):
             add(name, {**resource, "Properties": _plain(properties, GROUP_WORDS)})
@@ -498,6 +526,8 @@ def rules_in(path: str, source: str) -> dict[str, str]:
                 if is_rule(node.name) and judged and (top or RULE_NAME.fullmatch(node.name)):
                     add(prefix + node.name, ast.unparse(node))
                 else:
+                    if top and _app_code(path) and not _routes(node) and (refusal := _refusal(node)):
+                        add(prefix + node.name, refusal)
                     visit(node.body, f"{prefix}{node.name}.", False)
             elif isinstance(node, ast.ClassDef):
                 visit(node.body, f"{prefix}{node.name}.", top)
@@ -883,8 +913,12 @@ def problems(body: str, rules: dict[str, str]) -> list[str]:
                 UNDONE.search(parts[2]) or UNDONE.search(parts[3]) or NOT_RUN.search(line)):
             out.append(f"this attempt was not done: try it, and say what came back: {said}")
         elif parts[1].lower() == "gap" and _is_open(line):
-            out.append(f"a gap is still open: fix it, and name the test in this repo that holds it "
-                       f"(`→ gap: …; fixed: …, test_…`): {said}")
+            files = [f for f in re.findall(r"[\w/.-]*\btest_\w+\.py\b", line) if (ROOT / f).is_file()]
+            names = [n for f in files for n in re.findall(r"^ *(?:async )?def (test_\w+)", (ROOT / f).read_text(), re.M)]
+            out.append((f"a gap names a test file, {files[0]}, where the name of the test function that holds the fix is wanted"
+                        f"{': ' + ', '.join(names) if 0 < len(names) <= 10 else ''}" if files else
+                        "a gap is still open: fix it, and name the test function in this repo that holds it")
+                       + f" (`→ gap: …; fixed: …, test_…`): {said}")
         elif not any(_alike(parts[0], t) for t in tried):
             tried.append(parts[0])
     if len(tried) < ATTEMPTS:
@@ -947,7 +981,7 @@ def _body_now(event: dict) -> str:
 def _report(rules: dict[str, str]) -> None:
     print(f"This change adds or alters {len(rules)} access rule(s) (fingerprint {fingerprint(rules)}):")
     for name, code in rules.items():
-        print(f"  {name}{'' if code else ' (removed)'}")
+        print(f"  {name}{'' if code else ' (removed, or refuses nobody now)'}")
 
 
 def in_ci(event: dict) -> int:

@@ -3,6 +3,7 @@
 only then did fresh agents find that every knowledge-base write skipped it."""
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -278,13 +279,25 @@ def test_who_reaches_a_machine_is_a_rule_of_its_template(before, after, found):
     assert _changed({path: before}, {path: after}) == [f"{path}: {name}" for name in found]
 
 
+def test_the_tags_of_a_role_are_no_rule_unless_a_condition_asks_for_them():
+    path = "runner/ec2/fleet.cfn.yaml"
+    before = (ROOT / path).read_text()
+    role = re.search(r"\n  (\w+):\n    Type: AWS::IAM::Role\n    Properties:\n", before)
+
+    def found(more: str) -> list[str]:
+        return _changed({path: before}, {path: before.replace(role[0], f"{role[0]}      {more}\n", 1)})
+
+    assert "ResourceTag/canopy:fleet" in before
+    assert found("Tags: [{Key: team, Value: x}]") == []
+    assert found("Tags: [{Key: 'canopy:fleet', Value: x}]") == found("PermissionsBoundary: x") == [f"{path}: {role[1]}"]
+
+
 @pytest.mark.parametrize("name,found", [
     *((n, True) for n in (
-        "_the_person_themself", "_owner_as_themself", "_superuser", "_machine_may_not", "_kind_gate", "_need", "_need_rights",
-        "_need_full", "_need_on_thread", "_owned_or_404", "_own_or_404", "_own_runner", "_own_domain", "_owner_of", "creating_owner",
+        "_need", "_need_rights", "_need_full", "_need_on_thread", "_owned_or_404", "_own_or_404", "_own_runner", "_own_domain",
         "runner_or_404", "runner_admin_or_404", "_list_admin_or_404", "_member_or_404", "_session_or_404", "turn_or_404",
         "_workspace_or_404", "_fleet_or_404", "_tree_or_404", "_get_for_write", "_writer", "_slot_writer", "_ws_for_write", "usable_agents", "_usable_domain",
-        "admits_runner", "_managed", "_manages_project", "check_access", "ensure_admin", "_refuse_outsiders")),
+        "admits_runner", "_managed", "_manages_project", "check_access", "ensure_admin", "_refuse_outsiders", "user_has_access")),
     *((n, False) for n in (
         "needs_words", "need_sync", "owner_label", "own_words", "record_gate", "_label_or_404", "_run_or_404", "rewriter",
         "usable_alg", "managed_cap", "submits_form")),
@@ -292,6 +305,80 @@ def test_who_reaches_a_machine_is_a_rule_of_its_template(before, after, found):
 def test_a_helper_that_refuses_a_caller_is_a_rule_by_its_name(name, found):
     path = "apps/things/services.py"
     assert _changed({path: ""}, {path: f"def {name}(user): ...\n"}) == ([f"{path}: {name}"] if found else [])
+
+
+#: Real functions that refuse a caller, under names that say nothing of it.
+REFUSERS = [(f"apps/{file}.py", name) for file, names in {
+    "harness/api_runner_fleets": "_tree_to_retire", "huddles/checkins_api": "_finish _run_or_404",
+    "harness/api_investigations": "_investigation_or_404",
+    "workspace_apps/api": "_open_draft connection_surface _installation _keyed_app", "dynamic_views/api": "connection_surface",
+    "harness/schedule_services": "_resolve_agent _check_person_behind", "local_apps/api": "_my_installation",
+    "canopy_sessions/api_transfer": "_transfer_request_or_404", "canopy_sessions/api_people": "_join_request_or_404",
+    "embedding/host_sites_api": "_app_or_404", "agents/api_engagement": "_huddle_workspace", "agents/api_vaults": "_vault _member_of",
+    "slack/ingest_api": "_ingest_or_404", "mail/api": "_thread _check_scoped_recipients",
+}.items() for name in names.split()]
+
+
+@pytest.mark.parametrize("path,name", REFUSERS)
+def test_a_real_function_that_refuses_a_caller_is_a_rule_whatever_its_name(path, name):
+    source = (ROOT / path).read_text()
+    node = next(n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == name)
+    code = ast.get_source_segment(source, node)
+
+    class Without(ast.NodeTransformer):
+        def visit_Raise(self, _):
+            return ast.Pass()
+
+    class Loosened(ast.NodeTransformer):
+        def visit_If(self, n):
+            n.test = ast.BoolOp(ast.And(), [n.test, ast.Constant(False)])
+            return n
+
+    for change in (Without, Loosened):
+        altered = ast.unparse(change().visit(ast.parse(code)))
+        if altered != ast.unparse(ast.parse(code)):
+            assert _changed({path: source}, {path: source.replace(code, altered)}) == [f"{path}: {name}"], change
+    assert Without().visit(ast.parse(code)) and "raise " in code
+
+
+ASKED = "def {}(request, thing):\n    if thing.owner != request.user:\n        raise {}\n    return thing\n"
+
+
+@pytest.mark.parametrize("name", [
+    "_must_own", "_only_owner", "_owner_only", "_assert_can_edit", "_forbid_non_owner", "_deny_guests", "_superuser", "_kind_gate",
+    "_the_person_themself", "_machine_may_not", "_owner_of", "creating_owner"])
+@pytest.mark.parametrize("refusal", [
+    'HttpError(403, "It is not yours.")', "ProblemError(status=403, title='x')", "PermissionDenied", "PermissionDenied('no')",
+    "Http404", "HttpError(404, 'no such thing')", "ScheduleNotFound(thing.pk)", "WireError(HTTPStatus.FORBIDDEN)"])
+def test_a_new_function_that_refuses_a_caller_is_a_rule_whatever_its_name(name, refusal):
+    path, code = "apps/things/services.py", ASKED.format(name, refusal)
+    assert _changed({path: ""}, {path: code}) == [f"{path}: {name}"]
+    assert _changed({path: code}, {path: ""}) == [f"{path}: {name}"]
+
+
+@pytest.mark.parametrize("before,after,found", [
+    ('403, "It is not yours."', '403, "Only its owner may change it."', False),       # its wording
+    ('403, "It is not yours."', '403, f"Only {thing.owner} may change it."', False),
+    ('403, "It is not yours."', '409, "It is not yours."', True),
+    ("return thing\n", "log(thing)\n    return thing\n", False),                      # the work after it
+    ("return thing\n", "def may_x(): ...\n    return thing\n", True),                 # but not a rule in that work
+    ("def _f(request, thing):\n", 'def _f(request, thing):\n    """Its thing."""\n', False),
+    ("def _f(request, thing):\n", "def _f(request, thing):\n    if thing.open:\n        return thing\n", True),   # a way round it
+    ("def _f(request, thing):\n", "def _f(request, thing, any_owner=True):\n", True),
+])
+def test_of_a_function_that_refuses_what_leads_to_the_refusal_counts(before, after, found):
+    path, code = "apps/things/services.py", ASKED.format("_f", 'HttpError(403, "It is not yours.")')
+    assert before in code
+    assert bool(_changed({path: code}, {path: code.replace(before, after)})) is found
+
+
+@pytest.mark.parametrize("code", [
+    "def _f(slug):\n    raise HttpError(404, 'no such page')\n",      # nobody asks: there is no such thing, for anyone
+    "def _f(request):\n    raise HttpError(422, 'a name is needed')\n",
+    "@router.get('/x')\n@gate('own')\ndef _f(request):\n    raise HttpError(403, 'no')\n",   # a route is judged by its gate
+])
+def test_a_function_that_refuses_no_caller_is_no_rule(code):
+    assert _changed({"apps/things/services.py": ""}, {"apps/things/services.py": code}) == []
 
 
 @pytest.mark.guard
@@ -420,6 +507,18 @@ def test_a_review_of_the_rules_as_they_are_holds():
 ])
 def test_what_is_not_a_review(body, said):
     assert any(said in p for p in ar.problems(body, RULES)), ar.problems(body, RULES)
+
+
+@pytest.mark.parametrize("few", [True, False])
+def test_a_gap_that_names_a_test_file_is_told_that_the_test_function_is_wanted(few, monkeypatch, tmp_path):
+    monkeypatch.setattr(ar, "ROOT", tmp_path)
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_things.py").write_text("".join(f"def test_{n}(): ...\n" for n in range(2 if few else 40)))
+    told = "\n".join(ar.problems(_body(items=(
+        *THREE, "Tried: the MCP tool as another's admin → gap: it answered; fixed: `tests/test_things.py`")), RULES))
+    assert "names a test file, tests/test_things.py, where the name of the test function" in told
+    assert ("test_0, test_1" in told) is few
+    assert "still open" not in told
 
 
 @pytest.mark.parametrize("change", [
