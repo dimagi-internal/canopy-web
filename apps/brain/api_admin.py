@@ -372,10 +372,11 @@ def _audit_out(a) -> dict:
     if a.kind == a.SESSION:
         return {"id": a.pk, "kind": a.kind, "title": "", "session_ids": [str(a.source.session_id)]}
     body = a.output.body or {}
-    belongs = body.get("fix_belongs")
+    belongs, readable = body.get("fix_belongs"), audits.readable_sources(a)
     return {"id": a.pk, "kind": a.kind, "title": a.output.title, "session_ids": audits.cited_sessions(a),
             "what_happened": str(body.get("what_happened") or "")[:2000],
-            "evidence": [str(e.get("quote") or "")[:500] for e in body.get("evidence") or [] if isinstance(e, dict)][:5],
+            "evidence": [str(e.get("quote") or "")[:500] for e in body.get("evidence") or []
+                         if isinstance(e, dict) and str(e.get("source")) in readable][:5],
             "suggested_fix": str(body.get("suggested_fix") or "")[:2000],
             "belongs_to": belongs if isinstance(belongs, dict) else {}}
 
@@ -654,9 +655,9 @@ def ask_output_fix(request: HttpRequest, output_id: int, payload: BrainOutputFix
 def merge_outputs(request: HttpRequest, output_id: int, payload: BrainOutputMergeIn) -> dict:
     """Two findings that are one problem: fold `duplicate` into this one. This one takes its sightings (`seen` adds up),
     the sessions it came from and a note of it (`merged_from`); the duplicate's status becomes `duplicate`
-    (`merged_into` this one), and a later repeat of its key folds here. Both must be of the same learner, subject and
-    workspace, and yours to set by the rule that sets a status (`set_output_status`). Recorded in the workspace's
-    log."""
+    (`merged_into` this one), and a later repeat of its key folds here. Both must be of the same learner, workspace and
+    subject, or a system learner's finding about one agent folded into its finding about the workspace; and yours to
+    set by the rule that sets a status (`set_output_status`). Recorded in the workspace's log."""
     actor = actor_mod.of(request)
     user = actor.user
     acting = actor if actor.is_agent else None

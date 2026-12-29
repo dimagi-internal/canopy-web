@@ -165,6 +165,13 @@ def cited_sessions(audit: BrainAudit) -> list[str]:
     return list(dict.fromkeys(str(i) for i in ids if i in ok))
 
 
+def readable_sources(audit: BrainAudit) -> set[str]:
+    """The ids of the cited sources whose session its labeller may read: only their words are shown to them."""
+    return {str(pk) for pk in OutputLineage.objects.filter(
+        output_kind="brain.output", output_id=str(audit.output_id), cited=True,
+        source__session_id__in=cited_sessions(audit)).values_list("source_id", flat=True)}
+
+
 def was_read(audit: BrainAudit) -> bool:
     """Had a run of the learner read this session in time."""
     return BrainRunRead.objects.filter(source_id=audit.source_id, run__capability=audit.capability_id, received=True,

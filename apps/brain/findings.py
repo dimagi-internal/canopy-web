@@ -252,7 +252,8 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
     """Take a repeat into `out`: one more sighting, the newer words, and lineage to what this run read. Its status is
     left as it is (a dismissed one stays dismissed), and so is a prediction still waiting to be marked. The run that
     saw it last sending a new `link` only adds the link: no sighting, and the words stay. A `done` one keeps its words
-    and judgment whoever sends the repeat, and takes only the link and, from another run, the sighting."""
+    and judgment whoever sends the repeat, and takes only the link and, from another run, the sighting; so does one about another subject (the
+    workspace's, which took in this run's agent's): a run rewrites only what is about its own."""
     from . import reviewing  # noqa: PLC0415 — cycle: reviewing -> findings
     from .emit import write_lineage  # noqa: PLC0415 — cycle: emit -> findings
 
@@ -262,7 +263,7 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
             return locked                                        # withdrawn meanwhile: nothing to fold into
         last = locked.sightings[-1] if locked.sightings else {}
         link = (judged or {}).get("link")
-        finished = locked.status == DONE
+        finished = locked.status == DONE or (locked.subject_type, locked.subject) != (run.subject_type, run.subject)
         own_link = (bool(link) or finished) and last.get("run") == run.pk
         if not own_link:
             # this run saying it again with the link of its own fix is not another sighting
@@ -276,6 +277,11 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
             if notes := [n for n in reviewing.notes(locked.body) if n["source"] not in cited]:
                 body = {**body, reviewing.UNCOUNTED: notes}
             locked.title, locked.body = title or locked.title, body
+        elif finished and any(n["source"] in cited for n in reviewing.notes(locked.body)):
+            # a session taken out of its count that is cited again counts again: its note goes, the words stay
+            rest = [n for n in reviewing.notes(locked.body) if n["source"] not in cited]
+            locked.body = {k: v for k, v in locked.body.items() if k != reviewing.UNCOUNTED} | (
+                {reviewing.UNCOUNTED: rest} if rest else {})
         if finished and link:
             locked.judgment = {**(locked.judgment or {}), "link": link}
         elif judged and not finished:
@@ -293,7 +299,10 @@ def add_link(run: BrainRun, output_id: int, link: str) -> BrainOutput | None:
 
     with transaction.atomic():
         found = (match_id(run, output_id, kind=FINDING, workspace=run.scope or None)
-                 or _ours(run, run.scope or None).filter(pk=output_id, kind=FINDING, status=DONE).first())
+                 or _ours(run, run.scope or None).filter(pk=output_id, kind=FINDING, status=DONE).first()
+                 # the workspace's finding this run's own repeat went into (`_may_be_one`): `last` below proves it
+                 or BrainOutput.objects.filter(pk=output_id, kind=FINDING, capability_id=run.capability_id,
+                                               subject_type="system", workspace_id=run.scope).first())
         out = BrainOutput.objects.select_for_update().get(pk=found.pk) if found is not None else None
         last = out.sightings[-1] if out is not None and out.sightings else {}
         if out is None or out.state != BrainOutput.ACTIVE or last.get("run") != run.pk:
@@ -527,6 +536,18 @@ class MergeRefusedError(ValueError):
     """These two outputs cannot be merged (a 422 at the route), with why."""
 
 
+def _may_be_one(keep: BrainOutput, dup: BrainOutput) -> bool:
+    """Whether `dup` can be folded into `keep`: one learner, one workspace, and one subject. Or a system learner's
+    finding about one agent into its finding about the workspace, never the other way or between two agents: the same
+    people read and set both (`outputs.visible_to`, `actor_may_set`: class, learner and workspace, never the subject),
+    and a run about the workspace can read every session the agent's came from. A person's, project's or group's
+    finding is read by its subject, so it never crosses."""
+    if (keep.capability_id, keep.workspace_id) != (dup.capability_id, dup.workspace_id):
+        return False
+    return ((keep.subject_type, keep.subject) == (dup.subject_type, dup.subject)
+            or (keep.capability.purpose_class == SYSTEM and (keep.subject_type, dup.subject_type) == ("system", "agent")))
+
+
 def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None,
           initiative: str | None = None) -> BrainOutput:
     """Fold `dup` into `keep` as the same problem: `keep` takes its sightings (`seen` adds up, `last_seen_at` the later),
@@ -535,9 +556,9 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
     caller has checked `by` may set both (`may_set` / `actor_may_set`)."""
     if keep.pk == dup.pk:
         raise MergeRefusedError("an output is not merged into itself")
-    same = ("capability_id", "workspace_id", "subject_type", "subject")
-    if any(getattr(keep, f) != getattr(dup, f) for f in same):
-        raise MergeRefusedError("only outputs of the same learner, subject and workspace merge")
+    if not _may_be_one(keep, dup):
+        raise MergeRefusedError("only outputs of the same learner, workspace and subject merge, or a system learner's "
+                                "finding about one agent into its finding about the workspace")
     from . import reviewing  # noqa: PLC0415 — cycle: reviewing -> findings
 
     with transaction.atomic():
