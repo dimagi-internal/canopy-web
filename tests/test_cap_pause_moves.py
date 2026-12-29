@@ -11,6 +11,7 @@ import datetime as dt
 import uuid
 
 import pytest
+from django.contrib.auth.models import User
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -272,6 +273,7 @@ def test_with_nowhere_to_go_a_cut_off_chat_carries_on_after_the_reset(
     assert _bound_to(s) == laptop.id and "no other runner" in _held_why(s)
     again = Turn.objects.get(chat_session=s, status=Turn.QUEUED)        # one, however often the clock looks
     assert (again.origin_ref or {}).get(services.CONTINUES) == str(run.pk) and "usage limit" in again.prompt
+    assert again.origin_ref["after_cap"]
 
 
 def test_a_run_that_already_carried_on_once_does_not_start_again_at_every_reset(
@@ -282,6 +284,18 @@ def test_a_run_that_already_carried_on_once_does_not_start_again_at_every_reset(
     _cap(laptop, django_capture_on_commit_callbacks)
     cap_pause.tick()
     assert not Turn.objects.filter(chat_session=s, status=Turn.QUEUED).exists()
+
+
+@pytest.mark.parametrize("case", ["went_on_after_a_cap_before", "asker_left"])
+def test_such_a_run_is_not_carried_on_elsewhere_either(ctx, laptop, django_capture_on_commit_callbacks, case):
+    s, run = _long_run(ctx, laptop)
+    if case == "asker_left":
+        gone = User.objects.create_user("gone", "gone@dimagi.com", "pw", is_active=False)
+        Turn.objects.filter(pk=run.pk).update(initiator_user=gone)
+    else:
+        Turn.objects.filter(pk=run.pk).update(origin_ref={**(run.origin_ref or {}), "after_cap": True})
+    _cap(laptop, django_capture_on_commit_callbacks)
+    assert _bound_to(s) == laptop.id and Turn.objects.filter(chat_session=s).count() == 1
 
 
 @pytest.mark.parametrize("case", ["ended_long_before", "finished_its_work"])

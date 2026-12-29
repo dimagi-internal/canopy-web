@@ -251,6 +251,8 @@ def capped_run(runner: Runner, session: Session) -> Turn | None:
     if (turn is None or turn.claimed_by_id != runner.pk or turn.claimed_at is None
             or not _ended_near_the_pause(runner, session, turn)
             or turn.status not in (Turn.DONE, Turn.FAILED) or turn.job
+            or (turn.origin_ref or {}).get(carry_on.AFTER_CAP)
+            or (turn.initiator_user is not None and not turn.initiator_user.is_active)
             or harness_services.stop_asked(turn) or harness_services.capped_before(turn)
             or RunnerDrill.objects.filter(turn=turn).exists()
             or Turn.objects.filter(**{f"origin_ref__{harness_services.CONTINUES}": str(turn.pk)}).exists()):

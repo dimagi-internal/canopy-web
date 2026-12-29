@@ -42,6 +42,8 @@ CUT_OFF_BRIEF = (
     "Automatic message from canopy: your last run was cut off part way by a fault, and nobody "
     "asked for it to stop. Carry on with it and finish it.\n\n" + CHECK_FIRST)
 #: For a run its Claude usage limit stopped, in the session it was already in.
+#: `origin_ref` mark of a turn that carries on from one the usage limit cut: capped again, it is its person's move.
+AFTER_CAP = "after_cap"
 CAPPED_BRIEF = (
     "Automatic message from canopy: your last run stopped part way because this computer had reached "
     "its Claude usage limit, and nobody asked for it to stop. The limit has passed. Carry on with the "
@@ -185,7 +187,8 @@ def after_cut_off(session: Session, turn: Turn, *, ref: dict, capped: bool = Fal
     """Have a session whose `turn` was cut off with nobody asking (`capped`: by its runner's usage
     limit) carry on where it is, once per cut-off turn. `ref` is added to the new turn's `origin_ref`."""
     return _here(session, turn=turn, key=turn.pk.hex,
-                 prompt=_with_request(CAPPED_BRIEF if capped else CUT_OFF_BRIEF, turn), extra=ref)
+                 prompt=_with_request(CAPPED_BRIEF if capped else CUT_OFF_BRIEF, turn),
+                 extra={**ref, **({AFTER_CAP: True} if capped else {})})
 
 
 def _here(session: Session, *, turn: Turn, key: str, prompt: str, extra: dict | None = None) -> Turn:
