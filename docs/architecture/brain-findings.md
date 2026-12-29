@@ -43,7 +43,7 @@ finding's workspace and the ones below it, it is `outcome` on each done finding 
 **Asking an agent** (`apps/brain/fixes.py`, `GET|POST /api/w/<ws>/brain/outputs/{id}/fix`). The person who may set its
 status asks the learner's operator, or any agent of the finding's organisation that would answer them whole
 (`fixes.askable`), to `fix` it (it becomes `accepted`), only to `check` whether it is already fixed (it stays as it
-is), or to `talk` it over: the agent answers, and starts nothing until the person asks for it there. Asking gives the agent no permission: one that may set the status closes it, any other reports back.
+is), or to `talk` it over: the agent answers, and starts nothing until the person asks for it there. Asked to fix it, an agent of the finding's workspace opens that finding and marks it done, and gains nothing else (below). Asked to check or to talk, one that may not set the status reports back.
 A finding whose next step is a person's to choose carries a question. Asking `fix` with `answers` set to that question
 is the person's yes, and the brief says it covers what the question asks and nothing wider; without it the brief calls
 the question still open. A question that changed since the person read it is refused (409). Their own `note` is added
@@ -54,6 +54,17 @@ it, and no pull request named there is still open on GitHub, or closed with none
 credential, so a private repository's is taken on the agent's word. A `check` never closes itself: its answer is there to
 be read. What the fixer wants people to know but needs no answer to is `worth_knowing` on the status route, one line
 kept on the finding's body and shown on its page.
+
+**An agent sent to fix one finding closes it** (`apps/brain/fixer.py`), though it manages no learning: it reads that one
+finding (`get_output`) and sets it `done` from open or accepted, with the references and proof any agent gives. No other
+status, no other finding, no list. Sent is a fact canopy recorded: a dispatch whose sender may set the status named it
+(`fixes` on `enqueue_turn`, kept as `harness.SentToFix`), or a person asked for the fix in this conversation, until they
+ask only to check or talk there. A dispatch
+carries the person who answers for it, so its turn may be one nobody else answers for; it holds for that turn only, and
+ends when the sender may no longer set the status. The agent is a member of the finding's workspace, in its own
+organisation, and for a project's or a group's finding reads that learning itself (`fixer._reads_subject`). It reads what a brief carries (`fixer.WORDS`), and of the evidence only quotes from sessions its login may
+read (`source_sessions`); `evidence_withheld` counts the rest. The same link serves a failure investigation →
+[api-turns-and-routing.md](api-turns-and-routing.md) § Auto-debug (`tests/test_an_agent_sent_to_fix_a_record.py`).
 
 **When it happened** (`apps/brain/happened.py`): `happened_at` is the time of the message its evidence quotes, read not
 stored; `last_seen_at` is when a run last read of it, often a day later. Compare a fix with the first, never the second.
@@ -83,7 +94,7 @@ one session is a `single session`, in two or more a `pattern` (`findings.breadth
 refused.
 
 **A review of a finding is not a sighting of it** (`apps/brain/reviewing.py`). A session that goes through findings, or
-was asked to fix one, says the problem's words without having the problem. An emit that repeats a finding (or brings back
+was opened about one, says the problem's words without having the problem. An emit that repeats a finding (or brings back
 a done one) and cites such a session is refused, naming it: the words quoted come after the session first opened that
 finding, or their own line names it. What the session went through before it opened the finding still counts.
 

@@ -31,6 +31,7 @@ from . import (
     latency,
     ledger,
     sensitivity,
+    sent_to_fix,
     services,
     session_sync,
     turn_abort,
@@ -137,6 +138,11 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
     line is not manual-only); anything else is a 403 saying why. The turn records it,
     its brief and caller envelope state it, and it runs `auto` when they may grant that.
 
+    `fixes` names the one record this turn is sent to fix, `{"kind": "finding" | "investigation", "id": n}`: inside
+    that turn the agent may open it (`get_output`, `get_failure_investigation`) and mark it fixed (`set_output_status`
+    with `done`, `resolve_failure_investigation`), with the proof asked of any agent, and nothing else. You must be able
+    to manage the record yourself (else 403 or 404), and the agent must be a member of its workspace (422).
+
     `also_open` in the answer lists this agent's open work on the same pull request, issue
     or board task that you may read: send to that session instead and cancel this turn
     (`POST /turns/{id}/cancel`), or tell each of the other."""
@@ -155,6 +161,7 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
     # The person's yes, carried into the dispatch (dispatch_approval): checked against
     # the server's own record of who is in the turn, never the agent's word.
     approval = dispatch_approval.check(request, payload, agent)
+    fixes = sent_to_fix.check(request, payload, agent)
     requested_mode = payload.turn_mode or ""
     requested_by = turn_asker.subject(request.user) if payload.turn_mode else None
     if approval is not None and approval["auto"] and not requested_mode:
@@ -198,6 +205,7 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
         ownership=declared,
         closing=close_policy.Setting(payload.close_when_finished),
         dispatch_approval=approval,
+        fixes=fixes,
     )
     from . import same_work, turn_access
 

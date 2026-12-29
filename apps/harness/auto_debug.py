@@ -1192,12 +1192,12 @@ def resolve(inv: FailureInvestigation, *, note: str, by=None, fix_commit: str = 
     some runner it hit does not run yet, leaves it open and quiet as
     `pending_deploy` until the fix is live (`close_live_fixes`).
 
-    A row with a person (`escalated`) may be closed by the debugger too, once it
+    A row with a person (`escalated`) may be closed by the agent on it too, once it
     has checked that the person's fix is in place: the system cleans up after
     itself rather than leaving the person a click. Handing off is `hand_off`,
-    never a resolve. So a repeat still says what was needed, the debugger's note on such a
+    never a resolve. So a repeat still says what was needed, an agent's note on such a
     row carries the hand-off's ask (`It needed: …`), which `_came_back_ask` repeats."""
-    if inv.status == FailureInvestigation.ESCALATED and is_investigator(inv, by):
+    if inv.status == FailureInvestigation.ESCALATED and by is not None and Agent.objects.filter(user=by).exists():
         ask = _asked_of_person(inv.ask)
         if ask and "It needed:" not in note:
             note = f"{note.rstrip()} It needed: {ask}"

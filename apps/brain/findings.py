@@ -389,6 +389,8 @@ def _locked(out: BrainOutput) -> BrainOutput:
 WORTH_KNOWING = "worth_knowing"
 #: The work kind of a session asked to fix a finding (`fix_done`, which reads this module).
 FIX_WORK = "brain_finding"
+#: The metadata key naming the finding a conversation was opened about (`fixes.start`), to fix, check or talk about.
+ASKED_ABOUT = "brain_fix"
 
 
 def _with_signal(out: BrainOutput, signal: str) -> dict:
