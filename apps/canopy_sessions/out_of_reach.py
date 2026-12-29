@@ -9,6 +9,7 @@ Nothing here lets anybody in.
 """
 from __future__ import annotations
 
+from apps.workspaces import links
 from apps.workspaces import services as wsvc
 
 from . import ownership
@@ -35,9 +36,11 @@ def note(child) -> str:
     """What a message about `child` adds for an agent that cannot open it, or ""."""
     if not is_out_of_reach(child):
         return ""
+    page = (links.scoped_url_or_none(child.workspace_id, f"/sessions/{child.pk}") or ""
+            if isinstance(child, Session) else "")
     return ("That session is in a workspace you are not in, so you cannot open it, write in it, answer it or close it: "
-            f"where this message says to, you cannot. {_CLOSES} An answer it waits for is the person's to give, on the page "
-            "linked here. More work for it is a new request (create_work_request).")
+            f"where this message says to, you cannot. {_CLOSES} An answer it waits for is the person's to give there"
+            f"{f': {page} .' if page else '.'} More work for it is a new request (create_work_request).")
 
 
 def refusal(user, session_id) -> dict | None:

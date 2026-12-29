@@ -592,6 +592,8 @@ def children_of(session: Session) -> list[dict]:
 
 
 def is_managing(session: Session | None) -> bool:
-    """Whether `session` has an open managed child."""
-    return bool(session is not None and Session.objects.filter(
-        parent_session=session, ownership=ownership.MANAGED).exclude(status=Session.ARCHIVED).exists())
+    """Whether `session` has an open managed child its agent can act in (not one `out_of_reach`)."""
+    return session is not None and any(
+        not out_of_reach.is_out_of_reach(c) for c in
+        Session.objects.filter(parent_session=session, ownership=ownership.MANAGED)
+        .exclude(status=Session.ARCHIVED).select_related("owner_agent__user"))

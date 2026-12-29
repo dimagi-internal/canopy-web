@@ -312,7 +312,8 @@ def test_work_that_never_got_a_session_says_so_too(w, django_capture_on_commit_c
 
 def test_the_envelope_marks_it(w, far):
     listed = child_signals.children_of(w["chat"])
-    assert [CANNOT in c["note"] for c in listed] == [True]
+    assert [CANNOT in c["note"] and f"/sessions/{far[0].pk}" in c["note"] for c in listed] == [True]
+    assert not child_signals.is_managing(w["chat"])     # so no tool to close or answer it is offered
     do = caller_context._managed_children(Turn(chat_session=w["chat"]))["do"]
     assert do.index("do not try to close it") < do.index("Close one as soon as")
 
