@@ -552,6 +552,18 @@ A box in sensitive-data mode is the only kind canopy routes a sensitive conversa
   is not used. Telemetry, error reporting, non-essential model calls and the canopy
   plugin's fleet auto-update are off. Only confined turns run, each with its own
   permission layer (a turn whose layer cannot be built is not run).
+- **Only models Anthropic serves with zero data retention** (`SENSITIVE_DATA_MODELS`).
+  Anthropic keeps requests to its Covered Models (Opus 5.6, Fable, Mythos) for 30 days
+  unless it has approved the organisation, and the `opus` alias now means Opus 5.6. So
+  the turn names a full model, any other request (an alias too) runs on Opus 5.5, and the settings document's
+  `availableModels` holds Claude Code to the same list. To allow Opus 5.6 once Anthropic
+  approves it, add it to that list.
+- **The key is checked with Anthropic, not only declared**: with each credential probe the
+  box also asks Opus 5.6 one fixed word. A workspace that keeps nothing is refused, and
+  `claude.retention.<key>` is `ok`. An answer is a warning, not a stop: either the
+  workspace has 30-day retention on, which covers **every** model, so the list above does
+  not help, or Anthropic approved Opus 5.6 for this organisation. Someone with the Claude
+  Console has to look.
 - **canopy-web's MCP alone**: `--strict-mcp-config` with a per-turn config holding one
   server, canopy-web at this box's `CANOPY_BASE_URL`, with the turn's caller token as
   its bearer. It is named `plugin_canopy_canopy-web`, so tool names match the canopy
