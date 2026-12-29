@@ -191,7 +191,7 @@ describe('groupRules', () => {
 describe('mergeRules', () => {
   const row = (over: Partial<AgentRunnerRuleOut>): AgentRunnerRuleOut => ({
     source: 'email', actor: '', rank: 0, runner_id: 'r-cloud', runner_name: 'cloud-1', kind: 'cloud',
-    strict: false, online: true, ready: true, enabled: true, queued_count: 0, ...over,
+    strict: false, online: true, ready: true, enabled: true, queued_count: 0, warning: '', ...over,
   })
 
   it('draws rules that differ only in the kind of work as one row', () => {

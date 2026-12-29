@@ -104,6 +104,10 @@ def _status(login: str, grant_id):
     return Client().get(f"{REQUESTS}{grant_id}", **bearer_headers(login))
 
 
+def _collect(login: str, grant_id):
+    return Client().post(f"{REQUESTS}{grant_id}/collect", **bearer_headers(login))
+
+
 def _approval(grant_id) -> ApprovalRequest:
     """The personal approval the ask filed (`agent.act_as`), addressed to the person alone."""
     return ApprovalRequest.objects.get(idempotency_key=f"agent.act_as:{grant_id}")
@@ -140,7 +144,7 @@ def _live_token(w, scope="write", *, turn=None):
     assert asked.status_code == 201, asked.content
     gid = asked.json()["id"]
     assert _approve(w, gid, scope).status_code == 200
-    token = _status(login, gid).json()["token"]
+    token = _collect(login, gid).json()["token"]
     assert token and token.startswith(act_as.PREFIX)
     return token, ActAsGrant.objects.get(pk=gid), login
 
@@ -252,11 +256,160 @@ def test_no_token_until_the_person_approves_with_their_passkey(w):
     login = _login(w, _turn(w))
     gid = _ask(login).json()["id"]
     pending = _status(login, gid).json()
-    assert pending["status"] == "pending" and pending["token"] is None
+    assert pending["status"] == "pending" and pending["token"] is None and pending["token_ready"] is False
+    early = _collect(login, gid)
+    assert early.status_code == 409 and "has not decided" in early.json()["detail"]
     assert _approve(w, gid, "read").status_code == 200
     approved = _status(login, gid).json()
     assert approved["status"] == "approved" and approved["scope"] == "read"
-    assert approved["token"].startswith(act_as.PREFIX)
+    assert _collect(login, gid).json()["token"].startswith(act_as.PREFIX)
+
+
+def test_reading_the_status_never_uses_up_the_token(w):
+    """However often it is read, by any login that may collect, the token waits for the explicit call."""
+    turn = _turn(w)
+    login = _login(w, turn)
+    gid = _ask(login).json()["id"]
+    assert _approve(w, gid, "read").status_code == 200
+    for _ in range(3):
+        read = _status(login, gid).json()
+        assert (read["status"], read["token"], read["token_ready"]) == ("approved", None, True)
+    listed = Client().get(REQUESTS, **bearer_headers(login)).json()
+    assert [r["token_ready"] for r in listed] == [True] and "token" not in listed[0]
+    got = _collect(login, gid).json()
+    assert got["token"].startswith(act_as.PREFIX) and got["token_ready"] is False
+    again = _collect(login, gid)                                    # still once
+    assert again.status_code == 409 and "already" in again.json()["detail"]
+    assert _status(login, gid).json()["token_ready"] is False
+
+
+def test_only_the_logins_that_could_read_the_token_may_collect_it(w):
+    turn = _turn(w)
+    login = _login(w, turn)
+    gid = _ask(login).json()["id"]
+    _approve(w, gid)
+    raw, _ = PersonalToken.create_for_user(user=w["jj"], label="laptop")
+    for other in (_login(w, turn), _login(w, _turn(w, agent=w["eva"])), raw):
+        assert _collect(other, gid).status_code == 404
+    assert _browser(w["jj"]).post(f"{REQUESTS}{gid}/collect").status_code == 404
+    assert _collect(login, gid).status_code == 200
+
+
+@pytest.mark.parametrize("end", ["declined", "stopped", "expired"])
+def test_collecting_a_request_that_is_over_says_which_way_it_ended(w, end):
+    login = _login(w, _turn(w))
+    gid = _ask(login).json()["id"]
+    if end == "declined":
+        assert _decline(_browser(w["jj"]), gid).status_code == 200
+    else:
+        _approve(w, gid)
+        if end == "stopped":
+            Client().post(f"{REQUESTS}{gid}/stop", **bearer_headers(login))
+        else:
+            ActAsGrant.objects.filter(pk=gid).update(expires_at=timezone.now() - dt.timedelta(seconds=1))
+    r = _collect(login, gid)
+    assert r.status_code == 409 and end in r.json()["detail"], r.content
+    assert not ActAsGrant.objects.get(pk=gid).token_hash
+
+
+def test_the_canopy_command_line_still_collects_with_its_status_read(w):
+    """Its releases so far store the token the read returns, so none is lost. Nothing else gets one that way: not
+    another client, nor a tool call that carries the header along."""
+    login = _login(w, _turn(w))
+    gid = _ask(login).json()["id"]
+    _approve(w, gid)
+    for client in ("curl/8.5", "canopy-client-react/3", "my-canopy-cli/1"):
+        read = Client().get(f"{REQUESTS}{gid}", HTTP_X_CANOPY_CLIENT=client, **bearer_headers(login)).json()
+        assert read["token"] is None and read["token_ready"] is True
+    # `canopy api <address>` is the same program with the same header; it asks for no particular answer.
+    for accept in ({}, {"HTTP_ACCEPT": "*/*"}, {"HTTP_ACCEPT": "text/html, application/json"}):
+        plain = Client().get(f"{REQUESTS}{gid}", HTTP_X_CANOPY_CLIENT="canopy-cli/0.2.1198", **accept,
+                             **bearer_headers(login)).json()
+        assert plain["token"] is None and plain["token_ready"] is True
+    act_as_status = {"HTTP_X_CANOPY_CLIENT": "canopy-cli/0.2.1198", "HTTP_ACCEPT": "application/json"}
+    mine = _browser(w["jj"]).get(f"{REQUESTS}{gid}", **act_as_status).json()
+    assert mine["token"] is None
+    read = Client().get(f"{REQUESTS}{gid}", **act_as_status, **bearer_headers(login)).json()
+    assert read["token"].startswith(act_as.PREFIX)
+    assert _collect(login, gid).status_code == 409
+
+
+# --- what it never reaches, said before the person is asked --------------------------------
+
+
+#: The words of `act_as.NEVER_REACHES` that say each reason a request can be refused for, by how the words begin.
+SAID_AS = {
+    "pairing a machine": [
+        "pairing or enrolling a machine, and the calls a machine makes for itself", "runner credentials",
+        "the runner protocol and runner credentials"],
+    "vault values": [
+        "the person's vault key", "workspace vaults: their values, members and keys",
+        "an agent's vault, credentials and keys", "filling an agent's secret", "the key of an app's encrypted data"],
+    "making, rotating": [
+        "minting, listing or revoking the person's tokens and authorized apps",
+        "minting or rotating an agent's canopy token", "making a test person (it mints a login into a vault)",
+        "rotating a share token", "minting a share token", "a Slack configuration token"],
+    "passkeys": ["the person's passkeys and passkey step-up"],
+    "approvals": [
+        "act-as-you permissions themselves",
+        "approval requests: a yes or no is the person's own, never an agent's as them",
+        "act-as-you permissions on host sites (host grants)", "a host site's panel, where host grants are confirmed",
+        "accepting an agent's use of the person's account", "credentials the person delegated to agents"],
+    "memory settings": ["the person's own memory switches, collections and grants"],
+    "accepting an invitation": ["accepting an invitation into a workspace"],
+    "a conversation's keys": [
+        "the person's conversation keys", "a conversation's key copies and secrets", "sealed attachments",
+        "permanently deleting a session's content"],
+    "a workspace's host sites": [
+        "host sites and the keys they sign visitors with",
+        "a host site is reached only under that site's own act-as-you permission"],
+    "managing canopy learning": [
+        "managing canopy learning: a person as themselves or an admin agent in its own turn (apps/brain/actor.py)"],
+    "starting or ending": [
+        "opening or ending a recording", "deleting a meeting", "asking an agent for help with a meeting"],
+    "apps on": [
+        "installing an app on the person's computer", "the agents the person's apps may reach",
+        "what the person's own account menu holds", "what the person agreed to for an app on their computer"],
+    "anything canopy's own tools": [],
+}
+
+
+def test_every_reason_a_permission_refuses_is_in_the_plain_list():
+    """A new exclusion fails here until the list a person and an agent read before asking covers it."""
+    reasons = {*act_as.EXCLUDED_PREFIXES.values(), *act_as.EXCLUDED_PATTERNS.values(), *act_as.PERSON_ONLY.values(),
+               *act_as.EXCLUDED_TOOLS.values()}
+    assert {r for said in SAID_AS.values() for r in said} == reasons
+    assert len(act_as.NEVER_REACHES) == len(SAID_AS)
+    for begins, words in zip(SAID_AS, act_as.NEVER_REACHES, strict=True):
+        assert words.startswith(begins)
+
+
+@pytest.mark.guard
+def test_the_ask_its_answer_and_the_approval_page_say_what_it_never_reaches(w):
+    from apps.api.api import api
+
+    tool = " ".join(api.get_openapi_schema()["paths"][REQUESTS]["post"]["description"].split())
+    asked = _ask(_login(w, _turn(w)), reason="create a test machine's pairing invitation").json()
+    plan = " ".join(_browser(w["jj"]).get(f"{APPROVALS}{_approval(asked['id']).pk}").json()["plan"])
+    assert asked["never_reaches"] == list(act_as.NEVER_REACHES)
+    for words in act_as.NEVER_REACHES:
+        assert words in tool and words in plan
+    assert "bound_actions" in tool and "bound_actions" in asked["advice"]
+    bound = _ask(_login(w, _turn(w, agent=w["eva"])), scope="read",
+                 bound_actions=[{"kind": "route", "method": "GET", "path": "/api/me/"}]).json()
+    assert bound["bound_actions"] and bound["advice"] == ""
+
+
+@pytest.mark.guard
+@pytest.mark.parametrize("method,path,not_said", [
+    ("POST", "/api/private-runners/", "enrolling a machine"),
+    ("POST", "/api/harness/runners/r1/workspaces", "enrolling a machine"),
+    ("POST", "/api/recipes/runs/r1/share", "share links"),
+    ("PUT", "/api/agents/hal/host-sites/labs", "anything on them"),
+])
+def test_the_plain_list_claims_nothing_a_write_permission_does_reach(method, path, not_said):
+    assert act_as.route_refusal(method, path, "write", is_tool=True) is None
+    assert not [words for words in act_as.NEVER_REACHES if not_said in words]
 
 
 def test_a_session_cookie_or_a_step_up_window_alone_does_not_approve(w):
@@ -353,7 +506,7 @@ def test_only_the_login_that_asked_reads_it(w):
     # The person's browser reads it, never with the token.
     mine = _browser(w["jj"]).get(f"{REQUESTS}{gid}").json()
     assert mine["status"] == "approved" and mine["token"] is None
-    assert _status(login, gid).json()["token"]  # still uncollected: the asker gets it
+    assert _collect(login, gid).json()["token"]  # still uncollected: the asker gets it
 
 
 def test_the_token_signs_in_as_the_person(w):
@@ -685,7 +838,7 @@ def test_a_laptop_session_login_asks_and_its_token_lives_while_the_session_is_he
     assert asked.status_code == 201, asked.content
     gid = asked.json()["id"]
     assert _approve(w, gid, "read").status_code == 200
-    token = _status(login, gid).json()["token"]
+    token = _collect(login, gid).json()["token"]
     assert Client().get("/api/me/attention/", **bearer_headers(token)).status_code == 200
     # The session closes: the permission is over.
     type(session).objects.filter(pk=session.pk).update(status="archived")
@@ -697,7 +850,7 @@ def test_a_laptop_session_permission_ends_when_someone_else_drives_the_session(w
     session, turn, login = _laptop_session(w)
     gid = _ask(login).json()["id"]
     _approve(w, gid, "read")
-    token = _status(login, gid).json()["token"]
+    token = _collect(login, gid).json()["token"]
     _turn(w, by=w["col"], chat_session=session, status=Turn.DONE)  # a colleague's message
     assert Client().get("/api/me/attention/", **bearer_headers(token)).status_code == 401
 
@@ -735,10 +888,10 @@ def test_in_a_chat_the_request_outlives_the_turn_and_a_later_turn_collects_it_on
     second = _chat_turn(w, session)
     second_login = _login(w, second)
     got = _status(second_login, gid).json()
-    assert got["status"] == "approved" and got["token"].startswith(act_as.PREFIX)
-    assert _status(second_login, gid).json()["token"] is None
-    assert _status(first_login, gid).json()["token"] is None  # once, whoever collects it
-    token = got["token"]
+    assert got["status"] == "approved" and got["token_ready"] is True
+    token = _collect(second_login, gid).json()["token"]
+    assert _collect(second_login, gid).status_code == 409
+    assert _collect(first_login, gid).status_code == 409  # once, whoever collects it
     assert Client().get("/api/me/attention/", **bearer_headers(token)).status_code == 200
     # The asking turn has long ended; the conversation is what keeps it.
     Turn.objects.filter(pk=second.pk).update(status=Turn.DONE)
@@ -751,7 +904,7 @@ def test_in_a_chat_the_permission_ends_when_someone_else_speaks_or_the_chat_clos
     login = _login(w, turn)
     gid = _ask(login, scope="read").json()["id"]
     _approve(w, gid, "read")
-    token = _status(login, gid).json()["token"]
+    token = _collect(login, gid).json()["token"]
     Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
     assert Client().get("/api/me/attention/", **bearer_headers(token)).status_code == 200
     type(session).objects.filter(pk=session.pk).update(status="archived")
@@ -786,7 +939,7 @@ def test_in_a_chat_canopys_own_notices_do_not_end_the_permission(w):
     _notice(w, session)
     assert _status(login, gid).json()["status"] == "pending"
     _approve(w, gid, "read")
-    token = _status(login, gid).json()["token"]
+    token = _collect(login, gid).json()["token"]
     _notice(w, session)
     _notice(w, session)
     assert Client().get("/api/me/attention/", **bearer_headers(token)).status_code == 200
@@ -806,7 +959,7 @@ def test_a_scheduled_turn_in_the_chat_still_ends_the_permission(w):
     login = _login(w, turn)
     gid = _ask(login, scope="read").json()["id"]
     _approve(w, gid, "read")
-    token = _status(login, gid).json()["token"]
+    token = _collect(login, gid).json()["token"]
     Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
     scheduled = _notice(w, session)
     Turn.objects.filter(pk=scheduled.pk).update(initiator_via="schedule")
@@ -820,7 +973,7 @@ def test_a_notice_does_not_hide_that_someone_else_or_an_agent_spoke_last(w):
         login = _login(w, turn)
         gid = _ask(login, scope="read").json()["id"]
         _approve(w, gid, "read")
-        token = _status(login, gid).json()["token"]
+        token = _collect(login, gid).json()["token"]
         Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
         other = _chat_turn(w, session, by=w["col"], status=Turn.DONE)
         if who_spoke == "agent":
@@ -870,7 +1023,7 @@ def test_the_agent_lists_its_requests_in_this_chat_without_tokens(w):
     other = _login(w, _turn(w, agent=w["eva"]))
     assert Client().get(REQUESTS, **bearer_headers(other)).json() == []
     # The token is still uncollected: the later turn collects it.
-    assert _status(later, gid).json()["token"]
+    assert _collect(later, gid).json()["token"]
 
 
 def test_the_push_is_recorded_as_the_approvals_delivery(w, monkeypatch, django_capture_on_commit_callbacks):
@@ -917,7 +1070,7 @@ def test_an_attended_auto_chat_may_ask_for_write_and_the_passkey_approval_is_the
     assert _begin(_browser(w["col"]), gid).status_code == 404
     assert _approve(w, gid, "write").status_code == 200
     assert ActAsGrant.objects.get(pk=gid).scope == "write"
-    assert _status(login, gid).json()["token"].startswith(act_as.PREFIX)
+    assert _collect(login, gid).json()["token"].startswith(act_as.PREFIX)
 
 
 def test_an_attended_auto_chat_approval_survives_the_person_leaving_the_chat_tab(w):
@@ -1019,10 +1172,9 @@ def test_the_passkey_approval_gives_that_chat_a_token_once(w, attending):
     _, _, token = _agentless_chat(w)
     gid = _chat_ask(token).json()["id"]
     assert _approve(w, gid, "write").status_code == 200
-    first = Client().get(f"{REQUESTS}{gid}", **bearer_headers(token)).json()
+    first = _collect(token, gid).json()
     assert first["status"] == ActAsGrant.APPROVED and first["token"].startswith(act_as.PREFIX)
-    again = Client().get(f"{REQUESTS}{gid}", **bearer_headers(token)).json()
-    assert again["token"] is None
+    assert _collect(token, gid).status_code == 409
     raw = first["token"]
     me = Client().get("/api/me/", **bearer_headers(raw))
     assert me.status_code == 200 and me.json()["email"] == w["jj"].email
@@ -1033,7 +1185,7 @@ def test_every_rest_request_of_a_chat_with_no_agent_is_a_call_log_row(w, attendi
     _, _, token = _agentless_chat(w)
     gid = _chat_ask(token).json()["id"]
     _approve(w, gid, "write")
-    raw = Client().get(f"{REQUESTS}{gid}", **bearer_headers(token)).json()["token"]
+    raw = _collect(token, gid).json()["token"]
     Client().get("/api/me/", **bearer_headers(raw))
     row = MCPAuditLog.objects.get(act_as_grant=gid)
     assert (row.user, row.acting_agent, row.ok) == (w["jj"], "chat", True)

@@ -62,6 +62,8 @@ class RunnerOpenSessionCloseOut(Schema):
     ok: bool
     closing: bool = False
     reason: str = ""
+    # Why, in words, when an agent was refused (`reason: "in_use"`).
+    detail: str = ""
 
 
 class RunnerIn(Schema):
@@ -1236,6 +1238,11 @@ class HeartbeatIn(Schema):
     # The doorbell rings only boxes whose list holds the address (or that never
     # reported one) — see apps/inbound/services.online_runners_for.
     mailboxes_readable: list[str] | None = None
+    # The mailboxes this box looked at and may NOT read: Google refused its sign-in, or it
+    # holds none. Never one it merely failed to reach. Read only beside `mailboxes_readable`
+    # and replaced with it (absent there = none). An email turn of such a mailbox is not
+    # given to this box (apps/harness/mail_reading.py).
+    mailboxes_unreadable: list[str] | None = Field(default=None, max_length=500)
     # The agents this box TRIED to set up and could not (it has no clone of
     # them). Same absent-is-not-empty rule: None = not reported (an older box,
     # or one that has not bootstrapped yet) and leaves the stored list alone;

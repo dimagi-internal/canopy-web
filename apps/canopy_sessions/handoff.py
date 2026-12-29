@@ -40,6 +40,7 @@ clear, which is the one thing a sensitive conversation promises it does not.
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import hashlib
 import logging
@@ -50,12 +51,12 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from apps.harness import clis, machine_names, runner_sync, sensitivity, turn_close
+from apps.harness import clis, machine_names, repeat, runner_sync, sensitivity, turn_close
 from apps.harness import initiator as who
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
-from . import authorship, carry_on, lifecycle, services, transcript_ingest
+from . import authorship, carry_on, lifecycle, person_wrote, services, transcript_ingest
 from .models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff, TransferRequest
 
 logger = logging.getLogger(__name__)
@@ -133,7 +134,8 @@ def _initiator_fields(initiator) -> dict | None:
     if initiator is None:
         return None
     return {"kind": initiator.kind, "via": initiator.via, "assurance": initiator.assurance,
-            "user_id": getattr(initiator.user, "pk", None), "agent_slug": initiator.agent_slug}
+            "user_id": getattr(initiator.user, "pk", None), "agent_slug": initiator.agent_slug,
+            "written_by": initiator.written_by}
 
 
 def _initiator_from(fields: dict | None, user):
@@ -143,7 +145,12 @@ def _initiator_from(fields: dict | None, user):
               if fields.get("user_id") else None)
     return who.Initiator(fields.get("kind") or who.UNKNOWN, fields.get("via") or "transfer",
                          fields.get("assurance") or "", user=person,
-                         agent_slug=fields.get("agent_slug") or "")
+                         agent_slug=fields.get("agent_slug") or "", written_by=fields.get("written_by") or None)
+
+
+def _canopys(initiator) -> who.Initiator:
+    """`initiator`, for a turn whose words canopy wrote: nothing in it is that person's yes."""
+    return dataclasses.replace(initiator, written_by=initiator.written_by or who.BY_CANOPY)
 
 
 def begin(*, session: Session, binding: RunnerBinding, source, target, brief: str, user,
@@ -412,6 +419,8 @@ def _speaker(m) -> str:
         return "Agent"
     if authorship.canopy_said(m):
         return authorship.CANOPY["name"]
+    if name := authorship.automatic_name(m.author):
+        return name
     flags = transcript_read.record_flags(m)
     if flags and not m.author and not transcript_read.typed_by_flags(flags):
         return "Automatic message"
@@ -742,21 +751,34 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                 requested_cli=h.to_cli, initiator=initiator, **asker,
             )[0]
 
-        turn = None
+        turn, held = None, {}
+        if h.carries_on_from_id:
+            held = repeat.again(h.carries_on_from)[1]
+        after_cap = (h.initiator or {}).get("via") == "cap_pause"
+        if h.carry_on and after_cap and (session.status == Session.ARCHIVED
+                                         or person_wrote.wrote_since(session, h.created_at, by_mail=True)
+                                         or person_wrote.typed_since(session, h.created_at)):
+            h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF
+        if h.carry_on and after_cap and h.carries_on_from_id and not carry_on.still_theirs(session, h.carries_on_from):
+            h.carry_on, h.brief = False, carry_on.NOT_ALLOWED_BRIEF
         if h.carry_on and h.carries_on_from_id:
             # The work goes on as the run it was cut from: its asker, never the person
             # who is replacing the machine.
             extra, asker = carry_on.as_run(h.carries_on_from)
+            if after_cap:
+                extra[carry_on.AFTER_CAP] = True   # cut again on the target, it is its person's move
             turn = enqueue("", {**origin_ref, **extra}, **asker)
             if turn.status in Turn.TERMINAL:
                 # Whoever it was for may no longer have the agent work for them: the
                 # work stops here, and the session still gets its handoff.
                 h.carry_on, h.brief = False, carry_on.NOT_ALLOWED_BRIEF
                 turn = None
+                held.pop("acts_as", None)   # the role that was refused; the report would be too
         if turn is None:
-            turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", origin_ref,
+            turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", {**origin_ref, **held},
+                           # canopy's words, whatever brief they carry
                            enqueued_by=h.requested_by,
-                           initiator=_initiator_from(h.initiator, h.requested_by))
+                           initiator=_canopys(_initiator_from(h.initiator, h.requested_by)))
         h.turn, h.settled_at, h.resume_planned, h.quiet = turn, timezone.now(), resume, False
         if captured:
             h.restore_status = SessionHandoff.PENDING
@@ -767,6 +789,34 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                                        turn_id__isnull=True).update(turn_id=turn.id)
         services._merge_metadata(session, {"requested_runner_id": str(target.id)})
     return h
+
+
+def report_instead(turn: Turn) -> bool:
+    """`turn` waits to carry on in a moved session, and somebody has written since: have it bring the work over and
+    report, without carrying on. False when it is no such turn, or it has started."""
+    with transaction.atomic():
+        h = (SessionHandoff.objects.select_for_update(of=("self",)).select_related("source_runner", "target_runner", "session")
+             .filter(turn=turn, carry_on=True).first())
+        if h is None:
+            return False
+        h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF
+
+        def prompt(resumed: bool) -> str:
+            return build_prompt(h, source_name=(turn.origin_ref or {}).get("transfer_from") or "an unknown runner",
+                                target_name=h.target_runner.name if h.target_runner else "this machine",
+                                resumed=resumed, initiator=who.Initiator(
+                                    turn.initiator_kind or who.UNKNOWN, turn.initiator_via or "transfer",
+                                    turn.initiator_assurance, user=turn.initiator_user,
+                                    contact=turn.initiator_contact, agent_slug=turn.initiator_agent))
+
+        ref = dict(turn.origin_ref or {})
+        if h.resume_planned and isinstance(ref.get("handoff"), dict):
+            ref["handoff"] = {**ref["handoff"], "cold_prompt": prompt(False)}
+        if not Turn.objects.filter(pk=turn.pk, status=Turn.QUEUED).update(
+                prompt=prompt(bool(h.resume_planned)), origin_ref=ref):
+            return False
+        h.save(update_fields=["carry_on", "brief"])
+        return True
 
 
 # ---- a quiet move: parked until someone writes ------------------------------
@@ -1210,7 +1260,7 @@ def fetch_late_clones() -> int:
                     session=session, origin=_origin(session), prompt=LATE_CLONES_PROMPT, idempotency_key=key,
                     origin_ref={"thread_key": session.runner_binding.thread_key or str(session.id),
                                 "chat_session_id": str(session.id)},
-                    enqueued_by=h.requested_by, initiator=_initiator_from(h.initiator, h.requested_by),
+                    enqueued_by=h.requested_by, initiator=_canopys(_initiator_from(h.initiator, h.requested_by)),
                     parent={"session": session})
                 if opened:
                     services._merge_metadata(session, {OPENED_FOR_CLONES_KEY: str(turn.pk)})
@@ -1293,7 +1343,7 @@ def restore_late(h: SessionHandoff, *, user, initiator=None, retried_by=None, re
                     "chat_session_id": str(session.id),
                     "handoff": {"id": str(h.id), "resume": False}},
         enqueued_by=user, pinned_runner=binding.runner,
-        initiator=placement._initiator(initiator, user, "transfer"),
+        initiator=_canopys(placement._initiator(initiator, user, "transfer")),
         parent={"session": session},
     )
     # Who asked for it: the turn runs as `user`, which for a retry by a box's

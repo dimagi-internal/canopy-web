@@ -12,7 +12,8 @@ short scope) is accepted only when ALL of these hold (`check`):
 * the request is made with the login canopy-web issued for one running turn of the
   dispatching agent, and that turn was started by a verified, active person
   (`turn_asker.of`: never a stored token, a finished or confined turn, or a chain);
-* that person asked in that turn themselves — not a person an earlier dispatch carried;
+* that person asked in that turn themselves — not a person an earlier dispatch carried, and not a turn whose
+  words an agent's report or canopy wrote (`initiator.written_by`);
 * the person's own yes counts for the TARGET agent's outbound: the agent's owner or an admin,
   or a verified asker holding `write` on a line that is not `manual_only` — the rule of
   `docs/architecture/access.md` § Turn mode, read from `turn_context.resolve_turn_context`.
@@ -93,11 +94,11 @@ def _covers(ob, agent) -> tuple[bool, str]:
             f"{ob.user.email} gave the yes this turn carries in a conversation with another "
             "agent, so it covers this turn's own work and goes no further. Dispatch without it, or ask them")
     if (parent.initiator_kind != who.USER or parent.initiator_user_id != ob.user.pk
-            or not is_verified(parent)):
+            or who.written_by(parent) is not None or not is_verified(parent)):
         return False, (
             f"{ob.user.email} did not ask in the turn this login serves (it "
-            "was itself dispatched for them), so their yes was not given here. Only the turn the "
-            "person spoke in can carry it")
+            "was itself dispatched for them, or started by a report or a message canopy wrote), so "
+            "their yes was not given here. Only the turn the person spoke in can carry it")
     may_auto, own_yes = standing(agent, ob.user)
     if not own_yes:
         return False, (

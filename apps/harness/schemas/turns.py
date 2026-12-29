@@ -123,6 +123,12 @@ class InitiatorOnBehalfOut(Schema):
     turn: str = ""
 
 
+class WrittenByOut(Schema):
+    name: str
+    #: The agent's slug, when an agent's session wrote it.
+    agent: str | None = None
+
+
 class InitiatorOut(Schema):
     """Who asked for this turn, and how that was established."""
 
@@ -131,6 +137,9 @@ class InitiatorOut(Schema):
     assurance: str
     user: InitiatorPersonOut | None = None
     contact: InitiatorPersonOut | None = None
+    # Who WROTE the turn's words when it was not `user`, for whom it runs: the agent whose session
+    # reported back here, or canopy. Its line is automatic, never read as the person's own words.
+    written_by: WrittenByOut | None = None
     agent: str | None = None
     # The user is an AGENT'S OWN LOGIN (its slug), not a person; `self` when it is
     # this turn's own agent — the agent started this turn itself (e.g. testing).

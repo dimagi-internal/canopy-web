@@ -138,6 +138,9 @@ class TransferIn(Schema):
     # The way to move a conversation off a box whose CLI ran out — Claude to Codex
     # or back. None = stay on its own CLI (the target must have it).
     cli: clis.CliName | None = None
+    # A turn is running: keep the move and make it when that turn ends, instead of a
+    # 409. The session's own agent gets this without asking for it.
+    after_turn: bool = False
 
 
 class HandoffOut(Schema):
@@ -297,7 +300,8 @@ class TransferOut(Schema):
     turn_id: str
     # "moved" — it happened now (the fields above describe it). "pending" — the
     # target belongs to someone else, so a request now waits for one of
-    # `approvers`; runner/turn_id are empty until they approve.
+    # `approvers`; runner/turn_id are empty until they approve. "after_turn" — a turn
+    # is running, so the move is kept and made when it ends; nobody has to do anything.
     status: str = "moved"
     request_id: uuid.UUID | None = None
     approvers: list[str] = []
@@ -333,7 +337,7 @@ class TransferRequestOut(Schema):
     from_runner: str
     requested_by: str
     brief: str
-    # pending | approved | declined | cancelled | expired
+    # pending | after_turn | approved | declined | cancelled | expired
     status: str
     decided_by: str
     decided_at: dt.datetime | None
@@ -868,8 +872,20 @@ class SessionAudienceOut(Schema):
     count: int = Field(description="How many people in the workspace can read it.")
 
 
+class SessionMoveOut(Schema):
+    """What the chat says about moving it to another machine (`transfer_requests.shown_in_chat`)."""
+
+    # `waiting`: made when the running turn ends. `not_moved`: the last one asked for was not made; `text` says why.
+    state: Literal["waiting", "not_moved"]
+    text: str
+    # For `cancel_transfer_request`, when `can_cancel`.
+    request_id: uuid.UUID
+    can_cancel: bool
+
+
 class SessionDetailOut(SessionOut):
     messages: list[MessageOut]
+    move: SessionMoveOut | None = None
     # A fault the fleet owns on this session, for the caller (`feed.move_of`'s `delayed`,
     # the same fact the list row's `attention.delayed` and the /ide marker show), or null.
     # The session page links its investigation from here.

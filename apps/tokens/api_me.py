@@ -28,6 +28,7 @@ from apps.common.schemas import (
 from apps.common.views_debug import is_machine
 from apps.contacts import hcp
 from apps.contacts.models import Person
+from apps.harness import acting_through
 from apps.harness.models import RunnerAppPreference
 from apps.realtime.models import PresencePreference, show_presence_for
 from apps.workspaces import permissions as perms
@@ -68,6 +69,7 @@ def me(request: HttpRequest) -> MeOut:
         google_only=must_sign_in_with_google(user.email),
         landing=wsvc.app_landing(user),
         ui_analytics=ui_analytics(),
+        acting_for=acting_through.of_request(request),
     )
 
 

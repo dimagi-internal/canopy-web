@@ -752,7 +752,11 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
             # (which already serializes writers for THIS session), so a racing
             # writer costs a skipped row rather than a failed batch.
             Message.objects.bulk_create(fresh, batch_size=500, ignore_conflicts=True)
-            transcript_read.mark_typed(locked, [m.turn_index for m in fresh if m.role == Message.USER])
+            said = [m.turn_index for m in fresh if m.role == Message.USER]
+            if transcript_read.mark_typed(locked, said):
+                from . import person_wrote  # noqa: PLC0415 — cycle: person_wrote -> staleness -> this module's readers
+
+                person_wrote.typed_in_the_terminal(locked, said)
         new_indices = {m.turn_index for m in fresh}
         stored = [
             StoredRow(index=shipped[ti], turn_index=ti, message_id=str(pk), role=role,

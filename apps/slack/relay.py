@@ -560,7 +560,8 @@ def transfer_request_text(req) -> str:
     if req.status == "declined":
         note = f" ({req.note})" if req.note else ""
         return f":no_entry_sign: {by} declined moving this conversation to *{to}*{note}."
-    return f"The request to move this conversation to *{to}* was {req.status}."
+    note = f": {req.note}" if req.note else ""
+    return f"The request to move this conversation to *{to}* was {req.status}{note}."
 
 
 def notify_transfer_request(req) -> bool:

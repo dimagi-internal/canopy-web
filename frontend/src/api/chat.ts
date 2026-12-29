@@ -678,6 +678,14 @@ export function declineJoinRequest(requestId: string): Promise<JoinRequest> {
     `/api/canopy-sessions/join-requests/${encodeURIComponent(requestId)}/decline`, { method: "POST" });
 }
 
+export type SessionMove = components["schemas"]["SessionMoveOut"];
+
+/** Withdraw a move that waits for the running answer to end. */
+export function cancelMove(requestId: string): Promise<unknown> {
+  return request<unknown>(
+    `/api/canopy-sessions/transfer-requests/${encodeURIComponent(requestId)}/cancel`, { method: "POST" });
+}
+
 export interface SharedSecret {
   name: string;
   created_by: string | null;

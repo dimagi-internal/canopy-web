@@ -2,7 +2,7 @@ import { useContext, type ReactNode } from "react";
 import { AlertTriangle, ArrowRightLeft, Bot, ChevronRight, OctagonX } from "lucide-react";
 
 import type { Message, MessageAuthor } from "./protocol";
-import { isMine } from "./identity";
+import { isMine, programName } from "./identity";
 import { authorColor } from "./personColor";
 import { ToolCallPair } from "./ToolCallPair";
 import { CompactionDivider } from "./CompactionDivider";
@@ -373,7 +373,8 @@ export function describeAutomatic(message: Message): { label: string; text: stri
   if (record?.meta || record?.source_tool_use_id) {
     return { label: "Skill instructions", text, collapsed: true };
   }
-  return { label: "Sent automatically", text, collapsed: countLines(text) > AUTOMATIC_OPEN_LINES };
+  const by = programName(message.author);
+  return { label: by ? `Sent automatically by ${by}` : "Sent automatically", text, collapsed: countLines(text) > AUTOMATIC_OPEN_LINES };
 }
 
 /** How a move's prompt starts (`apps/canopy_sessions/handoff.py::MOVE_MARK`); the

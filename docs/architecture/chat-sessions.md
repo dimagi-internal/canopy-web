@@ -250,7 +250,9 @@ The turn stays `failed`, and what happens next is decided in one place
 
 1. **Canopy picks it up once.** A person's chat gets one new turn that carries on
    (`carry_on.after_cut_off`): same asker, same access, and told to check what its last step
-   did before repeating anything. Until it is queued the session reads "picking up where it
+   did before repeating anything. A run cut off by the Claude usage limit part way counts too: it
+   goes on once its machine is back from the limit, or at once on another its owner runs
+   (`cap_pause.py`). Until it is queued the session reads "picking up where it
    stopped". Mail, Slack, managed children, private conversations, lost turns and anything a
    person stopped are not resumed.
 2. **Otherwise it is the person's move**, "stopped partway: send a message to continue". The

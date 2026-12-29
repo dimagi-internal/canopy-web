@@ -68,6 +68,14 @@ def test_a_service_the_agent_cannot_use_never_stops_it():
     assert "never\n   a reason you cannot run" in _prompt()
 
 
+def test_the_agents_own_scripts_are_run_not_only_the_services_behind_them():
+    """Two checks of one agent an hour apart disagreed: the first read the service through another tool, the
+    second started the agent's own script, which crashed."""
+    step_1 = _prompt().split("2. Run your health check.")[0]
+    assert "scripts your own repo ships" in step_1 and "start each one once" in step_1
+    assert "changes nothing" in step_1 and "Skip a script you" in step_1
+
+
 def test_everything_else_is_still_read_only():
     """The fix must not become a licence to act — only the report is exempted."""
     text = _prompt()

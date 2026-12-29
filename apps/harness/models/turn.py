@@ -889,6 +889,8 @@ class ActAsGrant(models.Model):
     #: typed dict (`act_as.BOUND_KINDS`), validated when asked and shown on the approval page.
     #: Names only, never a value. Empty: a general grant, exactly as before.
     bound_actions = models.JSONField(default=list, blank=True)
+    #: `turn`'s mode as it asked (`act_as.asked_under_review`); blank for a request made before this was kept.
+    asked_in_mode = models.CharField(max_length=10, blank=True, default="", db_default="")
     status = models.CharField(max_length=10, default=PENDING)
     created_at = models.DateTimeField(auto_now_add=True)
     #: A request nobody acted on lapses at this time.

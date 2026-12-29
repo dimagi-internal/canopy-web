@@ -296,7 +296,8 @@ class AgentRunnerOut(StrictModel):
     `enabled=False` means the row is kept (rank preserved, shown greyed) but
     never routes — a toggle, not a removal. `cannot_run` says why the box can
     never take this agent's work and who can change that (`routing.why_cannot_run`),
-    "" when nothing stops it."""
+    "" when nothing stops it. `warning` says what will fail there though the box may
+    take the work: it lacks the agent's Google sign-in (`google_sign_in.py`)."""
 
     runner_id: uuid.UUID
     runner_name: str
@@ -306,6 +307,7 @@ class AgentRunnerOut(StrictModel):
     ready: bool
     enabled: bool = True
     cannot_run: str = ""
+    warning: str = ""
 
 
 class AgentPinnableRunnerOut(StrictModel):
@@ -427,6 +429,8 @@ class AgentRunnerRuleOut(StrictModel):
     ready: bool
     enabled: bool = True
     queued_count: int = 0
+    # As `AgentRunnerOut.warning`: the box lacks the agent's Google sign-in.
+    warning: str = ""
 
 
 class AgentRunnerRuleIn(StrictModel):
@@ -472,6 +476,7 @@ class AgentActorRouteRunnerOut(StrictModel):
     runner_name: str
     online: bool
     enabled: bool = True
+    warning: str = ""  # as `AgentRunnerOut.warning`
 
 
 class AgentActorRouteOut(StrictModel):
@@ -555,6 +560,13 @@ class AgentMailFactsOut(StrictModel):
     live: bool | None = None
 
 
+class AgentCoachingFactsOut(StrictModel):
+    """The coaching people expect of an agent designated as a coach (`apps/contacts/coaching_pass.py`)."""
+
+    people_waiting: bool = Field(description="Somebody it coaches has opted in.")
+    schedule_problem: str = Field(description="Why its coaching pass does not run by itself; empty when it does.")
+
+
 class AgentFactsOut(StrictModel):
     """What this agent is made of, stated: a check asks these instead of guessing from the
     files on a machine, so it only looks for what the agent has (`apps/agents/facts.py`)."""
@@ -569,6 +581,11 @@ class AgentFactsOut(StrictModel):
     canopy_login: bool
     #: The secret names it declares; empty means it needs none.
     secrets: list[str] = []
+    write_tools: dict[str, list[str]] | None = Field(
+        default=None, description="The tools of its connected accounts that create, change, delete or send, by the MCP "
+                                  "server its harness lists them under. Null for anyone but the agent and its admins.")
+    coaching: AgentCoachingFactsOut | None = Field(
+        default=None, description="Null when it coaches nowhere, and for anyone but the agent and its admins.")
 
 
 class AgentRuntimeOut(StrictModel):

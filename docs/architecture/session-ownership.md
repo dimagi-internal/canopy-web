@@ -82,7 +82,9 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   turn runs as, or the one that dispatched it (`lineage_api._managed_child_of`) — and the report is
   a turn in the parent, accountable to the person behind the dispatching turn
   (`lineage_api.report_person`), so the parent's agent says it wherever the parent lives (its
-  Slack thread, via `slack.relay`). A final report stamps `Session.reported_back_at`; the result of a managed agent task is one. The child
+  Slack thread, via `slack.relay`). That person did not write it: every report names the agent that did
+  (`Initiator.written_by`, stored in `Turn.origin_ref`, written by the server alone), so it is shown, exported and
+  announced to a running turn as automatic, from that agent. The turn runs with that person's access, but nothing in it is their presence or their yes (`act_as.attended_by`, `dispatch_approval.check`). A final report stamps `Session.reported_back_at`; the result of a managed agent task is one. The child
   knows it must: the caller envelope's `managed_child` block (`caller_context._managed_child`), read
   from the turn's own declaration until its runner has made the session, so its first turn is told too.
   When a turn its agent closed out (`POST /api/agents/{slug}/turns/`) ends without a report back

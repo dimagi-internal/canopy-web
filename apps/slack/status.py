@@ -35,7 +35,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.agents import refusals
-from apps.harness import clis
+from apps.harness import clis, initiator
 from apps.harness import runner_requirements as rr
 from apps.harness import turn_status as _ts
 from apps.harness.models import Turn
@@ -94,7 +94,9 @@ def _header(turn: Turn) -> str:
         target = turn.pinned_runner.name if turn.pinned_runner_id else "another runner"
         return f":truck: Moved from *{ref['transfer_from']}* to *{target}* — handing over the thread."
     who = ""
-    if turn.initiator_user_id:
+    if by := initiator.written_by(turn):
+        who = f"{by['name']} (automatic)"
+    elif turn.initiator_user_id:
         u = turn.initiator_user
         who = (u.get_full_name() or u.email or "").strip()
     elif turn.enqueued_by_id:

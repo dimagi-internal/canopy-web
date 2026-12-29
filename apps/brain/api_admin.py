@@ -50,7 +50,7 @@ from . import (
     targets,
     uncount,
 )
-from .models import AGGREGATE, BrainAudit, BrainCapability, BrainOutput, OutputLineage, SourceLink
+from .models import AGGREGATE, SUBJECT_TYPES, BrainAudit, BrainCapability, BrainOutput, OutputLineage, SourceLink
 from .schemas import (
     BrainAuditLabelIn,
     BrainAuditLabelOut,
@@ -263,9 +263,22 @@ def manager_leg_open(request: HttpRequest) -> bool:
 _STATUS_SETS = {"live": findings.FOLDS_INTO, "closed": (findings.DONE, findings.DISMISSED)}
 #: ... and the one that is worked out (`recheck`), not a status.
 _RECHECK = "recheck"
+_STATUS_WORDS = (*findings.STATUSES, findings.DUPLICATE, *_STATUS_SETS, _RECHECK)
 
 
-@router.get("/brain/outputs/", response=list[BrainOutputOut], summary="What learning produced, for you")
+def _refuse_if_closed_to_it(request: HttpRequest, readable, acting, why: str) -> None:
+    """An agent that may read no output at all here is told why: an empty list (or "no such output") would read as
+    "there are none". Said whatever was asked for and whether or not there are any, so it tells of none. An agent
+    that manages learning here is not refused: for it, none means none."""
+    if readable.exists():
+        return
+    slugs = scope.of_request(request)
+    if (refusal := actor_mod.reading_refusal(request.user, acting, why, slugs)) is not None:
+        raise refusal
+
+
+@router.get("/brain/outputs/", response={200: list[BrainOutputOut], **refusals(403, 422)},
+            summary="What learning produced, for you")
 @gate("authenticated")  # visible_to: its class's audience, never wider
 def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = "", status: str = "",
                  limit: int = 100) -> list[dict]:
@@ -276,14 +289,24 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
     unpinned, your one organisation's (the read rule every list follows). Never a withdrawn or stale one. `status`
     narrows to open, accepted, dismissed, done or duplicate (one merged into another, left out unless asked for), or
     to `live` (open or accepted), `closed` (done or dismissed) or `recheck` (live, and a month since it happened or was
-    last checked: look whether it still holds; the longest open first).
+    last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
+    a `subject_type` that is not person, project, group, agent or system. An agent that could see nothing here is
+    refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
+    answers for, or one where it or that person is no owner or admin.
     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones."""
+    if status and status not in _STATUS_WORDS:
+        raise ProblemError(422, "No such status", type_=TYPE_VALIDATION,
+                           detail=f"`status` is one of {', '.join(_STATUS_WORDS)}, or left out for all but duplicates")
+    if subject_type and subject_type not in SUBJECT_TYPES:
+        raise ProblemError(422, "No such subject type", type_=TYPE_VALIDATION,
+                           detail=f"`subject_type` is one of {', '.join(SUBJECT_TYPES)}, or left out for all")
     as_person = manager_leg_open(request)
-    acting = None if as_person else actor_mod.resolve(request)[0]
+    acting, why = (None, "") if as_person else actor_mod.resolve(request)
     acting = acting if acting is not None and acting.is_agent else None
     qs = (outputs.visible_to(request.user, as_person=as_person, acting=acting)
           .select_related("capability", "status_by", "run__session__agent")
           .filter(workspace_id__in=scope.of_request(request)).order_by("-created_at", "-pk"))
+    _refuse_if_closed_to_it(request, qs, acting, why)
     if subject_type:
         qs = qs.filter(subject_type=subject_type)
     if subject:
@@ -300,19 +323,21 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
 @gate("authenticated")  # visible_to: its class's audience, never wider
 def get_output(request: HttpRequest, output_id: int) -> dict:
     """One learning output you may read, evidence included, by the rule of the list (`list_outputs`). Not for a
-    learning run's own turn, which works from what its context gives of each finding (403)."""
+    learning run's own turn, which works from what its context gives of each finding (403), nor for an agent that
+    could see nothing, which is told why (403), as in the list."""
     as_person = manager_leg_open(request)
     acting, why = (None, "") if as_person else actor_mod.resolve(request)
     acting = acting if acting is not None and acting.is_agent else None
-    out = (outputs.visible_to(request.user, as_person=as_person, acting=acting)
-           .select_related("capability", "status_by", "run__session__agent")
-           .filter(workspace_id__in=scope.of_request(request), pk=output_id).first())
+    readable = outputs.visible_to(request.user, as_person=as_person, acting=acting).filter(
+        workspace_id__in=scope.of_request(request))
+    out = readable.select_related("capability", "status_by", "run__session__agent").filter(pk=output_id).first()
     if out is None and why == "brain_run":     # said whether or not there is such an output, so it tells nothing of one
         raise ProblemError(403, "A learning run does not read findings whole", type_=TYPE_FORBIDDEN,
                            detail="a run learns from the sessions it is given, never from what other runs concluded: "
                                   "use the id, key, title and `why` of its `open_findings` (who_is_asking, "
                                   "`brain_run`), and fold a repeat with that key or `same_as`")
     if out is None:
+        _refuse_if_closed_to_it(request, readable, acting, why)
         raise ProblemError(404, "No such output", type_=TYPE_NOT_FOUND)
     return outputs_out(request.user, [out], as_person=as_person, acting=acting)[0]
 

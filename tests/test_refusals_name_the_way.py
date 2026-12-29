@@ -29,6 +29,7 @@ pytestmark = pytest.mark.django_db
 User = get_user_model()
 _WORLD = w
 JSON = "application/json"
+WHY = {"reason": "leaked", "used_for": "opening pull requests", "also_opens": "nothing else"}
 
 
 def _outsider():
@@ -266,7 +267,7 @@ def _acting_as(w, person, *, by=None):  # noqa: F811
     assert asked.status_code == 201, asked.content
     filed = ApprovalRequest.objects.get(idempotency_key=f"agent.act_as:{asked.json()['id']}")
     assert approve_approval(person, filed.pk, auth=passkey, choice="write").status_code == 200
-    return bearer_client(ada.get(f"/api/me/act-as-requests/{asked.json()['id']}").json()["token"])
+    return bearer_client(ada.post(f"/api/me/act-as-requests/{asked.json()['id']}/collect").json()["token"])
 
 
 def test_a_session_an_agent_opened_as_a_person_is_the_agents(w):  # noqa: F811
@@ -443,7 +444,7 @@ def test_an_interim_report_keeps_the_question_nobody_has_answered(w, settings): 
 # ---- a lent GitHub token -------------------------------------------------------------------------------
 
 def _ask_secret(w, name):  # noqa: F811
-    return pat_client(w["ada_login"]).post("/api/agents/ada/secret-requests", data={"name": name, "reason": "leaked"},
+    return pat_client(w["ada_login"]).post("/api/agents/ada/secret-requests", data={"name": name, **WHY},
                                            content_type=JSON)
 
 
@@ -518,7 +519,7 @@ def test_in_a_visitors_chat_the_lender_is_not_named(w, name, who):  # noqa: F811
                                        idempotency_key=uuid.uuid4().hex, initiator_kind="contact",
                                        initiator_contact=contact)
             head = {"HTTP_X_CANOPY_PARENT_TURN": str(turn.pk)}
-    r = pat_client(w["ada_login"]).post("/api/agents/ada/secret-requests", data={"name": name, "reason": "leaked"},
+    r = pat_client(w["ada_login"]).post("/api/agents/ada/secret-requests", data={"name": name, **WHY},
                                         content_type=JSON, **head)
     said = r.json()["detail"]
     assert r.status_code == 409 and r.json()["error"] == "contact_chat", said
@@ -557,7 +558,7 @@ def test_whoever_asked_the_turn_decides_whether_the_lender_is_named(w, name, how
         head = {"HTTP_X_CANOPY_PARENT_SESSION": str(chat.pk)}
     else:
         head = {"HTTP_X_CANOPY_PARENT_TURN": str(turn.pk)}
-    r = client.post("/api/agents/ada/secret-requests", data={"name": name, "reason": "leaked"}, content_type=JSON, **head)
+    r = client.post("/api/agents/ada/secret-requests", data={"name": name, **WHY}, content_type=JSON, **head)
     said = r.json()["detail"]
     assert r.status_code == 409 and "@" not in said and "github.com" not in said, said
 
@@ -565,7 +566,7 @@ def test_whoever_asked_the_turn_decides_whether_the_lender_is_named(w, name, how
     Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
     for where in ({"chat_session": chat}, {}):
         turn = _turn_asked_by(w, w["mate"], **where)
-        r = pat_client(w["ada_login"]).post("/api/agents/ada/secret-requests", data={"name": name, "reason": "leaked"},
+        r = pat_client(w["ada_login"]).post("/api/agents/ada/secret-requests", data={"name": name, **WHY},
                                             content_type=JSON, HTTP_X_CANOPY_PARENT_TURN=str(turn.pk))
         assert r.status_code == 422 and "jj@dimagi.com" in r.json()["detail"], r.content
 

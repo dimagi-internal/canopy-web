@@ -28,6 +28,7 @@ from . import clis as cli_vocab
 from . import (
     drills,
     mail_coalesce,
+    mail_reading,
     runner_behind,
     runner_checks,
     runner_refresh,
@@ -295,12 +296,13 @@ def enqueue_turn(
     if existing is not None:
         return _replay(existing, agent=agent, project=project, session=session,
                        workspace=workspace), False
+    from . import initiator as who  # noqa: PLC0415 — initiator imports agents, which imports this package
+
     if initiator is None:
         # A caller that says nothing gets `unknown`, not a guess from
         # `enqueued_by`: that field is the CALLER, which for a runner-posted turn
         # is the wrong person. `tests/test_turn_initiator.py` fails on any
         # production path that still lands here.
-        from . import initiator as who
         initiator = who.unknown(via=origin)
     # An agent's turn login working for a person (turn_asker): every turn it starts
     # carries them, whichever route it came through — a dispatch, a send into another
@@ -313,7 +315,9 @@ def enqueue_turn(
     # Server-written keys: a caller's copy is dropped, and these are written below from what canopy itself decided.
     origin_ref = {k: v for k, v in (origin_ref or {}).items()
                   if k not in (turn_asker.UNATTENDED_DISPATCH, turn_asker.READS_FOR, QUEUED_FOR, CONTINUES,
-                               DISPATCH_APPROVAL_KEY)}
+                               DISPATCH_APPROVAL_KEY, who.WRITTEN_BY)}
+    if initiator.written_by:
+        origin_ref[who.WRITTEN_BY] = dict(initiator.written_by)
     if dispatch_approval is not None:
         origin_ref[DISPATCH_APPROVAL_KEY] = dict(dispatch_approval)
     if continues is not None:
@@ -595,6 +599,7 @@ def heartbeat(
     code_version: str = "", code_sha: str = "", code_committed_at: int = 0,
     projects: list[str] | None = None, profiles: int = 0,
     health: dict | None = None, mailboxes_readable: list[str] | None = None,
+    mailboxes_unreadable: list[str] | None = None,
     envelope: int = 0, midturn: int = 0, isolated: int = 0, stored_projects: int = 0,
     sync: int = 0, pack_check: int = 0, agents_unprepared: list[str] | None = None,
     data_mode: str = "", data_mode_hash: str = "", claude_model: str = "",
@@ -625,7 +630,9 @@ def heartbeat(
     still read by older paths; replacing the whole dict would unwire both.
 
     `mailboxes_readable` follows the same None-is-not-[] rule: None leaves the
-    stored list (and its `mailboxes_checked_at`) alone. So does
+    stored list (and its `mailboxes_checked_at`) alone, and with it what the box
+    may not read (`mailboxes_unreadable`: a beat with the first list and not the
+    second says there is none). So does
     `agents_unprepared` (`capabilities["unprepared"]`, read by
     `routing.cannot_serve`).
     """
@@ -688,6 +695,12 @@ def heartbeat(
         )
         runner.mailboxes_checked_at = now
         fields += ["mailboxes_readable", "mailboxes_checked_at"]
+        unreadable = sorted({a.strip().lower() for a in mailboxes_unreadable or [] if a and a.strip()}
+                            - set(runner.mailboxes_readable))
+        if unreadable != (runner.capabilities.get(mail_reading.UNREADABLE) or []):
+            runner.capabilities = {**runner.capabilities, mail_reading.UNREADABLE: unreadable}
+            if "capabilities" not in fields:
+                fields.append("capabilities")
     if int(runner.capabilities.get("profiles") or 0) != int(profiles or 0):
         runner.capabilities = {**runner.capabilities, "profiles": int(profiles or 0)}
         if "capabilities" not in fields:
@@ -1098,7 +1111,7 @@ CAPPED_SESSION_WINDOW = dt.timedelta(minutes=30)
 _OWN_CONVERSATION_ORIGINS = {Turn.ORIGIN_CANOPY_WEB_CHAT, Turn.ORIGIN_EMAIL, Turn.ORIGIN_SLACK}
 
 
-def _carried_on(turn: Turn) -> bool:
+def carried_on(turn: Turn) -> bool:
     """A move already took this run's work to another runner (`cap_pause`, a leave)."""
     from apps.canopy_sessions.models import SessionHandoff  # noqa: PLC0415 — canopy_sessions imports harness
 
@@ -1124,7 +1137,7 @@ def requeue_capped_session(turn: Turn, *, attempt: str, note: str = "") -> bool:
     session (`cap_pause`), so queueing the run too would do its work twice. Both lock the
     turn, so only one of them takes it."""
     Turn.objects.select_for_update().filter(pk=turn.pk).first()
-    if _carried_on(turn):
+    if carried_on(turn):
         return False
     runner = Runner.objects.filter(pk=turn.claimed_by_id).first()
     if (runner is None or not runner.paused or turn.status != Turn.DONE

@@ -34,6 +34,7 @@ decision made on someone's behalf is recorded: an event, and the turn's
 from __future__ import annotations
 
 import logging
+import uuid
 from dataclasses import dataclass, field
 
 from django.contrib.auth import get_user_model
@@ -374,14 +375,33 @@ def _current_turn(grant: TurnAgentToken) -> Turn | None:
     return newest_turn(grant.session_id)
 
 
+def named_conversation(turn: Turn):
+    """The id of the conversation `turn` says it belongs to: the one it is filed on, else the one its `origin_ref`
+    names, when the person it does the work of may write there. That key can come from whoever posted the turn, so
+    naming somebody else's conversation makes it no part of it."""
+    if turn.chat_session_id:
+        return turn.chat_session_id
+    from apps.canopy_sessions import access  # noqa: PLC0415 — sessions import the harness
+    from apps.canopy_sessions.models import Session  # noqa: PLC0415 — as above
+
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    try:
+        named = uuid.UUID(str(ref.get("chat_session_id") or ""))
+    except ValueError:
+        return None
+    person = accountable_person(turn) or turn.initiator_user  # one canopy cannot vouch for still ends another's
+    session = Session.objects.select_related("agent").filter(pk=named).first() if person is not None else None
+    return named if session is not None and access.can_write(person, session) else None
+
+
 def newest_turn(session_id, *, besides: Q | None = None) -> Turn | None:
     """The newest turn that drove session `session_id`: one filed on it (its `chat_session`, or the chat its
-    `origin_ref` names), or one its runner drove it with. A mail turn is filed on its mail-thread conversation while
+    `origin_ref` names: `named_conversation`), or one its runner drove it with. A mail turn is filed on its mail-thread conversation while
     the session its runner opened for it is another row, tied to the turn only by the runner and session key its
     binding holds (`turn_agent_tokens.live_session` finds it the same way). `besides`: turns to look past."""
     from apps.canopy_sessions.models import RunnerBinding  # noqa: PLC0415 — only a session check pays
 
-    ours = Q(chat_session_id=session_id) | Q(origin_ref__chat_session_id=str(session_id))
+    ours = Q(chat_session_id=session_id)
     bound = (RunnerBinding.objects.filter(session_id=session_id, runner__isnull=False).exclude(session_key="")
              .values_list("runner_id", "session_key", "session__agent_id").first())
     if bound is not None:
@@ -389,10 +409,15 @@ def newest_turn(session_id, *, besides: Q | None = None) -> Turn | None:
         if agent_id is not None:
             ours |= (Q(claimed_by_id=runner_id, session_key=key)
                      & (Q(agent_id=agent_id) | Q(chat_session__agent_id=agent_id)))
+    turns = Turn.objects.select_related("agent", "chat_session__agent", "initiator_user").order_by("-created_at")
     if besides is not None:
-        ours &= ~besides
-    return (Turn.objects.select_related("agent", "chat_session__agent", "initiator_user")
-            .filter(ours).order_by("-created_at").first())
+        turns = turns.exclude(besides)
+    newest = turns.filter(ours).first()
+    # Said only by the turn itself, so each is checked, newest first, and only one later than `newest` matters.
+    named = turns.filter(origin_ref__chat_session_id=str(session_id), chat_session__isnull=True)
+    if newest is not None:
+        named = named.filter(created_at__gt=newest.created_at)
+    return next((t for t in named.iterator() if str(named_conversation(t)) == str(session_id)), newest)
 
 
 def note(ob: OnBehalf, decision: str) -> None:

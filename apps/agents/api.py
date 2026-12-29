@@ -1068,7 +1068,9 @@ def get_agent_runtime(request: HttpRequest, slug: str) -> AgentRuntimeOut:
         clis=list(agent.clis or []),
         cli_models=dict(agent.cli_models or {}),
         definition=definition_store.source_of(agent),
-        facts=facts.facts_of(agent),
+        facts={**facts.facts_of(agent),
+               **(facts.for_its_check(agent)
+                  if agent.is_own_login(request.user) or agent.is_admin(request.user) else {})},
     )
 
 

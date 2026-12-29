@@ -21,6 +21,8 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
+from apps.common import redact
+
 from .models import (
     Runner,
     RunnerDrill,
@@ -47,6 +49,11 @@ were never given is not a fault:
 1. If your job uses services of its own (a tool, a sign-in, a data source), try each one
    with a harmless read. A service you cannot use is a PROBLEM TO TELL SOMEONE ABOUT, never
    a reason you cannot run: you still do everything that does not need it.
+   Then the scripts your own repo ships (its bin/ folder): start each one once in a way that
+   changes nothing, a read, a dry run or at least --help. A service that answers is no proof:
+   the script finds its own sign-in and files, and it is what your work runs. Skip a script you
+   cannot start without changing something, and the ones listed under "smoke" in
+   config/agent.json, which step 2 runs.
 2. Run your health check. It looks at the rest, decides the result and reports it for you:
 
    canopy agent doctor --slug {agent_slug} --facts {facts_json} --report "{report_url}"
@@ -458,8 +465,9 @@ def report_drill(drill: RunnerDrill, *, outcome: str, summary: str,
     if outcome not in (RunnerDrill.OUTCOME_PASS, RunnerDrill.OUTCOME_WARN, RunnerDrill.OUTCOME_FAIL):
         raise ValueError(f"outcome must be pass|warn|fail, got {outcome!r}")
     drill.outcome = outcome
-    drill.summary = summary
-    drill.checks = checks or []
+    # A check repeats what a program said, and that can hold a password.
+    drill.summary = redact.redact_text(summary)[0]
+    drill.checks = redact.redact_turn("", checks or [])[1]
     drill.finished_at = timezone.now()
     drill.save(update_fields=["outcome", "summary", "checks", "finished_at"])
     if drill.turn_id:

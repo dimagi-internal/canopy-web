@@ -34,6 +34,7 @@ from . import (
     placement,
     send_paths,
     services,
+    still_in_use,
 )
 from . import send as cs_send
 
@@ -76,9 +77,11 @@ from .session_row import session_out
 OPERATION_LABEL = "canopy_sessions"
 
 
-def _set_status(request: HttpRequest, session_id: uuid.UUID, status: str) -> dict:
+def _set_status(request: HttpRequest, session_id: uuid.UUID, status: str, *, even_if_in_use: bool = False) -> dict:
     session = _session_or_404(request, session_id, write=True)   # membership gate: non-member -> 404
     if status == Session.ARCHIVED:
+        if not even_if_in_use and (why := still_in_use.refusal(request.user, session, verb="archive")):
+            raise HttpError(409, why)
         was_open = session.status != Session.ARCHIVED
         control.archive_session(session, by=control.person_name(request.user), user=request.user)
         if was_open:
@@ -302,13 +305,17 @@ def purge_session_noise(request: HttpRequest, payload: NoisePurgeIn):
 
 @router.post("/{session_id}/archive", response=SessionOut, summary="Archive a session")
 @gate("session-acl", kind="conversation")  # write
-def archive_session(request: HttpRequest, session_id: uuid.UUID):
+def archive_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: bool = False):
     """Retire a session by hand. The escape hatch for a web chat — no runner will ever
     report it archived — and for retiring a row without touching emdash (that is
     `/close`). Its queued and running turns are cancelled, and its runner's next
     report does not revive it while the task stays open. Idempotent, and never
-    destructive: /unarchive brings it straight back, and so does sending to it."""
-    return _set_status(request, session_id, Session.ARCHIVED)
+    destructive: /unarchive brings it straight back, and so does sending to it.
+
+    409 for an AGENT when the session is working now or a person wrote in it in the last
+    hours, unless it is a child that agent manages or the session it is speaking from:
+    pass `even_if_in_use` when its person asked for this very session to end."""
+    return _set_status(request, session_id, Session.ARCHIVED, even_if_in_use=even_if_in_use)
 
 
 @router.post("/{session_id}/reset", response=ResetOut, summary="Reset a session from its transcript")
@@ -581,20 +588,27 @@ def answer_menu(request: HttpRequest, session_id: uuid.UUID, payload: MenuAnswer
 
 @router.post("/{session_id}/close", response=dict, summary="Close a session for good")
 @gate("session-acl", kind="conversation")  # write
-def close_session(request: HttpRequest, session_id: uuid.UUID):
+def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: bool = False):
     """End a session — delete its emdash task if a runner is reporting one, or
     archive it outright if nothing exists on a box.
 
     `closing: true` means the close was relayed to a runner and the row is still
     listed: the runner deletes the task and its next report retires the session.
     `closing: false` with `ok: true` means it is already done. A refusal is a 200
-    with `ok:false` and a stable reason (`unavailable`, `already_closed`), never a
+    with `ok:false` and a stable reason (`unavailable`, `already_closed`, `in_use`), never a
     4xx — same shape `answer-menu` and `reset` use, for the same reason.
+
+    `in_use` is for an AGENT only: the session is working now, or a person wrote in it in
+    the last hours, and it is neither a child that agent manages nor the session it is
+    speaking from. `detail` says which. Pass `even_if_in_use` when its person asked for
+    this very session to end.
 
     There is deliberately no `unbound` refusal: a session with no binding has
     nothing on a box, which is the second branch rather than an error.
     """
     session = _session_or_404(request, session_id, write=True)   # membership gate: non-member -> 404
+    if not even_if_in_use and (why := still_in_use.refusal(request.user, session, verb="close")):
+        return {"ok": False, "closing": False, "reason": still_in_use.IN_USE, "detail": why}
     outcome = control.close_session(session=session)
     ok = outcome in ("closing", "closed")
     if ok:
@@ -659,13 +673,14 @@ def delete_session_content(request: HttpRequest, session_id: uuid.UUID):
 def stop_session_turn(request: HttpRequest, session_id: uuid.UUID):
     """Stop whatever this session is doing — the same stop as the web UI's button.
     Returns `cancelled` (an open turn was cancelled), `interrupted` (no turn was
-    open, so the session's runner was asked to interrupt the agent) and `route`."""
+    open, so the session's runner was asked to interrupt the agent) and `route`. A move kept
+    until this turn ends (`transfer`, `after_turn`) is dropped too."""
     # Cancelling turns alone is not a stop: an agent/project turn is already DONE
     # once its prompt is delivered, so there may be nothing to cancel while the
     # agent works on. control.stop_session is the one stop the websocket uses too:
     # turns first, then the session interrupt.
     session = _session_or_404(request, session_id, write=True)
-    route = control.stop_session(session, by=control.person_name(request.user))
+    route = control.stop_session(session, by=control.person_name(request.user), user=request.user)
     return {"cancelled": route == "turns", "interrupted": route == "session", "route": route}
 
 

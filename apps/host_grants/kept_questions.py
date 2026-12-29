@@ -80,7 +80,7 @@ def ask_again(grant) -> int:
 
 def _ask_one(turn_id, grant) -> int:
     from apps.canopy_sessions import access, send_paths  # noqa: PLC0415 — sessions import the harness
-    from apps.harness import initiator as who  # noqa: PLC0415 — as above
+    from apps.harness import repeat  # noqa: PLC0415 — as above
     from apps.harness.models import Turn  # noqa: PLC0415 — as above
 
     from . import host_grants  # noqa: PLC0415 — as above
@@ -102,10 +102,13 @@ def _ask_one(turn_id, grant) -> int:
         if Turn.objects.filter(chat_session=session, initiator_user=person, prompt=turn.prompt,
                                created_at__gt=turn.created_at).exists():
             return 0   # they asked it themselves
+    # An agent's report that waited here is asked again as that agent's words, and as reviewed as it was.
+    initiator, held = repeat.again(turn)
+    if ref.get("attachments"):
+        held["attachments"] = ref["attachments"]
     send_paths.send_from(
         "approved", session=session, text=turn.prompt, user=person, client_id=f"approved-{turn.pk}",
         # The first send put its site's floor on the conversation, which nothing lifts.
         runner_requirements=(), chat_surface=False, origin=turn.origin,
-        initiator=who.Initiator(turn.initiator_kind, turn.initiator_via, turn.initiator_assurance, user=person),
-        origin_ref={"attachments": ref["attachments"]} if ref.get("attachments") else None)
+        initiator=initiator, origin_ref=held or None)
     return 1

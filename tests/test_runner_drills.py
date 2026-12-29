@@ -434,3 +434,14 @@ def test_the_checks_command_names_no_secret(django_user_model):
                for t in Turn.objects.select_related("agent")}
     assert "LABS_TOKEN" not in command["has"] and '"secrets"' not in command["has"]
     assert '"secrets": []' in command["none"]
+
+
+def test_a_secret_in_a_checks_text_is_not_stored(django_user_model):
+    """A check may quote what a script printed, and the report is read by everyone who runs the box."""
+    _, _, _, d = _drilled(django_user_model)
+    secret = "ghp_" + "a1B2" * 9
+    checks = [{"name": "Its scripts", "level": "problem", "detail": f"401 for {secret}", "fix": f"API_TOKEN={secret}"}]
+    assert _post(_link(d.turn), outcome="warn", summary=f"failed with {secret}", checks=checks).status_code == 200
+    d.refresh_from_db()
+    assert secret not in d.summary + str(d.checks) and d.checks[0]["name"] == "Its scripts"
+    assert d.checks[0]["detail"].startswith("401 for ")

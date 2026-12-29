@@ -334,3 +334,16 @@ def test_the_26_december_loss_replayed_and_the_code_survives(able, tmp_path, mon
     assert _git(back, "rev-parse", "HEAD") == tip and (back / "mail2.py").read_text() == "part 2\n"
     bundle = new_folder / box.SCRATCH_DIR / "held" / "hal" / "ACME-1" / "mail.bundle"
     assert tip in _git(back, "bundle", "list-heads", str(bundle))
+
+
+def test_what_was_found_is_kept_by_session_for_the_record_that_outlives_the_machine(able):
+    clean, work, private = _closed(able, "clean"), _closed(able, "work"), _closed(able, "none")
+    _leave(able)
+    _answer(able, clean, work=False)
+    _answer(able, work, work=True)
+    leave = RunnerLeave.objects.get(runner=able.old)
+    assert closed_work.outcomes(leave) == {str(clean.pk): "nothing", str(work.pk): "only_there"}
+    _packed(work)
+    closed_work._keep(leave, private, "it could not be moved")
+    assert closed_work.outcomes(leave) == {
+        str(clean.pk): "nothing", str(work.pk): "saved", str(private.pk): "only_there"}

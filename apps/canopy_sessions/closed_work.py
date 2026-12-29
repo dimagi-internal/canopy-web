@@ -120,6 +120,23 @@ def look(leave: RunnerLeave) -> None:
         runner_sync.bump(leave.runner_id)
 
 
+NOTHING, SAVED, ONLY_THERE = "nothing", "saved", "only_there"
+
+
+def outcomes(leave: RunnerLeave) -> dict[str, str]:
+    """{session id: what was found}, for the closed sessions `leave` has finished with: `nothing` unsaved, `saved`
+    (canopy-web holds a copy), or `only_there` (it could not be copied, or not yet). For the record that outlives
+    the machine (`fleet_replacements._tally`)."""
+    moves: dict[str, str] = {}
+    for h in (SessionHandoff.objects.filter(source_runner=leave.runner, closed_session=True,
+                                            created_at__gte=leave.started_at)
+              .order_by("created_at").only("session_id", "capture_status")):
+        moves[str(h.session_id)] = SAVED if h.capture_status == SessionHandoff.CAPTURED else ONLY_THERE
+    looked = {sid: NOTHING for sid, c in (leave.checks or {}).items()
+              if c.get("closed") and c.get("done") and c.get("work") is False}
+    return {**looked, **moves}
+
+
 def _save(leave: RunnerLeave, session: Session, why: str) -> bool:
     """Move a closed session's work off the machine, the session staying closed, or keep the machine
     for it. False to try again later."""

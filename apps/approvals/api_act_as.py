@@ -7,8 +7,8 @@ picking read-only or read + write, or decline it there — the one approval path
 (`api.py`). These routes are the rest:
 
 * **the agent**, with the login canopy-web issued for its turn — or a chat with no agent,
-  with its caller token: asks (POST), reads the status and collects the token once (GET
-  `{id}`), stops it (POST `{id}/stop`). It reads only requests its own conversation made.
+  with its caller token: asks (POST), reads the status as often as it likes (GET `{id}`),
+  collects the token once (POST `{id}/collect`), stops it (POST `{id}/stop`). It reads only requests its own conversation made.
 * **the person**: lists theirs (GET), reads one, stops one.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ from ninja import Field, Router, Schema
 from django.db import transaction
 
 from apps.api.auth import session_auth
-from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError
+from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
 from apps.harness import act_as, acting_person
 from apps.harness.models import ActAsGrant
@@ -87,6 +87,16 @@ class ActAsCreatedOut(Schema):
     bound_actions: list[BoundAction] = Field(default_factory=list)
     #: The bound actions in the words the person reads on the approval page.
     bound_summary: str = ""
+    #: What an act-as-you permission never reaches, whatever the person grants (`act_as.NEVER_REACHES`).
+    never_reaches: list[str] = Field(default_factory=list)
+    #: What to do when the work needs one of those; empty for a request bound to named actions.
+    advice: str = ""
+
+
+#: `ActAsCreatedOut.advice`, for a general request: nobody has checked that the permission reaches the work.
+_ADVICE = ("Check your work against `never_reaches` before the person approves: a permission will not open any of it, "
+           "so if a step is on that list, stop this request and ask them to do that step themselves. If you know the "
+           "calls you will make, ask with `bound_actions` instead: each is checked before anyone is asked.")
 
 
 class ActAsRequestOut(Schema):
@@ -114,10 +124,12 @@ class ActAsRequestOut(Schema):
     #: What the permission is bound to (empty: a general permission). Names, never values.
     bound_actions: list[BoundAction] = Field(default_factory=list)
     bound_summary: str = ""
+    #: Approved, live, and its token not collected yet: `POST …/{id}/collect` hands it over, once.
+    token_ready: bool = False
 
 
 class ActAsStatusOut(ActAsRequestOut):
-    #: The token, in the agent's FIRST read of a live approval only. Send it as
+    #: The token, in the answer to `POST …/{id}/collect` only, once. Send it as
     #: `Authorization: Bearer <token>`; it signs in as the person. Never shown again.
     token: str | None = None
 
@@ -166,7 +178,8 @@ def _out(grant: ActAsGrant) -> ActAsRequestOut:
         reason=grant.reason, turn_id=str(grant.turn_id), session_url=_session_url(grant),
         created_at=grant.created_at, approved_at=grant.approved_at,
         approval_url=cards.url(approval) if approval is not None and approval.is_pending else "",
-        bound_actions=grant.bound_actions or [], bound_summary=act_as.describe_bound(grant.bound_actions))
+        bound_actions=grant.bound_actions or [], bound_summary=act_as.describe_bound(grant.bound_actions),
+        token_ready=act_as.token_ready(grant))
 
 
 # --- the agent --------------------------------------------------------------------------------
@@ -181,14 +194,23 @@ def create_act_as_request(request: HttpRequest, payload: ActAsRequestIn):
     who started the turn (never from the request) and asks them — an approval addressed to them
     alone, sent like every approval (a push, Slack, email) and on their supervisor feed and
     Settings — to let you act as them for 30 minutes, read-only or read + write, with their
-    passkey. Give them `approve_url`. With `bound_actions` the permission is BOUND: the person
-    sees exactly those actions, and the token does them and nothing else; the one way past what
-    a permission never reaches is `agent_credentials_add`, adding new keys to your own agent's
-    vault (422 says what is wrong with a bound action). 403 says why when there is no one to ask (a confined turn, one
-    canopy or an agent started, an unverified asker, a stored token). Poll
-    `GET /api/me/act-as-requests/{id}` — from this turn or any later one of yours in the
-    same conversation; the request waits 30 minutes, past the end of this turn while the
-    conversation is still the person's."""
+    passkey. Give them `approve_url`.
+
+    It NEVER reaches, whatever they grant: pairing a machine (a runner) or inviting one to pair, its logins and
+    credentials; vault values, members and keys, an agent's credentials, an app's encryption key; making, rotating or
+    listing tokens (a storyboard's share link included), authorized apps, or making a test person; passkeys;
+    approvals, and permissions to act as someone or to use their accounts; memory settings, collections and grants;
+    accepting an invitation to a workspace; a conversation's keys, secrets and sealed files, or deleting its words
+    for good; a workspace's host sites and their keys, or acting on a host site; managing canopy learning; starting
+    or ending a recording, deleting a meeting, asking for its follow-up; apps on the person's computer, and their
+    account menu; anything canopy's own tools do not offer.
+    Know the calls you will make? Name them in `bound_actions`: each is checked before anyone is asked (422 says what
+    is wrong), the person sees exactly those, and the token does nothing else. The one that reaches further is
+    `agent_credentials_add`: new keys for your own agent's vault.
+
+    403 says why when there is no one to ask. Poll `GET /api/me/act-as-requests/{id}` until `token_ready`, then
+    `POST …/{id}/collect`, from this turn or a later one of yours in the same conversation; the request waits 30
+    minutes, past the end of this turn while the conversation is still the person's."""
     try:
         with transaction.atomic():
             grant = act_as.ask(request.user, getattr(request, "auth_credential", None),
@@ -206,32 +228,79 @@ def create_act_as_request(request: HttpRequest, payload: ActAsRequestIn):
         raise ProblemError(exc.status, "Could not ask", type_=TYPE_CONFLICT, detail=str(exc)) from exc
     return 201, ActAsCreatedOut(id=grant.pk, status=grant.status, approve_url=cards.page_url(approval),
                                 expires_at=grant.request_expires_at, bound_actions=grant.bound_actions,
-                                bound_summary=act_as.describe_bound(grant.bound_actions))
+                                bound_summary=act_as.describe_bound(grant.bound_actions),
+                                never_reaches=list(act_as.NEVER_REACHES),
+                                advice="" if grant.bound_actions else _ADVICE)
 
 
-# Carries the token, which no browser ever steps up for: only the turn login that asked
-# collects it, once, after the person's own passkey approved it.
-@router.get("/{uuid:request_id}", response=ActAsStatusOut,
-            summary="An act-as-you request's status (and, once, its token)")
+@router.get("/{uuid:request_id}", response=ActAsStatusOut, summary="An act-as-you request's status")
 @gate("agent-login", "caller-token", "self",
-      step_up="the token goes only to the turn login that asked, once, after the person approved "
-              "with a passkey; the person's own read never carries it")
+      step_up="hands out no token (`collect_act_as_token` does), except to the read of the canopy command line's `act-as` "
+              "command as the turn login that asked, once, after the person approved with a passkey")
 def get_act_as_request(request: HttpRequest, request_id: uuid.UUID) -> ActAsStatusOut:
     """For the agent (the login that asked, or any later turn login of the same agent in the
-    same conversation for the same person): the status, and — in the first such read after
-    the person approves — the token, which signs in as them until `expires_at`, while the
-    turn runs or the conversation is still theirs. For the person: the request."""
+    same conversation for the same person): the status, read as often as you like. `token_ready`
+    says the person approved and the token waits: `POST …/{id}/collect` hands it over, once.
+    `token` is empty here. For the person: the request."""
     grant = _row(request_id)
     if grant is None:
         raise ProblemError(404, "Not found", type_=TYPE_NOT_FOUND)
     if _is_asking_login(request, grant):
         act_as.settle(grant)
-        token = act_as.collect_token(grant) if grant.status == ActAsGrant.APPROVED else None
+        token = None
+        if act_as.collects_by_reading(request) and act_as.token_ready(grant):
+            # Told "approved" with no token, that command gives the token up for lost. A refusal it reports in these
+            # words and stores nothing, so its next `status` asks again.
+            if why := _may_not_collect(request, grant):
+                raise ProblemError(403, "Not allowed", type_=TYPE_FORBIDDEN, detail=why)
+            token = act_as.collect_token(grant)
         return ActAsStatusOut(**_out(grant).model_dump(), token=token)
     if _is_the_person(request, grant):
         act_as.settle(grant)
         return ActAsStatusOut(**_out(grant).model_dump())
     raise ProblemError(404, "Not found", type_=TYPE_NOT_FOUND)
+
+
+def _may_not_collect(request: HttpRequest, grant: ActAsGrant) -> str | None:
+    return act_as.collect_refusal(request.user, getattr(request, "auth_credential", None), grant)
+
+
+def _not_collectable(grant: ActAsGrant) -> str:
+    """Why there is no token to collect, and what to do about it."""
+    if grant.status == ActAsGrant.PENDING:
+        return "the person has not decided this request yet: read its status until `token_ready` is true"
+    if grant.status == ActAsGrant.APPROVED:
+        return ("this permission's token was already collected, and it is handed out once: use the one you have, "
+                "or stop this one and ask again")
+    return f"this request is {grant.status}: ask again if you still need it"
+
+
+# Carries the token, which no browser ever steps up for: only the turn login that asked
+# collects it, once, after the person's own passkey approved it.
+@router.post("/{uuid:request_id}/collect", response={200: ActAsStatusOut, **refusals(403, 404, 409)},
+             summary="Collect an approved act-as-you request's token (once)")
+@gate("agent-login", "caller-token", kind="request",
+      step_up="the token goes only to the turn login that asked, once, after the person approved "
+              "with a passkey; the person's own browser or token never collects it")
+def collect_act_as_token(request: HttpRequest, request_id: uuid.UUID) -> ActAsStatusOut:
+    """For the agent (the login that asked, or any later turn login of the same agent in the
+    same conversation for the same person): `token`, which signs in as the person until
+    `expires_at`, while the turn runs or the conversation is still theirs. It is handed out ONCE and
+    only its hash is kept, so store it before anything else. 409 says why there is none to
+    collect: not decided yet, already collected, or over. 403: in an unreviewed turn that is
+    not only that person's own message, a write a reviewed turn asked for is not handed out; it still waits for the
+    turn their next message starts."""
+    grant = _row(request_id)
+    if grant is None or not _is_asking_login(request, grant):
+        raise ProblemError(404, "Not found", type_=TYPE_NOT_FOUND)
+    act_as.settle(grant)
+    if grant.status == ActAsGrant.APPROVED and (why := _may_not_collect(request, grant)):
+        raise ProblemError(403, "Not allowed", type_=TYPE_FORBIDDEN, detail=why)
+    token = act_as.collect_token(grant) if grant.status == ActAsGrant.APPROVED else None
+    if token is None:
+        act_as.settle(grant)
+        raise ProblemError(409, "No token to collect", type_=TYPE_CONFLICT, detail=_not_collectable(grant))
+    return ActAsStatusOut(**_out(grant).model_dump(), token=token)
 
 
 @router.post("/{uuid:request_id}/stop", response=ActAsRequestOut,
@@ -269,7 +338,7 @@ def list_my_act_as_requests(request: HttpRequest) -> list[ActAsRequestOut]:
     — which agent, why, in which turn, what it may do, and until when. With an agent's turn
     login: that agent's waiting and live requests for this conversation's person, in this
     conversation (or this turn, outside one), so it can recover one it lost track of; never
-    a token (read one with `GET …/{id}`)."""
+    a token (collect one with `POST …/{id}/collect`)."""
     qs = ActAsGrant.objects.select_related("person", "agent", "agent__workspace", "turn") \
         .filter(status__in=(ActAsGrant.PENDING, ActAsGrant.APPROVED))
     ob = act_as.agent_turn(request.user, getattr(request, "auth_credential", None))

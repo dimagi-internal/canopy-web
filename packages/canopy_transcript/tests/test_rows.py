@@ -328,6 +328,12 @@ def test_user_rows_carry_their_records_provenance():
     assert rows["side"] == {"sidechain": True}
 
 
+def test_a_user_row_says_when_it_was_written():
+    """It can reach the server days later, and the server judges "wrote lately" by it."""
+    at = "2026-12-20T10:00:00.000Z"
+    assert ct.rows_for_record({**TYPED, "timestamp": at})[0]["content"]["record"]["at"] == at
+
+
 def test_flags_ride_the_stored_payload_but_never_assistant_or_tool_rows():
     """`row_payload` is what Message.content stores, so the flags reach the DB
     through the existing wire with no server change to ingest."""

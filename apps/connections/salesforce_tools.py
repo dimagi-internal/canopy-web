@@ -21,6 +21,15 @@ from . import agent_calls, services
 
 _ID = re.compile(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?")
 SAME_MEETING = timedelta(hours=1)
+#: canopy's Salesforce tools (`api_salesforce`) that write, and the class each needs (`mcp_catalog.CLASSES`).
+WRITE_TOOLS = {
+    "salesforce_create_record": "change",
+    "salesforce_update_record": "change",
+    "salesforce_delete_record": "delete",
+    "salesforce_log_meeting": "change",
+    "salesforce_convert_lead": "change",
+    "salesforce_create_lead_from_contact": "change",
+}
 #: What a describe keeps of each field unless all of it is asked for (a whole one runs to hundreds of kilobytes).
 _FIELD_KEYS = ("name", "label", "type", "referenceTo", "createable", "updateable", "nillable", "calculated")
 

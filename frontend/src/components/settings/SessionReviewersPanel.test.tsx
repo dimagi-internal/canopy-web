@@ -45,9 +45,18 @@ describe('SessionReviewersPanel', () => {
     await waitFor(() => expect(box.getAttribute('aria-checked')).toBe('false'))
   })
 
+  it('says when a coach is not running its coaching', async () => {
+    listMySessionReviewers.mockResolvedValue({
+      ...off, coaches: [{ kind: 'agent', slug: 'bailey', name: 'Bailey', workspace: 'division',
+        not_running: 'Bailey has no coaching schedule yet.' }],
+    })
+    render(<SessionReviewersPanel />)
+    expect(await screen.findByText('Bailey has no coaching schedule yet.')).toBeTruthy()
+  })
+
   it('makes no claims about coaches the detailed copy was not checked for', async () => {
     listMySessionReviewers.mockResolvedValue({
-      ...off, coaches: [{ kind: 'agent', slug: 'bailey', name: 'Bailey', workspace: 'division' }],
+      ...off, coaches: [{ kind: 'agent', slug: 'bailey', name: 'Bailey', workspace: 'division', not_running: '' }],
     })
     render(<SessionReviewersPanel />)
     await screen.findByRole('switch', { name: /Opt in to coaching: Bailey/ })

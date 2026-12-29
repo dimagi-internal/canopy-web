@@ -21,6 +21,7 @@ class CanopySessionsConfig(AppConfig):
         from . import autotitle  # noqa: F401  (auto-title receiver)
         from . import child_failed  # noqa: F401, PLC0415 — ready(): a failed managed child tells its parent
         from . import child_signals  # noqa: F401, PLC0415 — ready(): a managed child's ask, answer and idle reach its parent
+        from . import person_wrote  # noqa: F401, PLC0415 — ready(): a person's message withdraws a waiting carry-on
         # Shared chat secrets past their 30 minutes are deleted off-request, so the
         # ciphertext goes even if nobody reads the chat again.
         from apps.common import ticks
@@ -31,6 +32,9 @@ class CanopySessionsConfig(AppConfig):
         # A leaving runner's sessions move once no turn drives them (`runner_leave`);
         # the backstop for a turn whose end its box reported late.
         ticks.register("canopy_sessions.runner_leave", _drain_leaving_runners, 30)
+        # A move asked for during a turn is made when it ends (`transfer_requests.after_turn`);
+        # the backstop for a box that still reported the session at work then.
+        ticks.register("canopy_sessions.kept_transfers", _make_kept_transfers, 30)
         # A laptop parked at its Claude usage cap: what it holds up moves (`cap_pause`);
         # the backstop for a turn still running when the pause began.
         ticks.register("canopy_sessions.cap_pause", _move_off_capped_laptops, 60)
@@ -79,6 +83,12 @@ def _settle_handoffs() -> None:
 
 def _drain_leaving_runners() -> None:
     from .runner_leave import tick  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    tick()
+
+
+def _make_kept_transfers() -> None:
+    from .transfer_requests import tick  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     tick()
 

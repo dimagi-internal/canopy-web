@@ -45,6 +45,10 @@ class RunnerFleetOut(Schema):
     box_features: dict = {}
     #: What stops any machine being replaced or removed; "" when nothing does.
     group_problem: str = ""
+    #: Why a machine the fleet does not need has stayed longer than the idle time, when the only reason is that an
+    #: organisation is not ready on any other one: which, what is wrong, and since when. "" and null otherwise.
+    unready: str = ""
+    unready_since: dt.datetime | None = None
     #: The account list every member reads, and the vault its values are in
     #: (made with the first member). Null for an admin who does not own the fleet.
     account_list_id: uuid.UUID | None = None
@@ -258,6 +262,16 @@ class RunnerFleetReportOut(Schema):
     changes: list[RunnerFleetChangeOut] = []  # the last 200
 
 
+class ClosedLookedAtOut(Schema):
+    """The conversations that were closed already when a machine went, by what they still held there."""
+
+    nothing: int = 0
+    #: canopy holds a copy of the work.
+    saved: int = 0
+    #: It could not be copied (or not yet): it was on that machine only.
+    only_there: int = 0
+
+
 class RunnerFleetReplacementOut(Schema):
     """A used machine being emptied and deleted, or one that was: kept as history."""
 
@@ -292,6 +306,7 @@ class RunnerFleetReplacementOut(Schema):
     stopped: int = 0
     asking: int = 0
     refused: int = 0
+    closed_looked_at: ClosedLookedAtOut = ClosedLookedAtOut()
     #: Each runner of the machine, while it is being emptied.
     runners: list[RunnerFleetReplacementRunnerOut] = []
     #: Each session it moved or tried to, and what became of it.

@@ -132,7 +132,12 @@ def person_turn_q() -> Q:
     the conversation (that is the child talking, not the person)."""
     Turn = apps.get_model("harness", "Turn")
     return (Q(initiator_kind="user") & Q(initiator_user__agent_identity__isnull=True)
-            & ~Q(origin=Turn.ORIGIN_CANOPY_SCHEDULER) & ~Q(initiator_via__startswith="report_back"))
+            & ~Q(origin=Turn.ORIGIN_CANOPY_SCHEDULER) & ~Q(initiator_via__startswith="report_back")
+            # `harness.initiator.WRITTEN_BY`: not theirs, except their own work canopy moves or carries on after a cut
+            # (`carry_on.as_run`, `handoff`), which they still wait for. News of an approval stays canopy's then too.
+            & (~Q(origin_ref__has_key="written_by")
+               | Q(origin_ref__has_any_keys=["continues_turn", "transfer_from"], origin_ref__written_by={"name": "Canopy"})
+               & ~Q(initiator_via="act_as_approved")))
 
 
 def ran_on_its_own(*, mode: str | None, origin: str | None, slack_thread: bool,

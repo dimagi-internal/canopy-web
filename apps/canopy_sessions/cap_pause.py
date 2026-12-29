@@ -15,8 +15,9 @@ own choice and rules (`runner_leave.candidates`, `runner_leave.pick`,
 
 * **a turn of it is queued** — a message, or the capped turn the box queued again
   (`harness.services.requeue_capped`): it runs on the target after the handoff;
-* **a run the box claimed just before the cap ended at it** (`RECENT`; the conversation
-  ends in the CLI's API error or a usage-limit message, or the turn's note is one): the
+* **a run still at work just before the cap that ended at it** (`RECENT`; the conversation
+  ends in the CLI's API error or a usage-limit message, or the turn's note is one), once per
+  request and only while nobody has written since (`person_wrote`): the
   turn on the target carries on with that work, as that run's asker (`carry_on.as_run`),
   so the work actually runs.
 
@@ -27,7 +28,8 @@ carries on there after the reset. These stay too, with the reason written on the
 * a sensitive conversation (its files and transcript are never packed);
 * one with a turn pinned to the laptop (somebody chose that box);
 * one no runner its owner administers can take (its CLI, its sensitive-data floor), or
-  that its owner may not move.
+  that its owner may not move. If the cap cut its run part way, a person's chat carries on there
+  by itself after the reset (`_carry_on_after_the_reset`).
 
 It runs when the cap pause starts (`after_pause`), when a turn the box claimed ends or is
 queued again for the cap (`after_turn`), and on the off-request clock (`tick`), the
@@ -50,7 +52,7 @@ from apps.harness import sensitivity
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, RunnerDrill, Turn
 
-from . import carry_on, lifecycle, placement, runner_leave, staleness, transcript_read, transfer_requests
+from . import carry_on, lifecycle, person_wrote, placement, runner_leave, staleness, transcript_read, transfer_requests
 from .models import Message, Session
 
 logger = logging.getLogger(__name__)
@@ -60,8 +62,8 @@ logger = logging.getLogger(__name__)
 #: bound to that runner and its cap pause still holds (`held_why`).
 STAY = "cap_stay"
 
-#: How long before the cap pause a run may have been claimed and still count as cut
-#: short by it: the box claims, the agent answers with the cap, the box pauses itself.
+#: How long before the cap pause a run may last have been at work and still count as cut
+#: short by it: the agent answers with the cap, the box pauses itself. However long it ran.
 RECENT = dt.timedelta(minutes=15)
 
 #: What the transfer turn of a session moved for a queued turn is told, after the
@@ -187,6 +189,8 @@ def move_one(runner: Runner, session: Session) -> dict | None:
             session, runner_leave.candidates(runner, owner, session, same_kind_first=False),
             tree_only=kind == runner_leave.EMPTYING, who=f"{owner.email or 'its owner'}")
     if target is None:
+        if cut is not None:
+            _carry_on_after_the_reset(session, cut)
         return _stay(session, runner, why)
     unread = kind == runner_leave.EMPTYING
     person = runner_leave._owner(session) if unread else None
@@ -215,8 +219,49 @@ def move_one(runner: Runner, session: Session) -> dict | None:
     return {"outcome": "moved", "to": target.name, "carried_on": cut is not None}
 
 
+def _carry_on_after_the_reset(session: Session, cut: Turn) -> None:
+    """Nowhere else can take a chat the cap cut part way: have it carry on where it is. The turn waits
+    with its session for the paused laptop, and runs when the pause ends (or on another runner, if one
+    can take the session before that)."""
+    from . import faults  # noqa: PLC0415 — faults reaches feed, whose importers reach this module
+
+    if faults.may_carry_on_here(session, cut):
+        carry_on.after_cut_off(session, cut, ref={faults.RETRIED: "resumed"}, capped=True)
+
+
+def _ended_near_the_pause(runner: Runner, session: Session, turn: Turn) -> bool:
+    """Was `turn` still at work shortly before `runner`'s cap pause? A laptop's turn can read DONE as soon as its
+    session opens, so what the engine did last counts too, but only while the conversation is still at that turn: a
+    chat's turn ends with its answer, and a person working on in the terminal is not the turn."""
+    since = runner.paused_at - RECENT
+    if max(t for t in (turn.claimed_at, turn.finished_at) if t is not None) >= since:
+        return True
+    binding = getattr(session, "runner_binding", None)
+    return (turn.chat_session_id != session.pk and binding is not None and binding.last_interacted_at is not None
+            and binding.last_interacted_at >= since and _last_asked(session, turn) == ITS_OWN)
+
+
+ITS_OWN, SOMEONE_ELSES = "its own", "someone else's"
+
+
+def _last_asked(session: Session, turn: Turn) -> str:
+    """Whose is the last thing asked in the conversation: `turn`'s, or a line a person wrote after it? "" when the
+    transcript does not say."""
+    ours = {turn.pk, *turn.riders.values_list("pk", flat=True)}
+    asked = transcript_read._normalized_prompt(turn.prompt)
+    for m in session.messages.filter(role=Message.USER).order_by("-turn_index")[:200]:
+        at = person_wrote.written_at(m)
+        if m.source_turn_id in ours or (
+                m.source_turn_id is None and asked and transcript_read._normalized_prompt(m.plaintext) == asked
+                and at <= turn.claimed_at + RECENT):
+            return ITS_OWN
+        if m.typed and at > turn.claimed_at:
+            return SOMEONE_ELSES
+    return ""
+
+
 def capped_run(runner: Runner, session: Session) -> Turn | None:
-    """The run of `session` that `runner` claimed just before its cap and that ended at
+    """The run of `session` that `runner` was still at just before its cap and that ended at
     the cap without doing its work, or None. Its work has not been carried on already.
 
     Locks the run: the laptop also reports it capped, which queues it again
@@ -228,8 +273,11 @@ def capped_run(runner: Runner, session: Session) -> Turn | None:
     if turn is not None:
         turn = Turn.objects.select_for_update().filter(pk=turn.pk).first()
     if (turn is None or turn.claimed_by_id != runner.pk or turn.claimed_at is None
-            or turn.claimed_at < runner.paused_at - RECENT
+            or not _ended_near_the_pause(runner, session, turn)
             or turn.status not in (Turn.DONE, Turn.FAILED) or turn.job
+            or carry_on.went_on_before(turn) or harness_services.carried_on(turn)
+            or person_wrote.wrote_since(session, turn.created_at) or _last_asked(session, turn) == SOMEONE_ELSES
+            or not carry_on.still_theirs(session, turn)
             or harness_services.stop_asked(turn) or harness_services.capped_before(turn)
             or RunnerDrill.objects.filter(turn=turn).exists()
             or Turn.objects.filter(**{f"origin_ref__{harness_services.CONTINUES}": str(turn.pk)}).exists()):

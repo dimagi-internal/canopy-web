@@ -533,6 +533,8 @@ class CoachOut(StrictModel):
     name: str
     slug: str = Field(description="The agent's slug; empty for a person.")
     workspace: str = Field(description="The workspace this coach is designated for (and everything below it).")
+    not_running: str = Field("", description="Why this coach sends you nothing by itself, in plain words. Empty when "
+                                             "its coaching runs, as far as canopy knows.")
 
 
 class SessionReviewersOut(StrictModel):

@@ -68,6 +68,7 @@ export function buildOptimisticRows(
       ready: f?.ready ?? false,
       enabled: row.enabled,
       cannot_run: '',
+      warning: '',
     }
   })
 }

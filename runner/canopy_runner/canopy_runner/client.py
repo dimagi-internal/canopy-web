@@ -271,6 +271,9 @@ class Client:
             body["projects"] = projects
         if mailboxes_readable is not None:
             body["mailboxes_readable"] = mailboxes_readable
+            from .mailbox_probe import unreadable
+            if refused := unreadable():
+                body["mailboxes_unreadable"] = refused
         if health is not None:
             body["health"] = health
         # Sent on EVERY beat, from every call site: the server writes whatever it

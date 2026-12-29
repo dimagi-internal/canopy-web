@@ -110,6 +110,10 @@ It adds no rule: it asks the functions that decide (`turn_agent_tokens.refusal`,
 `caller_tokens.is_caller_scoped`, `published_profiles.page_turn`, `credentials/authority.py`), and anything only a box
 can settle is `pending` (`apps/agents/credentials/for_turn.py`).
 
+**Whom canopy's tools act for** is said, not left to be found out by a refusal: when a turn's caller token reads as its
+asker, the envelope's `authority.canopy_tools` and `me`'s `acting_for` name the agent, the person it reads as, that it
+may not write, and the ways to write that work (`apps/harness/acting_through.py`). Null when the agent is itself.
+
 ### What confinement keeps
 
 The resolver has no separate "limited session" path, but the enforcement stays. These are requirements:

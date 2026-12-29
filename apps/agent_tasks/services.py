@@ -22,7 +22,7 @@ from apps.agents.models import AgentSkill
 from apps.canopy_sessions import lineage
 from apps.harness import initiator as who
 from apps.harness import services as harness
-from apps.harness import turn_agent_tokens
+from apps.harness import repeat, turn_agent_tokens
 from apps.harness.models import Turn
 from apps.harness.session_ownership import MANAGED, Declared, own
 from apps.workspaces import services as wsvc
@@ -308,11 +308,9 @@ def _nudge(task: AgentTask, ended) -> None:
     ref = {"agent_task": str(task.pk), "agent_task_nudge": n}
     asker = who.system(via="agent-task", accountable=task.created_by)
     if _held_to_its_asker(task, ended):
-        asker = who.Initiator(ended.initiator_kind, ended.initiator_via, ended.initiator_assurance,
-                              user=ended.initiator_user, contact=ended.initiator_contact,
-                              agent_slug=ended.initiator_agent)
-        # Whom the asking agent was working for, as the server recorded it on the first turn, and any lowered role.
-        ref |= {k: ended.origin_ref[k] for k in ("on_behalf_of", "acts_as") if k in (ended.origin_ref or {})}
+        asker, held = repeat.again(ended)
+        # Whom the asking agent was working for, as the server recorded it on the first turn.
+        ref |= held | {k: ended.origin_ref[k] for k in ("on_behalf_of",) if k in (ended.origin_ref or {})}
     try:
         turn, _created = harness.enqueue_turn(
             agent=task.agent, origin=Turn.ORIGIN_API,

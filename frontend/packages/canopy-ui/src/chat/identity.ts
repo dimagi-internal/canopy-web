@@ -16,6 +16,12 @@ export function isMine(
   );
 }
 
+/** The name of the agent's session that wrote a line, "" when a person did: such
+ *  an author carries no person's id (`canopy_sessions/authorship.py::author_of`). */
+export function programName(author: MessageAuthor | null | undefined): string {
+  return author && author.user_id == null && author.contact_id == null ? author.name : "";
+}
+
 /** The same person, or no way to tell (either side unauthored). */
 export function sameAuthor(
   a: MessageAuthor | null | undefined,

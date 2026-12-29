@@ -596,6 +596,10 @@ class AgentSecretRequest(models.Model):
     agent = models.ForeignKey(Agent, on_delete=models.CASCADE, related_name="secret_requests")
     name = models.CharField(max_length=200)
     reason = models.CharField(max_length=300, blank=True, default="")
+    #: What the value will be used for, and what else it opens beyond that, in the agent's words:
+    #: every request says both and the card shows them. Blank only on rows older than the fields.
+    used_for = models.CharField(max_length=500, blank=True, default="", db_default="")
+    also_opens = models.CharField(max_length=500, blank=True, default="", db_default="")
     #: The chat it was asked from (the turn's session), where the card renders.
     session = models.ForeignKey("canopy_sessions.Session", on_delete=models.CASCADE, null=True, blank=True,
                                 related_name="secret_requests")

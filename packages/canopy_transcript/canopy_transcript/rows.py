@@ -265,6 +265,8 @@ _RECORD_FLAGS = (
     ("sourceToolUseID", "source_tool_use_id"),
     ("promptSource", "prompt_source"),
     ("turnOrigin", "turn_origin"),
+    # When it was written: a row can reach the server days later.
+    ("timestamp", "at"),
 )
 
 
@@ -359,7 +361,8 @@ def _rows_for_queued_prompt(rec: dict) -> list[dict]:
     if not text:
         return []
     return [{"block": 0, "role": "user", "text": text,
-             "content": {"record": {"turn_origin": "human", "queued": True}}}]
+             "content": {"record": {"turn_origin": "human", "queued": True,
+                                    **({"at": str(rec["timestamp"])} if rec.get("timestamp") else {})}}}]
 
 
 def record_window(rec: dict) -> dict:
