@@ -58,6 +58,7 @@ from .runner import (  # noqa: F401
 )
 from .schedule import (  # noqa: F401
     AgentSchedule,
+    MailboxArrival,
     _default_notify,
 )
 from .turn_mode_rule import TurnModeRule  # noqa: F401

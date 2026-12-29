@@ -521,6 +521,9 @@ from apps.workspace_apps.api_browser import router as browser_apps_router  # noq
 from apps.workspace_apps.api_email import router as app_email_router  # noqa: E402
 from apps.workspace_apps.api_email import stop_router as app_email_stop_router  # noqa: E402
 from apps.workspace_apps.api_embed import router as embed_app_router  # noqa: E402
+from apps.harness.api_job_access import job_router as job_access_router  # noqa: E402
+from apps.harness.api_job_access import runner_router as job_access_runner_router  # noqa: E402
+from apps.mail.job_mail_api import router as job_mail_router  # noqa: E402
 from apps.workspace_apps.api_jobs import job_router as app_jobs_router  # noqa: E402
 from apps.workspace_apps.api_jobs import runner_router as app_jobs_runner_router  # noqa: E402
 from apps.slack.api import router as slack_config_router  # noqa: E402
@@ -588,6 +591,8 @@ api.add_router("", app_email_router)
 api.add_router("/public-apps", app_email_stop_router)
 api.add_router("", public_apps_router)
 api.add_router("", app_jobs_router)
+api.add_router("", job_access_router)
+api.add_router("", job_mail_router)
 api.add_router("", embed_app_router)  # /api/embed/app-token: an app page framed on a host site
 api.add_router("/browser", browser_apps_router)  # the browser extension's panel: apps for a tab
 api.add_router("/local-apps", local_apps_router)
@@ -597,6 +602,7 @@ api.add_router("/listen", listen_router)
 api.add_router("/runner", listen_runner_router)  # /api/runner/listen-sessions/pending, a runner key's read
 api.add_router("/harness/runners", local_apps_runner_router)
 api.add_router("/harness/runners", app_jobs_runner_router)
+api.add_router("/harness/runners", job_access_runner_router)
 api.add_router("/sessions", sessions_router)
 # Agents are workspace-scoped. Mounted flat (single, clean schema); the canonical
 # tenant URL /api/w/{ws}/agents/... is gated + stripped to this flat path by

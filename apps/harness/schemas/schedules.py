@@ -161,26 +161,57 @@ class ScheduleOut(Schema):
 # ---- triggers: every kind
 
 
+class JobAccess(Schema):
+    """What a plain job may do on canopy while it runs, and nothing else. Empty: nothing."""
+
+    read_mail: list[str] = Field(default=[], max_length=20, description=(
+        "Read the mail threads of these addresses of the agent's own (canopy-hosted)."))
+    run_now: list[int] = Field(default=[], max_length=20, description=(
+        "Press Run now on these schedules of the agent, by id, switched on or off. Not a job's."))
+
+
+class TriggerScheduleChoice(Schema):
+    id: int
+    name: str
+
+
+class TriggerChoicesOut(Schema):
+    """What a trigger's form offers: the agent's canopy-hosted addresses, and the schedules a job may start."""
+
+    addresses: list[str]
+    schedules: list[TriggerScheduleChoice]
+
+
+MAILBOX_ADDRESS = ("mailbox: one of the agent's own canopy-hosted addresses. New mail to it, whoever wrote it, starts "
+                   "a turn with this trigger's prompt instead of the sender's own.")
+DAILY_LIMIT = "mailbox: the most turns it starts in 24 hours. Mail over it waits for the next one."
+
+
 class TriggerIn(Schema):
     """Create a trigger. `cron` (default): exactly one of `cron` / `run_once_at`, and
     a prompt. `inbound_mail`: `sender_address` (+ optional `subject_pattern`); its
-    prompt is optional and, when set, leads the mail turn's own prompt."""
+    prompt is optional and, when set, leads the mail turn's own prompt. `mailbox`:
+    `mailbox_address` and a prompt."""
 
-    kind: Literal["cron", "inbound_mail"] = "cron"
+    kind: Literal["cron", "inbound_mail", "mailbox"] = "cron"
     name: str
     prompt: str = ""
     # A cron trigger's plain job instead of a prompt (see ScheduleIn).
     job: str = ""
     job_repo: str = ""
+    job_access: JobAccess = JobAccess()
     cron: str | None = None
     run_once_at: dt.datetime | None = None
     timezone: str = "UTC"
     sender_address: str = ""
     subject_pattern: str = ""
+    mailbox_address: str = Field("", max_length=320, description=MAILBOX_ADDRESS)
+    daily_limit: int = Field(5, ge=1, le=100, description=DAILY_LIMIT)
     # "" = the agent's routing decides (bounded by you); manual | auto (agent admin).
     turn_mode: Literal["", "manual", "auto"] = ""
     # inbound_mail: minutes a thread stays quiet after a turn on it before further
     # mail starts another (that turn carries every message since). 0 = immediately.
+    # mailbox: minutes to gather mail, from the first message waiting, into one turn.
     mail_quiet_minutes: int = Field(30, ge=0, le=1440)
     enabled: bool = True
     paused_until: dt.datetime | None = Field(None, description=PAUSED_UNTIL)
@@ -217,8 +248,10 @@ class TriggerIn(Schema):
                                  "run_once_at (one-off)")
             if not self.prompt.strip() and not (self.job or self.job_repo):
                 raise ValueError("a cron trigger needs a prompt")
-        elif not self.sender_address.strip():
+        elif self.kind == "inbound_mail" and not self.sender_address.strip():
             raise ValueError("an inbound_mail trigger needs a sender_address")
+        elif self.kind == "mailbox" and not (self.mailbox_address.strip() and self.prompt.strip()):
+            raise ValueError("a mailbox trigger needs a mailbox_address and a prompt")
         return self
 
 
@@ -226,7 +259,10 @@ class TriggerPatch(SchedulePatch):
     """Partial update of any trigger. Its kind is fixed once made: naming a
     different one is refused (422) rather than ignored."""
 
-    kind: Literal["cron", "inbound_mail"] | None = None
+    kind: Literal["cron", "inbound_mail", "mailbox"] | None = None
+    job_access: JobAccess | None = None
+    mailbox_address: str | None = Field(None, max_length=320, description=MAILBOX_ADDRESS)
+    daily_limit: int | None = Field(None, ge=1, le=100, description=DAILY_LIMIT)
     sender_address: str | None = None
     subject_pattern: str | None = None
     turn_mode: Literal["", "manual", "auto"] | None = None
@@ -240,6 +276,14 @@ class TriggerOut(ScheduleOut):
     subject_pattern: str = ""
     turn_mode: str = ""
     mail_quiet_minutes: int = 30
+    mailbox_address: str = ""
+    daily_limit: int = 5
+    # mailbox: turns it started in the last 24 hours, and messages waiting for the next one.
+    turns_today: int = 0
+    mail_waiting: int = 0
+    job_access: JobAccess = JobAccess()
+    # The same in plain words, one sentence each.
+    job_may: list[str] = []
     # Why this trigger may not fire now (its creator lost the right to it), or null.
     stopped: str | None = None
     updated_by_email: str | None = None

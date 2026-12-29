@@ -80,6 +80,7 @@ SOURCES: list[str] = [
     "apps.harness.alerts.out_of_usage",
     "apps.harness.alerts.project_opt_in",
     "apps.harness.alerts.trigger",
+    "apps.harness.alerts.mailbox_waiting",
     "apps.harness.alerts.nightly_red",
     "apps.harness.alerts.reply_latency",
     "apps.canopy_sessions.alerts_handoff",

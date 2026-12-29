@@ -21,11 +21,12 @@ from canopy_cron import next_slots, slots_between, validate_timezone
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.agents import mailbox
 from apps.agents.models import Agent
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import clis, job_repos, schedule_hooks, schedule_turns, triggers, turn_asker
+from . import clis, job_access, job_repos, mailbox_trigger, schedule_hooks, schedule_turns, triggers, turn_asker
 from .models import AgentSchedule, Turn
 from .schedule_turns import fire_after_of
 from .session_ownership import Declared, own
@@ -131,8 +132,10 @@ def _apply_job(fields: dict, agent, *, current: AgentSchedule | None) -> dict:
         fields.get("job", current.job if current else ""),
         fields.get("job_repo", current.job_repo if current else ""), agent)
     if not job:
+        if any((fields.get("job_access") or {}).values()):
+            raise InvalidSchedule("only a job is given a login of its own")
         if "job" in fields or "job_repo" in fields:
-            fields["job"], fields["job_repo"] = "", ""
+            fields["job"], fields["job_repo"], fields["job_access"] = "", "", {}
             if current is not None and current.job and current.routing == Turn.CLOUD_ONLY \
                     and "routing" not in fields:
                 # It was a job; as an ordinary schedule it goes where the person says.
@@ -143,6 +146,13 @@ def _apply_job(fields: dict, agent, *, current: AgentSchedule | None) -> dict:
     if kind != AgentSchedule.CRON:
         raise InvalidSchedule("only a scheduled (cron) trigger can run a job")
     fields.update(job=job, job_repo=job_repo, routing=Turn.CLOUD_ONLY)
+    if "job_access" in fields:
+        try:
+            fields["job_access"] = job_access.clean(fields["job_access"], agent, own=current)
+        except job_access.Invalid as exc:
+            raise InvalidSchedule(str(exc)) from None
+    elif current is not None and (current.job, current.job_repo) != (job, job_repo):
+        fields["job_access"] = {}   # it was given to the job it named, not to another
     fields.setdefault("prompt", current.prompt if current else "")
     fields["grace_minutes"] = max(
         int(fields.get("grace_minutes", current.grace_minutes if current else 0) or 0),
@@ -160,12 +170,15 @@ def _apply_timing(fields: dict, *, current: AgentSchedule | None = None) -> dict
     cron = fields.pop("cron", None)
     once = fields.pop("run_once_at", None)
     kind = fields.get("kind") or (current.kind if current else AgentSchedule.CRON)
-    if kind == AgentSchedule.INBOUND_MAIL:
+    if kind in triggers.MAIL_KINDS:
         # Mail fires it, not a clock: no cron, no instant.
         if cron or once:
-            raise InvalidSchedule("an inbound_mail trigger has no cron or run_once_at")
+            raise InvalidSchedule(f"an {kind} trigger has no cron or run_once_at" if kind == AgentSchedule.INBOUND_MAIL
+                                  else "a mailbox trigger has no cron or run_once_at")
         if fields.get("paused_until"):
             raise InvalidSchedule("only a repeating schedule can be paused until a date")
+        if kind == AgentSchedule.MAILBOX:
+            return fields if current is not None else {**fields, "cron": "", "run_once_at": None}
         return _apply_mail(fields, current=current)
     if cron and once:
         raise InvalidSchedule("give either cron (recurring) or run_once_at (one-off), not both")
@@ -235,6 +248,32 @@ def _apply_mail(fields: dict, *, current: AgentSchedule | None) -> dict:
     return fields
 
 
+def _apply_mailbox(fields: dict, agent, *, current: AgentSchedule | None) -> dict:
+    """A mailbox trigger's own shape: one of the agent's hosted addresses, a prompt, a limit, and
+    never `auto` of its own: anybody can write there, so only the agent's own turn mode decides."""
+    if fields.get("sender_address") or fields.get("subject_pattern"):
+        raise InvalidSchedule("a mailbox trigger answers to an address, not to a sender or a subject")
+    fields.pop("sender_address", None)
+    fields.pop("subject_pattern", None)
+    if fields.get("turn_mode") == "auto":
+        raise InvalidSchedule("a mailbox trigger can't ask for auto: anybody can write to the address, so the "
+                              "agent's own turn mode decides")
+    if "mailbox_address" in fields or current is None:
+        address = (fields.get("mailbox_address") or "").strip().lower()
+        if current is not None and address != current.mailbox_address:
+            # Mail waiting at the old address would be told as the new one's.
+            raise InvalidSchedule("a mailbox trigger keeps its address; make another for another address")
+        if current is None and address not in mailbox.hosted_addresses(agent):
+            raise InvalidSchedule(f"{address!r} is not one of {agent.slug}'s addresses that canopy hosts")
+        others = agent.schedules.filter(kind=AgentSchedule.MAILBOX, mailbox_address=address)
+        if others.exclude(pk=current.pk if current else None).exists():
+            raise InvalidSchedule(f"{address} already has a trigger; change that one")
+        fields["mailbox_address"] = address
+    if not (fields.get("prompt", current.prompt if current else "") or "").strip():
+        raise InvalidSchedule("a mailbox trigger needs a prompt")
+    return fields
+
+
 def _apply_kind(fields: dict, agent, *, current: AgentSchedule | None = None) -> dict:
     """Kind, turn mode and the per-kind shape. A trigger's kind is fixed once made."""
     fields = dict(fields)
@@ -249,6 +288,13 @@ def _apply_kind(fields: dict, agent, *, current: AgentSchedule | None = None) ->
         raise InvalidSchedule(f"kind must be one of {', '.join(triggers.KINDS)}")
     if "turn_mode" in fields and (fields["turn_mode"] or "") not in triggers.TURN_MODES:
         raise InvalidSchedule("turn_mode must be manual, auto or blank")
+    if kind != AgentSchedule.MAILBOX:
+        if fields.get("mailbox_address"):
+            raise InvalidSchedule("only a mailbox trigger has a mailbox_address")
+        fields.pop("mailbox_address", None)
+        fields.pop("daily_limit", None)
+    if kind != AgentSchedule.CRON and any((fields.get("job_access") or {}).values()):
+        raise InvalidSchedule("only a job is given a login of its own")
     if kind == AgentSchedule.CRON:
         if fields.get("sender_address") or fields.get("subject_pattern"):
             raise InvalidSchedule("a cron trigger has no sender_address or subject_pattern")
@@ -263,15 +309,29 @@ def _apply_kind(fields: dict, agent, *, current: AgentSchedule | None = None) ->
         raise InvalidSchedule("only a scheduled (cron) trigger can run a job")
     elif fields.get("routing") == Turn.CLOUD_ONLY:
         raise InvalidSchedule("only a job runs on a cloud machine alone; choose another routing")
+    elif kind == AgentSchedule.MAILBOX:
+        fields = _apply_mailbox(fields, agent, current=current)
     return _apply_timing(fields, current=current)
 
 
 def _check_may_set_up(user, agent, *, kind: str, turn_mode: str, job: bool = False) -> None:
     """The gate for every trigger write (`triggers.may_set_up`): `agent.work` for a
-    cron trigger, an agent admin for an inbound_mail trigger or an auto one."""
+    cron trigger, an agent admin for one started by mail or an auto one."""
     needed = triggers.may_set_up(user, agent, kind=kind, turn_mode=turn_mode, job=job)
     if needed is not None:
         raise ScheduleForbidden(agent.slug, required=needed, job=job and needed == "agent admin")
+
+
+def _check_person_behind(user, agent, *, kind: str, gives_login: bool = False) -> None:
+    """Letting strangers' mail start turns, and giving a job a login, are a person's decision: an
+    agent's login that is itself an admin may do it only in a turn of a person who may too."""
+    if kind != AgentSchedule.MAILBOX and not gives_login:
+        return
+    if not Agent.objects.filter(user_id=getattr(user, "pk", None) or 0).exists():
+        return
+    asked = turn_asker.asked_by(user)
+    if asked is None or triggers.may_set_up(asked.user, agent, kind=kind, job=gives_login) is not None:
+        raise ScheduleForbidden(agent.slug, required="agent admin", job=gives_login)
 
 
 def _check_creator_may(schedule: AgentSchedule, fields: dict) -> None:
@@ -284,6 +344,7 @@ def _check_creator_may(schedule: AgentSchedule, fields: dict) -> None:
         setattr(after, key, value)
     asks_more = ((after.turn_mode == "auto" and schedule.turn_mode != "auto")
                  or (bool(after.job) and not schedule.job)
+                 or (after.job_access != schedule.job_access and any((after.job_access or {}).values()))
                  or (after.enabled and not schedule.enabled))
     if asks_more and (why := triggers.refusal(after)) is not None:
         raise InvalidSchedule(f"this trigger would never start: {why}. It runs on behalf of the person who set it "
@@ -439,6 +500,11 @@ def serialize_trigger(trigger: AgentSchedule) -> dict:
         "subject_pattern": trigger.subject_pattern,
         "turn_mode": trigger.turn_mode,
         "mail_quiet_minutes": trigger.mail_quiet_minutes,
+        "mailbox_address": trigger.mailbox_address,
+        "daily_limit": trigger.daily_limit,
+        **mailbox_trigger.standing(trigger),
+        "job_access": job_access.shape(trigger),
+        "job_may": job_access.says(trigger),
         "stopped": triggers.refusal(trigger) if trigger.enabled else None,
         "updated_by_email": trigger.updated_by.email if trigger.updated_by_id else None,
     }
@@ -452,6 +518,12 @@ def list_schedules(user, agent_slug: str, *, workspace_slug: str | None = None,
     qs = agent.schedules.select_related("agent", "agent__owner", "created_by", "updated_by",
                                        "created_via_agent")
     return list(qs.filter(kind=kind) if kind else qs.all())
+
+
+def trigger_choices(user, agent_slug: str, *, workspace_slug: str | None = None) -> dict:
+    """What the trigger form offers to pick from."""
+    agent = _resolve_agent(user, agent_slug, workspace_slug=workspace_slug)
+    return {"addresses": sorted(mailbox.hosted_addresses(agent)), "schedules": job_access.startable(agent)}
 
 
 #: What an agent is told when the trigger it just made has no person behind it.
@@ -473,6 +545,7 @@ def create_schedule(
     fields = _apply_kind(fields, agent)
     _check_may_set_up(user, agent, kind=fields["kind"], turn_mode=fields.get("turn_mode") or "",
                       job=bool(fields.get("job")))
+    _check_person_behind(user, agent, kind=fields["kind"], gives_login=any((fields.get("job_access") or {}).values()))
     _check_cli(agent, fields)
     creator, asked = _creator(user, agent, fields)
     try:
@@ -528,6 +601,8 @@ def update_schedule(
     _check_may_set_up(user, schedule.agent, kind=schedule.kind,
                       turn_mode=fields.get("turn_mode", schedule.turn_mode) or "",
                       job=bool(fields.get("job", schedule.job)))
+    _check_person_behind(user, schedule.agent, kind=schedule.kind, gives_login=(
+        any((fields.get("job_access") or {}).values()) and fields["job_access"] != schedule.job_access))
     _check_creator_may(schedule, fields)
     _check_cli(schedule.agent, fields)
     new_times = any(key in fields and fields[key] != getattr(schedule, key) for key in ("cron", "timezone"))

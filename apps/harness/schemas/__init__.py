@@ -274,6 +274,7 @@ from .schedules import (  # noqa: F401
     SchedulePreviewIn,
     SchedulePreviewOut,
     ScheduleWeekOut,
+    TriggerChoicesOut,
     TriggerIn,
     TriggerOut,
     TriggerPatch,

@@ -282,6 +282,11 @@ EXCLUDED: dict[str, str] = {
     # A running app job's own way to its record: only that job's signed token is accepted.
     "get_app_job_record": _RUNNER,
     "act_app_job_record": _RUNNER,
+    # A plain job's limited login, and the routes only that login opens (harness/job_access.py).
+    "turn_job_login": _RUNNER,
+    "job_run_now": _RUNNER,
+    "job_mail_threads": _RUNNER,
+    "job_mail_thread": _RUNNER,
     # Needs the machine's signature on the request itself, which a tool call cannot carry,
     # and answers with a login.
     "post_pack_check": "a runner's own word that a session's files can be moved: only its code can look",

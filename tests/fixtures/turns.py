@@ -24,3 +24,12 @@ def coach_turn(w, *, kind="user", by=None, assurance="session", status=Turn.RUNN
 def box_login(w, turn) -> str:
     """The agent login canopy issues the world's box for `turn`."""
     return turn_agent_tokens.issue(turn, w["box"])["token"]
+
+
+def agent_login(agent, box, *, by):
+    """A Client with the agent's own login, in a running turn on `box` that `by` asked for."""
+    from apps.harness import turn_agent_tokens  # noqa: PLC0415 — only this one needs it
+    from tests.token_helpers import bearer_client  # noqa: PLC0415 — as above
+
+    turn = asked_turn(by, prompt="x", status=Turn.RUNNING, claimed_by=box, initiator_assurance="session", agent=agent)
+    return bearer_client(turn_agent_tokens.issue(turn, box)["token"])

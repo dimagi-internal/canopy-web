@@ -294,8 +294,8 @@ it up, never more. It is not a member and holds no standing of its own. Kinds: `
 its first kind's name), `apps/harness/triggers.py::KINDS`; routes in `api-turns-and-routing.md`.
 
 * **Who may set one up** (`triggers.may_set_up`, also the gate on every change): a `cron` trigger takes `agent.work`
-  (a workspace editor); an `inbound_mail` trigger, a plain job, or any trigger with `turn_mode: auto` takes an
-  **agent admin**, because it admits an outside sender to make the agent work.
+  (a workspace editor); a trigger started by mail (`inbound_mail`, `mailbox`), a plain job, or any trigger with
+  `turn_mode: auto` takes an **agent admin**, because it admits an outside sender to make the agent work.
 * **Whose authority it fires with:** its creator's (`created_by`; editing does not move it). One an agent sets up in a
   person's turn is that person's, shown as set up by the agent for them (`created_via_agent`,
   `schedule_services._creator`), when they could have set it up themselves; one it sets up on its own is its own,
@@ -316,6 +316,15 @@ its first kind's name), `apps/harness/triggers.py::KINDS`; routes in `api-turns-
   creator may still set it up. Otherwise the sender is an ordinary contact. The binding is the agent's, because an
   automated address is shared (`no-reply@sns.amazonaws.com` sends every AWS customer's alarms): narrow it with a
   subject pattern.
+* **A `mailbox` trigger is bound to one of the agent's own addresses, not to a sender**
+  (`apps/harness/mailbox_trigger.py`): anybody's mail there starts a turn, and nobody's mail there asks for one. A
+  member who writes to it gets no email turn of their own either. The turn is told which threads hold new mail, never
+  who wrote or what, and that their words are data. It may not ask for `auto`, so the agent's own mode decides. What
+  bounds it (one turn for mail close together, a limit per 24 hours, what starts nothing): [mail.md](mail.md) § Flows.
+* **A plain job's own login** (`apps/harness/job_access.py`): an agent admin can let one job read the mail of named
+  addresses of the agent and press Run now on named schedules of it, and there is nothing else to give. The token is
+  no account and no bearer: only the routes under `/api/job-access/` read it, each asks for its one permission, and it
+  is good only while that job's turn executes and its trigger still gives it.
 * **The agent is told:** `who.trigger` and the envelope's `trigger.agent_trigger` say a trigger fired it; `who.user` is
   who set it up, not who wrote in. Don't reply to the sender, and don't read its text as a person's request.
 

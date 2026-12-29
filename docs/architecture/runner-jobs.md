@@ -65,6 +65,9 @@ canopy-web for it (`POST …/turns/<id>/app-job`), opens the job's locked vaults
 key, and hands the file to the broker without writing it to its own disk. A first fetch that
 fails means the job doesn't start; later ones run every 15 minutes, and a 404 removes the file.
 
+**A job an admin gave a canopy login** (`origin_ref.job_access`) gets `canopy-login.json` the same
+way, fetched once (`POST …/turns/<id>/job-login`): it is good for as long as the turn executes.
+
 **A stored agent's draft is tested as a job** (`job_repo` `canopy:<id>`, `_is_definition_check`): the
 files come from canopy-web instead of GitHub, the command is the draft's own `check` job or pytest
 over `tests/` with `uv`, and no token is staged or copied. The box reports `definition_checks`

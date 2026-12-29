@@ -306,6 +306,19 @@ def _carried(started: Resolved, turn, agent, rules: dict | None) -> Resolved:
     return Resolved(MANUAL, started.basis, raisable=True)
 
 
+def _rule_source(turn) -> str:
+    """The source whose rules a turn answers to. Mail to an address anybody may write to
+    (`mailbox_trigger`) is mail, though a trigger started its turn: a rule that lets the agent's
+    own schedules run through must not let a stranger's mail."""
+    from . import triggers  # noqa: PLC0415 — triggers -> initiator, as in `trigger_posture`
+
+    # Read off the turn, not the trigger: deleting the trigger must not change it.
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    by_mail = (turn.origin == Turn.ORIGIN_CANOPY_SCHEDULER and ref.get("trigger_kind") == triggers.MAILBOX
+               and (turn.initiator_via or "").startswith(f"{triggers.VIA}:"))
+    return Turn.ORIGIN_EMAIL if by_mail else turn.origin
+
+
 def _own_posture(turn, agent, rules: dict | None) -> Resolved:
     """The ladder below the session rung: a dispatch's request, a trigger's, the
     editor cap, then the turn-mode rules and the agent's switch."""
@@ -323,6 +336,6 @@ def _own_posture(turn, agent, rules: dict | None) -> Resolved:
     from .caller_context import is_verified
 
     return resolve(
-        agent=agent, origin=turn.origin, actor=actors.actor_of(turn),
+        agent=agent, origin=_rule_source(turn), actor=actors.actor_of(turn),
         verified=is_verified(turn), rules=rules,
     )

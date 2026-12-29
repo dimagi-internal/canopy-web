@@ -5647,6 +5647,69 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/job-access/schedules/{schedule_id}/run-now": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A running job starts a schedule it was named
+         * @description With the job's token in `X-Canopy-Job`. Works on a schedule that is switched off. 404 for any
+         *     schedule the job was not named, and once the job is over; 409 when whoever set the schedule up
+         *     may no longer direct the agent.
+         */
+        readonly post: operations["job_run_now"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/job-access/mail/threads": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * A running job lists the mail threads of an address it was named
+         * @description With the job's token in `X-Canopy-Job`. Newest first, at most 200 a page. 404 for any address
+         *     the job was not named, and once the job is over.
+         */
+        readonly get: operations["job_mail_threads"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/job-access/mail/threads/{uuid}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * A running job reads one mail thread of an address it was named
+         * @description With the job's token in `X-Canopy-Job`. 404 for a thread of any other address.
+         */
+        readonly get: operations["job_mail_thread"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/embed/app-token": {
         readonly parameters: {
             readonly query?: never;
@@ -6364,6 +6427,28 @@ export interface paths {
          *     time is up. Only with this runner's own runner token. 404 for any other turn.
          */
         readonly post: operations["turn_app_job"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runners/{runner_id}/turns/{turn_id}/job-login": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A plain job's own limited login, for the machine running it
+         * @description The login an agent admin gave the job this runner is executing. It opens what `may` names,
+         *     for as long as the job runs. Only with this runner's own runner token. 404 for any other turn,
+         *     and for a job that was given none.
+         */
+        readonly post: operations["turn_job_login"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -10689,16 +10774,16 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * List an agent's triggers (schedules and inbound mail)
-         * @description Every trigger of the agent: `cron` (a schedule) and `inbound_mail` (mail from
-         *     a bound sender). `stopped` says why one may not fire — its creator lost the
+         * List an agent's triggers (schedules and mail)
+         * @description Every trigger of the agent: `cron` (a schedule), `inbound_mail` (mail from
+         *     a bound sender) and `mailbox` (anybody's mail to one of its addresses). `stopped` says why one may not fire — its creator lost the
          *     right to it — and an alert stays open on the agent until that is fixed.
          */
         readonly get: operations["list_triggers"];
         readonly put?: never;
         /**
          * Create a trigger
-         * @description A cron trigger needs `agent.work` (editor); an inbound_mail trigger, or any
+         * @description A cron trigger needs `agent.work` (editor); one started by mail, one that runs a job, or any
          *     trigger with `turn_mode: auto`, needs an admin of the agent. You become its
          *     creator: it fires with no more authority than yours on the agent. The shape
          *     rules (a valid `cron` and IANA `timezone`, a non-blank `name`, a cron trigger's
@@ -10706,6 +10791,27 @@ export interface paths {
          *     `sender_address`) answer 422.
          */
         readonly post: operations["create_trigger"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/agents/{slug}/triggers/choices": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The addresses and schedules a trigger of the agent can name
+         * @description `addresses`: the agent's own that canopy hosts, for a `mailbox` trigger or a job's `read_mail`.
+         *     `schedules`: the ones a job's `run_now` may name.
+         */
+        readonly get: operations["list_trigger_choices"];
+        readonly put?: never;
+        readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -37816,6 +37922,81 @@ export interface components {
                 readonly [key: string]: unknown;
             };
         };
+        /** JobRunNowOut */
+        readonly JobRunNowOut: {
+            /** Started */
+            readonly started: boolean;
+        };
+        /** JobMailThreadListOut */
+        readonly JobMailThreadListOut: {
+            /** Items */
+            readonly items: readonly components["schemas"]["JobMailThreadOut"][];
+            /** Has More */
+            readonly has_more: boolean;
+        };
+        /** JobMailThreadOut */
+        readonly JobMailThreadOut: {
+            /** Thread Id */
+            readonly thread_id: string;
+            /** Address */
+            readonly address: string;
+            /** Subject */
+            readonly subject: string;
+            /** Message Count */
+            readonly message_count: number;
+            /** Unread */
+            readonly unread: boolean;
+            /** Archived */
+            readonly archived: boolean;
+            /** Last Message At */
+            readonly last_message_at: string;
+            /** Newest */
+            readonly newest: string;
+        };
+        /** JobMailMessageOut */
+        readonly JobMailMessageOut: {
+            /** Direction */
+            readonly direction: string;
+            /** Message Id */
+            readonly message_id: string;
+            /** From Addr */
+            readonly from_addr: string;
+            /** From Name */
+            readonly from_name: string;
+            /** To */
+            readonly to: readonly string[];
+            /** Cc */
+            readonly cc: readonly string[];
+            /** Subject */
+            readonly subject: string;
+            /** Text */
+            readonly text: string;
+            /** Created At */
+            readonly created_at: string;
+            /** Attachments */
+            readonly attachments: readonly string[];
+        };
+        /** JobMailThreadReadOut */
+        readonly JobMailThreadReadOut: {
+            /** Thread Id */
+            readonly thread_id: string;
+            /** Address */
+            readonly address: string;
+            /** Subject */
+            readonly subject: string;
+            /** Message Count */
+            readonly message_count: number;
+            /** Unread */
+            readonly unread: boolean;
+            /** Archived */
+            readonly archived: boolean;
+            /** Last Message At */
+            readonly last_message_at: string;
+            /** Newest */
+            readonly newest: string;
+            /** Messages */
+            readonly messages: readonly components["schemas"]["JobMailMessageOut"][];
+        };
         /** EmbedAppTokenOut */
         readonly EmbedAppTokenOut: {
             /** Token */
@@ -38806,6 +38987,34 @@ export interface components {
                     readonly [key: string]: string;
                 };
             };
+        };
+        /**
+         * JobAccess
+         * @description What a plain job may do on canopy while it runs, and nothing else. Empty: nothing.
+         */
+        readonly JobAccess: {
+            /**
+             * Read Mail
+             * @description Read the mail threads of these addresses of the agent's own (canopy-hosted).
+             * @default []
+             */
+            readonly read_mail: readonly string[];
+            /**
+             * Run Now
+             * @description Press Run now on these schedules of the agent, by id, switched on or off. Not a job's.
+             * @default []
+             */
+            readonly run_now: readonly number[];
+        };
+        /** JobLoginOut */
+        readonly JobLoginOut: {
+            /** Url */
+            readonly url: string;
+            /** Header */
+            readonly header: string;
+            /** Token */
+            readonly token: string;
+            readonly may: components["schemas"]["JobAccess"];
         };
         /**
          * SessionUploadOut
@@ -47546,6 +47755,38 @@ export interface components {
              * @default 30
              */
             readonly mail_quiet_minutes: number;
+            /**
+             * Mailbox Address
+             * @default
+             */
+            readonly mailbox_address: string;
+            /**
+             * Daily Limit
+             * @default 5
+             */
+            readonly daily_limit: number;
+            /**
+             * Turns Today
+             * @default 0
+             */
+            readonly turns_today: number;
+            /**
+             * Mail Waiting
+             * @default 0
+             */
+            readonly mail_waiting: number;
+            /**
+             * @default {
+             *       "read_mail": [],
+             *       "run_now": []
+             *     }
+             */
+            readonly job_access: components["schemas"]["JobAccess"];
+            /**
+             * Job May
+             * @default []
+             */
+            readonly job_may: readonly string[];
             /** Stopped */
             readonly stopped?: string | null;
             /** Updated By Email */
@@ -47555,7 +47796,8 @@ export interface components {
          * TriggerIn
          * @description Create a trigger. `cron` (default): exactly one of `cron` / `run_once_at`, and
          *     a prompt. `inbound_mail`: `sender_address` (+ optional `subject_pattern`); its
-         *     prompt is optional and, when set, leads the mail turn's own prompt.
+         *     prompt is optional and, when set, leads the mail turn's own prompt. `mailbox`:
+         *     `mailbox_address` and a prompt.
          */
         readonly TriggerIn: {
             /**
@@ -47563,7 +47805,7 @@ export interface components {
              * @default cron
              * @enum {string}
              */
-            readonly kind: "cron" | "inbound_mail";
+            readonly kind: "cron" | "inbound_mail" | "mailbox";
             /** Name */
             readonly name: string;
             /**
@@ -47581,6 +47823,13 @@ export interface components {
              * @default
              */
             readonly job_repo: string;
+            /**
+             * @default {
+             *       "read_mail": [],
+             *       "run_now": []
+             *     }
+             */
+            readonly job_access: components["schemas"]["JobAccess"];
             /** Cron */
             readonly cron?: string | null;
             /** Run Once At */
@@ -47600,6 +47849,18 @@ export interface components {
              * @default
              */
             readonly subject_pattern: string;
+            /**
+             * Mailbox Address
+             * @description mailbox: one of the agent's own canopy-hosted addresses. New mail to it, whoever wrote it, starts a turn with this trigger's prompt instead of the sender's own.
+             * @default
+             */
+            readonly mailbox_address: string;
+            /**
+             * Daily Limit
+             * @description mailbox: the most turns it starts in 24 hours. Mail over it waits for the next one.
+             * @default 5
+             */
+            readonly daily_limit: number;
             /**
              * Turn Mode
              * @default
@@ -47656,6 +47917,23 @@ export interface components {
             readonly cli: "" | "claude-code" | "codex";
         };
         /**
+         * TriggerChoicesOut
+         * @description What a trigger's form offers: the agent's canopy-hosted addresses, and the schedules a job may start.
+         */
+        readonly TriggerChoicesOut: {
+            /** Addresses */
+            readonly addresses: readonly string[];
+            /** Schedules */
+            readonly schedules: readonly components["schemas"]["TriggerScheduleChoice"][];
+        };
+        /** TriggerScheduleChoice */
+        readonly TriggerScheduleChoice: {
+            /** Id */
+            readonly id: number;
+            /** Name */
+            readonly name: string;
+        };
+        /**
          * TriggerPatch
          * @description Partial update of any trigger. Its kind is fixed once made: naming a
          *     different one is refused (422) rather than ignored.
@@ -47695,7 +47973,18 @@ export interface components {
             /** Cli */
             readonly cli?: ("" | "claude-code" | "codex") | null;
             /** Kind */
-            readonly kind?: ("cron" | "inbound_mail") | null;
+            readonly kind?: ("cron" | "inbound_mail" | "mailbox") | null;
+            readonly job_access?: components["schemas"]["JobAccess"] | null;
+            /**
+             * Mailbox Address
+             * @description mailbox: one of the agent's own canopy-hosted addresses. New mail to it, whoever wrote it, starts a turn with this trigger's prompt instead of the sender's own.
+             */
+            readonly mailbox_address?: string | null;
+            /**
+             * Daily Limit
+             * @description mailbox: the most turns it starts in 24 hours. Mail over it waits for the next one.
+             */
+            readonly daily_limit?: number | null;
             /** Sender Address */
             readonly sender_address?: string | null;
             /** Subject Pattern */
@@ -84664,6 +84953,75 @@ export interface operations {
             };
         };
     };
+    readonly job_run_now: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly schedule_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["JobRunNowOut"];
+                };
+            };
+        };
+    };
+    readonly job_mail_threads: {
+        readonly parameters: {
+            readonly query: {
+                readonly address: string;
+                readonly archived?: boolean;
+                readonly offset?: number;
+                readonly limit?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["JobMailThreadListOut"];
+                };
+            };
+        };
+    };
+    readonly job_mail_thread: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly uuid: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["JobMailThreadReadOut"];
+                };
+            };
+        };
+    };
     readonly embed_app_token: {
         readonly parameters: {
             readonly query?: never;
@@ -85736,6 +86094,29 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["AppJobAccessOut"];
+                };
+            };
+        };
+    };
+    readonly turn_job_login: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+                readonly turn_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["JobLoginOut"];
                 };
             };
         };
@@ -91990,6 +92371,28 @@ export interface operations {
                 };
                 content: {
                     readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly list_trigger_choices: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TriggerChoicesOut"];
                 };
             };
         };

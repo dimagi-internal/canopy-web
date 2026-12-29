@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react'
 import { Button, confirmAction, Dialog, DialogContent, DialogTitle, Segmented } from 'canopy-ui/ui'
 import type { Schedule } from '@/api/schedules'
 import { previewCron } from '@/api/schedules'
-import type { Trigger, TriggerKind } from '@/api/triggers'
-import { createTrigger, deleteTrigger, updateTrigger } from '@/api/triggers'
+import type { JobAccess, Trigger, TriggerChoices, TriggerKind } from '@/api/triggers'
+import { createTrigger, deleteTrigger, listTriggerChoices, updateTrigger } from '@/api/triggers'
 import { cliLabel, type Cli } from '@/lib/clis'
-import { MailFields, ScheduleFields } from './TriggerFields'
+import { JobAccessFields, MailboxFields, MailFields, ScheduleFields } from './TriggerFields'
 import { tomorrowNineAm, wallClock } from './triggerTime'
 
 /** A trigger's own turn mode. "" lets the agent's routing decide. */
@@ -21,7 +21,8 @@ const TURN_MODES: { value: '' | 'manual' | 'auto'; label: string }[] = [
  * cron mean what I think it means?" at edit time, from the SERVER's own
  * next_slots() — instead of next Friday, when it silently doesn't fire. An
  * INBOUND-MAIL trigger fires when aligned mail from its sender (and subject)
- * reaches the agent — alarm mail, CI. Either fires with the authority of whoever
+ * reaches the agent — alarm mail, CI. A MAILBOX trigger fires for anybody's mail to one
+ * of the agent's addresses, at most so often a day. Each fires with the authority of whoever
  * set it up, never more. The kind is fixed once made.
  */
 export function TriggerEditor({
@@ -50,8 +51,15 @@ export function TriggerEditor({
 }) {
   const schedule = trigger
   const t = trigger as Partial<Trigger> | null
-  const [kind, setKind] = useState<TriggerKind>(t?.kind === 'inbound_mail' ? 'inbound_mail' : 'cron')
-  const mail = kind === 'inbound_mail'
+  const [kind, setKind] = useState<TriggerKind>((t?.kind ?? 'cron') as TriggerKind)
+  const mailbox = kind === 'mailbox'
+  const mail = kind !== 'cron'
+  const [address, setAddress] = useState(t?.mailbox_address ?? '')
+  const [limit, setLimit] = useState(String(t?.daily_limit ?? 5))
+  const [gather, setGather] = useState(String(t?.mail_quiet_minutes ?? 10))
+  // What the job may do on canopy. Sent only when changed: null is "as it was".
+  const [access, setAccess] = useState<JobAccess | null>(null)
+  const [choices, setChoices] = useState<TriggerChoices | null>(null)
   const [sender, setSender] = useState(t?.sender_address ?? '')
   const [subjectPattern, setSubjectPattern] = useState(t?.subject_pattern ?? '')
   const [turnMode, setTurnMode] = useState<'' | 'manual' | 'auto'>(
@@ -80,6 +88,18 @@ export function TriggerEditor({
   const [saving, setSaving] = useState(false)
   const [preview, setPreview] = useState<string[]>([])
   const [previewError, setPreviewError] = useState('')
+
+  // The calendar opens a schedule without what its job may do: never show that as "nothing".
+  const knowsAccess = !schedule || t?.job_access !== undefined
+  const wantsChoices = canSetJob && (mailbox || (!mail && jobMode && knowsAccess))
+  useEffect(() => {
+    if (!wantsChoices) return
+    let cancelled = false
+    listTriggerChoices(agentSlug)
+      .then((c) => { if (!cancelled) setChoices(c) })
+      .catch((e: unknown) => { if (!cancelled) setError(e instanceof Error ? e.message : 'Could not load the addresses.') })
+    return () => { cancelled = true }
+  }, [agentSlug, wantsChoices])
 
   // Ask the SERVER when this cron would actually run — debounced, because the
   // user is mid-type. Never re-implement cron here: a client parser that says
@@ -113,7 +133,9 @@ export function TriggerEditor({
     setError('')
     // A one-off sends run_once_at (wall clock, read in `tz` server-side) and no
     // cron; the server derives the cron and disables it after it fires.
-    const fields = mail
+    const fields = mailbox
+      ? { mailbox_address: address, daily_limit: Number(limit), mail_quiet_minutes: Number(gather) }
+      : mail
       ? { sender_address: sender.trim(), subject_pattern: subjectPattern }
       : {
           ...(once ? { run_once_at: runOnceAt } : { cron }),
@@ -124,7 +146,7 @@ export function TriggerEditor({
     // A job sends its name and repo and no prompt; turning a job back into an ordinary
     // schedule clears them. An ordinary schedule sends neither.
     const what = !mail && jobMode
-      ? { job: jobName.trim(), job_repo: jobRepo.trim() }
+      ? { job: jobName.trim(), job_repo: jobRepo.trim(), ...(access ? { job_access: access } : {}) }
       : { prompt, ...(wasJob ? { job: '', job_repo: '' } : {}) }
     try {
       if (schedule) {
@@ -203,15 +225,16 @@ export function TriggerEditor({
         </DialogTitle>
 
         {!schedule && (
-          <Segmented className="mb-3" label="Kind" value={kind} onChange={setKind}
-            options={[{ value: 'cron', label: 'On a schedule' }, { value: 'inbound_mail', label: 'When mail arrives' }]} />
+          <Segmented className="mb-3" label="Kind" value={kind} onChange={(k) => { setKind(k); if (k === 'mailbox') setTurnMode('') }}
+            options={[{ value: 'cron', label: 'On a schedule' }, { value: 'inbound_mail', label: 'When mail arrives' },
+              ...(canSetJob ? [{ value: 'mailbox' as const, label: 'Mail to an address' }] : [])]} />
         )}
 
         <label className="mb-1 block text-[11px] text-muted-foreground">Name</label>
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder={mail ? 'AWS CloudWatch alarms' : 'Weekly manager report'}
+          placeholder={mailbox ? 'Support mail' : mail ? 'AWS CloudWatch alarms' : 'Weekly manager report'}
           className="mb-3 w-full"
         />
 
@@ -250,16 +273,22 @@ export function TriggerEditor({
             <p className="mb-3 text-[11px] text-muted-foreground">
               {`A name alone is a repo of ${who}'s own GitHub organisation. For any other, write owner/name.`}
             </p>
+            {!knowsAccess && (
+              <p className="mb-3 text-[11px] text-muted-foreground">
+                What the job may do on canopy is set on the Triggers tab.
+              </p>
+            )}
+            <JobAccessFields choices={choices} access={access ?? t?.job_access ?? { read_mail: [], run_now: [] }} setAccess={setAccess} />
           </>
         ) : (
           <>
             <label className="mb-1 block text-[11px] text-muted-foreground">
-              {mail ? 'Prompt (optional — leads the mail run’s own)' : 'Prompt'}
+              {mail && !mailbox ? 'Prompt (optional — leads the mail run’s own)' : 'Prompt'}
             </label>
             <input
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder={mail ? '/hal:labs-perf' : '/echo:manager-report'}
+              placeholder={mail && !mailbox ? '/hal:labs-perf' : '/echo:manager-report'}
               className="mb-3 w-full font-mono"
             />
           </>
@@ -283,7 +312,10 @@ export function TriggerEditor({
           </>
         )}
 
-        {mail ? (
+        {mailbox ? (
+          <MailboxFields agentName={who} addresses={choices?.addresses ?? null} address={address} setAddress={setAddress} fixed={Boolean(schedule)}
+                         limit={limit} setLimit={setLimit} gather={gather} setGather={setGather} />
+        ) : mail ? (
           <MailFields sender={sender} setSender={setSender} subjectPattern={subjectPattern}
                       setSubjectPattern={setSubjectPattern} />
         ) : (
@@ -299,7 +331,7 @@ export function TriggerEditor({
           aria-label="Turn mode"
           className="mb-3 w-full"
         >
-          {TURN_MODES.map((m) => (
+          {TURN_MODES.filter((m) => !mailbox || m.value !== 'auto').map((m) => (
             <option key={m.value} value={m.value}>
               {m.label}
             </option>
@@ -330,7 +362,9 @@ export function TriggerEditor({
               disabled={
                 saving ||
                 !name.trim() ||
-                (mail
+                (mailbox
+                  ? !address || !prompt.trim() || !(Number(limit) >= 1) || gather === ''
+                  : mail
                   ? !sender.trim()
                   : (jobMode ? !jobName.trim() || !jobRepo.trim() : !prompt.trim()) || (once && !runOnceAt))
               }

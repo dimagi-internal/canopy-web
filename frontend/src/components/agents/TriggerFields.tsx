@@ -1,4 +1,5 @@
 import { Segmented, Chip } from 'canopy-ui/ui'
+import type { JobAccess, TriggerChoices } from '@/api/triggers'
 import { PRESETS, tomorrowNineAm } from './triggerTime'
 
 // The two halves of the trigger form that differ by kind: a schedule's When and its next-runs preview, and a mail trigger's sender and subject. The form, its state and its save are `TriggerEditor`.
@@ -32,6 +33,89 @@ export function MailFields({ sender, setSender, subjectPattern, setSubjectPatter
           domain). Only an admin of the agent can set this up, and it acts with your authority.
         </p>
     </>
+  )
+}
+
+/** Mail to one of the agent's own addresses, from anybody. */
+export function MailboxFields({ agentName, addresses, address, setAddress, fixed, limit, setLimit, gather, setGather }: {
+  agentName: string
+  /** The addresses it can be; null while they load. */
+  addresses: readonly string[] | null
+  address: string
+  setAddress: (v: string) => void
+  /** A trigger keeps its address: another address is another trigger. */
+  fixed: boolean
+  limit: string
+  setLimit: (v: string) => void
+  gather: string
+  setGather: (v: string) => void
+}) {
+  const choices = addresses && address && !addresses.includes(address) ? [address, ...addresses] : (addresses ?? [])
+  return (
+    <>
+      <label htmlFor="trigger-mailbox" className="mb-1 block text-[11px] text-muted-foreground">Mail to</label>
+      <select id="trigger-mailbox" value={address} disabled={fixed} onChange={(e) => setAddress(e.target.value)} className="mb-3 w-full">
+        <option value="">Choose an address</option>
+        {choices.map((a) => <option key={a} value={a}>{a}</option>)}
+      </select>
+      {addresses?.length === 0 && (
+        <p className="mb-3 text-[11px] text-warning">{`${agentName} has no address that canopy hosts yet.`}</p>
+      )}
+      <div className="mb-2 flex gap-3">
+        <label className="flex-1 text-[11px] text-muted-foreground">
+          At most this many runs in 24 hours
+          <input type="number" min={1} max={100} value={limit} onChange={(e) => setLimit(e.target.value)}
+            className="mt-1 w-full" />
+        </label>
+        <label className="flex-1 text-[11px] text-muted-foreground">
+          Minutes to wait for more mail first
+          <input type="number" min={0} max={1440} value={gather} onChange={(e) => setGather(e.target.value)}
+            className="mt-1 w-full" />
+        </label>
+      </div>
+      <p className="mb-2 text-[11px] text-muted-foreground">
+        {`Anybody can write to this address, and all new mail there starts a run with the prompt above, instead of a run of the sender's own. The sender gets no rights. ${agentName} acts with your authority and reads what strangers wrote, so keep it on Manual unless you accept that it answers them by itself.`}
+      </p>
+      <p className="mb-3 text-[11px] text-muted-foreground">
+        Mail over the limit is kept and goes to the next run, and an alert says so. Spam, bounces and automatic replies
+        start nothing. Only an admin of the agent can set this up.
+      </p>
+    </>
+  )
+}
+
+/** What a plain job may do on canopy while it runs. Nothing is ticked unless an admin ticks it. */
+export function JobAccessFields({ choices, access, setAccess }: {
+  choices: TriggerChoices | null
+  access: JobAccess
+  setAccess: (v: JobAccess) => void
+}) {
+  const mail = access.read_mail ?? []
+  const runs = access.run_now ?? []
+  const flip = <T,>(list: readonly T[], one: T): T[] => list.includes(one) ? list.filter((x) => x !== one) : [...list, one]
+  if (!choices || (!choices.addresses.length && !choices.schedules.length)) return null
+  return (
+    <fieldset className="mb-3 rounded border border-border px-2 py-1.5">
+      <legend className="px-1 text-[11px] text-muted-foreground">What the job may do on canopy</legend>
+      {choices.addresses.map((a) => (
+        <label key={a} className="flex items-center gap-2 text-[12px] text-foreground-secondary">
+          <input type="checkbox" checked={mail.includes(a)}
+            onChange={() => setAccess({ read_mail: flip(mail, a), run_now: runs })} />
+          {`Read all mail sent to and from ${a}`}
+        </label>
+      ))}
+      {choices.schedules.map((s) => (
+        <label key={s.id} className="flex items-center gap-2 text-[12px] text-foreground-secondary">
+          <input type="checkbox" checked={runs.includes(s.id)}
+            onChange={() => setAccess({ read_mail: mail, run_now: flip(runs, s.id) })} />
+          {`Start “${s.name}”, even when it is switched off`}
+        </label>
+      ))}
+      <p className="mt-1 text-[11px] text-muted-foreground">
+        Only what is ticked, only while the job runs. Whoever can merge to the repo&apos;s main branch decides what the
+        job does with it.
+      </p>
+    </fieldset>
   )
 }
 
