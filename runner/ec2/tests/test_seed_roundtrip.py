@@ -121,8 +121,10 @@ def test_the_box_refuses_parts_that_do_not_match_the_manifest(tmp_path):
     """A box booting while up.sh is mid-publish sees a new manifest over old
     parts. It must fail the start (systemd retries), never install mixed bytes."""
     data = (EC2 / "cloud_runner.py").read_bytes()
-    _, secrets = _published(data, part_size=4096)
-    new_manifest, _ = _published(data + b"\n# newer\n", part_size=4096)
+    old_manifest, secrets = _published(data, part_size=4096)
+    # As many parts as before, so every part it names is there: a few bytes more can start another one.
+    new_manifest = next(m for m, _ in (_published(d, part_size=4096) for d in (data + b"\n# newer\n", data[:-200]))
+                        if len(m["parts"]) == len(old_manifest["parts"]))
     secrets[SEED_ID] = json.dumps(new_manifest)
     res = _run_box_decoder(tmp_path, secrets)
     assert res.returncode != 0
