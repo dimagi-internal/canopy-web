@@ -359,6 +359,40 @@ def test_what_came_back_is_a_result(came_back, ok):
     assert (ar.problems(body, RULES) == []) is ok
 
 
+@pytest.mark.parametrize("line,ok", [
+    *((w, True) for w in (
+        "Tried: the tool as another workspace's admin → refused: 404", "Tried: the tool as another workspace's admin → refused, 404 from the rule",
+        "Tried: the tool as another workspace's admin → refused (404, not found)",
+        "Tried: the tool as another workspace's admin → refused — 404 from the rule",
+        "Tried: the tool as another workspace's admin → refused with 404 from the rule",
+        "Tried: the tool as another workspace's admin → **Refused.** It answered 404",
+        "Tried: the tool as another workspace's admin → denied: 403 from the rule",
+        "Tried: the tool as another workspace's admin. Refused: 404 from the rule",
+        "Tried: the tool as another workspace's admin — refused: 404 from the rule",
+        "Tried the tool as another workspace's admin → refused: 404 from the rule",
+        "Tried: the tool as another workspace's admin → gap, it answered; fixed: the tool asks the rule, test_x holds it")),
+    *((w, False) for w in (
+        "Tried: the tool as another workspace's admin → refused", "Tried: the tool as another workspace's admin → refused: no",
+        "Tried: the tool as another workspace's admin → refused: 404?",
+        "Tried: the tool as another workspace's admin → refused, not run", "Tried: the tool as another workspace's admin → refused (expected to be, by the rule)",
+        "Tried: the tool as another workspace's admin → refused with 404 in theory",
+        "Tried: the tool as another workspace's admin → refused for a viewer, a gap for a guest",
+        "Tried: the tool as another workspace's admin → denied, though nobody ran it",
+        "Tried: the tool as another workspace's admin → gap, it answered with everything",
+        "Tried the tool as another workspace's admin → gap: it answered with everything",
+        "Tried: the tool as another workspace's admin. Gap: it answered with everything",
+        "Tried: the tool as another workspace's admin → not refused: it answered with everything",
+        "Tried: the tool as another workspace's admin. Not refused: it answered with everything",
+        "Tried: the tool as another workspace's admin → answered with everything",
+        "Tried: the tool as another workspace's admin → blocked: the local server does not start",
+        "Tried: the tool as another workspace's admin → refused values were let through",
+        "Tried: the tool as another workspace's admin; refused values, 404 or not, are dropped",
+        "Tried: the tool a viewer was refused: it answered with everything")),
+])
+def test_an_attempt_counts_in_the_ordinary_ways_of_writing_it(line, ok):
+    assert (ar.problems(_body(items=(line, *THREE)), RULES) == []) is ok, ar.problems(_body(items=(line, *THREE)), RULES)
+
+
 @pytest.mark.parametrize("who", ["<name>", "self", "I did", "not yet", "the same agent", "Claude (author of this PR)", "the PR author",
                                  "TBC", "???", "[name]", "unknown", "awaiting a reviewer"])
 def test_a_reviewer_is_named(who):
@@ -494,6 +528,7 @@ def test_a_changed_rule_without_a_review_stops_the_pull_request_and_says_what_to
     out = capsys.readouterr().out
     assert f"{RULE}: may_read" in out and "apps/agents/access.py" not in out  # only this pull request's
     assert "Fingerprint: " in out and "gh run rerun 4242 --failed" in out and "fresh agent" in out
+    assert "scripts/access_review.py --body <file>" in out, "the text can be checked before it is sent again"
 
 
 def test_the_review_it_asks_for_lets_it_through(repo, monkeypatch, tmp_path, capsys):
