@@ -202,15 +202,15 @@ EXCLUDED_TOOLS: dict[str, str] = {
 #: and the person before they approve. A new exclusion belongs under one of these or adds one
 #: (`tests/test_act_as_you_on_canopy.py::test_every_reason_a_permission_refuses_is_in_the_plain_list`).
 NEVER_REACHES: tuple[str, ...] = (
-    "pairing, inviting or enrolling a machine (a runner), its logins and credentials",
+    "pairing a machine (a runner) or inviting one to pair, its logins and credentials",
     "vault values, members and keys, an agent's credentials, an app's encryption key",
-    "making, rotating or listing tokens, share links and authorized apps, or a test person",
+    "making, rotating or listing tokens (a storyboard's share link included), authorized apps, or making a test person",
     "passkeys",
     "approvals, and permissions to act as someone or to use their accounts",
     "memory settings, collections and grants",
     "accepting an invitation to a workspace",
     "a conversation's keys, secrets and sealed files, or deleting its words for good",
-    "host sites, their keys and anything on them",
+    "a workspace's host sites and their keys, or acting on a host site",
     "managing canopy learning",
     "starting or ending a recording, deleting a meeting, asking for its follow-up",
     "apps on the person's computer, and their account menu",
@@ -880,13 +880,24 @@ def collects_by_reading(request) -> bool:
             and request.META.get("HTTP_ACCEPT") == _ACT_AS_ACCEPT)
 
 
+def _working_turn(user, credential: dict | None) -> Turn | None:
+    """The turn a request is made in, whoever started it: `agent_turn` knows only one that does a person's work."""
+    cred = credential or {}
+    if kinds.kind_of(cred) is kinds.KINDS[kinds.CALLER_TOKEN]:  # a chat with no agent
+        return Turn.objects.filter(pk=cred.get("turn_id")).first()
+    return turn_asker.serving_turn(user, credential=credential, session_login_live=True)
+
+
 def collect_refusal(user, credential: dict | None, grant: ActAsGrant) -> str | None:
     """Why the turn collecting now may not have `grant`'s token, or None: a write asked for by a reviewed turn is
-    not handed to an unreviewed (`auto`) one that an agent's report or canopy's own message started."""
+    not handed to an unreviewed (`auto`) one that the person did not start by writing: an agent's report, canopy's
+    own message, or canopy starting the turn (a laptop's login collects in whatever turn is newest there)."""
     if grant.scope != ActAsGrant.WRITE or grant.turn.turn_mode == AUTO:
         return None
-    ob = agent_turn(user, credential)
-    if ob is None or ob.turn.turn_mode != AUTO or who.written_by(ob.turn) is None:
+    turn = _working_turn(user, credential)
+    if turn is None or turn.turn_mode != AUTO:
+        return None
+    if who.written_by(turn) is None and turn.initiator_kind != who.SYSTEM:
         return None
     return ("this turn runs unreviewed (auto) and the person did not write to start it, so it may not collect a write "
             "permission a reviewed turn asked for: it waits for that person's next message")

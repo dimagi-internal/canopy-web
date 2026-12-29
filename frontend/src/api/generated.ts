@@ -21352,13 +21352,14 @@ export interface paths {
          *     Settings — to let you act as them for 30 minutes, read-only or read + write, with their
          *     passkey. Give them `approve_url`.
          *
-         *     It NEVER reaches, whatever they grant: pairing, inviting or enrolling a machine (a runner), its logins and
+         *     It NEVER reaches, whatever they grant: pairing a machine (a runner) or inviting one to pair, its logins and
          *     credentials; vault values, members and keys, an agent's credentials, an app's encryption key; making, rotating or
-         *     listing tokens, share links and authorized apps, or a test person; passkeys; approvals, and permissions to act as
-         *     someone or to use their accounts; memory settings, collections and grants; accepting an invitation to a workspace;
-         *     a conversation's keys, secrets and sealed files, or deleting its words for good; host sites, their keys and
-         *     anything on them; managing canopy learning; starting or ending a recording, deleting a meeting, asking for its
-         *     follow-up; apps on the person's computer, and their account menu; anything canopy's own tools do not offer.
+         *     listing tokens (a storyboard's share link included), authorized apps, or making a test person; passkeys;
+         *     approvals, and permissions to act as someone or to use their accounts; memory settings, collections and grants;
+         *     accepting an invitation to a workspace; a conversation's keys, secrets and sealed files, or deleting its words
+         *     for good; a workspace's host sites and their keys, or acting on a host site; managing canopy learning; starting
+         *     or ending a recording, deleting a meeting, asking for its follow-up; apps on the person's computer, and their
+         *     account menu; anything canopy's own tools do not offer.
          *     Know the calls you will make? Name them in `bound_actions`: each is checked before anyone is asked (422 says what
          *     is wrong), the person sees exactly those, and the token does nothing else. The one that reaches further is
          *     `agent_credentials_add`: new keys for your own agent's vault.

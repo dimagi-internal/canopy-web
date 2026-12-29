@@ -27,6 +27,7 @@ from .test_act_as_you_on_canopy import (
     _chat_turn,
     _collect,
     _decline,
+    _laptop_session,
     _login,
     _turn,
     attending,  # noqa: F401 — the fixture
@@ -348,6 +349,24 @@ def test_an_unreviewed_turn_the_person_did_not_write_collects_no_reviewed_write(
     Turn.objects.filter(pk=report.pk).update(turn_mode="manual")
     report.refresh_from_db()
     assert _collect(_login(w, report), gid).status_code == 200
+
+
+@pytest.mark.parametrize("started_by", ["a report", "canopy"])
+def test_a_laptop_working_on_a_turn_nobody_wrote_collects_no_reviewed_write(w, started_by):  # noqa: F811
+    """A laptop's login is the session's: it collects in whatever turn is newest there, one no person asked for
+    included, so that turn's own review decides."""
+    session, asked_in, login = _laptop_session(w)
+    gid = _ask(login, scope="write").json()["id"]
+    Turn.objects.filter(chat_session=session).update(turn_mode="manual")
+    ActAsGrant.objects.filter(pk=gid).update(status=ActAsGrant.APPROVED, scope="write", approved_at=timezone.now(),
+                                             expires_at=timezone.now() + dt.timedelta(minutes=9))
+    ref = {"written_by": {"name": "Eva", "agent": "eva"}} if started_by == "a report" else {}
+    newest = _turn(w, chat_session=session, claimed_by=asked_in.claimed_by, turn_mode="auto", initiator_kind=who.SYSTEM,
+                   initiator_user=None, initiator_via="report_back", assurance="internal", origin_ref=ref)
+    refused = _collect(login, gid)
+    assert refused.status_code == 403 and "unreviewed" in refused.json()["detail"]
+    Turn.objects.filter(pk=newest.pk).update(turn_mode="manual")
+    assert _collect(login, gid).status_code == 200
 
 
 @pytest.mark.parametrize("over", ["stopped", "expired", "collected"])

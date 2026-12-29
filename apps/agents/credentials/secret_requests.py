@@ -192,6 +192,10 @@ def fulfil(req, *, kv: int, value_zk: str, user) -> None:
     if not may_answer(req, user):
         raise RequestError(403, "forbidden", "you cannot answer this request")
     with transaction.atomic():
+        try:
+            zk._locked(req.agent)  # the agent before the request, as `create` does: the other way round is a deadlock
+        except ZkError as exc:
+            raise RequestError(exc.status, exc.code, str(exc)) from exc
         req = AgentSecretRequest.objects.select_for_update().get(pk=req.pk)
         if not live(req):
             raise RequestError(409, "request_closed", f"this request is {req.status if req.status != req.OPEN else 'expired'}")

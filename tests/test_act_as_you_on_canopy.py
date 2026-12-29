@@ -339,7 +339,7 @@ def test_the_canopy_command_line_still_collects_with_its_status_read(w):
 
 #: The words of `act_as.NEVER_REACHES` that say each reason a request can be refused for, by how the words begin.
 SAID_AS = {
-    "pairing, inviting": [
+    "pairing a machine": [
         "pairing or enrolling a machine, and the calls a machine makes for itself", "runner credentials",
         "the runner protocol and runner credentials"],
     "vault values": [
@@ -360,7 +360,7 @@ SAID_AS = {
     "a conversation's keys": [
         "the person's conversation keys", "a conversation's key copies and secrets", "sealed attachments",
         "permanently deleting a session's content"],
-    "host sites": [
+    "a workspace's host sites": [
         "host sites and the keys they sign visitors with",
         "a host site is reached only under that site's own act-as-you permission"],
     "managing canopy learning": [
@@ -398,6 +398,18 @@ def test_the_ask_its_answer_and_the_approval_page_say_what_it_never_reaches(w):
     bound = _ask(_login(w, _turn(w, agent=w["eva"])), scope="read",
                  bound_actions=[{"kind": "route", "method": "GET", "path": "/api/me/"}]).json()
     assert bound["bound_actions"] and bound["advice"] == ""
+
+
+@pytest.mark.guard
+@pytest.mark.parametrize("method,path,not_said", [
+    ("POST", "/api/private-runners/", "enrolling a machine"),
+    ("POST", "/api/harness/runners/r1/workspaces", "enrolling a machine"),
+    ("POST", "/api/recipes/runs/r1/share", "share links"),
+    ("PUT", "/api/agents/hal/host-sites/labs", "anything on them"),
+])
+def test_the_plain_list_claims_nothing_a_write_permission_does_reach(method, path, not_said):
+    assert act_as.route_refusal(method, path, "write", is_tool=True) is None
+    assert not [words for words in act_as.NEVER_REACHES if not_said in words]
 
 
 def test_a_session_cookie_or_a_step_up_window_alone_does_not_approve(w):
