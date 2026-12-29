@@ -3,6 +3,7 @@
 only then did fresh agents find that every knowledge-base write skipped it."""
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -128,7 +129,7 @@ def _changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
     ("apps/things/api.py", "@r.get('/')\n@gate('member')\ndef v(request): ...\n",
      "@r.get('/')\n@gate('member')\ndef w(request): ...\n", []),
     ("apps/things/api.py", "@r.get('/')\n@gate('own')\ndef v(request): ...\n",
-     "@r.post('/')\n@gate('agent.work')\ndef w(request): ...\n", []),
+     "@r.post('/')\n@gate('agent.work')\ndef w(request): ...\n", ["@gate of w"]),  # by another method, too
     # The settings that decide who gets in:
     ("config/settings/base.py", "AUTH_ALLOWED_EMAIL_DOMAIN = env('A', default='a.org')\n",
      "AUTH_ALLOWED_EMAIL_DOMAIN = env('A', default='a.org,b.org')\n", ["AUTH_ALLOWED_EMAIL_DOMAIN"]),
@@ -201,6 +202,213 @@ def test_a_route_that_moves_and_is_renamed_keeps_its_gate_or_is_a_change():
     assert _changed({a: route}, {a: "", b: renamed}) == []
     assert _changed({a: route}, {a: "", b: renamed.replace("own", "agent.work")}) == [f"{b}: @gate of w"]
     assert _changed({a: route}, {a: "", elsewhere: renamed.replace("own", "agent.work")}) == []
+
+
+@pytest.mark.parametrize("before,after,found", [
+    ("@r.post('/{a}/')\n@gate('own')\ndef v(request): ...\n", "@r.put('/{b}/')\n@gate('agent.work')\ndef w(request): ...\n", ["w"]),
+    ("@r.post('/')\n@gate('own')\ndef v(request): ...\n", "@r.put('/')\n@gate('own')\ndef w(request): ...\n", []),
+    # As weak as before is still a new route with a weak gate:
+    ("@r.post('/')\n@gate('member')\ndef v(request): ...\n", "@r.put('/')\n@gate('member')\ndef w(request): ...\n", ["w"]),
+    # The gate of a route that another one took over by its own method says nothing of the one left:
+    ("@r.get('/')\n@gate('self')\ndef a(request): ...\n@r.post('/')\n@gate('own')\ndef b(request): ...\n",
+     "@r.get('/')\n@gate('self')\ndef c(request): ...\n@r.put('/')\n@gate('self')\ndef d(request): ...\n", ["d"]),
+    # Two gates left the path: which of them this one had is not known.
+    ("@r.delete('/')\n@gate('own')\ndef a(request): ...\n@r.post('/')\n@gate('self')\ndef b(request): ...\n",
+     "@r.put('/')\n@gate('self')\ndef c(request): ...\n", ["c"]),
+    # A new route beside those that stay replaces none:
+    ("@r.get('/')\n@gate('self')\ndef a(request): ...\n",
+     "@r.get('/')\n@gate('self')\ndef a(request): ...\n@r.put('/')\n@gate('agent.work')\ndef b(request): ...\n", []),
+])
+def test_a_route_whose_method_and_view_both_change_keeps_its_gate_or_is_a_change(before, after, found):
+    path = "apps/things/api.py"
+    assert _changed({path: before}, {path: after}) == [f"{path}: @gate of {v}" for v in found]
+
+
+@pytest.mark.parametrize("before,after,found", [
+    ("REQUIRE_AUTH, PORT = True, 1\n", "REQUIRE_AUTH, PORT = False, 1\n", ["REQUIRE_AUTH"]),
+    ("PORT, REQUIRE_AUTH = 1, True\n", "PORT, REQUIRE_AUTH = 1, False\n", ["REQUIRE_AUTH"]),
+    ("", "[PORT, (HOST, REQUIRE_AUTH)] = 1, (2, False)\n", ["REQUIRE_AUTH"]),
+    ("REQUIRE_AUTH, *REST = read()\n", "REQUIRE_AUTH, *REST = loose()\n", ["REQUIRE_AUTH"]),
+    ("PORT = REQUIRE_AUTH = True\n", "PORT = REQUIRE_AUTH = False\n", ["REQUIRE_AUTH"]),
+    ("MIDDLEWARE, PORT = ['apps.common.middleware.LoginRequiredMiddleware'], 1\n", "MIDDLEWARE, PORT = [], 1\n", ["MIDDLEWARE"]),
+    ("", "from .loose import REQUIRE_AUTH\n", ["REQUIRE_AUTH"]),
+    ("REQUIRE_AUTH, DEBUG = DEBUG, REQUIRE_AUTH\n", "REQUIRE_AUTH = DEBUG\nDEBUG = REQUIRE_AUTH\n", ["DEBUG", "REQUIRE_AUTH"]),
+    ("REQUIRE_AUTH, PORT = True, 1\n", "REQUIRE_AUTH, PORT = True, 2\n", []),
+    ("REQUIRE_AUTH, PORT = True, 1\n", "REQUIRE_AUTH = True\nPORT = 1\n", []),
+])
+def test_settings_assigned_together_are_each_a_setting(before, after, found):
+    path = "config/settings/base.py"
+    assert _changed({path: before}, {path: after}) == [f"{path}: {name}" for name in found]
+
+
+def _group(rules: str, kind: str = "SecurityGroup", rest: str = "") -> str:
+    return f"Resources: {{ G: {{ Type: 'AWS::EC2::{kind}', Properties: {{ {rules} }} }}{rest} }}\n"
+
+
+@pytest.mark.parametrize("before,after,found", [
+    (_group("SecurityGroupIngress: [{ CidrIp: 10.0.0.0/8 }]"), _group("SecurityGroupIngress: [{ CidrIp: 0.0.0.0/0 }]"), ["G"]),
+    (_group("VpcId: a"), _group("VpcId: a, SecurityGroupIngress: [{ CidrIp: 0.0.0.0/0 }]"), ["G"]),
+    (_group("SecurityGroupEgress: [{ CidrIp: 10.0.0.0/8 }]"), _group("VpcId: a"), ["G"]),  # with none, all may go out
+    ("", _group("CidrIp: 0.0.0.0/0", "SecurityGroupIngress"), ["G"]),
+    (_group("CidrIp: 10.0.0.0/8", "SecurityGroupEgress"), _group("CidrIp: 0.0.0.0/0", "SecurityGroupEgress"), ["G"]),
+    *(("Parameters: { C: { Default: 10.0.0.0/8 } }\n" + _group("SecurityGroupIngress: [{ CidrIp: !Ref C }]"),
+       f"Parameters: {{ C: {{ Default: {to} }} }}\n" + _group("SecurityGroupIngress: [{ CidrIp: !Ref C }]"), found)
+      for to, found in (("0.0.0.0/0", ["G"]), ("10.0.0.0/8, Description: words", []))),
+    *((f"{part}: {{ M: {a} }}\n" + _group(f"SecurityGroupIngress: {rule}"), f"{part}: {{ M: {b} }}\n" + _group(f"SecurityGroupIngress: {rule}"), ["G"])
+      for part, a, b, rule in (
+          ("Conditions", "!Equals [a, b]", "!Equals [a, a]", "!If [M, [{ CidrIp: 0.0.0.0/0 }], []]"),
+          ("Mappings", "{ a: { c: 10.0.0.0/8 } }", "{ a: { c: 0.0.0.0/0 } }", "[{ CidrIp: !FindInMap [M, a, c] }]"))),
+    (_group("Entries: [{ Cidr: 10.0.0.0/8 }]", "PrefixList"), _group("Entries: [{ Cidr: 0.0.0.0/0 }]", "PrefixList"), ["G"]),
+    (_group("GroupSet: [a]", "NetworkInterface"), _group("GroupSet: [b]", "NetworkInterface"), ["GroupSet"]),
+    # Which group a machine wears decides as much as what the group says:
+    (_group("SecurityGroupIds: [!Ref A]", "Instance"), _group("SecurityGroupIds: [!Ref B]", "Instance"), ["SecurityGroupIds"]),
+    # A condition that names another, and a mapping whose keys YAML reads as numbers and as text:
+    *((f"Conditions: {{ M: !Not [!Condition N], N: !Equals [a, {x}] }}\n" + _group("SecurityGroupIngress: !If [M, [a], []]"),
+       "Conditions: { M: !Not [!Condition N], N: !Equals [a, c] }\n" + _group("SecurityGroupIngress: !If [M, [a], []]"), found)
+      for x, found in (("b", ["G"]), ("c", []))),
+    ("Mappings: { M: { 123456789012: { c: a }, default: { c: b } } }\n" + _group("SecurityGroupIngress: [!FindInMap [M, a, c]]"),
+     "Mappings: { M: { 123456789012: { c: b }, default: { c: b } } }\n" + _group("SecurityGroupIngress: [!FindInMap [M, a, c]]"), ["G"]),
+    ("Parameters: { G2: { Description: a } }\n" + _group("SecurityGroupIngress: [{ CidrIp: a, Description: a }]"),
+     "Parameters: { SecurityGroupIds: { Description: b } }\n" + _group("SecurityGroupIngress: [{ CidrIp: a, Description: b }]"), []),
+    (_group("GroupName: a", "SecurityGroupIngress"), _group("GroupName: b", "SecurityGroupIngress"), ["G"]),  # whose rule it is
+    # What a group is called lets nobody in:
+    (_group("VpcId: a, Tags: [{ Key: a }], GroupDescription: a"), _group("VpcId: a, Tags: [{ Key: b }], GroupDescription: b"), []),
+])
+def test_who_reaches_a_machine_is_a_rule_of_its_template(before, after, found):
+    path = "runner/ec2/x.cfn.yaml"
+    assert _changed({path: before}, {path: after}) == [f"{path}: {name}" for name in found]
+
+
+def test_the_tags_of_a_role_are_no_rule_unless_a_condition_asks_for_them():
+    path = "runner/ec2/fleet.cfn.yaml"
+    before = (ROOT / path).read_text()
+    role = re.search(r"\n  (\w+):\n    Type: AWS::IAM::Role\n    Properties:\n", before)
+
+    def found(more: str) -> list[str]:
+        return _changed({path: before}, {path: before.replace(role[0], f"{role[0]}      {more}\n", 1)})
+
+    assert "ResourceTag/canopy:fleet" in before
+    assert found("Tags: [{Key: team, Value: x}]") == []
+    assert found("Tags: [{Key: 'canopy:fleet', Value: x}]") == found("PermissionsBoundary: x") == [f"{path}: {role[1]}"]
+
+
+@pytest.mark.parametrize("name,found", [
+    *((n, True) for n in (
+        "_need", "_need_rights", "_need_full", "_need_on_thread", "_owned_or_404", "_own_or_404", "_own_runner", "_own_domain",
+        "runner_or_404", "runner_admin_or_404", "_list_admin_or_404", "_member_or_404", "_session_or_404", "turn_or_404",
+        "_workspace_or_404", "_fleet_or_404", "_tree_or_404", "_get_for_write", "_writer", "_slot_writer", "_ws_for_write", "usable_agents", "_usable_domain",
+        "admits_runner", "_managed", "_manages_project", "check_access", "ensure_admin", "_refuse_outsiders", "user_has_access")),
+    *((n, False) for n in (
+        "needs_words", "need_sync", "owner_label", "own_words", "record_gate", "_label_or_404", "_run_or_404", "rewriter",
+        "usable_alg", "managed_cap", "submits_form")),
+])
+def test_a_helper_that_refuses_a_caller_is_a_rule_by_its_name(name, found):
+    path = "apps/things/services.py"
+    assert _changed({path: ""}, {path: f"def {name}(user): ...\n"}) == ([f"{path}: {name}"] if found else [])
+
+
+#: Real functions that refuse a caller, under names that say nothing of it.
+REFUSERS = [(f"apps/{file}.py", name) for file, names in {
+    "harness/api_runner_fleets": "_tree_to_retire", "huddles/checkins_api": "_finish _run_or_404",
+    "harness/api_investigations": "_investigation_or_404",
+    "workspace_apps/api": "_open_draft connection_surface _installation _keyed_app", "dynamic_views/api": "connection_surface",
+    "harness/schedule_services": "_resolve_agent _check_person_behind", "local_apps/api": "_my_installation",
+    "canopy_sessions/api_transfer": "_transfer_request_or_404", "canopy_sessions/api_people": "_join_request_or_404",
+    "embedding/host_sites_api": "_app_or_404", "agents/api_engagement": "_huddle_workspace", "agents/api_vaults": "_vault _member_of",
+    "slack/ingest_api": "_ingest_or_404", "mail/api": "_thread _check_scoped_recipients",
+    # These say 403 after their words:
+    "agents/testpeople": "accountable vault_agent", "meetings/services": "update start_follow_up", "huddles/checkins": "save",
+    "agents/services/projects": "set_visibility", "local_apps/services": "_session_of _turn_status",
+    "contacts/address_proof": "confirm", "canopy_sessions/key_rotation": "rotate", "approvals/services": "decide",
+    "slack/views_auth": "install",
+}.items() for name in names.split()]
+
+
+@pytest.mark.parametrize("path,name", REFUSERS)
+def test_a_real_function_that_refuses_a_caller_is_a_rule_whatever_its_name(path, name):
+    source = (ROOT / path).read_text()
+    node = next(n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == name)
+    code = ast.get_source_segment(source, node)
+
+    class Without(ast.NodeTransformer):
+        def visit_Raise(self, _):
+            return ast.Pass()
+
+    class Loosened(ast.NodeTransformer):
+        def visit_If(self, n):
+            n.test = ast.BoolOp(ast.And(), [n.test, ast.Constant(False)])
+            return n
+
+    class Another(ast.NodeTransformer):
+        def visit_Constant(self, n):
+            return ast.Constant(409) if n.value in (403, 404) else n
+
+    altered = [ast.unparse(change().visit(ast.parse(code))) for change in (Without, Loosened, Another)]
+    altered = [one for one in altered if one != ast.unparse(ast.parse(code))]
+    assert altered
+    for one in altered:
+        assert _changed({path: source}, {path: source.replace(code, one)}) == [f"{path}: {name}"]
+
+
+ASKED = "def {}(request, thing):\n    if thing.owner != request.user:\n        raise {}\n    return thing\n"
+
+
+@pytest.mark.parametrize("name", [
+    "_must_own", "_only_owner", "_owner_only", "_assert_can_edit", "_forbid_non_owner", "_deny_guests", "_superuser", "_kind_gate",
+    "_the_person_themself", "_machine_may_not", "_owner_of", "creating_owner"])
+@pytest.mark.parametrize("refusal", [
+    'HttpError(403, "It is not yours.")', "ProblemError(status=403, title='x')", "PermissionDenied", "PermissionDenied('no')",
+    "Http404", "HttpError(404, 'no such thing')", "ScheduleNotFound(thing.pk)", "WireError(HTTPStatus.FORBIDDEN)",
+    "Refused('It is not yours.', 403)", "Refused('no', state=403)", "Refused('no', HTTPStatus.FORBIDDEN) from None"])
+def test_a_new_function_that_refuses_a_caller_is_a_rule_whatever_its_name(name, refusal):
+    path, code = "apps/things/services.py", ASKED.format(name, refusal)
+    assert _changed({path: ""}, {path: code}) == [f"{path}: {name}"]
+    assert _changed({path: code}, {path: ""}) == [f"{path}: {name}"]
+
+
+@pytest.mark.parametrize("before,after,found", [
+    ('403, "It is not yours."', '403, "Only its owner may change it."', False),       # its wording
+    ('403, "It is not yours."', '403, f"Only {thing.owner} may change it."', False),
+    ('403, "It is not yours."', '409, "It is not yours."', True),
+    ("return thing\n", "log(thing)\n    return thing\n", False),                      # the work after it
+    ("    if thing", "    logger.debug('asked %s', thing)\n    if thing", False),    # what it logs
+    ("    if thing", "    audit.record('asked %s', thing)\n    if thing", True),
+    ("return thing\n", "def may_x(): ...\n    return thing\n", True),                 # but not a rule in that work
+    ("def _f(request, thing):\n", 'def _f(request, thing):\n    """Its thing."""\n', False),
+    ("def _f(request, thing):\n", "def _f(request, thing):\n    if thing.open:\n        return thing\n", True),   # a way round it
+    ("def _f(request, thing):\n", "def _f(request, thing, any_owner=True):\n", True),
+])
+def test_of_a_function_that_refuses_what_leads_to_the_refusal_counts(before, after, found):
+    path, code = "apps/things/services.py", ASKED.format("_f", 'HttpError(403, "It is not yours.")')
+    assert before in code
+    assert bool(_changed({path: code}, {path: code.replace(before, after)})) is found
+
+
+@pytest.mark.parametrize("answer", [
+    "403, {'detail': 'no'}", "Status(403, None)", "Status({'detail': 'no'}, 403)", "page('Not allowed', 'Only an admin may.', 403)",
+    "None if thing.owner == request.user else (403, 'no')"])
+def test_a_403_that_is_returned_is_a_refusal(answer):
+    path = "apps/things/services.py"
+    assert _changed({path: ""}, {path: f"def _f(request, thing):\n    return {answer}\n"}) == [f"{path}: _f"]
+
+
+@pytest.mark.parametrize("code", [
+    "def _f(answer):\n    return answer.status in (401, 403)\n",      # it reads somebody else's refusal
+    "def _f(slug):\n    raise HttpError(404, 'no such page')\n",      # nobody asks: there is no such thing, for anyone
+    "def _f(request):\n    raise HttpError(422, 'a name is needed')\n",
+    "@router.get('/x')\n@gate('own')\ndef _f(request):\n    raise HttpError(403, 'no')\n",   # a route is judged by its gate
+])
+def test_a_function_that_refuses_no_caller_is_no_rule(code):
+    assert _changed({"apps/things/services.py": ""}, {"apps/things/services.py": code}) == []
+
+
+@pytest.mark.guard
+def test_the_helpers_most_routes_ask_are_rules():
+    """Each decides who gets to what many routes serve, under a name that says nothing of it."""
+    for path, name in (("apps/workspace_apps/api.py", "_installation"), ("apps/brain/actor.py", "of"),
+                       ("apps/embedding/embed_apps.py", "require"), ("apps/agents/api_vaults.py", "_vault"),
+                       ("apps/harness/turn_asker.py", "_check"), ("apps/contacts/contact_api.py", "_bound")):
+        assert name in ar.rules_in(path, (ROOT / path).read_text()), path
 
 
 @pytest.mark.parametrize("alter,found", [
@@ -320,6 +528,18 @@ def test_a_review_of_the_rules_as_they_are_holds():
 ])
 def test_what_is_not_a_review(body, said):
     assert any(said in p for p in ar.problems(body, RULES)), ar.problems(body, RULES)
+
+
+@pytest.mark.parametrize("few", [True, False])
+def test_a_gap_that_names_a_test_file_is_told_that_the_test_function_is_wanted(few, monkeypatch, tmp_path):
+    monkeypatch.setattr(ar, "ROOT", tmp_path)
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_things.py").write_text("".join(f"def test_{n}(): ...\n" for n in range(2 if few else 40)))
+    told = "\n".join(ar.problems(_body(items=(
+        *THREE, "Tried: the MCP tool as another's admin → gap: it answered; fixed: `tests/test_things.py`")), RULES))
+    assert "names a test file, tests/test_things.py, where the name of the test function" in told
+    assert ("test_0, test_1" in told) is few
+    assert "still open" not in told
 
 
 @pytest.mark.parametrize("change", [

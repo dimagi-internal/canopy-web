@@ -13,7 +13,10 @@ vocabulary. This file only holds the declarations to the code:
 4. every write is a setting (audited) or names its kind, and no read is either;
 5. every route whose request or response carries a secret-named field says
    whether a browser must pass a passkey step-up (``step_up=True``) or why not
-   (``step_up="<reason>"``), and the declaration matches the view's code.
+   (``step_up="<reason>"``), and the declaration matches the view's code;
+6. every gate is written out where it stands: labels and ``step_up=`` are literals,
+   for a route and for a hand-written tool, so no change to another file moves one.
+   ``scripts/access_review.py`` reads gates from the source and counts on it.
 
 What it cannot check is that the labels are TRUE — that needs reading
 the view, which is the reviewer's job when the decorator is added. It makes
@@ -26,6 +29,7 @@ import inspect
 import json
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -198,6 +202,80 @@ def test_a_route_steps_up_exactly_when_it_says_so(gates):
     done_not_said = sorted(op for op, g in gates.items() if g.step_up is not True and _steps_up(views[op]))
     assert not done_not_said, (
         f"These views ask for a passkey step-up; give their @gate step_up=True: {done_not_said}")
+
+
+def _gates_not_written_out(source: str) -> list[int]:
+    """The lines of a file that use `gate` or `HAND_TOOL_GATES` of `route_gates` in any way but the two that can be
+    read where they stand: `@gate("…", step_up=<a literal>)` above a `def`, and the one table of literals."""
+    if "route_gates" not in source and "HAND_TOOL_GATES" not in source and "import gate" not in source:
+        return []
+    tree = ast.parse(source)
+    asked, wrong, fine = {"HAND_TOOL_GATES"}, [], set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            here = (getattr(node, "module", "") or "").rpartition(".")[2] == "route_gates"
+            for a in node.names:
+                if a.name == "gate" and isinstance(node, ast.ImportFrom):
+                    asked.add("gate")
+                if a.asname and (a.name in {"gate", "HAND_TOOL_GATES"} or a.name.endswith("route_gates")) or (here and a.name == "*"):
+                    wrong.append(node.lineno)  # by its own name only, so that it is seen
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for d in node.decorator_list:
+                if isinstance(d, ast.Call) and all(isinstance(a, ast.Constant) for a in d.args) and all(
+                        k.arg and (k.arg != "step_up" or isinstance(k.value, ast.Constant)) for k in d.keywords):
+                    fine.add(d.func)
+            inside = [n for part in node.body for n in ast.walk(part) if isinstance(n, ast.Name) and n.id == "gate"]
+            if any(isinstance(n.ctx, ast.Store) for n in inside) or "gate" in {
+                    a.arg for a in (*node.args.args, *node.args.kwonlyargs, *node.args.posonlyargs)}:
+                fine.update(inside)  # a variable of its own
+        elif isinstance(node, ast.AnnAssign) and node.value and ast.unparse(node.target) == "HAND_TOOL_GATES":
+            try:
+                ast.literal_eval(node.value)
+                fine.add(node.target)
+            except ValueError:
+                pass
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.Attribute)) and node not in fine and (
+                getattr(node, "id", "") in asked or ast.unparse(node).endswith(("route_gates.gate", ".HAND_TOOL_GATES"))):
+            wrong.append(node.lineno)
+    return sorted(wrong)
+
+
+def test_every_gate_is_written_out_where_it_stands():
+    root = Path(__file__).resolve().parents[1]
+    wrong = [f"{path.relative_to(root)}:{line}" for path in sorted((root / "apps").rglob("*.py"))
+             for line in _gates_not_written_out(path.read_text(encoding="utf-8"))]
+    assert not wrong, (
+        "Write the gate's labels and step_up out as literals in `@gate(\"…\")` directly above the view (a tool's in "
+        "HAND_TOOL_GATES): behind a name, a change to another file would move the gate without the review "
+        f"scripts/access_review.py asks for: {wrong}")
+
+
+@pytest.mark.parametrize("source,wrong", [
+    *((f"@r.get('/')\n{d}\ndef v(request): ...\n", False) for d in (
+        "@gate('own')", "@gate('member', 'own', kind=KIND, step_up=True)", "@gate('own', step_up='why ' 'not')",
+        "@route_gates.gate('own')")),
+    *((f"@r.get('/')\n{d}\ndef v(request): ...\n", True) for d in (
+        "@gate(OWN)", "@gate(labels.OWN)", "@gate('member', OWN)", "@gate(*OWN)", "@gate('own', **HOW)", "@gate(f'{OWN}')",
+        "@gate('own' if A else 'member')", "@gate('own', step_up=STEP)", "@gate('own', step_up=not STEP)",
+        "@route_gates.gate(OWN)", "@(gate('own') if A else gate('member'))")),
+    ("own = gate('own')\n", True),
+    ("def own(view):\n    return gate('own')(view)\n", True),
+    ("from apps.api.route_gates import gate as g\n", True),
+    ("from apps.api import route_gates as g\n", True),
+    ("from apps.api.route_gates import *\n", True),
+    ("from apps.api.route_gates import gate\n", False),
+    ("HAND_TOOL_GATES: dict = {'t': (('own',), 'read')}\n", False),
+    ("HAND_TOOL_GATES: dict = {'t': ((OWN,), 'read')}\n", True),
+    ("HAND_TOOL_GATES: dict = {**MORE}\n", True),
+    ("HAND_TOOL_GATES['t'] = (('own',), 'read')\n", True),
+    ("def gate(app): ...\nx = gate(app)\n", False),
+    ("def f(run, gate):\n    return gate.name\ndef g(run):\n    gate = run.gate\n    return gate\n", False),
+    ("def own(view, gate=gate):\n    return gate('own')(view)\n", True),
+])
+def test_a_gate_behind_a_name_is_refused(source, wrong):
+    head = "" if "import" in source or "def gate" in source else "from apps.api import route_gates\nfrom apps.api.route_gates import gate\n"
+    assert bool(_gates_not_written_out(head + source)) is wrong
 
 
 @pytest.mark.django_db
