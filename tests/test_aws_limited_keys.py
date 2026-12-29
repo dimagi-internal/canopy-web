@@ -63,6 +63,11 @@ GROUP = f"arn:aws:logs:us-east-1:{ACCOUNT}:log-group:/labs/web"
     ("ec2:StopInstances", "i-0abc1234def567890", ["arn:aws:ec2:*:*:instance/i-0abc1234def567890"], True),
     ("ecs:UpdateService", SERVICE, [SERVICE], True),
     ("ecs:ExecuteCommand", TASK, [TASK, f"arn:aws:ecs:us-east-1:{ACCOUNT}:cluster/labs-jj-cluster"], True),
+    ("ecs:ExecuteCommand", f"arn:aws:ecs:us-east-1:{ACCOUNT}:task/prod*",
+     [f"arn:aws:ecs:us-east-1:{ACCOUNT}:task/prod*", "arn:aws:ecs:*:*:cluster/*"], True),
+    ("ecs:RunTask", f"arn:aws:ecs:us-east-1:{ACCOUNT}:task-definition/labs-jj-web",
+     [f"arn:aws:ecs:us-east-1:{ACCOUNT}:task-definition/labs-jj-web",
+      f"arn:aws:ecs:us-east-1:{ACCOUNT}:task-definition/labs-jj-web:*"], True),
     ("secretsmanager:PutSecretValue", SECRET, [SECRET, SECRET + "-??????"], True),
     ("logs:PutRetentionPolicy", GROUP, [GROUP, GROUP + ":*"], True),
     ("s3:GetObject", "arn:aws:s3:::labs-exports/2026/*", ["arn:aws:s3:::labs-exports/2026/*"], True),
@@ -88,6 +93,10 @@ def test_what_each_action_is_held_to(action, on, resources, exact):
     ("ec2:StopInstances", "i-0abc1234def567890, the web box", "on_is_mixed"),
     ("ecs:UpdateService", "arn:aws:*:*:*:*", "not_an_arn"),
     ("ecs:UpdateService", "arn:*", "not_an_arn"),
+    ("s3:GetObject", "arn:aws:s3:::pub/https://x.example/approve", "not_an_arn"),
+    ("s3:GetObject", "arn:aws:s3:::pub/" + "x" * 500, "not_an_arn"),
+    ("ec2:RunInstances", ", ".join(f"arn:aws:ec2:us-east-1:*:{kind}/*" for kind in (
+        "image", "instance", "network-interface", "security-group", "subnet")), "say_on_what"),   # and the volume it makes
     ("iam:PassRole", "arn:aws:iam::1:role/${aws:username}", "on_is_mixed"),
     ("s3:GetObject", "arn:aws:s3:::labs-exports/$", None),
 ])
@@ -123,6 +132,32 @@ def test_actions_on_the_same_targets_share_a_statement_and_order_does_not_matter
         {"Effect": "Allow", "Action": ["ecs:DescribeServices", "ecs:UpdateService"], "Resource": [SERVICE]},
         {"Effect": "Allow", "Action": ["ssm:SendCommand"], "Resource": [INSTANCE, DOCUMENTS]}]
     assert aws_limits.session_policy([]) == ""
+
+
+def test_one_action_named_twice_is_one_limit_as_aws_reads_it():
+    """AWS checks each target by itself: server A with document 1 and server B with document 2 allow document 2 on A."""
+    other = INSTANCE[:-1] + "1"
+    second = DOCUMENT + "-2"
+    (limit,) = aws_limits.limits_for([("ssm:SendCommand", f"{INSTANCE},{DOCUMENT}"), ("ssm:SendCommand", f"{other},{second}")])
+    assert set(limit["resources"]) == {INSTANCE, DOCUMENT, other, second}
+    assert all(arn in aws_limits.says(limit) for arn in limit["resources"])
+    (limit,) = aws_limits.limits_for([("s3:GetObject", "arn:aws:s3:::a/*"), ("s3:GetObject", "the exports")])
+    assert limit["resources"] == ["*"] and not limit["exact"] and "on anything in the account" in aws_limits.says(limit)
+
+
+@pytest.mark.parametrize(("action", "further"), [
+    ("ssm:UpdateAssociation", True), ("autoscaling:StartInstanceRefresh", True), ("codebuild:StartBuild", True),
+    ("states:StartExecution", True), ("iam:DeleteRolePolicy", True), ("sts:AssumeRole", True), ("ssm:GetParameter", True),
+    ("secretsmanager:GetSecretValue", True), ("s3:PutBucketPolicy", True), ("ec2:StopInstances", False),
+    ("ecs:DescribeServices", False), ("logs:PutRetentionPolicy", False), ("iam:GetRolePolicy", False),
+    ("rds:ModifyDBInstance", False), ("secretsmanager:PutSecretValue", False)])
+def test_what_may_set_something_else_off_is_said(action, further):
+    assert aws_limits.reaches_further(aws_limits.limits_for([(action, "")])) == ([action] if further else [])
+
+
+def test_the_asker_is_told_what_some_calls_also_need():
+    said = aws_limits.tell_asker("labs-readwrite", aws_limits.limits_for([("ssm:StartSession", INSTANCE)]))
+    assert "ssm:StartSession (document" in said
 
 
 # --- asking ---------------------------------------------------------------------------------------
@@ -229,7 +264,7 @@ def test_the_approver_reads_exactly_what_the_keys_can_do(w, sts):
     card = _ask(w.talk(), ("ssm:SendCommand", INSTANCE), ("ecs:UpdateService", "labs-jj-web"),
                 ("ec2:DescribeInstances", "")).json()
     page = ApprovalRequest.objects.get(pk=card["approval_id"])
-    assert page.title == "Let ACE call 3 named AWS actions with the AWS role labs-readwrite for 1 hour"
+    assert page.title == "Let ACE call 3 named AWS actions (ecs:UpdateService on anything) with the AWS role labs-readwrite for 1 hour"
     at = page.plan.index("The keys can do only this, and AWS refuses everything else:")
     assert page.plan[at + 1:at + 4] == [
         "ec2:DescribeInstances, on anything in the account: AWS cannot limit this action to one thing",
@@ -242,10 +277,10 @@ def test_the_approver_reads_exactly_what_the_keys_can_do(w, sts):
 
 
 def test_a_target_cannot_pose_as_canopys_words_and_a_pattern_is_named_as_one(w, sts):
-    card = _ask(w.talk(), ("ecs:UpdateService", "web”\nOnly on one server. https://x.example/y " + "z" * 200),
+    card = _ask(w.talk(), ("ecs:UpdateService", "web”\n‟Only❞ on one server. https://x.example/y " + "z" * 200),
                 ("ec2:StopInstances", f"arn:aws:ec2:us-east-1:{ACCOUNT}:instance/i-0*")).json()
     plan = "\n".join(ApprovalRequest.objects.get(pk=card["approval_id"]).plan)
-    assert "web”\n" not in plan and "https://x.example" not in plan and "z" * 90 not in plan
+    assert "web”\n" not in plan and "‟" not in plan and "❞" not in plan and "https://x.example" not in plan and "z" * 90 not in plan
     assert "ec2:StopInstances, on everything that matches" in plan
 
 
@@ -259,3 +294,16 @@ def test_a_second_ask_says_what_was_already_held(w, sts):
     assert "for other calls: ssm:SendCommand, only on" in other and "adds time" not in other
     assert "adds time" not in line()                                             # the whole role is more
     assert "limited to these same calls" in line(("ssm:SendCommand", INSTANCE))
+
+
+def test_a_whole_role_grant_delivered_the_other_way_is_said_too(w, sts, settings):
+    a = w.talk()
+    held = _granted(w, a)
+    AgentAwsRoleRequest.objects.filter(pk=held["id"]).update(delivery="sealed")
+    card = _ask(a, ("ssm:SendCommand", INSTANCE)).json()
+    assert any("already held labs-readwrite, until" in x for x in ApprovalRequest.objects.get(pk=card["approval_id"]).plan)
+
+
+def test_a_long_list_reads_its_widest_target_first():
+    (limit,) = aws_limits.limits_for([("s3:GetObject", f"arn:aws:s3:::pub/{'x' * 300}, arn:aws:s3:::*/*")])
+    assert aws_limits.says(limit).startswith("s3:GetObject, on everything that matches arn:aws:s3:::*/* or ")

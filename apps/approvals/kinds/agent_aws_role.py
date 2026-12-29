@@ -106,8 +106,8 @@ def already_held(row: AgentAwsRoleRequest) -> str:
     session = aws_askers.session_of(row)
     asker = aws_askers.Asker(row.asked_from, session_id=getattr(session, "pk", None), turn=row.turn,
                              user=row.requested_by)
-    grants = [each for each in aws_grants.live_grants(row.agent, row.role, asker, delivery=row.delivery)
-              if each.pk != row.pk]
+    grants = [each for delivery in AgentAwsRoleRequest.DELIVERIES
+              for each in aws_grants.live_grants(row.agent, row.role, asker, delivery=delivery) if each.pk != row.pk]
     if not grants:
         return ""
     held = next((each for each in grants if not each.limits or each.limits == row.limits), None)
@@ -124,8 +124,11 @@ def already_held(row: AgentAwsRoleRequest) -> str:
 
 def _calls(row: AgentAwsRoleRequest) -> str:
     """What the title calls the named actions."""
-    names = list(dict.fromkeys(each["action"] for each in row.limits))
-    return names[0] if len(names) == 1 else f"{len(names)} named AWS actions"
+    loose = aws_limits.changes_anything(row.limits)
+    if len(row.limits) == 1:
+        return row.limits[0]["action"] + (" on anything" if loose else "")
+    return f"{len(row.limits)} named AWS actions" + (f" ({', '.join(loose[:3])}{' and more' if len(loose) > 3 else ''} on anything)"
+                                                     if loose else "")
 
 
 def keys_can(row: AgentAwsRoleRequest, what: str) -> list[str]:
@@ -140,7 +143,7 @@ def keys_can(row: AgentAwsRoleRequest, what: str) -> list[str]:
     further = aws_limits.reaches_further(row.limits)
     return ["The keys can do only this, and AWS refuses everything else:",
             *(aws_limits.says(each) for each in row.limits),
-            *([f"What {', '.join(further)} sets off is not held to this list: a command or task it runs has the rights of "
+            *([f"What {', '.join(further)} may set off is not held to this list: a command, task or job has the rights of "
                "the machine or role it runs as, and a role or secret it opens has its own"] if further else []),
             f"{row.role} itself can do much more; these keys cannot. The reason is a promise, but this list is enforced"]
 

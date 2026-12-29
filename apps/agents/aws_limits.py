@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
@@ -26,24 +27,27 @@ from pathlib import Path
 MAX_POLICY = 2048
 
 _BETWEEN = re.compile(r"[\s,;()\[\]{}<>'\"`]+")
-#: One ARN, its service named outright. No `${`: IAM reads that as a variable, not as text.
-_ARN = re.compile(r"arn:aws:[a-z0-9-]+:[a-z0-9*?-]*:(?:[0-9*?]*|aws):(?!.*\$\{)[!-~]+", re.ASCII)
+#: One ARN, its service named outright. No `${`: IAM reads that as a variable, not as text. No address in it, and no
+#: longer than a person can read past.
+_ARN = re.compile(r"(?=.{1,400}$)arn:aws:[a-z0-9-]+:[a-z0-9*?-]*:(?:[0-9*?]*|aws):(?!.*(?:\$\{|://))[!-~]+", re.ASCII)
 _INSTANCE_ID = re.compile(r"i-[0-9a-f]{8,17}")
 _INSTANCE = "arn:aws:ec2:*:*:instance/*"
 
 #: Actions that need one of these kinds, though AWS's reference marks none as required.
 _ONE_OF = {"ssm:SendCommand": ("instance", "managed-instance"),
            "ssm:StartSession": ("instance", "managed-instance", "task")}
-#: Calls that set something else off, which then has its own rights and not these limits.
-_REACHES_FURTHER = ("sts:AssumeRole*", "iam:Add*", "iam:Attach*", "iam:Create*", "iam:Delete*", "iam:Detach*", "iam:PassRole",
-                    "iam:Put*", "iam:Remove*", "iam:Set*", "iam:Update*", "ssm:SendCommand", "ssm:StartSession",
-                    "ssm:ResumeSession", "ssm:StartAutomationExecution", "ssm:CreateAssociation", "ec2-instance-connect:*",
-                    "ec2:RunInstances", "ec2:ModifyInstanceAttribute", "ec2:*IamInstanceProfile*", "ecs:ExecuteCommand",
-                    "ecs:RunTask", "ecs:StartTask", "ecs:CreateService", "ecs:UpdateService", "lambda:Add*", "lambda:Create*",
-                    "lambda:Invoke*", "lambda:Update*", "cloudformation:Create*", "cloudformation:Execute*",
-                    "cloudformation:Update*", "events:Put*", "scheduler:Create*", "scheduler:Update*",
-                    "secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "kms:CreateGrant",
-                    "kms:PutKeyPolicy", "*:Put*Policy", "*:AddPermission")
+#: What AWS checks too, though its reference does not say so: a launch from most images makes a volume.
+_ALSO = {"ec2:RunInstances": ("volume",)}
+#: Calls whose effect ends with what they are called on. Any other may set something off (a command, a task, a role) that
+#: has its own rights and not these limits, so the approver is told, an action canopy does not know included.
+_READS = tuple(f"*:{verb}*" for verb in ("Get", "BatchGet", "List", "Describe", "Head", "Lookup", "Filter", "Search", "Query",
+                                         "Scan", "Select", "View", "StartQuery", "StopQuery"))
+_CONTAINED = (*_READS, "*:Stop*", "*:Terminate*", "*:Delete*", "*:Reboot*", "*:Cancel*", "*:Untag*", "logs:*", "rds:*",
+              "secretsmanager:*")
+#: Not contained, whatever the line above says: a secret or a login that opens something else, or who may do what.
+_NOT_CONTAINED = ("secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "ssm:GetParameter*", "*:Get*Token",
+                  "*:GetCredentials*", "*:Get*Password*", "ec2:GetPasswordData", "iam:Delete*", "*:*Policy")
+_NOT_POLICY = ("*:Get*Policy", "*:List*Policy", "*:Describe*Policy", "logs:*RetentionPolicy")
 
 
 class LimitError(ValueError):
@@ -94,7 +98,8 @@ def _overlap(a: str, b: str) -> bool:
 def _is_a(arn: str, shape: str) -> bool:
     if shape == "arn:aws:s3:::*" and "/" in arn:
         return False                                  # an object is not its bucket
-    return all(_overlap(one, other) for one, other in zip(arn.split(":", 5), shape.split(":", 5), strict=True))
+    return any(all(_overlap(one, other) for one, other in zip(each.split(":", 5), shape.split(":", 5), strict=True))
+               for each in _as_aws_checks(arn))
 
 
 def _as_aws_checks(arn: str) -> list[str]:
@@ -150,11 +155,12 @@ def _limit(action: str, on: str) -> dict:
             have.add("document")
             out["with"] = "any command document"
         if action == "ecs:ExecuteCommand" and "cluster" not in have and "task" in have:
-            clusters = [re.sub(r":task/([^/]+)/.+$", r":cluster/\1", arn) for arn in given]
-            resources += clusters
+            # The cluster a task's ARN names; any, where it names none for certain. The task is still held to its ARN.
+            named = [re.fullmatch(r"(.+):task/([^/*?]+)/.+", arn) for arn in given]
+            resources += [f"{m[1]}:cluster/{m[2]}" if m else "arn:aws:ecs:*:*:cluster/*" for m in named]
             have.add("cluster")
-            out["with"] = "its cluster"
-        missing = [kind for kind, always in kinds.items() if always and kind not in have]
+            out["with"] = "its cluster" if all(named) else "any cluster"
+        missing = [kind for kind in kinds if (kinds[kind] or kind in _ALSO.get(action, ())) and kind not in have]
         if action in _ONE_OF and not have & set(_ONE_OF[action]):
             missing += _ONE_OF[action][:1]
         if missing:
@@ -163,15 +169,28 @@ def _limit(action: str, on: str) -> dict:
     return out | {"resources": list(dict.fromkeys(resources)), "exact": True}
 
 
+def _together(same: list[dict]) -> dict:
+    """One action named several times, as the one limit AWS makes of it: it checks each target by itself, so any of them
+    goes with any other, and one that is on anything makes the rest so."""
+    if len(same) == 1:
+        return same[0]
+    on = ", ".join(each["on"] for each in same if each["on"])
+    if not all(each["exact"] for each in same):
+        return next(each for each in same if not each["exact"]) | {"on": on}
+    given = list(dict.fromkeys(resource for each in same for resource in each["resources"]))
+    beside = sorted({each["with"] for each in same if each.get("with")})
+    return same[0] | {"on": on, "resources": given} | ({"with": " and ".join(beside)} if beside else {})
+
+
 def limits_for(actions: list[tuple[str, str]]) -> list[dict]:
     """The limits a request that names `actions` (an AWS action, and what on or "") is stored with, in one order whatever
     order they were named in; [] when it names none. LimitError when AWS could not honour them."""
-    limits: list[dict] = []
+    named: dict[str, list[dict]] = {}
     for action, on in actions:
         limit = _limit(action, on)
-        if limit not in limits:
-            limits.append(limit)
-    limits.sort(key=lambda each: (each["action"], each["on"]))
+        if limit not in named.setdefault(limit["action"], []):
+            named[limit["action"]].append(limit)
+    limits = [_together(sorted(each, key=lambda one: one["on"])) for _, each in sorted(named.items())]
     if limits and (size := len(session_policy(limits))) > MAX_POLICY:
         raise LimitError("limits_too_long", f"AWS takes at most {MAX_POLICY} characters of limits and these need {size}. Ask "
                                             "for fewer: split the work into two requests, or cover several things of one "
@@ -196,7 +215,8 @@ def session_policy(limits: list[dict]) -> str:
 
 def _quoted(on: str) -> str:
     """The asker's own words for a target, plainly a quotation: no quotes, links or line breaks of theirs."""
-    words = " ".join(re.sub(r"[“”\"]|\w+://\S*", " ", "".join(c if c.isprintable() else " " for c in on)).split())
+    plain = "".join(c if c.isprintable() and unicodedata.category(c) not in ("Pi", "Pf") else " " for c in on)
+    words = " ".join(re.sub(r"[\"'`„‚″〝〞〟❛❜❝❞＂]|\w+://\S*", " ", plain).split())
     return f"“{words[:80]}{'…' if len(words) > 80 else ''}”" if words else ""
 
 
@@ -204,9 +224,10 @@ def says(limit: dict) -> str:
     """One limit in words, for the approver and the asker."""
     action = limit["action"]
     if limit["exact"]:
-        given = [word for word in _BETWEEN.split(limit["on"]) if word]
-        pattern = any("*" in word or "?" in word for word in given)
-        out = (f"{action}, on everything that matches {' and '.join(given)} (* stands for anything)" if pattern
+        given = list(dict.fromkeys(word for word in _BETWEEN.split(limit["on"]) if word))
+        given.sort(key=lambda word: ("*" not in word and "?" not in word, len(word)))    # the widest is read first
+        pattern = "*" in given[0] or "?" in given[0]
+        out = (f"{action}, on everything that matches {' or '.join(given)} (* stands for anything, ? for one character)" if pattern
                else f"{action}, only on {' and '.join(given)}") + (f", with {limit['with']}" if limit.get("with") else "")
     else:
         out = f"{action}, on anything in the account"
@@ -219,21 +240,43 @@ def says(limit: dict) -> str:
     return out
 
 
+def _like(action: str, patterns: tuple[str, ...]) -> bool:
+    return any(fnmatchcase(action.lower(), pattern.lower()) for pattern in patterns)
+
+
 def reaches_further(limits: list[dict]) -> list[str]:
-    """The named actions that set something off which has its own rights: these limits do not follow it."""
-    return list(dict.fromkeys(each["action"] for each in limits
-                              if any(fnmatchcase(each["action"], pattern) for pattern in _REACHES_FURTHER)))
+    """The named actions that may set something off, or open something, that has its own rights: these limits do not
+    follow it."""
+    return [each["action"] for each in limits
+            if (_like(each["action"], _NOT_CONTAINED) and not _like(each["action"], _NOT_POLICY))
+            or not _like(each["action"], _CONTAINED)]
+
+
+def changes_anything(limits: list[dict]) -> list[str]:
+    """The named actions that change things and are held to no target."""
+    return [each["action"] for each in limits if not each["exact"] and not _like(each["action"], _READS)]
+
+
+def _may_also_need(limit: dict) -> list[str]:
+    """The kinds AWS checks an exact limit's action against only for some calls, and which it was not given."""
+    if not limit["exact"] or limit["action"] == "ssm:SendCommand":
+        return []
+    _, _, arns = _known(limit["action"])
+    return [kind for kind, shape in arns.items() if not any(_is_a(arn, shape) for arn in limit["resources"])]
 
 
 def tell_asker(role: str, limits: list[dict]) -> str:
     """What the request's answer says its keys will do."""
     if not limits:
         return f"These keys carry everything {role} can do. Name the AWS actions you will call to limit them."
+    also = [f"{each['action']} ({', '.join(kinds)})" for each in limits if 0 < len(kinds := _may_also_need(each)) <= 5]
     loose = [each["action"] for each in limits if not each["exact"] and not each.get("no_target")]
     return ("These keys can make only the calls listed, each on what it says; AWS refuses every other call, reads "
             "included (it says 'no session policy allows'). Need another call? Make a new request naming it."
             + (f" Not held to one target, because no ARN was given: {', '.join(dict.fromkeys(loose))}. To hold them to it, "
-               "withdraw this and ask again with the ARN." if loose else ""))
+               "withdraw this and ask again with the ARN." if loose else "")
+            + (f" For some calls AWS checks more kinds of thing, and then refuses these unless you name their ARNs too: "
+               f"{'; '.join(also)}." if also else ""))
 
 
 def grant_words(grant) -> str:
@@ -241,4 +284,4 @@ def grant_words(grant) -> str:
     return "; ".join(says(each) for each in grant.limits) or f"everything {grant.role} can do"
 
 
-__all__ = ["LimitError", "MAX_POLICY", "grant_words", "limits_for", "reaches_further", "says", "session_policy", "tell_asker"]
+__all__ = ["LimitError", "MAX_POLICY", "changes_anything", "grant_words", "limits_for", "reaches_further", "says", "session_policy", "tell_asker"]
