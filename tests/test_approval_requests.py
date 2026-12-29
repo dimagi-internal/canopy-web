@@ -681,7 +681,8 @@ def test_an_agents_owner_who_is_no_workspace_admin_is_still_told_they_are_named(
     boss = a_user("sole.owner@dimagi.com")
     wsvc.ensure_member(world["ws"], boss, WorkspaceMembership.OWNER)
     WorkspaceMembership.objects.filter(user=world["alice"], workspace=world["ws"]).update(role=WorkspaceMembership.EDITOR)
-    get_user_model().objects.filter(pk=boss.pk).update(is_active=False)
+    owners = WorkspaceMembership.objects.filter(workspace=world["ws"], role=WorkspaceMembership.OWNER)
+    get_user_model().objects.filter(pk__in=owners.values("user_id")).update(is_active=False)
     outbound = {"agent": "hal", "action": "send", "what": "the weekly note"}
     said = file(world, {"kind": "agent.outbound", "params": {**outbound, "asked_by": "alice@dimagi.com"}}, expect=422)
     assert "asked_by" in said["detail"] and "leave" in said["detail"]
