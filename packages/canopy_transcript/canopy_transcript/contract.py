@@ -35,7 +35,7 @@ server numbers itself.
 ROLES and their `content`:
 
     user         record: dict (provenance flags, `rows.record_flags`; present on
-                 every row a current producer ships, {} for a typed prompt).
+                 every row a current producer ships; `at` is when it was written).
     assistant    api_error: str and signed_out: bool (the CLI's own error notice).
     tool_use     id: str, name: str, input: dict (capped at the producer);
                  status: "pending" | "complete" on a live overlay row only.

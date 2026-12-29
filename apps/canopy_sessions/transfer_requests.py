@@ -15,7 +15,9 @@ now or opens the request. One operation, one name.
 A move that needs nobody's yes still cannot happen while a turn runs, and an agent
 asked in chat to move that very chat always asks from inside one. Its ask is kept
 (`AFTER_TURN`) and made when the turn ends (`after_turn`, called by the harness's
-close of the turn; `tick` is the backstop), with every right checked again then.
+close of the turn; `tick` is the backstop), with every right checked again then. Stop
+drops it (`stopped`), and the person whose chat it is may cancel it. A move that was not
+made says so in the chat, with the reason, until a person writes again (`shown_in_chat`).
 
 Notifications ride `transfer_request_changed` (fired after commit), so this framework
 module never imports Slack or push; their receivers post to the session's Slack
@@ -29,14 +31,14 @@ import uuid
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q
-from django.dispatch import Signal
+from django.dispatch import Signal, receiver
 from django.utils import timezone
 
 from apps.harness import initiator as who
 from apps.harness import runners
 from apps.harness.models import Runner, RunnerAdmin, Turn
 
-from . import access, placement
+from . import access, control, person_wrote, placement
 from .models import Session, TransferRequest
 
 logger = logging.getLogger(__name__)
@@ -74,8 +76,11 @@ def _fire(req: TransferRequest) -> None:
 def _expire_if_stale(req: TransferRequest) -> bool:
     if req.status in TransferRequest.OPEN and timezone.now() - req.created_at > TTL:
         note = "expired unanswered" if req.status == TransferRequest.PENDING else "its turn did not end in a day"
+        kept = req.status == TransferRequest.AFTER_TURN
         req.status, req.decided_at, req.note = TransferRequest.EXPIRED, timezone.now(), note
         req.save(update_fields=["status", "decided_at", "note"])
+        if kept:
+            _fire(req)   # nobody was asked, so nobody else would say it
         return True
     return False
 
@@ -194,6 +199,7 @@ def _keep(session: Session, target: Runner, from_runner, *, brief: str, user, cl
             req = TransferRequest.objects.create(
                 session=session, to_runner=target, from_runner=from_runner, requested_by=user, brief=brief, cli=cli,
                 status=TransferRequest.AFTER_TURN)
+            ring(session.pk)
             # The turn may have ended since `busy_reason` looked.
             transaction.on_commit(lambda: carry_out_kept(req.pk))
     except IntegrityError:
@@ -215,7 +221,6 @@ def carry_out_kept(request_id) -> bool:
         if req is None:
             return False
         if _expire_if_stale(req):
-            _fire(req)
             return False
         session, user, turn = req.session, req.requested_by, None
         binding = getattr(session, "runner_binding", None)
@@ -233,7 +238,11 @@ def carry_out_kept(request_id) -> bool:
             except RuntimeError:  # still at work: the next turn end or tick
                 return False
             except (ValueError, LookupError) as exc:
-                why = str(exc)
+                why = str(exc) if not isinstance(exc, KeyError | IndexError) else ""
+                why = why or "something went wrong while moving it: ask for the move again"
+            except Exception:  # noqa: BLE001 — said in the chat, or the person waits for a move that never comes
+                logger.exception("transfer: the kept move %s failed", req.pk)
+                why = "something went wrong while moving it: ask for the move again"
         req.status = TransferRequest.CANCELLED if why else TransferRequest.APPROVED
         req.note = (why or "asked for during a turn, made when it ended")[:300]
         req.decided_by, req.decided_at = (None if why else user), timezone.now()
@@ -302,18 +311,89 @@ def decline(*, req: TransferRequest, user, note: str = ""):
     return _close(req, user, TransferRequest.DECLINED, note)
 
 
+def may_cancel(user, req: TransferRequest) -> bool:
+    """Whoever asked; and, for a move kept until a turn ends, the person whose chat it is (an agent asks for those,
+    on its own login) while they may still write in it."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+    return req.requested_by_id == user.pk or (
+        req.status == TransferRequest.AFTER_TURN and access.owns_words(user, req.session)
+        and access.can_write(user, req.session))
+
+
 def cancel(*, req: TransferRequest, user):
-    if req.requested_by_id != getattr(user, "id", None):
+    if not may_cancel(user, req):
         raise PermissionError("only the person who asked can cancel a transfer request")
-    return _close(req, user, TransferRequest.CANCELLED, "")
+    return _close(req, user, TransferRequest.CANCELLED, f"cancelled by {control.person_name(user)}")
+
+
+def stopped(session: Session, *, user=None, by: str = "") -> int:
+    """Somebody pressed Stop: a move kept for the end of this turn is not made. How many were dropped."""
+    n = 0
+    with transaction.atomic():
+        for req in (TransferRequest.objects.select_for_update(of=("self",)).select_related("session", "to_runner")
+                    .filter(session=session, status=TransferRequest.AFTER_TURN)):
+            req.status, req.decided_at = TransferRequest.CANCELLED, timezone.now()
+            req.decided_by = user if getattr(user, "pk", None) else None
+            req.note = f"stopped by {by}"[:300] if by else "the conversation was stopped"
+            req.save(update_fields=["status", "decided_by", "decided_at", "note"])
+            _fire(req)
+            n += 1
+    return n
+
+
+_NOT_MADE = (TransferRequest.DECLINED, TransferRequest.CANCELLED, TransferRequest.EXPIRED)
+
+
+def _newest(session_id) -> TransferRequest | None:
+    return (TransferRequest.objects.filter(session_id=session_id).select_related("session", "to_runner")
+            .order_by("-created_at").first())
+
+
+def newest_was_not_made(session_id) -> bool:
+    status = (TransferRequest.objects.filter(session_id=session_id).order_by("-created_at")
+              .values_list("status", flat=True).first())
+    return status in _NOT_MADE
+
+
+def shown_in_chat(session: Session, user) -> dict | None:
+    """What the chat says about moving: that a move waits for this answer to end (and whether `user` may cancel it),
+    or that the last one asked for was not made, and why, until a person writes again. None otherwise."""
+    req = _newest(session.pk)
+    if req is None:
+        return None
+    to = req.to_runner.name
+    if req.status == TransferRequest.AFTER_TURN:
+        return {"state": "waiting", "text": f"This conversation moves to {to} when this answer is finished.",
+                "request_id": req.pk, "can_cancel": may_cancel(user, req)}
+    if req.status not in _NOT_MADE or person_wrote.wrote_since(session, req.decided_at):
+        return None
+    why = f": {req.note}" if req.note else ""
+    return {"state": "not_moved", "text": f"This conversation was not moved to {to}{why}.",
+            "request_id": req.pk, "can_cancel": False}
+
+
+def ring(session_id) -> None:
+    """Tell open chats to read `shown_in_chat` again."""
+    from apps.realtime.groups import publish, session_group  # noqa: PLC0415 — only this doorbell needs it
+
+    transaction.on_commit(lambda: publish(session_group(session_id), {"type": "session.move"}))
+
+
+@receiver(transfer_request_changed, dispatch_uid="canopy_sessions_move_in_chat")
+def _ring_chat(sender, request, **kwargs) -> None:
+    ring(request.session_id)
 
 
 def _close(req: TransferRequest, user, status: str, note: str):
     if _expire_if_stale(req):
         raise ValueError("this request already expired")
-    if req.status not in TransferRequest.OPEN:
-        raise ValueError(f"this request is already {req.status}")
-    req.status, req.decided_by, req.decided_at, req.note = status, user, timezone.now(), note[:300]
-    req.save(update_fields=["status", "decided_by", "decided_at", "note"])
-    _fire(req)
+    with transaction.atomic():
+        # A kept move may be under way on the clock: what it became counts, not what was read.
+        now = TransferRequest.objects.select_for_update().values_list("status", flat=True).get(pk=req.pk)
+        if now not in TransferRequest.OPEN:
+            raise ValueError(f"this request is already {now}")
+        req.status, req.decided_by, req.decided_at, req.note = status, user, timezone.now(), note[:300]
+        req.save(update_fields=["status", "decided_by", "decided_at", "note"])
+        _fire(req)
     return req

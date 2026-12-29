@@ -868,8 +868,20 @@ class SessionAudienceOut(Schema):
     count: int = Field(description="How many people in the workspace can read it.")
 
 
+class SessionMoveOut(Schema):
+    """What the chat says about moving it to another machine (`transfer_requests.shown_in_chat`)."""
+
+    # `waiting`: made when the running turn ends. `not_moved`: the last one asked for was not made; `text` says why.
+    state: Literal["waiting", "not_moved"]
+    text: str
+    # For `cancel_transfer_request`, when `can_cancel`.
+    request_id: uuid.UUID
+    can_cancel: bool
+
+
 class SessionDetailOut(SessionOut):
     messages: list[MessageOut]
+    move: SessionMoveOut | None = None
     # A fault the fleet owns on this session, for the caller (`feed.move_of`'s `delayed`,
     # the same fact the list row's `attention.delayed` and the /ide marker show), or null.
     # The session page links its investigation from here.

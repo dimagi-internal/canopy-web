@@ -21,6 +21,8 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
+from apps.common import redact
+
 from .models import (
     Runner,
     RunnerDrill,
@@ -463,8 +465,9 @@ def report_drill(drill: RunnerDrill, *, outcome: str, summary: str,
     if outcome not in (RunnerDrill.OUTCOME_PASS, RunnerDrill.OUTCOME_WARN, RunnerDrill.OUTCOME_FAIL):
         raise ValueError(f"outcome must be pass|warn|fail, got {outcome!r}")
     drill.outcome = outcome
-    drill.summary = summary
-    drill.checks = checks or []
+    # A check repeats what a program said, and that can hold a password.
+    drill.summary = redact.redact_text(summary)[0]
+    drill.checks = redact.redact_turn("", checks or [])[1]
     drill.finished_at = timezone.now()
     drill.save(update_fields=["outcome", "summary", "checks", "finished_at"])
     if drill.turn_id:

@@ -1098,7 +1098,7 @@ CAPPED_SESSION_WINDOW = dt.timedelta(minutes=30)
 _OWN_CONVERSATION_ORIGINS = {Turn.ORIGIN_CANOPY_WEB_CHAT, Turn.ORIGIN_EMAIL, Turn.ORIGIN_SLACK}
 
 
-def _carried_on(turn: Turn) -> bool:
+def carried_on(turn: Turn) -> bool:
     """A move already took this run's work to another runner (`cap_pause`, a leave)."""
     from apps.canopy_sessions.models import SessionHandoff  # noqa: PLC0415 — canopy_sessions imports harness
 
@@ -1124,7 +1124,7 @@ def requeue_capped_session(turn: Turn, *, attempt: str, note: str = "") -> bool:
     session (`cap_pause`), so queueing the run too would do its work twice. Both lock the
     turn, so only one of them takes it."""
     Turn.objects.select_for_update().filter(pk=turn.pk).first()
-    if _carried_on(turn):
+    if carried_on(turn):
         return False
     runner = Runner.objects.filter(pk=turn.claimed_by_id).first()
     if (runner is None or not runner.paused or turn.status != Turn.DONE

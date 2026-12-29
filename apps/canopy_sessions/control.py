@@ -230,6 +230,10 @@ def stop_session(session: Session, *, by: str = "", user=None) -> str:
     The one stop a person makes: the session socket, REST/MCP (`POST /canopy-sessions/{id}/stop`),
     a contact's stop and Slack's all call this.
     """
+    from . import transfer_requests  # noqa: PLC0415 — cycle: transfer_requests imports this module
+
+    # First: the turn's end is what makes a kept move.
+    transfer_requests.stopped(session, user=user, by=by)
     route = ("turns" if cancel_session_turns(session, by=by)
              else "session" if interrupt_session(session, by=by) == "sent" else "")
     if route:

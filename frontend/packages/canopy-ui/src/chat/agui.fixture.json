@@ -612,6 +612,19 @@
   },
   {
     "canopy": {
+      "event": "session.move",
+      "data": {}
+    },
+    "agui": [
+      {
+        "type": "CUSTOM",
+        "name": "canopy.session.move",
+        "value": {}
+      }
+    ]
+  },
+  {
+    "canopy": {
       "event": "session.stop",
       "data": {
         "state": "failed"

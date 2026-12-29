@@ -141,9 +141,13 @@ def decline_transfer_request(request: HttpRequest, request_id: uuid.UUID, payloa
 
 @router.post("/transfer-requests/{request_id}/cancel", response=TransferRequestOut,
              summary="Withdraw a transfer request you made")
-@gate("self", kind="conversation")  # only whoever asked
+@gate("self", "session-acl", kind="conversation")  # whoever asked; a kept move also the person whose chat it is
 def cancel_transfer_request(request: HttpRequest, request_id: uuid.UUID):
-    req = _transfer_request_or_404(request, request_id)
+    """Whoever asked may withdraw it. A move kept until a turn ends (`after_turn`) may also be cancelled by the
+    person whose chat it is: `get_session`'s `move` gives its `request_id`."""
+    req = TransferRequest.objects.select_related("session", "to_runner").filter(pk=request_id).first()
+    if req is None or not transfer_requests.may_cancel(request.user, req):
+        req = _transfer_request_or_404(request, request_id)
     try:
         transfer_requests.cancel(req=req, user=request.user)
     except PermissionError as exc:

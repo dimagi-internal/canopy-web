@@ -16,7 +16,8 @@ own choice and rules (`runner_leave.candidates`, `runner_leave.pick`,
 * **a turn of it is queued** — a message, or the capped turn the box queued again
   (`harness.services.requeue_capped`): it runs on the target after the handoff;
 * **a run still at work just before the cap that ended at it** (`RECENT`; the conversation
-  ends in the CLI's API error or a usage-limit message, or the turn's note is one): the
+  ends in the CLI's API error or a usage-limit message, or the turn's note is one), once per
+  request and only while nobody has written since (`person_wrote`): the
   turn on the target carries on with that work, as that run's asker (`carry_on.as_run`),
   so the work actually runs.
 
@@ -51,7 +52,7 @@ from apps.harness import sensitivity
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, RunnerDrill, Turn
 
-from . import carry_on, lifecycle, placement, runner_leave, staleness, transcript_read, transfer_requests
+from . import carry_on, lifecycle, person_wrote, placement, runner_leave, staleness, transcript_read, transfer_requests
 from .models import Message, Session
 
 logger = logging.getLogger(__name__)
@@ -230,10 +231,33 @@ def _carry_on_after_the_reset(session: Session, cut: Turn) -> None:
 
 def _ended_near_the_pause(runner: Runner, session: Session, turn: Turn) -> bool:
     """Was `turn` still at work shortly before `runner`'s cap pause? A laptop's turn can read DONE as soon as its
-    session opens, so what the engine did last counts too."""
+    session opens, so what the engine did last counts too, but only while the conversation is still at that turn: a
+    chat's turn ends with its answer, and a person working on in the terminal is not the turn."""
+    since = runner.paused_at - RECENT
+    if max(t for t in (turn.claimed_at, turn.finished_at) if t is not None) >= since:
+        return True
     binding = getattr(session, "runner_binding", None)
-    times = (turn.claimed_at, turn.finished_at, binding.last_interacted_at if binding is not None else None)
-    return max(t for t in times if t is not None) >= runner.paused_at - RECENT
+    return (turn.chat_session_id != session.pk and binding is not None and binding.last_interacted_at is not None
+            and binding.last_interacted_at >= since and _last_asked(session, turn) == ITS_OWN)
+
+
+ITS_OWN, SOMEONE_ELSES = "its own", "someone else's"
+
+
+def _last_asked(session: Session, turn: Turn) -> str:
+    """Whose is the last thing asked in the conversation: `turn`'s, or a line a person wrote after it? "" when the
+    transcript does not say."""
+    ours = {turn.pk, *turn.riders.values_list("pk", flat=True)}
+    asked = transcript_read._normalized_prompt(turn.prompt)
+    for m in session.messages.filter(role=Message.USER).order_by("-turn_index")[:200]:
+        at = person_wrote.written_at(m)
+        if m.source_turn_id in ours or (
+                m.source_turn_id is None and asked and transcript_read._normalized_prompt(m.plaintext) == asked
+                and at <= turn.claimed_at + RECENT):
+            return ITS_OWN
+        if m.typed and at > turn.claimed_at:
+            return SOMEONE_ELSES
+    return ""
 
 
 def capped_run(runner: Runner, session: Session) -> Turn | None:
@@ -251,7 +275,8 @@ def capped_run(runner: Runner, session: Session) -> Turn | None:
     if (turn is None or turn.claimed_by_id != runner.pk or turn.claimed_at is None
             or not _ended_near_the_pause(runner, session, turn)
             or turn.status not in (Turn.DONE, Turn.FAILED) or turn.job
-            or (turn.origin_ref or {}).get(carry_on.AFTER_CAP)
+            or carry_on.went_on_before(turn) or harness_services.carried_on(turn)
+            or person_wrote.wrote_since(session, turn.created_at) or _last_asked(session, turn) == SOMEONE_ELSES
             or (turn.initiator_user is not None and not turn.initiator_user.is_active)
             or harness_services.stop_asked(turn) or harness_services.capped_before(turn)
             or RunnerDrill.objects.filter(turn=turn).exists()

@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from apps.harness import provenance
 
-from . import ownership, placement, staleness, transcript_read
+from . import ownership, person_wrote, placement, staleness, transcript_read
 from .models import Message, Session
 
 #: How long after a person wrote in a session it still counts as theirs.
@@ -44,7 +44,14 @@ def _person_wrote_since(session: Session, since) -> bool:
     if turns.filter(staleness.person_turn_q(), created_at__gte=since).exists():
         return True
     # Typed straight into the terminal: no turn records it, and a turn's own prompt is no such line.
-    typed = list(session.messages.filter(role=Message.USER, typed=True, created_at__gte=since).only("plaintext"))
+    # An old line can arrive now (a laptop back online, a history shipped late), so its own time decides.
+    typed = [m for m in session.messages.filter(role=Message.USER, typed=True, created_at__gte=since)
+             .only("plaintext", "content", "created_at") if person_wrote.written_at(m) >= since]
+    binding = getattr(session, "runner_binding", None)
+    if (binding is not None and binding.last_interacted_at is not None and binding.last_interacted_at < since
+            and binding.reported_at is not None):
+        # Its box has reported since the line came in, and says nothing happened there lately.
+        typed = [m for m in typed if m.created_at >= binding.reported_at]
     if not typed:
         return False
     asked = {transcript_read._normalized_prompt(p) for p in turns.values_list("prompt", flat=True)}

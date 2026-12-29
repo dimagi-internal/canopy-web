@@ -106,7 +106,7 @@ def test_an_admin_closes_an_idle_session_but_not_one_in_use(box):
     admin = _as(box["admin"])
 
     assert admin.post(_url(box, f"{idle.pk}/close")).json() == {
-        "ok": True, "closing": False, "reason": ""}
+        "ok": True, "closing": False, "reason": "", "detail": ""}
     idle.refresh_from_db()
     assert idle.status == Session.ARCHIVED
 

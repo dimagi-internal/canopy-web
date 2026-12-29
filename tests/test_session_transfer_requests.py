@@ -17,6 +17,7 @@ from django.utils import timezone
 from apps.agents.models import Agent, AgentAdmin
 from apps.canopy_sessions import transfer_requests
 from apps.canopy_sessions.models import RunnerBinding, Session, SessionParticipant, TransferRequest
+from apps.harness import initiator, services
 from apps.harness.models import Runner, RunnerAdmin, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _as
@@ -265,3 +266,98 @@ def test_a_move_onto_someone_elses_box_still_waits_for_their_yes(agents_chat):
     Runner.objects.filter(pk=w["st_box"].pk).update(owner=w["st"])
     body = _ask(w["login"], w["session"], "sarveshtewari-mbp-cdp").json()
     assert body["status"] == "pending" and body["approvers"]
+
+
+# --- Stop, cancelling, and saying so in the chat -----------------------------------------
+
+def _move(w, who="jj"):
+    return _as(w[who]).get(f"/api/canopy-sessions/{w['session'].pk}").json()["move"]
+
+
+@pytest.fixture
+def kept(agents_chat):
+    req = _ask(agents_chat["login"], agents_chat["session"], "sarveshtewari-mbp-cdp").json()["request_id"]
+    return {**agents_chat, "req": req}
+
+
+def _write(w):
+    services.enqueue_turn(session=w["session"], origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="ok then",
+                          idempotency_key="later", enqueued_by=w["jj"],
+                          initiator=initiator.for_user(w["jj"], via="chat", assurance="session"))
+
+
+def test_stop_drops_the_kept_move_and_the_chat_says_so(kept, django_capture_on_commit_callbacks):
+    w = kept
+    waiting = _move(w)
+    assert waiting["state"] == "waiting" and "sarveshtewari-mbp-cdp" in waiting["text"]
+    with django_capture_on_commit_callbacks(execute=True):
+        assert _as(w["jj"]).post(f"/api/canopy-sessions/{w['session'].pk}/stop").json()["cancelled"]
+        _end(w["turn"])
+    transfer_requests.tick()
+    assert _bound_to(w["session"]) == "jj-mbp-cdp"
+    assert TransferRequest.objects.get(pk=w["req"]).status == "cancelled"
+    said = _move(w)
+    assert said["state"] == "not_moved" and "stopped by" in said["text"] and not said["can_cancel"]
+    _write(w)
+    assert _move(w) is None      # said until a person writes again
+
+
+def test_the_person_whose_chat_it_is_may_cancel_the_agents_kept_move(kept):
+    w = kept
+    assert _move(w)["can_cancel"] and _move(w)["request_id"] == w["req"]
+    r = _as(w["jj"]).post(f"/api/canopy-sessions/transfer-requests/{w['req']}/cancel")
+    assert r.status_code == 200, r.content
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    assert transfer_requests.tick() == 0 and _bound_to(w["session"]) == "jj-mbp-cdp"
+    assert "cancelled by" in _move(w)["text"]
+
+
+@pytest.mark.parametrize("case", ["editor", "bystander", "deleted", "pending"])
+def test_nobody_else_may_and_only_a_kept_one(kept, case):
+    w = kept
+    as_ = w["jj"]
+    if case == "editor":
+        SessionParticipant.objects.get_or_create(session=w["session"], user=w["bystander"],
+                                                 defaults={"role": SessionParticipant.EDITOR})
+        as_ = w["bystander"]
+        assert not _move(w, "bystander")["can_cancel"]
+    elif case == "bystander":
+        as_ = w["bystander"]
+    elif case == "deleted":
+        Session.objects.filter(pk=w["session"].pk).update(content_deleted_at=timezone.now())
+    else:
+        TransferRequest.objects.filter(pk=w["req"]).update(status="pending")
+    r = _as(as_).post(f"/api/canopy-sessions/transfer-requests/{w['req']}/cancel")
+    assert r.status_code in (403, 404), r.content
+    assert TransferRequest.objects.get(pk=w["req"]).status in ("after_turn", "pending")
+
+
+@pytest.mark.parametrize("case", ["right_lost", "expired", "broke"])
+def test_a_kept_move_that_is_not_made_says_why_in_the_chat(kept, case, monkeypatch):
+    w = kept
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    if case == "right_lost":
+        Runner.objects.filter(pk=w["st_box"].pk).update(owner=w["st"])
+    elif case == "expired":
+        TransferRequest.objects.filter(pk=w["req"]).update(created_at=timezone.now() - timedelta(hours=25))
+    else:
+        monkeypatch.setattr(transfer_requests, "_transfer", mock.Mock(side_effect=TypeError("secret detail")))
+    transfer_requests.tick()
+    said = _move(w)
+    assert said["state"] == "not_moved" and "secret detail" not in said["text"]
+    assert {"right_lost": "administrator", "expired": "did not end", "broke": "ask for the move again"}[case] in said["text"]
+
+
+def test_open_chats_are_told_to_look(kept, monkeypatch, django_capture_on_commit_callbacks):
+    sent = []
+    monkeypatch.setattr("apps.realtime.groups.publish", lambda group, message: sent.append(message))
+    with django_capture_on_commit_callbacks(execute=True):
+        _as(kept["jj"]).post(f"/api/canopy-sessions/{kept['session'].pk}/stop")
+    assert {"type": "session.move"} in sent
+
+
+def test_slack_says_who_stopped_it_too(kept):
+    from apps.slack.relay import transfer_request_text
+
+    transfer_requests.stopped(kept["session"], user=kept["jj"], by="Jo")
+    assert "stopped by Jo" in transfer_request_text(TransferRequest.objects.get(pk=kept["req"]))

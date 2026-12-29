@@ -673,13 +673,14 @@ def delete_session_content(request: HttpRequest, session_id: uuid.UUID):
 def stop_session_turn(request: HttpRequest, session_id: uuid.UUID):
     """Stop whatever this session is doing — the same stop as the web UI's button.
     Returns `cancelled` (an open turn was cancelled), `interrupted` (no turn was
-    open, so the session's runner was asked to interrupt the agent) and `route`."""
+    open, so the session's runner was asked to interrupt the agent) and `route`. A move kept
+    until this turn ends (`transfer`, `after_turn`) is dropped too."""
     # Cancelling turns alone is not a stop: an agent/project turn is already DONE
     # once its prompt is delivered, so there may be nothing to cancel while the
     # agent works on. control.stop_session is the one stop the websocket uses too:
     # turns first, then the session interrupt.
     session = _session_or_404(request, session_id, write=True)
-    route = control.stop_session(session, by=control.person_name(request.user))
+    route = control.stop_session(session, by=control.person_name(request.user), user=request.user)
     return {"cancelled": route == "turns", "interrupted": route == "session", "route": route}
 
 

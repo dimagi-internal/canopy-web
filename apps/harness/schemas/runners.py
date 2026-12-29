@@ -62,6 +62,8 @@ class RunnerOpenSessionCloseOut(Schema):
     ok: bool
     closing: bool = False
     reason: str = ""
+    # Why, in words, when an agent was refused (`reason: "in_use"`).
+    detail: str = ""
 
 
 class RunnerIn(Schema):

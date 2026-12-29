@@ -260,7 +260,10 @@ def _resumable(session, turn: Turn) -> bool:
     parent is told and starts it again (`child_failed`): neither is resumed here."""
     from apps.harness import turn_status  # noqa: PLC0415 — turn_status reaches harness services, which import this app
 
-    return (turn_status.cut_off(turn) or turn_status.capped(turn)) and may_carry_on_here(session, turn)
+    from . import carry_on  # noqa: PLC0415 — carry_on reaches harness services, which import this app
+
+    return ((turn_status.cut_off(turn) or turn_status.capped(turn)) and not carry_on.went_on_before(turn)
+            and may_carry_on_here(session, turn))
 
 
 def may_carry_on_here(session, turn: Turn) -> bool:

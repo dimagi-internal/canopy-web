@@ -18665,6 +18665,8 @@ export interface paths {
          *     already move it off, `access.may_move`). Refuses one in use — a turn running, a
          *     question waiting, or mid-transfer (`reason: "in_use:<open reason>"`) — since that
          *     would end somebody's live conversation. `not_open` when it is not open here.
+         *     For an AGENT also one a person wrote in lately (`reason: "in_use"`, `detail` says why), unless it passes
+         *     `even_if_in_use`, as on the session's own `/close`.
          *     A cloud session's close is an archive, which `/unarchive` undoes.
          */
         readonly post: operations["close_runner_session"];
@@ -23152,7 +23154,8 @@ export interface paths {
          * Stop this session: cancel its open turns, or interrupt its agent
          * @description Stop whatever this session is doing — the same stop as the web UI's button.
          *     Returns `cancelled` (an open turn was cancelled), `interrupted` (no turn was
-         *     open, so the session's runner was asked to interrupt the agent) and `route`.
+         *     open, so the session's runner was asked to interrupt the agent) and `route`. A move kept
+         *     until this turn ends (`transfer`, `after_turn`) is dropped too.
          */
         readonly post: operations["stop_session_turn"];
         readonly delete?: never;
@@ -23598,7 +23601,11 @@ export interface paths {
         };
         readonly get?: never;
         readonly put?: never;
-        /** Withdraw a transfer request you made */
+        /**
+         * Withdraw a transfer request you made
+         * @description Whoever asked may withdraw it. A move kept until a turn ends (`after_turn`) may also be cancelled by the
+         *     person whose chat it is: `get_session`'s `move` gives its `request_id`.
+         */
         readonly post: operations["cancel_transfer_request"];
         readonly delete?: never;
         readonly options?: never;
@@ -60784,6 +60791,11 @@ export interface components {
              * @default
              */
             readonly reason: string;
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
         };
         /**
          * RunnerEnrollmentOut
@@ -69124,6 +69136,7 @@ export interface components {
             readonly slack?: components["schemas"]["SlackBindingOut"] | null;
             /** Messages */
             readonly messages: readonly components["schemas"]["MessageOut"][];
+            readonly move?: components["schemas"]["SessionMoveOut"] | null;
             readonly delayed?: components["schemas"]["SessionDelayOut"] | null;
             /** Menu */
             readonly menu?: {
@@ -69171,6 +69184,26 @@ export interface components {
             /** Oldest Loaded Turn Index */
             readonly oldest_loaded_turn_index?: number | null;
             readonly sealed_key?: components["schemas"]["SealedKeyOut"] | null;
+        };
+        /**
+         * SessionMoveOut
+         * @description What the chat says about moving it to another machine (`transfer_requests.shown_in_chat`).
+         */
+        readonly SessionMoveOut: {
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "waiting" | "not_moved";
+            /** Text */
+            readonly text: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            readonly request_id: string;
+            /** Can Cancel */
+            readonly can_cancel: boolean;
         };
         /**
          * CarriedApprovalOut
@@ -102705,7 +102738,9 @@ export interface operations {
     };
     readonly close_runner_session: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly even_if_in_use?: boolean;
+            };
             readonly header?: never;
             readonly path: {
                 readonly runner_id: string;

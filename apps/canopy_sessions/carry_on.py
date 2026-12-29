@@ -48,6 +48,10 @@ CAPPED_BRIEF = (
     "Automatic message from canopy: your last run stopped part way because this computer had reached "
     "its Claude usage limit, and nobody asked for it to stop. The limit has passed. Carry on with the "
     "work and finish it.\n\n" + CHECK_FIRST)
+#: What a session moved with a cut run is told when somebody wrote before that run could go on.
+WITHDRAWN_BRIEF = (
+    "Your last run was cut off by a Claude usage limit, and a person has written here since: their message, not that "
+    "run, says what happens next. Do not carry on with it unless they ask. Say briefly how far it got, and wait.")
 #: The CLI writes a step cut off by a stop as if a person had refused it (`REFUSED`): said here, or
 #: the agent takes the move for a no.
 NOT_A_REFUSAL = (
@@ -153,6 +157,20 @@ def request_of(turn: Turn | None) -> str:
             return "" if ref.get("transfer_from") else (turn.prompt or "").strip()[:MAX_REQUEST]
         turn = Turn.objects.filter(pk=ref[harness_services.CONTINUES]).first()
     return ""
+
+
+def went_on_before(turn: Turn | None) -> bool:
+    """Was `turn`, or a run it carries on from, already a second start of work that was cut off (after the usage limit,
+    or after a fault)? One cut request is carried on once, on whatever machine."""
+    seen = set()
+    while turn is not None and turn.pk not in seen:
+        seen.add(turn.pk)
+        ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+        if ref.get(AFTER_CAP) or ref.get("fault_retry") == "resumed":   # `faults.RETRIED`, which imports this module
+            return True
+        before = ref.get(harness_services.CONTINUES)
+        turn = Turn.objects.filter(pk=before).first() if before else None
+    return False
 
 
 def as_run(turn: Turn) -> tuple[dict, dict]:

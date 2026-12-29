@@ -548,6 +548,11 @@ def project(frame: dict, *, thread_id: str, run_id: str = "") -> list[E.BaseEven
     if event == "session.join_requests":
         return [_custom(event, data)]
 
+    # A move of this conversation was kept, dropped or not made: the page reads the session's `move`
+    # again. No AG-UI spelling, so CUSTOM; dropped here, it would show only on a reload.
+    if event == "session.move":
+        return [_custom(event, data)]
+
     # The reply the agent is writing, whole so far (`chat.live_text`). Not AG-UI's text
     # message stream: that is append-only deltas under one id, and this is a snapshot a
     # watcher can join late and that the stored reply replaces. So it rides CUSTOM; dropped

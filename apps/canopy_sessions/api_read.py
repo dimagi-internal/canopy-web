@@ -37,6 +37,7 @@ from . import (
     status_feed,
     transcript_ingest,
     transcript_read,
+    transfer_requests,
 )
 from . import join_requests, seen
 from .schemas import (
@@ -410,6 +411,7 @@ def _session_detail(request: HttpRequest, session_id: uuid.UUID, *, full: bool, 
     data["subagents"] = [] if brain_only else serializers.session_subagents(session)
     data["turn_status"] = None if brain_only else status_feed.status_for_session(session)
     data["delayed"] = None if brain_only else feed.move_of(feed.facts_for(session, request.user)).get("delayed")
+    data["move"] = None if brain_only else transfer_requests.shown_in_chat(session, request.user)
     data["my_role"] = access.role_for(request.user, session, brain=True)
     data["can_add_people"] = access.can_add_people(request.user, session)
     data["audience"] = audience.summary(session, request.user)

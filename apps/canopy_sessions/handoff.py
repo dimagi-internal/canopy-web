@@ -55,7 +55,7 @@ from apps.harness import initiator as who
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
-from . import authorship, carry_on, lifecycle, services, transcript_ingest
+from . import authorship, carry_on, lifecycle, person_wrote, services, transcript_ingest
 from .models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff, TransferRequest
 
 logger = logging.getLogger(__name__)
@@ -743,10 +743,15 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
             )[0]
 
         turn = None
+        after_cap = (h.initiator or {}).get("via") == "cap_pause"
+        if h.carry_on and after_cap and person_wrote.wrote_since(session, h.created_at):
+            h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF
         if h.carry_on and h.carries_on_from_id:
             # The work goes on as the run it was cut from: its asker, never the person
             # who is replacing the machine.
             extra, asker = carry_on.as_run(h.carries_on_from)
+            if after_cap:
+                extra[carry_on.AFTER_CAP] = True   # cut again on the target, it is its person's move
             turn = enqueue("", {**origin_ref, **extra}, **asker)
             if turn.status in Turn.TERMINAL:
                 # Whoever it was for may no longer have the agent work for them: the
@@ -767,6 +772,34 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                                        turn_id__isnull=True).update(turn_id=turn.id)
         services._merge_metadata(session, {"requested_runner_id": str(target.id)})
     return h
+
+
+def report_instead(turn: Turn) -> bool:
+    """`turn` waits to carry on in a moved session, and somebody has written since: have it bring the work over and
+    report, without carrying on. False when it is no such turn, or it has started."""
+    with transaction.atomic():
+        h = (SessionHandoff.objects.select_for_update(of=("self",)).select_related("source_runner", "target_runner", "session")
+             .filter(turn=turn, carry_on=True).first())
+        if h is None:
+            return False
+        h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF
+
+        def prompt(resumed: bool) -> str:
+            return build_prompt(h, source_name=(turn.origin_ref or {}).get("transfer_from") or "an unknown runner",
+                                target_name=h.target_runner.name if h.target_runner else "this machine",
+                                resumed=resumed, initiator=who.Initiator(
+                                    turn.initiator_kind or who.UNKNOWN, turn.initiator_via or "transfer",
+                                    turn.initiator_assurance, user=turn.initiator_user,
+                                    contact=turn.initiator_contact, agent_slug=turn.initiator_agent))
+
+        ref = dict(turn.origin_ref or {})
+        if h.resume_planned and isinstance(ref.get("handoff"), dict):
+            ref["handoff"] = {**ref["handoff"], "cold_prompt": prompt(False)}
+        if not Turn.objects.filter(pk=turn.pk, status=Turn.QUEUED).update(
+                prompt=prompt(bool(h.resume_planned)), origin_ref=ref):
+            return False
+        h.save(update_fields=["carry_on", "brief"])
+        return True
 
 
 # ---- a quiet move: parked until someone writes ------------------------------

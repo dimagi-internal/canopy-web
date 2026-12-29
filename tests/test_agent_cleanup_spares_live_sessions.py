@@ -7,8 +7,8 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.canopy_sessions.models import Message, Session, SessionParticipant
-from apps.harness.models import Turn
+from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionParticipant
+from apps.harness.models import RunnerAdmin, Turn
 from tests.fixtures.accounts import logged_in as _as
 from tests.token_helpers import pat_client
 
@@ -84,3 +84,36 @@ def test_an_agent_may_close_the_session_it_speaks_from(w):
 def test_a_person_is_never_refused(w):
     s = _chat(w, status=Turn.RUNNING)
     assert _as(w["jj"]).post(f"/api/canopy-sessions/{s.pk}/archive").status_code == 200
+
+
+@pytest.mark.parametrize("known", ["its_record", "its_box"])
+def test_a_line_typed_days_ago_and_uploaded_today_is_not_somebody_writing_now(w, known):
+    s = _chat(w, ago=timedelta(days=4))
+    days_ago = timezone.now() - timedelta(days=3)
+    Message.objects.create(session=s, role=Message.USER, plaintext="one more thing", typed=True, turn_index=5,
+                           content={"record": {"at": days_ago.isoformat()} if known == "its_record" else {}})
+    if known == "its_box":
+        RunnerBinding.objects.create(session=s, runner=w["box"], last_interacted_at=days_ago, reported_at=timezone.now())
+    assert pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{s.pk}/archive").status_code == 200
+
+
+def test_a_line_newer_than_its_boxs_last_report_still_counts(w):
+    s = _chat(w, ago=timedelta(days=4))
+    RunnerBinding.objects.create(session=s, runner=w["box"], last_interacted_at=timezone.now() - timedelta(days=3),
+                                 reported_at=timezone.now() - timedelta(seconds=5))
+    Message.objects.create(session=s, role=Message.USER, plaintext="back again", typed=True, turn_index=5,
+                           content={"record": {"at": "not a time"}})
+    assert pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{s.pk}/archive").status_code == 409
+
+
+def test_closing_it_by_its_machine_is_no_way_round(w):
+    s = _chat(w)
+    RunnerAdmin.objects.create(runner=w["box"], user=w["ada_login"], granted_by=w["jj"])
+    RunnerBinding.objects.create(session=s, runner=w["box"], session_key="k", live_seen_at=timezone.now(),
+                                 reported_at=timezone.now(), last_interacted_at=timezone.now())
+    url = f"/api/harness/runners/{w['box'].pk}/sessions/{s.pk}/close"
+    body = pat_client(w["ada_login"]).post(url).json()
+    assert body["ok"] is False and body["reason"] == "in_use" and "even_if_in_use" in body["detail"]
+    assert pat_client(w["ada_login"]).post(url + "?even_if_in_use=true").json()["ok"]
+    RunnerBinding.objects.filter(session=s).update(close_requested=False)
+    assert _as(w["jj"]).post(url).json()["ok"]
