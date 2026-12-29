@@ -32,6 +32,7 @@ import {
 import { ChatSessionMenu } from '@/components/chat/ChatSessionMenu'
 import { ParentSessionLink } from '@/components/chat/ParentSessionLink'
 import { OpenInSlackButton } from '@/components/chat/OpenInSlackButton'
+import { SlackReplyNote } from '@/components/chat/SlackReplyNote'
 import { SlackThreadChip } from '@/components/chat/SlackThreadChip'
 import { MessageContextMenu } from '@/components/chat/MessageContextMenu'
 import { useSessionMemory } from '@/components/chat/SessionMemoryToggles'
@@ -176,7 +177,7 @@ function ChatPageInner({
     // A socket send with no receipt is resent here, under the same client_id,
     // so it cannot become a second turn (see canopy-ui's sendChat).
     resendOverHttp: useCallback(
-      (text: string, clientId: string) => sendMessage(id, text, clientId).catch((err: unknown) => {
+      (text: string, clientId: string, signal: AbortSignal) => sendMessage(id, text, clientId, undefined, false, signal).catch((err: unknown) => {
         if (err instanceof ApiError) onRefused(err.code, text)
         throw err
       }),
@@ -655,6 +656,7 @@ function ChatPageInner({
           }}
           onStop={socket.stopChat}
           onUnqueue={socket.unqueueChat}
+          onTakeBack={socket.takeBackChat}
           awaitingReply={socket.awaitingReply}
           pendingAnswer={answeredResuming}
           attachments={attachments}
@@ -742,6 +744,7 @@ function ChatPageInner({
           }
         />
       </div>
+      {meta?.slack && !callers && <SlackReplyNote thread={meta.slack} className="shrink-0 px-4 pb-2" />}
     </div>
   )
 }

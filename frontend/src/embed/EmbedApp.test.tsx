@@ -6,7 +6,10 @@ import { EmbedApp } from './EmbedApp'
 
 /** The real socket hook, with its options kept so a test can deliver a canopy frame
  *  (`onUnknownEvent`) as the conversation's socket would. */
-let socketOpts: { onUnknownEvent?: (f: { event: string; data?: unknown }) => void } = {}
+let socketOpts: {
+  onUnknownEvent?: (f: { event: string; data?: unknown }) => void
+  resendOverHttp?: (text: string, clientId: string) => Promise<unknown>
+} = {}
 vi.mock('canopy-ui/chat', async (orig) => {
   const real = await orig<typeof import('canopy-ui/chat')>()
   return {
@@ -720,6 +723,14 @@ describe('feedback while the agent works', () => {
     await say('what changed in this skill?')
     await waitFor(() => expect(created()).toBeDefined())
   }
+
+  it('has a way to send again what a dropped connection swallowed, under its own id', async () => {
+    await startChatting()
+    await socketOpts.resendOverHttp!('still there?', 'c-1')
+    const sent = calls.at(-1)!
+    expect(sent.url).toContain('/api/canopy-sessions/sess-1/send')
+    expect(JSON.parse(String(sent.init?.body))).toEqual({ text: 'still there?', client_id: 'c-1' })
+  })
 
   it('shows the question you just asked, instead of an empty panel', async () => {
     await startChatting()
