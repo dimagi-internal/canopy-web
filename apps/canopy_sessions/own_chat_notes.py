@@ -226,7 +226,7 @@ def _pair_refusal(source: Session, target: Session, person) -> str:
 #: Default_Ignorable_Code_Point (DerivedCoreProperties.txt), then the characters it does not list that are blank by design:
 #: the empty braille cell, the null notehead, two hieroglyph blanks and the Khitan filler.
 _BLANK_RANGES = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x3164, 0x3164),
-                 (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0xE0000, 0xE0FFF),
+                 (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0xFFFC, 0xFFFC), (0xE0000, 0xE0FFF),
                  (0x2800, 0x2800), (0x1D159, 0x1D159), (0x13441, 0x13442), (0x16FE4, 0x16FE4))
 _LINE_ENDS = re.compile("\r\n|[\r\x85\u2028\u2029]")
 

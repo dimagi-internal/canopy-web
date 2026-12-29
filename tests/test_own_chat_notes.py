@@ -341,7 +341,7 @@ IGNORABLE = [0xAD, 0x34F, 0x61C, 0x115F, 0x1160, 0x17B4, 0x17B5, *range(0x180B, 
 
 
 def test_characters_that_draw_as_nothing_are_taken_out(w):
-    for c in (*IGNORABLE, 0x2800):
+    for c in (*IGNORABLE, 0x2800, 0xFFFC):
         assert own_chat_notes._plain(f"a{chr(c)}b") == "ab", hex(c)
     for c in ("\u2028", "\u2029", "\r\n", "\r"):
         assert own_chat_notes._plain(f"a{c}b") == "a\nb"
