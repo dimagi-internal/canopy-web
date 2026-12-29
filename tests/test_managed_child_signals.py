@@ -274,7 +274,18 @@ def test_a_newer_update_replaces_the_ones_its_parent_has_not_read(w):
     now = {t.pk: t.status for t in Turn.objects.filter(chat_session=w["parent"])}
     assert [now[t.pk] for t in (first, others, blocked, second, last)] == [
         Turn.CANCELLED, Turn.QUEUED, Turn.QUEUED, Turn.CANCELLED, Turn.QUEUED]
-    assert all("replaces 1 earlier interim update(s)" in t.prompt for t in (second, last))
+    assert "replaces 1 earlier interim update(s)" in second.prompt
+    assert "replaces 2 earlier interim update(s)" in last.prompt  # the one it withdrew had itself replaced one
+
+
+def test_a_report_reads_the_ones_recorded_since_its_child_was_loaded(w):
+    """Two reports sent at the same moment each hold the child as it was before the other."""
+    child = _managed_child(w)
+    stale = Session.objects.get(pk=child.pk)
+    first = lineage_api.report_back(child, asker=w["jj"], summary="one of two", kind="progress")
+    final = lineage_api.report_back(stale, asker=w["jj"], summary="both done", kind="final")
+    first.refresh_from_db()
+    assert first.status == Turn.CANCELLED and "replaces 1 earlier interim update(s)" in final.prompt
 
 
 def test_messages_to_siblings_are_named_when_the_child_goes_quiet(w, django_capture_on_commit_callbacks):

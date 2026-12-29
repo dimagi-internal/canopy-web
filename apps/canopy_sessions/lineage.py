@@ -79,17 +79,20 @@ def link(child: Session, parent: Session, *, relation: str, claude_session: str 
 
 
 def record_report(child: Session, *, kind: str, final: bool, by=None, turn=None, agent_slug: str = "",
-                  relayed: bool = False, still_blocked: bool = False) -> None:
+                  relayed: bool = False, still_blocked: bool = False, replaces: int = 0) -> None:
     """Keep on `child` that its parent has heard from it. A final one stamps
     `Session.reported_back_at`, which tells the reaper the work is done; a blocked one stamps
     `Session.blocked_at` (`blocked.py`), which a decision or a final one clears. `still_blocked`:
-    words that came after a blocked report nobody has answered, so the wait goes on."""
+    words that came after a blocked report nobody has answered, so the wait goes on. `replaces`: the
+    unread interim updates it stands for (`child_signals.updates_in`)."""
     entry = {"at": time.time(), "by": getattr(by, "pk", None), "final": bool(final), "kind": kind,
              "turn": str(turn.pk) if turn is not None else ""}
     if agent_slug:
         entry["agent"] = agent_slug
     if relayed:
         entry["relayed"] = True
+    if replaces:
+        entry["replaces"] = replaces
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=child.pk)
         meta = dict(locked.metadata or {})

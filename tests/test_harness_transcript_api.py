@@ -23,6 +23,7 @@ from tests.fixtures.accounts import (
     canopy_of_owner,
     owner_signs_up,
     stranger_signs_up,
+    user_at,
 )
 from tests.fixtures.agents import echo_in_workspace
 from tests.fixtures.built_once import built_once
@@ -302,6 +303,14 @@ def test_messages_names_the_session_of_a_turn_with_no_transcript(owner_client, w
     body = owner_client.get(f"/api/harness/turns/{turn.pk}/messages").json()
     assert body["messages"] == []
     assert str(session.pk) in body["note"]
+
+
+def test_the_note_does_not_name_a_session_the_reader_cannot_open(workspace, agent, owner):
+    """An agent followed the note to a session that answered it 404."""
+    session = Session.objects.create(workspace=workspace, agent=agent, created_by=owner)
+    turn = Turn.objects.create(chat_session=session, prompt="hi")
+    note = ledger.no_messages_note(turn, user_at("someone.else@dimagi.com"))
+    assert str(session.pk) not in note and "not open to you" in note
 
 
 def test_messages_is_cut_short_and_says_so(owner_client, agent):

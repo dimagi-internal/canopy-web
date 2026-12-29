@@ -433,6 +433,13 @@ def unread_updates(child: Session):
     return _waiting_in_parent(child, Q(pk__in=sent))
 
 
+def updates_in(child: Session, turns) -> int:
+    """How many interim updates `turns` (`unread_updates`) stand for: each one, and those it replaced itself."""
+    replaced = {r.get("turn"): r.get("replaces") or 0
+                for r in (child.metadata or {}).get(lineage.REPORTS_KEY) or []}
+    return sum(1 + replaced.get(str(turn.pk), 0) for turn in turns)
+
+
 def withdraw_updates(turns) -> int:
     """`turns` (`unread_updates`) were overtaken by the same child's later update or final report: the parent hears where it stands once.
     A decision or a block it reported is never among them."""

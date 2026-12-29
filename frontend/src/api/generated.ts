@@ -20627,7 +20627,7 @@ export interface paths {
          * @description The turn's retained transcript parsed into messages (user, assistant,
          *     tool use, tool result), with secrets scrubbed. Bounded: `truncated` is true
          *     when the view stopped early. Empty for a turn that kept no transcript:
-         *     `note` then says so, and names the session to read instead if it has one.
+         *     `note` then says so, and names the session to read instead if you may open it.
          */
         readonly get: operations["read_turn_messages"];
         readonly put?: never;
