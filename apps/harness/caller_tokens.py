@@ -257,7 +257,7 @@ def _works_for_its_manager(turn: Turn, asker) -> bool:
     """Whether `turn` runs in a `managed` child session and was asked by the agent managing
     it. Only then is a report the managing agent's to send; a person's own turn in the
     child would report in THEIR name, which takes their act-as-you permission."""
-    child = turn.chat_session or turn.canopy_session
+    child = turn.home_session
     if asker is None or child is None or not child.parent_session_id or child.owner_agent_id is None:
         return False
     return child.ownership == MANAGED and child.owner_agent.user_id == asker.pk

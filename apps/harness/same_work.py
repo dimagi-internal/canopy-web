@@ -106,7 +106,7 @@ def line_for(turn: Turn, reader=None) -> str:
     """The other open sessions on what `turn`'s session is about, as one line for its agent ("" for none). Only ones
     the person it answers to may read (the agent's own login when nobody asked), and `reader` when someone else reads
     the envelope. Not the conversation it came from, nor those it started: it hears of these as their parent."""
-    session = turn.chat_session or turn.canopy_session
+    session = turn.home_session
     if turn.capability or turn.initiator_contact_id or sensitivity.is_sensitive(turn):
         return ""
     asker = turn.initiator_user or (turn.acting_agent.user if turn.acting_agent is not None else None)
@@ -147,7 +147,7 @@ def _open_on(turn: Turn, subject: tuple[set[str], dict[str, str]], readers, *, o
     memos: list[dict] = [{} for _ in readers]
     out, seen = [], set()
     for row, (their_refs, their_tasks) in zip(rows, held, strict=True):
-        session = row.chat_session or row.canopy_session
+        session = row.home_session
         if session is not None and (session.pk in own or session.pk in seen):
             continue
         if children_of is not None and children_of.pk in (row.parent_session_id, session and session.parent_session_id):

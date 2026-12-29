@@ -383,14 +383,19 @@ def archive_session(session: Session, *, by: str = "", user=None) -> None:
 def unarchive_session(session: Session, *, user=None, reason: str = "unarchived") -> bool:
     """Bring an archived session back (the WRITTEN half of `state=active`; a
     runner session past the liveness window stays out until it is reported).
-    Returns whether anything changed."""
+    Returns whether anything changed. What a sweep decided of it is over (`reap_state`), so it reads as open again;
+    `reaped_at` stays, so the settle leaves it be until a turn has run in it (`housekeeping.candidates_q`)."""
     held = Session.HAND_ARCHIVED_KEY in (session.metadata or {})
     if session.content_deleted_at is not None or (session.status != Session.ARCHIVED and not held):
         return False
     session.status = Session.ACTIVE
     session.metadata = {k: v for k, v in (session.metadata or {}).items() if k != Session.HAND_ARCHIVED_KEY}
+    fields = ["status", "metadata", "updated_at"]
+    if session.reap_state in ("settled", "reaped"):   # ownership.SETTLED / REAPED: decided by closing it
+        session.reap_state = ""
+        fields.append("reap_state")
     with lifecycle.acting(by=user, reason=reason):
-        session.save(update_fields=["status", "metadata", "updated_at"])
+        session.save(update_fields=fields)
     return True
 
 

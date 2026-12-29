@@ -134,7 +134,7 @@ def reap(now=None, *, dry_run: bool = False, session_ids=None, ignore_ttl: bool 
     now = now or timezone.now()
     cutoff = now - orphan_ttl()
     rows = with_last_turn(transcript_read.with_activity(
-        Session.objects.filter(unparented_q(), reap_state="").exclude(Exists(_in_flight()))
+        Session.objects.filter(unparented_q(), staleness.worked_in_since_decided_q(), reap_state="").exclude(Exists(_in_flight()))
         .exclude(PullRequestWatch.live_in_session()).exclude(blocked.unanswered_q())))
     if not ignore_ttl:
         rows = rows.filter(Q(_activity__lt=cutoff) | reported_q())

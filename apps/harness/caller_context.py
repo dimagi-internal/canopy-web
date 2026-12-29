@@ -586,7 +586,7 @@ def _managed_child(turn) -> dict | None:
     born with (`ownership.adopt_from_turn`)."""
     from apps.canopy_sessions import ownership  # noqa: PLC0415 — harness ↛ canopy_sessions at import
 
-    session = getattr(turn, "chat_session", None) or getattr(turn, "canopy_session", None)
+    session = turn.home_session
     if (session or turn).ownership != MANAGED:
         return None
     parent_id = (session or turn).parent_session_id
@@ -608,7 +608,7 @@ def _managed_child(turn) -> dict | None:
 def _managed_children(turn) -> dict | None:
     from apps.canopy_sessions import child_signals  # noqa: PLC0415 — harness ↛ canopy_sessions at import
 
-    session = getattr(turn, "chat_session", None) or getattr(turn, "canopy_session", None)
+    session = turn.home_session
     if session is None:
         return None
     children = child_signals.children_of(session)
