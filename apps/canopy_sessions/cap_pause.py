@@ -52,7 +52,7 @@ from apps.harness import sensitivity
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, RunnerDrill, Turn
 
-from . import access, carry_on, lifecycle, person_wrote, placement, runner_leave, staleness, transcript_read, transfer_requests
+from . import carry_on, lifecycle, person_wrote, placement, runner_leave, staleness, transcript_read, transfer_requests
 from .models import Message, Session
 
 logger = logging.getLogger(__name__)
@@ -277,10 +277,7 @@ def capped_run(runner: Runner, session: Session) -> Turn | None:
             or turn.status not in (Turn.DONE, Turn.FAILED) or turn.job
             or carry_on.went_on_before(turn) or harness_services.carried_on(turn)
             or person_wrote.wrote_since(session, turn.created_at) or _last_asked(session, turn) == SOMEONE_ELSES
-            or (turn.initiator_user is not None and not turn.initiator_user.is_active)
-            # In a chat, somebody who may no longer write there has nothing more done there in their name.
-            or (turn.chat_session_id == session.pk and turn.initiator_user is not None
-                and not access.can_write(turn.initiator_user, session))
+            or not carry_on.still_theirs(session, turn)
             or harness_services.stop_asked(turn) or harness_services.capped_before(turn)
             or RunnerDrill.objects.filter(turn=turn).exists()
             or Turn.objects.filter(**{f"origin_ref__{harness_services.CONTINUES}": str(turn.pk)}).exists()):

@@ -745,9 +745,11 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
         turn = None
         after_cap = (h.initiator or {}).get("via") == "cap_pause"
         if h.carry_on and after_cap and (session.status == Session.ARCHIVED
-                                         or person_wrote.wrote_since(session, h.created_at)
+                                         or person_wrote.wrote_since(session, h.created_at, by_mail=True)
                                          or person_wrote.typed_since(session, h.created_at)):
             h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF
+        if h.carry_on and after_cap and h.carries_on_from_id and not carry_on.still_theirs(session, h.carries_on_from):
+            h.carry_on, h.brief = False, carry_on.NOT_ALLOWED_BRIEF
         if h.carry_on and h.carries_on_from_id:
             # The work goes on as the run it was cut from: its asker, never the person
             # who is replacing the machine.

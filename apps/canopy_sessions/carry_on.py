@@ -159,6 +159,18 @@ def request_of(turn: Turn | None) -> str:
     return ""
 
 
+def still_theirs(session, turn) -> bool:
+    """May work go on in the name of the person who asked for `turn`: they still have an account and, in a chat, may
+    write there. A turn canopy itself sent names whoever answers for it, who need not be in the chat."""
+    from . import access  # noqa: PLC0415 — access reaches the services stack
+
+    person = turn.initiator_user
+    if person is None:
+        return True
+    return person.is_active and (turn.initiator_kind != who.USER or turn.chat_session_id != session.pk
+                                 or access.can_write(person, session))
+
+
 def went_on_before(turn: Turn | None) -> bool:
     """Was `turn`, or a run it carries on from, already a second start of work that was cut off (after the usage limit,
     or after a fault)? One cut request is carried on once, on whatever machine."""

@@ -15,6 +15,7 @@ from django.db.models import Q
 from django.dispatch import receiver
 from django.utils import timezone
 
+from apps.admission.evaluate import REJECTED_PREFIX
 from apps.agents.refusals import REFUSED_NOTE_PREFIX
 from apps.harness import initiator as who
 from apps.harness.models import Turn
@@ -45,16 +46,19 @@ def written_at(message) -> dt.datetime:
 def _somebody_wrote_q() -> Q:
     """A turn by which a person (or a contact) wrote. Not one refused as it came in (they may not have the agent work
     for them): it says nothing about the work of those who may."""
-    return (staleness.person_turn_q() | Q(initiator_kind=who.CONTACT)) & ~Q(
-        status=Turn.CANCELLED, claimed_at__isnull=True, result_note__startswith=REFUSED_NOTE_PREFIX)
+    refused = Q(result_note__startswith=REFUSED_NOTE_PREFIX) | Q(result_note__startswith=REJECTED_PREFIX)
+    return (staleness.person_turn_q() | Q(initiator_kind=who.CONTACT)) & ~(
+        refused & Q(status=Turn.CANCELLED, claimed_at__isnull=True))
 
 
-def messages_since(session: Session, since: dt.datetime):
-    """The turns by which a person (or a contact) wrote in `session`, or in the mail thread it works for, after
-    `since`."""
-    threads = Turn.objects.filter(canopy_session=session, chat_session__isnull=False).values("chat_session_id")
-    rows = (staleness.driving_turns_of(session) | Turn.objects.filter(chat_session_id__in=threads)).filter(
-        _somebody_wrote_q(), created_at__gt=since, rides_turn__isnull=True)
+def messages_since(session: Session, since: dt.datetime, *, by_mail: bool = False):
+    """The turns by which a person (or a contact) wrote in `session` after `since`. `by_mail`: also those of a person
+    in the mail thread it works for. A contact's there is not about it: theirs has a session of its own."""
+    rows = staleness.driving_turns_of(session)
+    if by_mail:
+        threads = Turn.objects.filter(canopy_session=session, chat_session__isnull=False).values("chat_session_id")
+        rows = rows | Turn.objects.filter(chat_session_id__in=threads, initiator_kind=who.USER)
+    rows = rows.filter(_somebody_wrote_q(), created_at__gt=since, rides_turn__isnull=True)
     return [t for t in rows if not any((t.origin_ref or {}).get(k) for k in _CANOPYS)]
 
 
@@ -118,8 +122,10 @@ def _on_enqueued(sender, turn, session_id, **kwargs) -> None:
     try:
         with transaction.atomic():
             # Mail is written in its thread's own session, and the work is in another.
-            works_in = {session_id, *Turn.objects.filter(
-                chat_session_id=session_id, canopy_session__isnull=False).values_list("canopy_session_id", flat=True)}
+            works_in = {session_id}
+            if turn.initiator_kind == who.USER:
+                works_in.update(Turn.objects.filter(chat_session_id=session_id, canopy_session__isnull=False)
+                                .values_list("canopy_session_id", flat=True))
             waiting = set(Turn.objects.filter(
                 chat_session_id__in=works_in, status=Turn.QUEUED, **{f"origin_ref__{carry_on.AFTER_CAP}": True}
             ).values_list("chat_session_id", flat=True))
@@ -136,5 +142,5 @@ def _on_enqueued(sender, turn, session_id, **kwargs) -> None:
         logger.exception("could not withdraw what waited in session %s", session_id)
 
 
-def wrote_since(session: Session, since: dt.datetime | None) -> bool:
-    return bool(messages_since(session, since or timezone.now()))
+def wrote_since(session: Session, since: dt.datetime | None, *, by_mail: bool = False) -> bool:
+    return bool(messages_since(session, since or timezone.now(), by_mail=by_mail))

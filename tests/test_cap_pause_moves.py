@@ -15,8 +15,8 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.canopy_sessions import cap_pause, control, handoff, session_row
-from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionHandoff
+from apps.canopy_sessions import cap_pause, control, handoff, person_wrote, session_row
+from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionHandoff, SessionParticipant
 from apps.canopy_sessions import transcript_ingest
 from apps.contacts.models import Contact
 from apps.harness import runner_requirements as rr
@@ -25,6 +25,7 @@ from apps.harness import services
 from apps.harness.models import Runner, Turn
 from apps.harness.runners import LAPTOP_CAP_PAUSE_PREFIX
 from apps.harness.testing import enrolled
+from apps.workspaces.models import WorkspaceMembership
 
 from .fixtures.runner_leave import CAPS, _bound_to, ctx  # noqa: F401 — the fixture
 
@@ -501,3 +502,56 @@ def test_nothing_goes_on_elsewhere_for_somebody_who_may_no_longer_write_there(
     Turn.objects.filter(pk=run.pk).update(initiator_user=User.objects.create_user("left", "left@dimagi.com", "pw"))
     _cap(laptop, django_capture_on_commit_callbacks)
     assert _bound_to(s) == laptop.id and not SessionHandoff.objects.filter(session=s).exists()
+
+
+def _mail_run(ctx, laptop):
+    agent = Agent.objects.create(slug="g", name="G", workspace=ctx.ws, owner=ctx.user)
+    s, run = _long_run(ctx, laptop)
+    Session.objects.filter(pk=s.pk).update(agent=agent)
+    anchor = Session.objects.create(workspace=ctx.ws, agent=agent, title="mail")
+    Turn.objects.filter(pk=run.pk).update(chat_session=anchor, canopy_session=s, origin="email")
+    return s, anchor
+
+
+def test_a_second_mail_sent_before_the_limit_does_not_strand_the_first(ctx, laptop, django_capture_on_commit_callbacks):
+    s, anchor = _mail_run(ctx, laptop)
+    services.enqueue_turn(session=anchor, origin="email", prompt="attach the budget too", idempotency_key="m2",
+                          enqueued_by=ctx.user, initiator=who.for_user(ctx.user, via="email", assurance=""))
+    _cap(laptop, django_capture_on_commit_callbacks)
+    assert _bound_to(s) == ctx.new.id and SessionHandoff.objects.get(session=s).carry_on
+
+
+def test_an_outsiders_mail_on_the_thread_does_not_end_a_members_work(ctx, laptop, django_capture_on_commit_callbacks):
+    s, anchor = _mail_run(ctx, laptop)
+    _cap(laptop, django_capture_on_commit_callbacks)
+    contact = Contact.objects.create(workspace=ctx.ws, email="x@out.org")
+    Turn.objects.create(chat_session=anchor, origin="email", prompt="thanks!", status=Turn.QUEUED, idempotency_key="c",
+                        initiator_kind="contact", initiator_contact=contact, capability="ask")
+    assert handoff.settle(SessionHandoff.objects.get(session=s)).carry_on
+
+
+def test_a_message_canopy_sent_goes_on_whoever_answers_for_it(ctx, laptop, django_capture_on_commit_callbacks):
+    s, run = _long_run(ctx, laptop)
+    Turn.objects.filter(pk=run.pk).update(initiator_kind="system", initiator_via="child_done",
+                                          initiator_user=User.objects.create_user("mate", "mate@dimagi.com", "pw"))
+    _cap(laptop, django_capture_on_commit_callbacks)
+    assert SessionHandoff.objects.get(session=s).carry_on
+
+
+def test_a_message_an_admission_rule_rejected_withdraws_nothing(ctx, laptop, django_capture_on_commit_callbacks):
+    s, again = _waiting_here(ctx, laptop, django_capture_on_commit_callbacks)
+    _turn(s, status=Turn.CANCELLED, initiator_kind="user", initiator_user=ctx.user, result_note="rejected: budget")
+    assert not person_wrote.wrote_since(s, again.created_at)
+
+
+def test_who_lost_the_chat_while_it_was_on_its_way_has_nothing_started(
+        ctx, laptop, django_capture_on_commit_callbacks):
+    mate = User.objects.create_user("mate", "mate@dimagi.com", "pw")
+    WorkspaceMembership.objects.create(user=mate, workspace=ctx.ws, role="editor")
+    s, run = _long_run(ctx, laptop)
+    Turn.objects.filter(pk=run.pk).update(initiator_user=mate)
+    theirs = SessionParticipant.objects.create(session=s, user=mate, role="editor")
+    _cap(laptop, django_capture_on_commit_callbacks)
+    theirs.delete()
+    h = SessionHandoff.objects.get(session=s)
+    assert h.carry_on and not handoff.settle(h).carry_on
