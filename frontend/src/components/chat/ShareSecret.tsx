@@ -176,7 +176,7 @@ export function ShareSecretForm({ sessionId, agentSlug, onDone }: {
             <div key={s.name} className="flex items-center gap-2">
               <span className="font-mono text-foreground">{s.name}</span>
               <span className="ml-auto text-[12px] text-muted-foreground">
-                {s.last_used_at ? "used" : "not used yet"} · {expiresIn(s.expires_at)}
+                {s.last_used_at ? "fetched by the agent" : "not used yet"} · {expiresIn(s.expires_at)}
               </span>
               <Button
                 onClick={() => void forget(s.name)}

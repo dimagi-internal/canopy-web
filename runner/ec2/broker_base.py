@@ -79,6 +79,32 @@ def peer_turn(sock: socket.socket, uid: int, proc: str = "/proc") -> str:
     return found.group(1) if found else ""
 
 
+#: What root notes of a turn it starts, in the turn's own folder (root's): the agent and the chat it is for.
+TURN_NOTE = "turn.json"
+_CHAT = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def leave_turn_note(folder: pathlib.Path, slug: str, chat: str) -> None:
+    """ROOT, as it starts a turn as its agent's own user: whose it is and which chat it drives. The AWS
+    broker opens a chat's secrets by it (`aws_broker.answer_open_chat_secret`)."""
+    tmp = folder / f"{TURN_NOTE}.new"
+    tmp.unlink(missing_ok=True)
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as fh:
+        json.dump({"slug": slug, "chat": chat.lower() if _CHAT.fullmatch(chat.lower()) else ""}, fh)
+    os.replace(tmp, folder / TURN_NOTE)
+
+
+def read_turn_note(folder: pathlib.Path) -> tuple[str, str]:
+    """(agent, chat id) from `leave_turn_note`, each "" when it isn't there."""
+    try:
+        doc = json.loads((folder / TURN_NOTE).read_text())
+        slug, chat = doc["slug"], doc["chat"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "", ""
+    return (slug if isinstance(slug, str) and _AGENT.fullmatch(slug) else "",
+            chat if isinstance(chat, str) and _CHAT.fullmatch(chat) else "")
+
+
 class Refused(Exception):
     """A request this daemon won't carry out. Its message goes to the caller as it is; `extra` is
     what else the reply says."""

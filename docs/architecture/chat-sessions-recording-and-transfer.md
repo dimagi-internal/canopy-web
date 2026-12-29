@@ -246,6 +246,7 @@ obvious:
 - A plaintext `value` is 422 `sealed_only`; a value sealed to a key that machine does not
   hold is 409 `stale_recipients`; nothing to seal to is 409 `no_runner` or
   `runner_has_no_ecdh_key`, and the share form shows the same sentence before anyone types.
+- An agent's turn run as its own user cannot reach the machine's key, so `canopy secret exec` has the AWS broker open the value (`runner/ec2/aws_broker.py::answer_open_chat_secret`): only for the chat root noted as it started that turn.
 - A chat moved to another machine cannot open what was sealed to the old one: share it again.
 - A repo chat's CLI calls as the person through its caller token, and these routes are not MCP tools, so the token is let through for GETs here only when the chat key names the token's own conversation (`apps/harness/caller_tokens.py::reads_its_chat_secrets`).
 - `GET /api/session-secrets/key/{name}` without `sealed=true` is 409 `update_canopy`
