@@ -24,11 +24,14 @@ def branch(tmp_path):
 
     (tmp_path / ".github/workflows").mkdir(parents=True)
     shutil.copy(ROOT / ".github/workflows/ci.yml", tmp_path / ".github/workflows/ci.yml")
+    (tmp_path / "tests/fixtures").mkdir(parents=True)
+    shutil.copy(ROOT / "tests/fixtures/shard_weights.json", tmp_path / "tests/fixtures/shard_weights.json")
     (tmp_path / "scripts").mkdir()
     shutil.copy(ROOT / "scripts/ci_scope.py", tmp_path / "scripts/ci_scope.py")
     for reader in ("tests/test_reads_the_guide.py", "runner/ec2/tests/test_reads_the_guide.py"):
-        (tmp_path / reader).parent.mkdir(parents=True)
+        (tmp_path / reader).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / reader).write_text('GUIDE = "docs/guide.md"\n')
+    (tmp_path / "tests/test_boards.py").write_text("from apps.boards import services\n")
     git("init", "-q")
     git("add", "-A")
     git("commit", "-qm", "main")
@@ -71,8 +74,16 @@ def test_a_change_to_a_runners_root_broker_names_the_run_only_ci_can_do(branch):
     assert "Runner on Windows" in branch("runner/canopy_runner/canopy_runner/main.py")[1]
 
 
-def test_a_runner_change_runs_the_runner_suites_the_pull_request_checks_skip(branch):
+def test_a_change_to_a_module_runs_the_tests_that_name_it(branch):
+    parts, _ = branch("apps/boards/services.py")
+    title = "The tests about the code this PR changed"
+    assert _titles(parts) == ["PR fast checks", *GUARDS, title, *BACKEND]
+    assert _step(parts, title).env["ABOUT"] == "tests/test_boards.py"
+
+
+def test_a_runner_change_runs_the_runner_suites(branch):
     parts, only_ci = branch("runner/ec2/cloud_runner.py")
+    assert _step(parts, "The runner and package suites this PR changed").env["SUITES"] == "runner/ec2"
     assert _step(parts, "Run cloud_runner tests").cwd == "runner/ec2"
     # Only the backend tests that read out there, so half the parts.
     assert "Backend suite, 4 of 4" in _titles(parts)
@@ -104,7 +115,7 @@ def test_every_step_a_merge_waits_for_runs_here_or_is_named_with_its_reason(bran
     """With everything changed, each shell step of the jobs behind the required check is in a part, chose
     the parts, prepares the machine, or is one only CI can run."""
     parts, only_ci = branch("a_new_directory/x.py", "frontend/src/App.test.tsx", "tests/test_agents.py",
-                            "docs/guide.md")
+                            "docs/guide.md", "apps/boards/services.py", "runner/canopy_acp/tests/test_acp.py")
     placed = {s.name for _, steps in parts for s in steps} | ci_local.SETUP | only_ci
     left_out = set()
     for event in (ci_local.PR, ci_local.QUEUE):
