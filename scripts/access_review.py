@@ -22,12 +22,13 @@ What is an access rule is declared below:
 Only code counts: a comment, a docstring or a moved line is no change. So a new rule in a new file is caught by its
 name: call it `may_…`, or list its file.
 
-Left alone, on purpose: a view's body and the queries in it, a filter or a helper under a name RULE_NAME does not know in
-a file not listed, a route whose path and view name both change (it is a new one), a setting put in place by
-something else than an assignment or an import, or changed through another name, a data migration that changes who holds what, a value set outside this repository, and how the required
-CI job weighs the jobs it waits for. Nor can this check guard itself in CI: a pull request that takes its step out of the workflow, or
-whose own code (a test, a local action) rewrites this file in an earlier step, is not checked there, only by running
-this script on the branch and by tests/test_access_review.py, which holds the step in place.
+Left alone, on purpose: a view's body and the queries in it, a filter or a helper under a name RULE_NAME does not know
+in a file not listed, a route whose path and view name both change (it is a new one), a setting put in place by
+something else than an assignment or an import, or changed through another name, a data migration that changes who
+holds what, a value set outside this repository, and how the required CI job weighs the jobs it waits for. Nor can
+this check guard itself in CI: a pull request that takes its step out of the workflow, or whose own code (a test, a
+local action) rewrites this file in an earlier step, is not checked there, only by running this script on the branch
+and by tests/test_access_review.py, which holds the step in place.
 
 The review is a section of the pull request's text that carries a fingerprint of the changed rules as they are
 now. Change a rule again and the fingerprint moves, so a review of an earlier version does not count; a rebase
