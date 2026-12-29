@@ -202,6 +202,23 @@ def _forget_the_page(turn: Turn) -> None:
     Session.objects.filter(pk=conversation_id).exclude(page_state={}).update(page_state={})
 
 
+def _queue_undelivered_riders(turn: Turn) -> None:
+    from .requeue import back_in_queue  # noqa: PLC0415 — only a turn with riders needs these
+    from .turn_agent_tokens import revoke_for_turn  # noqa: PLC0415
+
+    for rider in Turn.objects.filter(rides_turn=turn, status=Turn.CLAIMED, session_key=""):
+        with transaction.atomic():   # nobody claims it before its logins are revoked
+            queued = Turn.objects.filter(
+                pk=rider.pk, status=Turn.CLAIMED, session_key="", rides_turn=turn,
+            ).update(**back_in_queue(rides_turn=None))
+            if queued:
+                revoke_for_turn(rider.pk)
+        if queued:
+            rider.refresh_from_db()
+            append_events(rider, [{"kind": "status", "payload": {
+                "status": Turn.QUEUED, "detail": "the running turn ended before this reached it"}}])
+
+
 def close_riders(turn: Turn, status: str | None = None, *, now=None) -> None:
     """The follow-ups delivered into `turn` end when it does, the same way
     (`status`, default the turn's own — finish_turn's sessionless requeue passes
@@ -212,10 +229,16 @@ def close_riders(turn: Turn, status: str | None = None, *, now=None) -> None:
     them with it. Closed here rather than through `finish_turn`, whose
     sessionless requeue would re-type a message that was already delivered.
     No chat hooks (the turn they rode already armed the push and retracted the
-    ask) and no debugger (its failure is the turn's, already reported)."""
+    ask) and no debugger (its failure is the turn's, already reported).
+
+    One its box never put in (still CLAIMED: both runners start a rider before or as the
+    agent gets it) was waiting for this turn to start, so it goes back to the queue: ended
+    here, a person's message would be lost. Not after a stop, which was for it too."""
     from .routing import EXECUTING
 
     status = status or turn.status
+    if status != Turn.CANCELLED:
+        _queue_undelivered_riders(turn)
     note = f"delivered into the running turn {str(turn.pk)[:8]} — {status}"
     for rider in Turn.objects.filter(rides_turn=turn, status__in=EXECUTING):
         close_turn(rider, status, note, from_states=EXECUTING, now=now,

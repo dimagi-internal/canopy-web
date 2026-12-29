@@ -104,6 +104,68 @@ def test_a_rider_that_cannot_ride_is_handed_back_for_after_the_turn(box, agent, 
     assert not [p for _m, p, _b in box.calls if p.endswith("/start")]
 
 
+@pytest.fixture
+def starting(box, monkeypatch):
+    """HOST is on this box and still being set up; `sleep` runs what happens meanwhile."""
+    monkeypatch.setitem(box._IN_FLIGHT, HOST, None)
+    steps: list = []
+    monkeypatch.setattr(box.time, "sleep", lambda _s: steps.pop(0)() if steps else
+                        pytest.fail("waited with nothing left to happen"))
+    yield steps
+    box._clear_stop(HOST)
+
+
+def test_a_rider_waits_for_a_turn_that_is_still_starting(box, starting):
+    """A moved chat's hand-over turn takes a minute to set up, and the message that woke
+    the chat is claimed a second after it."""
+    agent = _Agent()
+    starting += [lambda: None, lambda: box._acp_register(HOST, agent),
+                 lambda: box._announce_session(HOST, "acp-session-1")]
+
+    assert box.deliver_rider(_rider()) is True
+
+    assert len(agent.steered) == 1 and _finishes(box) == []
+
+
+def test_a_rider_there_before_the_prompt_is_offered_again(box, starting):
+    agent = _Agent(outcome="promptRequired")
+
+    def session():
+        box._acp_register(HOST, agent)
+        box._announce_session(HOST, "acp-session-1")
+
+    starting += [session, lambda: setattr(agent, "_outcome", "injected")]
+    assert box.deliver_rider(_rider()) is True
+    assert len(agent.steered) == 2
+
+
+def test_a_rider_whose_turn_never_starts_is_handed_back(box, starting):
+    starting += [lambda: box._IN_FLIGHT.pop(HOST)]
+    assert box.deliver_rider(_rider()) is False
+    assert _finishes(box)[0]["status"] == "failed"
+
+
+def test_a_rider_with_attachments_does_not_wait_for_the_start(box, starting):
+    assert box.deliver_rider(_rider(origin_ref={"attachments": [{"id": 3}]})) is False
+
+
+def test_a_start_canopy_did_not_take_is_reported_again(box, monkeypatch):
+    """Never started, it would be queued again and answered twice."""
+    monkeypatch.setattr(box.time, "sleep", lambda _s: None)
+    box._acp_register(HOST, _Agent())
+    answers, starts = [(503, None), (200, {})], []
+
+    def api(method, path, body=None, **_kw):
+        if path.endswith("/start"):
+            starts.append(path)
+            return answers.pop(0)
+        return 200, {}
+
+    monkeypatch.setattr(box, "_api", api)
+    assert box.deliver_rider(_rider()) is True
+    assert len(starts) == 2
+
+
 def test_a_rider_with_attachments_waits_for_a_turn_of_its_own(box):
     agent = _Agent()
     box._acp_register(HOST, agent)

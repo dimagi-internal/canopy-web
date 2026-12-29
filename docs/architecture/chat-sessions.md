@@ -47,6 +47,10 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   sends it through the ACP adapter's steering request (`cloud_runner.deliver_rider`;
   `midturn` only on an ACP box whose adapter advertises steering). One it cannot
   deliver is finished `failed` with no session, which queues it again behind the turn.
+  On the cloud runner one that arrives while the turn is still being set up waits for its
+  session (`_await_host_start`), a moved chat's hand-over turn above all; if the turn ends
+  first, `turn_close.close_riders` queues it again (a rider still CLAIMED was never put in),
+  except after a stop.
   A cloud box at its own limit (turns, memory, disk) still takes one: it asks
   `claim-riders`, which offers nothing else, since a rider starts no process.
   The cloud runner opens a rider with a line naming its sender; `authorship.as_sent` takes

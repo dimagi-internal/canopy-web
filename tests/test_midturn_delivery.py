@@ -119,11 +119,43 @@ def test_another_runner_cannot_ride_a_turn_it_does_not_hold():
     assert claim.claim_next_turn(other) is None
 
 
+def _put_in(rider):
+    """Its runner reports it started: the agent has it."""
+    Turn.objects.filter(pk=rider.pk).update(status=Turn.RUNNING, started_at=timezone.now())
+
+
+@pytest.mark.parametrize("ended", [Turn.DONE, Turn.FAILED])
+def test_a_rider_the_agent_never_got_is_queued_again_when_its_turn_ends(ended):
+    """It was waiting for the turn to start. Ended with it, a person's message is lost."""
+    _user, _ws, _agent, session, runner = _ctx()
+    first = _running(session, runner)
+    _send(session, "k2", "skip the PR checks")
+    rider = claim.claim_next_turn(runner)
+
+    harness.finish_turn(first, status=ended, result_note="ended")
+
+    rider.refresh_from_db()
+    assert (rider.status, rider.rides_turn_id, rider.claimed_by_id) == (Turn.QUEUED, None, None)
+    if ended == Turn.DONE:
+        assert claim.claim_next_turn(runner) == rider
+
+
+def test_a_stop_ends_a_rider_the_agent_never_got():
+    _user, _ws, _agent, session, runner = _ctx()
+    first = _running(session, runner)
+    _send(session, "k2", "skip the PR checks")
+    rider = claim.claim_next_turn(runner)
+    harness.finish_turn(first, status=Turn.CANCELLED)
+    rider.refresh_from_db()
+    assert rider.status == Turn.CANCELLED
+
+
 def test_riders_finish_with_the_turn_they_rode():
     _user, _ws, _agent, session, runner = _ctx()
     first = _running(session, runner)
     _send(session, "k2", "skip the PR checks")
     rider = claim.claim_next_turn(runner)
+    _put_in(rider)
 
     harness.finish_turn(first, status=Turn.DONE, result_note="chat reply bridged")
     rider.refresh_from_db()
@@ -138,6 +170,7 @@ def test_a_rider_is_not_requeued_when_its_turn_fails_sessionless():
     first = _running(session, runner)
     _send(session, "k2", "skip the PR checks")
     rider = claim.claim_next_turn(runner)
+    _put_in(rider)
     harness.finish_turn(first, status=Turn.FAILED, result_note="cdp down")
     first.refresh_from_db()
     rider.refresh_from_db()
