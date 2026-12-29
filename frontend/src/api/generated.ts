@@ -10478,12 +10478,16 @@ export interface paths {
          *     the agent's workspace or a canopy superuser approves on its page (`approval_url`) with a passkey;
          *     then `POST aws-credentials` vends the role to this conversation of the agent until the grant ends. 404 for a role
          *     canopy-web does not vend; 422 for a role vended on ask (none today: every role is fenced) or one
-         *     this agent already gets with no approval. Name the AWS actions you will call in `actions`: 422 with
+         *     this agent already gets with no approval. Name the AWS actions you will call in `actions`, each with the
+         *     ARN it is for: the keys can then make only those calls and AWS refuses every other (`limits` and `keys_can` in the
+         *     answer say which); another call needs a new request. With none the keys carry the whole role. 422 with
          *     `error: role_can_never`, before anybody is asked, for one the role can never take, naming the route to
-         *     use instead, or `error: say_on_what` where that depends on a target you did not name. The
+         *     use instead, or `error: say_on_what` where that depends on a target you did not name; and for an ARN the
+         *     action does not act on (`wrong_target`), a name AWS has no action for (`no_such_action`), a stack change with nothing
+         *     to change it with (`stack_needs_more`) or limits longer than AWS takes (`limits_too_long`). The
          *     request and its grant belong to the conversation that asks, read from its login, or to the person whose own token
-         *     asks; 422 for a login that proves neither. While this asker's request for the same role is pending, asking again
-         *     returns it (200).
+         *     asks; 422 for a login that proves neither. While this asker's request for the same role and the same actions is
+         *     pending, asking again returns it (200).
          */
         readonly post: operations["request_aws_role"];
         readonly delete?: never;
@@ -10529,7 +10533,8 @@ export interface paths {
          * What your browser needs to make a sealed grant's AWS session
          * @description For whoever may approve this sealed request (or approved it) AND holds the role's sealed key:
          *     the key sealed to you, what to ask STS, and the agent's machines with who vouched for each.
-         *     A browser only. 403 when you do not hold the role's key.
+         *     A browser only. 403 when you do not hold the role's key. `sends_policy`: say that you send `sts.policy` to AWS;
+         *     409 `page_out_of_date` without it when the request's keys are limited to the calls it named.
          */
         readonly get: operations["get_aws_sealing"];
         readonly put?: never;
@@ -47202,11 +47207,21 @@ export interface components {
             readonly RoleArn: string;
             /** Grant */
             readonly grant?: number | null;
+            /**
+             * Limits
+             * @default []
+             */
+            readonly limits: readonly string[];
         };
         /** AwsCredentialsIn */
         readonly AwsCredentialsIn: {
             /** Role */
             readonly role: string;
+            /**
+             * Grant
+             * @description Only this grant's keys (a request's id), when you hold several for the role; 403 when it is not a live grant of yours. A role you stand for needs no grant and ignores it.
+             */
+            readonly grant?: number | null;
         };
         /** AwsSealedCredentialsOut */
         readonly AwsSealedCredentialsOut: {
@@ -47234,11 +47249,21 @@ export interface components {
             readonly expires_at?: string | null;
             /** Grant */
             readonly grant?: number | null;
+            /**
+             * Limits
+             * @default []
+             */
+            readonly limits: readonly string[];
         };
         /** AwsSealedCredentialsIn */
         readonly AwsSealedCredentialsIn: {
             /** Role */
             readonly role: string;
+            /**
+             * Grant
+             * @description Only this grant's keys (a request's id), when you hold several for the role. A role you stand for needs no grant and ignores it.
+             */
+            readonly grant?: number | null;
         };
         /** AwsCharterOut */
         readonly AwsCharterOut: {
@@ -47399,6 +47424,25 @@ export interface components {
              */
             readonly agent: string;
         };
+        /**
+         * AwsLimitOut
+         * @description One AWS action a request's keys may call, and on what.
+         */
+        readonly AwsLimitOut: {
+            /** Action */
+            readonly action: string;
+            /**
+             * On
+             * @default
+             */
+            readonly on: string;
+            /** Resources */
+            readonly resources: readonly string[];
+            /** Exact */
+            readonly exact: boolean;
+            /** Says */
+            readonly says: string;
+        };
         /** AwsRoleRequestOut */
         readonly AwsRoleRequestOut: {
             /** Id */
@@ -47475,6 +47519,21 @@ export interface components {
             readonly session_url: string;
             /** Role Never */
             readonly role_never?: readonly string[];
+            /**
+             * Limits
+             * @description The only AWS calls the keys can make; empty when the request named none: the whole role.
+             */
+            readonly limits?: readonly components["schemas"]["AwsLimitOut"][];
+            /**
+             * Also Needs
+             * @description What the named calls usually need besides, and these keys do not allow. Advice: nothing was added.
+             */
+            readonly also_needs?: readonly string[];
+            /**
+             * Keys Can
+             * @default
+             */
+            readonly keys_can: string;
         };
         /** AwsActionIn */
         readonly AwsActionIn: {
@@ -47485,7 +47544,7 @@ export interface components {
             readonly action: string;
             /**
              * On
-             * @description What on: its name, ARN or instance id, e.g. `labs-jj-web`.
+             * @description What on. Give its full ARN (several with commas), or an EC2 instance id: AWS then refuses the action on anything else. A name (`labs-jj-web`) or nothing limits only the action, which may then be used on anything, and the approver reads that.
              * @default
              */
             readonly on: string;
@@ -47523,9 +47582,21 @@ export interface components {
             readonly long_running: boolean;
             /**
              * Actions
-             * @description The AWS actions you will call, and on what. One this role can never take is refused before anybody is asked. It limits nothing: the grant is the whole role.
+             * @description The AWS actions you will call, and on what. They LIMIT the keys: AWS refuses every call not listed, reads included, until a new request naming it is approved. So list every call the work makes (`ssm:SendCommand` on one server's ARN, and `ssm:GetCommandInvocation` to read its output). With none the keys carry the whole role. One this role can never take is refused before anybody is asked.
              */
             readonly actions?: readonly components["schemas"]["AwsActionIn"][];
+            /**
+             * Stack Has Role
+             * @description Say true only when the CloudFormation stack you will change has its own service role. The approver then reads that CloudFormation acts with that role, which your limits do not hold. Without one it uses your keys for every change, so naming only cloudformation actions is refused (`stack_needs_more`).
+             * @default false
+             */
+            readonly stack_has_role: boolean;
+            /**
+             * Advise First
+             * @description True: when the named calls usually need something you did not list (`iam:PassRole`, a KMS key), answer 422 `also_needs` instead of asking anybody. Add it, or ask again without this. Otherwise the answer's `also_needs` says it.
+             * @default false
+             */
+            readonly advise_first: boolean;
         };
         /**
          * AwsSealingOut
@@ -47552,6 +47623,8 @@ export interface components {
             readonly sts: {
                 readonly [key: string]: unknown;
             };
+            /** Limits */
+            readonly limits: readonly string[];
             /** Machines */
             readonly machines: {
                 readonly [key: string]: unknown;
@@ -92594,7 +92667,9 @@ export interface operations {
     };
     readonly get_aws_sealing: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly sends_policy?: boolean;
+            };
             readonly header?: never;
             readonly path: {
                 readonly slug: string;

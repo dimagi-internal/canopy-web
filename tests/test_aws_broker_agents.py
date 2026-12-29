@@ -37,5 +37,5 @@ def test_the_broker_opens_what_canopy_web_seals_and_names():
     spec.loader.exec_module(mod)
     assert mod.SESSION_NAME == aws_sealed.SESSION_NAME
     assert mod._GRANT.fullmatch(aws_sealed.session_binding(SimpleNamespace(pk=87)))
-    stamp = aws_sealed.sts_request(SimpleNamespace(slug="connect-helper"), "labs-config", caller="x", seconds=3600)
+    stamp = aws_sealed.sts_request(SimpleNamespace(slug="connect-helper"), "labs-config", grant=None, caller="x", seconds=3600)
     assert stamp["role_session_name"] == mod.sts_name("canopy-connect-helper")

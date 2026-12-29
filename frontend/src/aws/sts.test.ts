@@ -62,4 +62,28 @@ describe('sts', () => {
     expect(init.body).toContain('DurationSeconds=7200')
     expect(fetcher.mock.calls[1][1].body).toContain('DurationSeconds=3600')
   })
+
+  const POLICY = '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["ssm:SendCommand"],"Resource":["arn:aws:ec2:*:*:instance/i-0abc"]}]}'
+  const sent = (init: RequestInit) => new URLSearchParams(init.body as string)
+
+  it('sends the session policy when there is one, on the shorter try too', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(fail('ValidationError', 'The requested DurationSeconds exceeds the MaxSessionDuration')))
+      .mockResolvedValueOnce(new Response(OK))
+    await assumeRole(KEY, { ...REQ, policy: POLICY, duration_seconds: 7200 }, fetcher as unknown as typeof fetch, () => WHEN)
+    expect(fetcher.mock.calls.map((c) => sent(c[1]).get('Policy'))).toEqual([POLICY, POLICY])
+    expect(sent(fetcher.mock.calls[1][1]).get('DurationSeconds')).toBe('3600')
+  })
+
+  it.each(['PackedPolicyTooLarge', 'MalformedPolicyDocument'])('%s: says so, and never asks again without the policy', async (code) => {
+    const fetcher = vi.fn().mockImplementation(async () => new Response(fail(code, 'Packed size is 120% DurationSeconds')))
+    await expect(assumeRole(KEY, { ...REQ, policy: POLICY, duration_seconds: 7200 }, fetcher as unknown as typeof fetch, () => WHEN))
+      .rejects.toThrow(/No keys were made.*ask again/)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('an empty policy is an error, not a request without one', () => {
+    expect(() => assumeRoleBody({ ...REQ, policy: '' }, 3600)).toThrow(StsError)
+    expect(() => assumeRoleBody({ ...REQ, policy: undefined }, 3600)).toThrow(StsError)
+  })
 })

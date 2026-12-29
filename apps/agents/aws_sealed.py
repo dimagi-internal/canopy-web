@@ -34,7 +34,7 @@ import re
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from . import aws_grants
+from . import aws_grants, aws_limits
 from apps.harness import device_keys
 from apps.passkeys.models import UserVaultKeyset
 
@@ -201,12 +201,17 @@ def check_devices(value: str, agent, what: str) -> None:
                           "read the recipients again and seal to those")
 
 
-def sts_request(agent, role: str, *, caller: str, seconds: int, delivery: str = AgentAwsRoleRequest.SEALED,
+def sts_request(agent, role: str, *, grant: AgentAwsRoleRequest | None, caller: str, seconds: int, delivery: str = AgentAwsRoleRequest.SEALED,
                 at_most: int = MAX_SESSION_SECONDS) -> dict:
     """The ONE stamp on an agent's AWS session, whoever asks STS (canopy-web's task role, an
     approver's browser, a standing agent's machine): the agent as sticky SourceIdentity, and tags
-    naming the agent, the caller and how the keys were delivered, so CloudTrail reads alike."""
-    return {"role_arn": aws_grants.roles().get(role, ""), "role_session_name": sts_name(f"canopy-{agent.slug}"),
+    naming the agent, the caller and how the keys were delivered, so CloudTrail reads alike. `grant`: the
+    approved request the keys are made under, None for a role the agent stands for; when it names its AWS
+    actions the stamp carries `policy`, the session policy that refuses every other call (`aws_limits`), and
+    a signer sends it or makes no keys."""
+    policy = aws_limits.session_policy(grant.limits) if grant is not None else ""
+    return {**({"policy": policy} if policy else {}),
+            "role_arn": aws_grants.roles().get(role, ""), "role_session_name": sts_name(f"canopy-{agent.slug}"),
             "source_identity": sts_name(f"canopy-agent-{agent.slug}"),
             "tags": [{"Key": "agent", "Value": agent.slug}, {"Key": "caller", "Value": sts_name(caller)},
                      {"Key": "delivery", "Value": delivery}],
@@ -245,6 +250,6 @@ def store_session(grant: AgentAwsRoleRequest, value: str, expires_at: dt.datetim
     return grant
 
 
-def live_sealed_grant(agent, role: str, asker, now=None) -> AgentAwsRoleRequest | None:
+def live_sealed_grant(agent, role: str, asker, now=None, only: int | None = None) -> AgentAwsRoleRequest | None:
     """`asker`'s live sealed grant (`aws_grants.live_grant`)."""
-    return aws_grants.live_grant(agent, role, asker, delivery=AgentAwsRoleRequest.SEALED, now=now)
+    return aws_grants.live_grant(agent, role, asker, delivery=AgentAwsRoleRequest.SEALED, now=now, only=only)

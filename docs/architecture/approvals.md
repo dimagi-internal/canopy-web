@@ -113,12 +113,18 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   `apps/agents/api_aws.py`'s module docstring. **A request and its grant belong to the one conversation that
   asked**, read from its login (`apps/agents/aws_askers.py`), or to the person whose own token asked outside any,
   and whoever holds a grant may end it early (`Asker.holds`), never lengthen or change it;
-  the preview names that conversation, links it and says who or what started it. **The keys carry the whole role:
-  no session policy narrows them to the reason**, and the preview says so, and says when the asker already holds the
+  the preview names that conversation, links it and says who or what started it. **A request that
+  names its AWS `actions` gets keys that can make only those calls**: `apps/agents/aws_limits.py` stores them as
+  `AgentAwsRoleRequest.limits` and builds the one STS session policy every signer sends (`aws_sealed.sts_request`), first
+  keys and renewed. An action given an ARN is held to it; a name limits the action only; the preview says which. One that
+  names none gets the whole role, and the preview says nothing enforces the reason. Two grants are never added together
+  (`aws_grants.live_grant` says which answers; `grant` picks one). The preview says when the asker already holds the
   role (`kinds/agent_aws_role.py::already_held`). **What a role can never do is one list beside the roles**,
   `settings.CANOPY_AWS_ROLE_NEVER`, copied from the roles' own denies: the preview shows it, and a request whose
   `actions` name something on it is refused before anyone is asked (`aws_grants.refused`; the reason's prose is
-  never matched). A request filed with `delivery: sealed` (`aws_sealed.py`)
+  never matched). So is one AWS would refuse part way: a name AWS does not have, or a stack change whose keys could change
+  nothing in the stack (`aws_limits`). What a call often needs as well is only said, never added (`also_needs`). The limits hold the keys, not a role a
+  CloudFormation stack has of its own: any request that changes a stack says so on its page (`cloudformation_acts`). A request filed with `delivery: sealed` (`aws_sealed.py`)
   may be approved only by someone who also holds the role's sealed key (`may_approve` asks
   `aws_sealed.may_mint`); its card's `client_step` (`Kind.client_step`, `aws.sealed_session`) has
   the page make the session in the approver's browser on the approval's one passkey touch, which

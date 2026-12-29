@@ -44,7 +44,8 @@ export async function getAwsGrant(slug: string, requestId: number): Promise<AwsR
 
 export async function getSealing(slug: string, requestId: number): Promise<AwsSealing> {
   const res = await apiV2.GET('/api/agents/{slug}/aws-role-requests/{request_id}/sealing', {
-    params: { path: { slug, request_id: requestId } },
+    // This page sends `sts.policy` to AWS (`aws/sts.ts`); canopy-web gives limited keys to no page that does not say so.
+    params: { path: { slug, request_id: requestId }, query: { sends_policy: true } },
   })
   return unwrap(res, 'getSealing') as AwsSealing
 }

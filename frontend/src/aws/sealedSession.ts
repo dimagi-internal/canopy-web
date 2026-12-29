@@ -145,9 +145,23 @@ export function holderTarget(h: AwsSealedHolder): WriteTarget {
   }
 }
 
+/** What to ask STS, once it is sure that keys the approver read as limited will be: `limits` names calls, so
+ *  `sts` must carry the policy that holds the keys to them. A canopy-web too old to say either way makes none. */
+export function stsRequestOf(sealing: AwsSealing): StsRequest {
+  const sts = sealing.sts as unknown as StsRequest
+  if (!Array.isArray(sealing.limits)) {
+    throw new SealedSessionError('canopy is being updated and could not say what these keys may do. No keys were made: try again in a few minutes.')
+  }
+  if (sealing.limits.length > 0 && !sts.policy) {
+    throw new SealedSessionError('These keys must be limited to the calls the request names, but canopy sent no limits. No keys were made.')
+  }
+  return sts
+}
+
 /** Open the role key with the unlocked vault key, ask STS, seal the session to `to`. */
 export async function makeSealedSession(sealing: AwsSealing, me: Unlocked, to: WriteTarget[],
                                         fetcher: typeof fetch = fetch.bind(globalThis)): Promise<SealedSession> {
+  const sts = stsRequestOf(sealing)
   let key: AwsKey
   try {
     key = JSON.parse(await openSealedValue(sealing.key_value_zk, sealing.key_binding, sealing.key_name,
@@ -156,7 +170,7 @@ export async function makeSealedSession(sealing: AwsSealing, me: Unlocked, to: W
     throw new SealedSessionError(`Your vault key does not open ${sealing.role}'s sealed key. `
       + 'Someone who holds it re-seals it for you (the Sealed AWS keys page).')
   }
-  const session = await assumeRole(key, sealing.sts as unknown as StsRequest, fetcher)
+  const session = await assumeRole(key, sts, fetcher)
   const valueZk = await sealTo(JSON.stringify(session), sealing.session_binding, sealing.session_name,
                                sealing.kv ?? 0, to)
   return { valueZk, expiresAt: session.Expiration }
@@ -186,6 +200,7 @@ export async function approveSealedGrant(cardId: number, comment: string, accept
   const finish = deps.finish ?? finishPasskeyApproval
   const ks = await deps.keyset()
   const sealing = await deps.sealing()
+  stsRequestOf(sealing)  // before any question or touch
   const machines = sealing.machines as unknown as ZkRecipientsOut
   const decided = await machinesToSealTo(machines, selfOf(ks), accept, confirmed)
   if ('people' in decided) return { kind: 'trust', people: decided.people }
