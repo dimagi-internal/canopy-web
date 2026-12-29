@@ -120,7 +120,8 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   `send.ended_sends`.
 - **A send that finds canopy away is kept and goes by itself.** With no receipt the page resends over HTTP under the same
   `client_id`, whose key makes a repeat the same turn. When nothing answers (a deploy, a dropped line) the row says so, and
-  it is tried again on every reconnect and on a timer, in order, for `HOLD_SEND_MS`; canopy's own refusal ends it
+  it is tried again on every reconnect and on a timer, in order, for `HOLD_SEND_MS`; a try with no answer in
+  `ANSWER_TIMEOUT_MS` counts as nothing answered. canopy's own refusal ends it, and so does the person's Remove
   (`canopy-ui` `useSendReceipts.ts`).
 - **The echo of your line is matched by its `client_id`.** The stored row keeps the
   send's nonce and the live `chat.user_message` carries it; the sender's page matches

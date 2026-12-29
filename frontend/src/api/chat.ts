@@ -213,9 +213,11 @@ export function sendMessage(
   /** "Discard it and send" (offered once a send was blocked, `prompt_blocked`): the runner deletes any unsent text already in the
    *  session's prompt and delivers this, instead of asking on its own screen. */
   clearPrompt = false,
+  signal?: AbortSignal,
 ): Promise<SendResult> {
   return request<SendResult>(`/api/canopy-sessions/${encodeURIComponent(id)}/send`, {
     method: "POST",
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       text,

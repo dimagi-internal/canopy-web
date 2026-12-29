@@ -25,6 +25,8 @@ interface MessageActionsValue {
   /** The id of the one row whose Edit is offered, or null. */
   editableId: string | null;
   onEdit: ((message: Message) => void) | null;
+  /** Take back a message still kept until canopy answers, by its client id. */
+  onTakeBack?: ((clientId: string) => void) | null;
 }
 
 export const MessageActionsContext = createContext<MessageActionsValue>({

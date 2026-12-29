@@ -177,7 +177,7 @@ function ChatPageInner({
     // A socket send with no receipt is resent here, under the same client_id,
     // so it cannot become a second turn (see canopy-ui's sendChat).
     resendOverHttp: useCallback(
-      (text: string, clientId: string) => sendMessage(id, text, clientId).catch((err: unknown) => {
+      (text: string, clientId: string, signal: AbortSignal) => sendMessage(id, text, clientId, undefined, false, signal).catch((err: unknown) => {
         if (err instanceof ApiError) onRefused(err.code, text)
         throw err
       }),
@@ -656,6 +656,7 @@ function ChatPageInner({
           }}
           onStop={socket.stopChat}
           onUnqueue={socket.unqueueChat}
+          onTakeBack={socket.takeBackChat}
           awaitingReply={socket.awaitingReply}
           pendingAnswer={answeredResuming}
           attachments={attachments}

@@ -42,6 +42,9 @@ export interface ChatPanelProps {
   /** Withdraw one of your own still-queued sends (`useSessionSocket().unqueueChat`).
    *  Omit and queued rows offer no Cancel. */
   onUnqueue?: (turnId: string) => void;
+  /** Take back a message kept until canopy answers (`useSessionSocket().takeBackChat`).
+   *  Omit and it offers no Remove. */
+  onTakeBack?: (clientId: string) => void;
   /** A send is outstanding but no reply has begun — the turn is queued,
    *  waiting for a runner to claim it. Keeps Stop reachable in that window. */
   awaitingReply?: boolean;
@@ -128,6 +131,7 @@ export function ChatPanel({
   onSend,
   onStop,
   onUnqueue,
+  onTakeBack,
   awaitingReply = false,
   pendingAnswer = false,
   attachments,
@@ -313,6 +317,7 @@ export function ChatPanel({
     onEdit: edit
       ? (m: Message) => (edit.queued ? editQueued(edit.queued) : putBack(m.plaintext))
       : null,
+    onTakeBack: onTakeBack ?? null,
   };
 
   return (

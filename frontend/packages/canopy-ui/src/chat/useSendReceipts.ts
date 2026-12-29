@@ -17,6 +17,9 @@ const HELD =
   "Canopy is updating, or your connection dropped. This message is kept and goes by itself once you are connected again.";
 /** Between tries of a kept send; a reconnect tries at once. */
 const RESEND_DELAYS_MS: readonly number[] = [2_000, 5_000, 10_000, 20_000];
+/** How long one HTTP try may go unanswered before it counts as dropped. It is tried again
+ *  under the same id, so one the server did get makes no second turn. */
+const ANSWER_TIMEOUT_MS = 20_000;
 /** How long a send is kept. A deploy is over well before this; a laptop opened the
  *  next morning must not send yesterday's message by surprise. */
 export const HOLD_SEND_MS = 10 * 60_000;
@@ -24,13 +27,29 @@ export const HOLD_SEND_MS = 10 * 60_000;
 /** Nothing answered, or what stands in front of canopy did because canopy was away. Any
  *  other answer is canopy's own, and is final. */
 function connectionDropped(err: unknown): boolean {
-  if (err instanceof TypeError) return true; // how `fetch` reports a network failure
+  if (err === GIVEN_UP || err instanceof TypeError) return true; // how `fetch` reports a network failure
   const status = (err as { status?: unknown } | null)?.status;
   return typeof status === "number" && [408, 502, 503, 504].includes(status);
 }
 
-type Post = (text: string, clientId: string) => Promise<unknown>;
-interface KeptSend { clientId: string; text: string; since: number; post: Post }
+/** `signal` aborts when the try is given up (no answer in time, or the message was taken back). */
+export type Post = (text: string, clientId: string, signal: AbortSignal) => Promise<unknown>;
+interface KeptSend {
+  clientId: string; text: string; since: number; post: Post;
+  /** Told of a final refusal, with canopy's reason. */
+  onRefused?: (detail: string) => void;
+}
+
+/** One try, given up with `GIVEN_UP` when nothing answers in `ms` or `giveUp` is aborted. */
+const GIVEN_UP = Symbol("given up");
+function tryOnce(kept: KeptSend, giveUp: AbortController, ms: number): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => giveUp.abort(), ms);
+    giveUp.signal.addEventListener("abort", () => reject(GIVEN_UP));
+    kept.post(kept.text, kept.clientId, giveUp.signal)
+      .then(resolve, reject).finally(() => window.clearTimeout(timer));
+  });
+}
 
 /** A send the server refused outright: it is not resent. */
 export interface RefusedSend {
@@ -78,7 +97,8 @@ let clientIdCounter = 0;
  *
  * An HTTP send that finds nobody there (a deploy, a dropped line) is kept, in order, and
  * tried again on every reconnect and on a timer for `HOLD_SEND_MS`, always under its first
- * id, so the server answers a repeat with the turn it already made.
+ * id, so the server answers a repeat with the turn it already made. Until it has gone, the
+ * person can take it back (`takeBack`).
  */
 export function useSendReceipts({
   send,
@@ -109,6 +129,10 @@ export function useSendReceipts({
   // Sends on their way over HTTP, oldest first: one at a time, so they arrive in order.
   const keptRef = useRef<KeptSend[]>([]);
   const flushingRef = useRef(false);
+  // The try under way, so taking its message back ends it.
+  const tryRef = useRef<{ clientId: string; giveUp: AbortController } | null>(null);
+  // Taken back here, though an earlier try may have reached canopy unseen.
+  const takenBackRef = useRef(new Set<string>());
   const retryRef = useRef<{ timer: number | null; tries: number }>({ timer: null, tries: 0 });
 
   const flushKept = useCallback(async () => {
@@ -128,12 +152,15 @@ export function useSendReceipts({
     let away = false;
     while (!away && keptRef.current.length > 0) {
       const kept = keptRef.current[0];
-      if (Date.now() - kept.since > HOLD_SEND_MS) {
+      const left = kept.since + HOLD_SEND_MS - Date.now();
+      if (left <= 0) {
         failed(kept, NOT_SENT);
         continue;
       }
+      const giveUp = new AbortController();
+      tryRef.current = { clientId: kept.clientId, giveUp };
       try {
-        await kept.post(kept.text, kept.clientId);
+        await tryOnce(kept, giveUp, Math.min(ANSWER_TIMEOUT_MS, left));
         done(kept);
         retry.tries = 0;
         // Not when its line already landed: then its reply may be over too.
@@ -141,12 +168,19 @@ export function useSendReceipts({
         if (waiting?.status === "pending") setAwaitingReply(true);
         setState((prev) => markSendDelivered(prev, kept.clientId));
       } catch (err) {
+        if (!keptRef.current.includes(kept)) continue; // taken back, or its receipt came
         if (!connectionDropped(err)) {
-          const why = (err as { status?: unknown } | null)?.status && err instanceof Error ? err.message : "";
+          const said = err instanceof Error ? err.message : "";
+          const why = kept.onRefused ? said || "the message could not be sent"
+            : (err as { status?: unknown } | null)?.status ? said : "";
           failed(kept, why ? `Not sent: ${why}` : NOT_SENT);
+          kept.onRefused?.(why);
           continue;
         }
-        away = true;
+        // Its time may have run out while it hung: then the top of the loop ends it.
+        away = Date.now() - kept.since < HOLD_SEND_MS;
+      } finally {
+        tryRef.current = null;
       }
     }
     flushingRef.current = false;
@@ -156,13 +190,26 @@ export function useSendReceipts({
     setState((prev) => ids.reduce((acc, id) => markSendHeld(acc, id, HELD), prev));
     const delay = RESEND_DELAYS_MS[Math.min(retry.tries, RESEND_DELAYS_MS.length - 1)];
     retry.tries += 1;
-    retry.timer = window.setTimeout(() => void flushKept(), jittered(delay));
+    const left = Math.max(0, keptRef.current[0].since + HOLD_SEND_MS - Date.now()); // the oldest one's time
+    retry.timer = window.setTimeout(() => void flushKept(), Math.min(jittered(delay), left));
   }, [setAwaitingReply, setState, stateRef]);
 
   const keep = useCallback((send: KeptSend) => {
     keptRef.current.push(send);
     void flushKept();
   }, [flushKept]);
+
+  /** Take back a message that has not gone: it leaves the screen and is not sent. */
+  const takeBack = useCallback((clientId: string) => {
+    if (!keptRef.current.some((k) => k.clientId === clientId)) return; // gone meanwhile
+    keptRef.current = keptRef.current.filter((k) => k.clientId !== clientId);
+    if (tryRef.current?.clientId === clientId) tryRef.current.giveUp.abort();
+    takenBackRef.current.add(clientId);
+    if (keptRef.current.length === 0) setAwaitingReply(false);
+    setState((prev) => ({
+      ...prev, messages: prev.messages.filter((m) => !(m.role === "user" && m.content?.client_id === clientId)),
+    }));
+  }, [setAwaitingReply, setState]);
 
   // A send that got no receipt: resend it over HTTP under the same client_id,
   // or, with no HTTP route, say plainly that it did not go.
@@ -257,30 +304,16 @@ export function useSendReceipts({
     setAwaitingReply(true);
     setState((prev) => withPendingSend(prev, { clientId, text: body }));
     clearLocalDraft();
-    const kept = { clientId, text: body, since: Date.now(), post: sendOverHttp };
-    if (keptRef.current.length > 0) {
-      keep(kept);
-      return;
-    }
-    sendOverHttp(body, clientId).then(
-      () => setState((prev) => markSendDelivered(prev, clientId)),
-      (err: unknown) => {
-        if (connectionDropped(err)) {
-          setState((prev) => markSendHeld(prev, clientId, HELD));
-          setAwaitingReply(false);
-          keptRef.current.push(kept);
-          retryRef.current.timer ??= window.setTimeout(() => void flushKept(), jittered(RESEND_DELAYS_MS[0]));
-          return;
-        }
-        const detail = err instanceof Error && err.message ? err.message : "the message could not be sent";
-        setAwaitingReply(false);
+    // Behind any still on its way, so they arrive in the order they were written.
+    keep({
+      clientId, text: body, since: Date.now(), post: sendOverHttp,
+      onRefused: (detail) => {
         setLastError(detail);
-        setState((prev) => markSendFailed(prev, clientId, `Not sent: ${detail}`));
         // Put the words back in the box too, unless something newer is there.
         restoreFailedLocalDraft(body);
       },
-    );
-  }, [localDraft, sendOverHttp, keep, flushKept, clearLocalDraft, restoreFailedLocalDraft, setAwaitingReply, setLastError, setState]);
+    });
+  }, [localDraft, sendOverHttp, keep, clearLocalDraft, restoreFailedLocalDraft, setAwaitingReply, setLastError, setState]);
 
-  return { sendChat, sendChatOverHttp, noteLocalSend, handleFrame, rescueAll };
+  return { sendChat, sendChatOverHttp, noteLocalSend, handleFrame, rescueAll, takeBack, takenBackRef };
 }
