@@ -105,7 +105,7 @@ def _task_or_404(request: HttpRequest, task_id: uuid.UUID) -> tuple[AgentTask, s
 def _out(task: AgentTask, role: str) -> AgentTaskCallOut:
     return AgentTaskCallOut(
         id=str(task.pk), agent=task.agent.slug, name=task.name, status=task.status,
-        result=task.result, error=task.error, nudges=task.nudges,
+        result=task.result, notes=task.notes, error=task.error, nudges=task.nudges,
         turn_id=str(task.turn_id) if task.turn_id else None, timeout_s=task.timeout_s,
         deadline_at=task.deadline_at, created_at=task.created_at, finished_at=task.finished_at,
         instructions=task.instructions, output_schema=task.output_schema,
@@ -123,7 +123,8 @@ def _too_large(what: str, limit: int) -> ProblemError:
 def create_agent_task(request: HttpRequest, payload: AgentTaskCallIn):
     """Ask an agent to do one task and answer with JSON that validates against
     `output_schema`. Queues one turn for the agent; poll `get_agent_task` (with
-    `wait_s`) until `status` is done (read `result`), failed or cancelled (read
+    `wait_s`) until `status` is done (read `result`, and `notes`: what the agent said
+    beside it, such as a doubt about a figure), failed or cancelled (read
     `error`). The task is done ONLY when the agent submits a valid result — a turn
     that ends without one is followed up, and the task fails after `timeout_s`
     (30–3600, default 900). `name` (e.g. `gmail-triage.review`) tells the agent which
@@ -172,7 +173,7 @@ def create_agent_task(request: HttpRequest, payload: AgentTaskCallIn):
 @router.get("/{task_id}", response=AgentTaskCallOut, summary="Read an agent task (long-poll with wait_s)")
 @gate("self", "agent-admin", "agent-login", "caller-token")  # its creator, the agent's admins, the agent itself
 def get_agent_task(request: HttpRequest, task_id: uuid.UUID, wait_s: int = Query(0, ge=0, le=20)):
-    """An agent task's status, its `result` once done and `error` once failed or
+    """An agent task's status, its `result` and `notes` once done and `error` once failed or
     cancelled. `wait_s` (0–20) long-polls: the request returns as soon as the status
     changes from the one it had, else after `wait_s`.
 
@@ -195,7 +196,9 @@ def submit_agent_task_result(request: HttpRequest, task_id: uuid.UUID, payload: 
     validate against the task's `output_schema`: if it does not, 422 with `errors`, a
     list of `{path, message}` (`path` a JSON Pointer into `result`, "" for the whole
     of it), and the task stays open — fix every path and submit again. Valid → the
-    task is `done`. Only the agent itself (its own login, or the confined turn that
+    task is `done`. `notes` (optional, at most 8000 characters) is for what the caller
+    must know that the schema has no field for, such as a figure you doubt: it reaches
+    whoever reads the result, and nothing else you write does. Only the agent itself (its own login, or the confined turn that
     holds this task), while the task is queued or running
     (409 once it has ended); at most 1 MiB as JSON (413)."""
     task, role = _task_or_404(request, task_id)
@@ -207,7 +210,7 @@ def submit_agent_task_result(request: HttpRequest, task_id: uuid.UUID, payload: 
                            detail=f"task is {task.status}" + (f": {task.error}" if task.error else ""))
     if services.json_size(payload.result) > services.MAX_RESULT_BYTES:
         raise _too_large("result", services.MAX_RESULT_BYTES)
-    errors = services.submit(task, payload.result)
+    errors = services.submit(task, payload.result, payload.notes.strip())
     if errors:
         listed = "; ".join(f"{e['path'] or '(root)'}: {e['message']}" for e in errors[:5])
         raise ProblemError(

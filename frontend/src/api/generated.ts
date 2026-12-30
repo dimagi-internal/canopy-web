@@ -11672,7 +11672,8 @@ export interface paths {
          * Give an agent a task and get a structured result
          * @description Ask an agent to do one task and answer with JSON that validates against
          *     `output_schema`. Queues one turn for the agent; poll `get_agent_task` (with
-         *     `wait_s`) until `status` is done (read `result`), failed or cancelled (read
+         *     `wait_s`) until `status` is done (read `result`, and `notes`: what the agent said
+         *     beside it, such as a doubt about a figure), failed or cancelled (read
          *     `error`). The task is done ONLY when the agent submits a valid result — a turn
          *     that ends without one is followed up, and the task fails after `timeout_s`
          *     (30–3600, default 900). `name` (e.g. `gmail-triage.review`) tells the agent which
@@ -11702,7 +11703,7 @@ export interface paths {
         };
         /**
          * Read an agent task (long-poll with wait_s)
-         * @description An agent task's status, its `result` once done and `error` once failed or
+         * @description An agent task's status, its `result` and `notes` once done and `error` once failed or
          *     cancelled. `wait_s` (0–20) long-polls: the request returns as soon as the status
          *     changes from the one it had, else after `wait_s`.
          *
@@ -11736,7 +11737,9 @@ export interface paths {
          *     validate against the task's `output_schema`: if it does not, 422 with `errors`, a
          *     list of `{path, message}` (`path` a JSON Pointer into `result`, "" for the whole
          *     of it), and the task stays open — fix every path and submit again. Valid → the
-         *     task is `done`. Only the agent itself (its own login, or the confined turn that
+         *     task is `done`. `notes` (optional, at most 8000 characters) is for what the caller
+         *     must know that the schema has no field for, such as a figure you doubt: it reaches
+         *     whoever reads the result, and nothing else you write does. Only the agent itself (its own login, or the confined turn that
          *     holds this task), while the task is queued or running
          *     (409 once it has ended); at most 1 MiB as JSON (413).
          */
@@ -49883,6 +49886,11 @@ export interface components {
             /** Result */
             readonly result?: unknown;
             /**
+             * Notes
+             * @default
+             */
+            readonly notes: string;
+            /**
              * Error
              * @default
              */
@@ -49990,6 +49998,11 @@ export interface components {
         readonly AgentTaskResultIn: {
             /** Result */
             readonly result: unknown;
+            /**
+             * Notes
+             * @default
+             */
+            readonly notes: string;
         };
         /**
          * RecipeLastRunOut

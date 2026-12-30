@@ -136,16 +136,22 @@ class AgentTasks:
                                        task=task)
 
     def run(self, agent: str, name: str, input: Any, output_schema: Mapping, instructions: str = "",
-            timeout_s: int = 900, **create_kwargs) -> Any:
+            timeout_s: int = 900, on_notes: Callable[[str], None] | None = None, **create_kwargs) -> Any:
         """Create a task, wait for it, and return its ``result``. Raises
         ``AgentTaskFailed`` (failed or cancelled; ``.task["error"]`` says why) or
-        ``AgentTaskTimeout``."""
+        ``AgentTaskTimeout``.
+
+        ``on_notes`` is called with what the agent said beside its result, when it said
+        something: a doubt about a figure, say, that your schema has no field for (the
+        same text is ``notes`` on the task ``wait`` and ``get`` return)."""
         task = self.create(agent, name, input, output_schema, instructions=instructions,
                            timeout_s=timeout_s, **create_kwargs)
         task = self.wait(task["id"], timeout_s + WAIT_SLACK_S)
         if task["status"] != "done":
             raise AgentTaskFailed(f"agent task {task['id']} {task['status']}: {task.get('error') or 'no reason given'}",
                                   task=task)
+        if on_notes is not None and task.get("notes"):
+            on_notes(task["notes"])
         return task.get("result")
 
     # --- HTTP ------------------------------------------------------------------
