@@ -448,11 +448,16 @@ def test_the_report_says_why_runs_started_late(two):
     ran("first", 60, 60, 40, chat_session=chat)
     ran("behind-it", 55, 40, 39, chat_session=chat)
     ran("on-time", 30, 30, 29, chat_session=chat)
+    ran("just-ending", 100, 90, 88, chat_session=chat)  # the one before it ended moments after: not why
+    ran("just-ended", 105, 105, 99.8, chat_session=chat)
+    sent = Session.objects.create(workspace=two["org"]["ws"], created_by=two["org"]["user"], agent=two["agent"])
+    ran("scheduled", 80, 80, 70, canopy_session=sent)
+    ran("behind-scheduled", 78, 70, 69, chat_session=sent)
     RunnerFleetMinute.objects.create(fleet=two["fleet"], at=now - dt.timedelta(minutes=19), starving=1)
     ran("no-machine", 20, 15, 10)
     ran("unexplained", 9, 6, 5)
     assert _report(two)["late_starts"] == {
-        "runs": 3, "own_chat_busy": 1, "no_machine": 1, "other": 1, "longest_no_machine_s": 300}
+        "runs": 5, "own_chat_busy": 2, "no_machine": 1, "other": 2, "longest_no_machine_s": 300}
 
 
 def test_the_report_counts_machines_that_came_and_went_unused(two):
