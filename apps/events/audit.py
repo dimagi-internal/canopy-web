@@ -63,6 +63,12 @@ _NOT_SETTINGS = frozenset({
     # A person's decision on a note, not a setting: its row holds the words of a chat, which outlive neither a no nor
     # that chat's deletion (`canopy_sessions.own_chat_notes`).
     "canopy_sessions.ownchatnote",
+    # A scheduled run's result: words for one person (`canopy_sessions.schedule_results`).
+    "canopy_sessions.scheduleresult",
+})
+#: `(model label, field)` whose value is withheld though it is no secret: more people read this log than may know it.
+_WITHHELD_FIELDS = frozenset({
+    ("harness.agentschedule", "report_session"),    # which of a person's chats a schedule reports to
 })
 #: Model label -> `fn(keys of captured rows)` -> the keys whose contents may be recorded (`register_recordable`).
 _recordable: dict[str, object] = {}
@@ -115,7 +121,8 @@ def _plain(field, value):
     """A stored value as the row records it (`change_capture`): secrets
     withheld, JSON-safe."""
     secret = (_SECRET_KEY.search(field.name) or _SECRET_FIELD.search(field.name)
-              or isinstance(field, models.BinaryField))
+              or isinstance(field, models.BinaryField)
+              or (field.model._meta.label_lower, field.name) in _WITHHELD_FIELDS)
     # A secret-named flag or count is not a secret (`Runner.private`).
     if secret and value not in (None, "", b"") and not isinstance(value, (bool, int, float)):
         return REDACTED

@@ -150,6 +150,12 @@ class AgentSchedule(models.Model):
         default=_default_notify, blank=True,
         help_text='Channel ids resolved through the notify registry, e.g. ["inbox"].',
     )
+    # Each run may post one result to the chat this was set up in (`canopy_sessions/schedule_results.py`).
+    # The chat is the one of the turn that created it, worked out by the server; an edit by anybody but its
+    # person ends it. True with no chat: the chat was deleted.
+    report_to_chat = models.BooleanField(default=False, db_default=False)
+    report_session = models.ForeignKey("canopy_sessions.Session", null=True, blank=True, on_delete=models.SET_NULL,
+                                       related_name="+")
     # The agent CLI its turns run on (`clis.refusal` checks it is one the agent is
     # set up for); "" = the agent's default, as for any turn that names none.
     cli = models.CharField(max_length=32, blank=True, default="", db_default="")

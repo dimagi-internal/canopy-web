@@ -62,7 +62,7 @@ vi.mock('@/auth/AuthProvider', () => ({
   useAuth: () => ({ status: 'authenticated', user: { name: 'Jonathan', email: 'jj@dimagi.com' } }),
 }))
 
-const { HomePage } = await import('./HomePage')
+const { HomePage, requestSummary } = await import('./HomePage')
 
 const item = (over: Partial<AttentionRow>): AttentionRow => ({
   key: 'task:eva:T1', kind: 'task', state: 'asking', reason: 'Approve or decline', title: 'Send EOI?', body: '',
@@ -186,6 +186,15 @@ describe('HomePage', () => {
     expect(requests.textContent).toContain('Use Salesforce as you')
     const waiting = screen.getByText('Waiting on you').closest('section') as HTMLElement
     expect(waiting.textContent).not.toContain('asks to join')
+  })
+
+  it('counts a scheduled result as a result to read, not as a sign-off', async () => {
+    const result = (n: number) => item({ key: `schedule_result:${n}`, kind: 'schedule_result', title: `Check ${n}`,
+                                         reason: 'A scheduled result to read', actions: ['open'], target: { session: `${n}` } })
+    loadAttention.mockResolvedValue({ ...empty, now: [result(1)] })
+    show()
+    expect(await screen.findByText(/Also 1 result to read\./)).toBeTruthy()
+    expect(requestSummary([result(1), result(2), item({ kind: 'sign_off' })])).toBe('Also 1 sign-off and 2 results to read.')
   })
 
   it('shows a question from learning under Requests, linked to where it is answered', async () => {

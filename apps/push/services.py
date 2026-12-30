@@ -270,7 +270,9 @@ def can_open(user, session) -> bool:
 def _question_audience(session):
     """Who should be told this session is waiting, or None.
 
-    In order: whoever started the chat; the agent's owner; the human who PAIRED
+    First, for a child somebody wrote in after its parent closed it, whoever wrote
+    (`canopy_sessions.reopened.writer`): on anybody's box, if they may write there still.
+    Then, in order: whoever started the chat; the agent's owner; the human who PAIRED
     the runner — the person whose laptop the session is actually sitting on. A
     runner-discovered session has no creator and no agent,
     so without the last leg it would notify nobody.
@@ -286,8 +288,11 @@ def _question_audience(session):
     Fails closed on None, the same way `runner.owner` gates tenancy: with
     nobody identifiable, we stay silent rather than broadcast a workspace.
     """
-    from apps.canopy_sessions import feed
+    from apps.canopy_sessions import feed, reopened
 
+    writer = reopened.writer(session)
+    if writer is not None and can_open(writer, session) and not feed.held(writer, session, drives=True):
+        return writer
     agent = getattr(session, "agent", None)
     binding = getattr(session, "runner_binding", None)
     runner = getattr(binding, "runner", None) if binding is not None else None

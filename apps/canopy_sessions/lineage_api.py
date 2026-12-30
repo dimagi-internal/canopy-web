@@ -43,6 +43,7 @@ from . import (
     ownership,
     ownership_stats,
     reaper,
+    reopened,
     send_paths,
 )
 from . import api as session_api
@@ -72,6 +73,10 @@ logger = logging.getLogger(__name__)
 REPORT_VIA = "report_back"
 #: A managed child's close-out relayed to its parent because it did not report back itself.
 RELAY_VIA = "report_back_relay"
+#: Why an agent's report about a child somebody else took up is refused (`reopened.py`).
+TAKEN_UP = ("the conversation this came from closed this session, and somebody else has written in it since, so what is done "
+            "here now is theirs and that conversation is not told. Nothing was sent. Answer whoever wrote in your reply "
+            "here, and put any question to them. If that conversation should know, they can write it there themselves")
 #: Said only to the agent running the turn (`access.own_turn_awaits_session`).
 NOT_LINKED_YET = ("this turn's session is not linked to it in canopy yet: its runner links it shortly after "
                   "the turn starts. Nothing was sent; try again shortly with the same turn_id")
@@ -115,8 +120,9 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     a 409 there, since nobody would hear it.
 
     409 for a session that was not started from another conversation, or whose
-    parent is closed, or for your own turn while canopy does not know its session yet (try
-    again shortly); 403 for someone who may not write in the parent.
+    parent is closed, for a session that was closed and that somebody else than its parent then
+    wrote in (answer them there; its parent is told again once it writes in it), or for your
+    own turn while canopy does not know its session yet (try again shortly); 403 for someone who may not write in the parent.
     Naming no session (`turn_id` or `session_id`) is a 422.
     """
     user = request.user
@@ -167,6 +173,8 @@ def _record_unposted(child: Session, agent, payload: ReportBackIn) -> dict:
     if not child.parent_session_id:
         raise HttpError(409, "this session was not started from another conversation, so there is nothing to report "
                         "back to")
+    if reopened.by_others(child):
+        raise HttpError(409, TAKEN_UP)
     if kind == BLOCKED:
         raise HttpError(409, "no person stands behind the turn that dispatched this session, so nobody would hear that "
                         "it is blocked. Decide it yourself if it is within what you were asked to do; otherwise put "
@@ -632,6 +640,9 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
         raise ReportRefusedError(403, "only someone who can write in the conversation this came from can "
                                  "report back to it")
     initiator = initiator or who.for_user(asker, via=REPORT_VIA, assurance=who.INTERNAL)
+    # A person who reports it themselves may: that is their own message to the parent.
+    if (agent is not None or initiator.written_by is not None) and reopened.by_others(child):
+        raise ReportRefusedError(409, TAKEN_UP)
     # What the child says now overtakes its unread updates; a decision or a new block is about one thing only.
     overtaken = list(child_signals.unread_updates(child)) if kind in (FINAL, PROGRESS) or still_blocked else []
     replaces = child_signals.updates_in(child, overtaken)

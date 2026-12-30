@@ -52,7 +52,7 @@ from apps.harness.turn_agent_tokens import turn_agent as acting
 from apps.tokens import kinds
 from apps.workspaces import services as wsvc
 
-from . import lineage
+from . import lineage, reopened
 from .models import Session, SessionOwnershipEvent, SessionParticipant
 
 logger = logging.getLogger(__name__)
@@ -196,10 +196,10 @@ def depth_of(session) -> int:
 
 
 def open_managed_children(parent_turn) -> int:
-    """Managed children of `parent_turn` still open: its sessions not archived, and its
-    dispatched turns not yet ended and with no session yet."""
+    """Managed children of `parent_turn` still open: its sessions not archived (nor somebody
+    else's since they were closed, `reopened`), and its dispatched turns not yet ended and with no session yet."""
 
-    sessions = Session.objects.filter(parent_turn=parent_turn, ownership=MANAGED).exclude(
+    sessions = Session.objects.filter(~reopened.by_others_q(), parent_turn=parent_turn, ownership=MANAGED).exclude(
         status=Session.ARCHIVED).count()
     turns = Turn.objects.filter(parent_turn=parent_turn, ownership=MANAGED,
                                 canopy_session__isnull=True, chat_session__isnull=True,
@@ -514,6 +514,13 @@ def note_closed(session: Session, user) -> None:
         log_event(session, SessionOwnershipEvent.CLOSED, before=session.ownership, actor=user)
     except Exception:  # noqa: BLE001
         logger.exception("could not log the close of %s", session.pk)
+
+
+def note_closed_again(session: Session, user) -> None:
+    """Somebody closed or archived a managed child that was archived already. Its machine may have reported the task gone,
+    which logs no close, so theirs is logged, once: what comes after it is not its parent's (`reopened.py`)."""
+    if session.ownership == MANAGED and not reopened.close_stands(session):
+        note_closed(session, user)
 
 
 def log_of(session: Session) -> list[dict]:

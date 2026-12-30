@@ -10,7 +10,7 @@ from ninja import Status
 from ninja.errors import HttpError
 
 from apps.api.route_gates import gate
-from apps.canopy_sessions import control, still_in_use
+from apps.canopy_sessions import control, ownership, still_in_use
 from apps.workspaces import services as wsvc
 
 from . import (
@@ -88,6 +88,8 @@ def close_runner_session(request: HttpRequest, runner_id: uuid.UUID, session_id:
         return {"ok": False, "reason": still_in_use.IN_USE, "detail": why}
     outcome = control.close_session(session=session)
     ok = outcome in ("closing", "closed")
+    if ok:
+        ownership.note_closed(session, request.user)
     return {"ok": ok, "closing": outcome == "closing", "reason": "" if ok else outcome}
 
 

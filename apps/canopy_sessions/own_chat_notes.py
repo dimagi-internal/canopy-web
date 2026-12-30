@@ -121,19 +121,20 @@ def _turns(session):
             .select_related("agent", "chat_session__agent", "initiator_user", "claimed_by", "raised_from_task__project"))
 
 
-def _unfit(session: Session, person) -> str:
-    """Why `session` is not an ordinary chat of its agent with `person` alone, or "". Everything unknown is unfit."""
+def _unfit(session: Session, person, *, must_read: bool = True) -> str:
+    """Why `session` is not an ordinary chat of its agent with `person` alone, or "". Everything unknown is unfit.
+    `must_read=False`: for a run of their schedule, which they need not be able to open."""
     if session.agent_id is None or session.contact_id is not None:
         return "not an agent's chat with a person"
     if access.is_content_deleted(session):
         return "its words were deleted"
     if any(mark in (session.metadata or {}) for mark in _MARKS) or sensitivity.is_sensitive(session):
-        return "a kind of conversation notes stay out of"
+        return "a private, learning, review, app, email, Slack or host-site conversation"
     if caller_conversation.is_confined(session):
         return "confined"
     if any(channel_bindings.of(session).values()):
         return "held in a channel"
-    if not access.can_read(person, session):
+    if must_read and not access.can_read(person, session):
         return "the person cannot read it"
     logins = set(Agent.objects.exclude(user_id=None).values_list("user_id", flat=True))
     ours = logins | {person.pk}
@@ -370,19 +371,38 @@ HOW_TO_TREAT = ("You wrote each note in another of your chats with this person, 
                 "matters before you act on it, and tell the person what you did because of it.")
 
 
-def envelope_block(turn, reader_user=None) -> dict | None:
-    """The notes the person passed on that `turn`'s agent has not finished a turn with, for its caller envelope: at its claim (`reader_user`
-    None) or when the running turn reads it again. None when there are none, and for every other reader.
+#: A row its chat's agent has not finished a turn with (a note, or a schedule's result): never given, or given in a turn
+#: that did not end done.
+NOT_TAKEN_IN = Q(shown_at__isnull=True) | Q(shown_turn__isnull=False) & ~Q(shown_turn__status=Turn.DONE)
 
-    Shown again until a turn that was given them ends done, so one that failed loses nothing."""
+
+def session_to_tell(turn, reader_user=None) -> Session | None:
+    """The chat whose waiting rows `turn`'s envelope may carry: its own, for its own agent, while it runs unconfined."""
     session = sensitivity.conversation_of(turn)
     if session is None or turn.status not in EXECUTING or turn.capability:
         return None
     if reader_user is not None and not turn_access.is_own_running_turn(reader_user, turn):
         return None
+    return session
+
+
+def mark_given(row, turn, now) -> None:
+    """`row` is in `turn`'s envelope. A turn that still runs with it keeps it as its own."""
+    if row.shown_turn is None or row.shown_turn.status not in Turn.NON_TERMINAL:
+        type(row).objects.filter(pk=row.pk).update(shown_at=row.shown_at or now, shown_turn=turn)
+
+
+def envelope_block(turn, reader_user=None) -> dict | None:
+    """The notes the person passed on that `turn`'s agent has not finished a turn with, for its caller envelope: at its claim (`reader_user`
+    None) or when the running turn reads it again. None when there are none, and for every other reader.
+
+    Shown again until a turn that was given them ends done, so one that failed loses nothing."""
+    session = session_to_tell(turn, reader_user)
+    if session is None:
+        return None
     now = timezone.now()
     waiting = list(OwnChatNote.objects.filter(session=session, approved_at__gt=now - FRESH_FOR, closed_at__isnull=True)
-                   .filter(Q(shown_at__isnull=True) | Q(shown_turn__isnull=False) & ~Q(shown_turn__status=Turn.DONE))
+                   .filter(NOT_TAKEN_IN)
                    .select_related("from_session__agent", "from_session__owner_agent", "person", "shown_turn"))
     if not waiting:
         return None
@@ -400,8 +420,7 @@ def envelope_block(turn, reader_user=None) -> dict | None:
             allowed[source.pk] = not (_unfit(source, person) or _pair_refusal(source, session, person))
         if note.person_id != person.pk or not allowed[source.pk]:
             continue
-        if note.shown_turn is None or note.shown_turn.status not in Turn.NON_TERMINAL:
-            OwnChatNote.objects.filter(pk=note.pk).update(shown_at=note.shown_at or now, shown_turn=turn)
+        mark_given(note, turn, now)
         out.append({"from_session_id": str(source.pk), "written_at": note.created_at.isoformat(),
                     "passed_on_at": note.approved_at.isoformat(), "text": note.text})
     if not out:
