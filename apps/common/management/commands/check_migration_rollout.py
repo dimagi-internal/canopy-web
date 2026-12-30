@@ -11,7 +11,9 @@ holding them until after the rollout. It cannot protect it from:
   query the old release makes on that model fails;
 - raw SQL that drops or renames a column or table;
 - a drop that has an AddField or RunPython behind it in the same app: the whole deploy
-  falls back to a plain `migrate`, and the dropped column vanishes under the old release.
+  falls back to a plain `migrate`, and the dropped column vanishes under the old release;
+- work a migration makes due at once (`some_due_at=now`): the old release's clocks do it, by the
+  old rule, and nothing is left for the new one (`apps/common/rollout.py`).
 
 Each of these is a PR-time failure here, with the fix. A migration whose window is
 genuinely fine (a table nothing reads on a request path) says so on a line of its own:
@@ -21,6 +23,7 @@ genuinely fine (a table nothing reads on a request path) says so on a line of it
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 import sys
@@ -46,6 +49,9 @@ RAW_SQL_TARGETS = (
 )
 MIGRATION_FILE = re.compile(r"^(?:.*/)?migrations/\d{4}_[^/]*\.py$")
 
+#: The columns a clock reads to know what to do now.
+DUE_COLUMN = re.compile(r"(?:\w+_)?due_at|next_\w*_?at|run_once_at|unpause_at")
+
 RENAME_FIX = (
     "Add the new column, copy the data and point the code at it in this PR; drop the old "
     "one in a later PR (the pipeline holds a pure drop until after the rollout)."
@@ -57,6 +63,11 @@ SQL_FIX = (
 FALLBACK_FIX = (
     "Put the drop in a migration of its own, last in its app, with anything new in an "
     "earlier migration; or ship the drop in a later PR."
+)
+
+DUE_FIX = (
+    "Make it due after the rollout: `after_rollout()` from apps.common.rollout. Until then the release "
+    "before this one runs the clocks, and would do the work by its own rule."
 )
 
 
@@ -139,6 +150,45 @@ def column_breaks(migration, before_state=None) -> list[str]:
     return found
 
 
+def _is_after_rollout(value: ast.expr, later: set[str]) -> bool:
+    """`after_rollout()`, a name that holds it, or nothing at all (None takes the row off the clock)."""
+    if isinstance(value, ast.Constant) and value.value is None:
+        return True
+    names = {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
+    return bool(names & later) or any(isinstance(n, ast.Attribute) and n.attr == "after_rollout" for n in ast.walk(value))
+
+
+def work_due_at_once(source: str) -> list[str]:
+    """The columns a migration's own code sets to a time that is not `after_rollout()`: as an argument
+    (`update(x_due_at=...)`), a key (`{"x_due_at": ...}`, `row["x_due_at"] = ...`), an attribute, or by `setattr`.
+    A field's own definition (`AddField`) sets no row's value and is not one of these."""
+    tree = ast.parse(source)
+    later = {"after_rollout"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "apps.common.rollout":
+            later |= {a.asname or a.name for a in node.names if a.name == "after_rollout"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and _is_after_rollout(node.value, later) and not isinstance(node.value, ast.Constant):
+            later |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+    sets: list[tuple[str, ast.expr]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            attr = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if attr not in ("filter", "exclude", "get", "Q"):   # these read
+                sets += [(k.arg, k.value) for k in node.keywords if k.arg]
+            if attr == "setattr" and len(node.args) == 3 and isinstance(node.args[1], ast.Constant):
+                sets.append((str(node.args[1].value), node.args[2]))
+        elif isinstance(node, ast.Dict):
+            sets += [(str(k.value), v) for k, v in zip(node.keys, node.values, strict=True) if isinstance(k, ast.Constant)]
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Attribute):
+                    sets.append((target.attr, node.value))
+                elif isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
+                    sets.append((str(target.slice.value), node.value))
+    return sorted({name for name, value in sets if DUE_COLUMN.fullmatch(name) and not _is_after_rollout(value, later)})
+
+
 def problems(plan, graph, before_state=lambda migration: None) -> list[Problem]:
     """Problems with a forwards plan of new migrations, as the deploy would run it."""
     split = split_plan(plan, graph)
@@ -204,6 +254,10 @@ class Command(BaseCommand):
             graph,
             lambda m: loader.project_state((m.app_label, m.name), at_end=False),
         )
+        for (app, name), migration in new.items():
+            source = Path(sys.modules[type(migration).__module__].__file__).read_text()
+            found += [Problem(f"{app}.{name}", f"sets {column} for the release still serving", DUE_FIX)
+                      for column in work_due_at_once(source)]
         for label in waived:
             self.stdout.write(f"{label}: marked rollout-safe, not checked")
         if not found:
