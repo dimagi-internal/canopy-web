@@ -57,12 +57,33 @@ def _client():
     return boto3.client("s3")
 
 
-def _read_manifest(sha: str) -> dict | None:
+def _fetch_manifest(sha: str):
     import json
 
+    return json.loads(_client().get_object(Bucket=bucket(), Key=f"{prefix()}{sha}/manifest.json")["Body"].read())
+
+
+def missing(sha: str) -> list[str]:
+    """The platforms `sha` has no installer for: all of them when it has no release. Raises when
+    storage did not answer, which says nothing about the release."""
+    from botocore.exceptions import ClientError
+
     try:
-        obj = _client().get_object(Bucket=bucket(), Key=f"{prefix()}{sha}/manifest.json")
-        data = json.loads(obj["Body"].read())
+        found = _fetch_manifest(sha)
+    except ClientError as exc:
+        # Without the right to list the bucket, S3 answers 403 for a file that is not there.
+        if exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode") not in (403, 404):
+            raise
+        found = None
+    except ValueError:  # not JSON: nothing in it can be served
+        found = None
+    found = found if isinstance(found, dict) else None
+    return [p for p in PLATFORMS if artifact(found, p, "installer") is None]
+
+
+def _read_manifest(sha: str) -> dict | None:
+    try:
+        data = _fetch_manifest(sha)
     except NotConfigured:
         raise
     except Exception as exc:  # NoSuchKey, access, a malformed file: no release

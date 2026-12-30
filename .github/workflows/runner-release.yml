@@ -41,17 +41,19 @@ on:
       - 'runner/packaging/**'
       - 'sdk/python/src/canopy_sdk/errors.py'
       - 'sdk/python/src/canopy_sdk/products.py'
-      # … and this workflow.
+      # … and this workflow, with the one it calls.
       - '.github/workflows/runner-release.yml'
+      - '.github/workflows/runner-release-macos.yml'
   pull_request:
     paths:
       - 'runner/packaging/**'
       - 'runner/menubar/**'
       - '.github/workflows/runner-release.yml'
+      - '.github/workflows/runner-release-macos.yml'
   workflow_dispatch:
     inputs:
       force:
-        description: 'Re-upload (and overwrite) this sha''s release even if it was already published.'
+        description: 'Overwrite this sha''s release even if it was already published. Refused when a platform that is out did not pass.'
         type: boolean
         required: false
         default: false
@@ -101,71 +103,41 @@ jobs:
           fi
           python3 runner/packaging/build_payload.py --provenance
 
-  build-macos:
-    name: Build macOS ${{ matrix.arch }}
+  # Native on both arches: macos-15 is Apple silicon, macos-15-intel is the
+  # remaining Intel image (macos-13 is retired). A native build runs the target's
+  # own Python and npm, precompiles bytecode, and the smoke job exercises the real
+  # binaries — none of which a cross-install on arm64 could.
+  macos-arm64:
+    name: macOS arm64
     needs: resolve
-    # Native on both arches: macos-15 is Apple silicon, macos-15-intel is the
-    # remaining Intel image (macos-13 is retired). A native build runs the target's
-    # own Python and npm, precompiles bytecode, and the smoke job exercises the real
-    # binaries — none of which a cross-install on arm64 could.
-    runs-on: ${{ matrix.runner }}
-    # Apple's notary service is waited on twice, up to 45 minutes each (build_app.sh).
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-          - arch: x86_64
-            runner: macos-15-intel
-    env:
-      # Secrets reach the build only outside pull requests. build_app.sh signs and
-      # notarizes only when every secret of a step is non-empty.
-      MACOS_CERTIFICATE_P12_BASE64: ${{ github.event_name != 'pull_request' && secrets.MACOS_CERTIFICATE_P12_BASE64 || '' }}
-      MACOS_CERTIFICATE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
-      MACOS_SIGNING_IDENTITY: ${{ github.event_name != 'pull_request' && secrets.MACOS_SIGNING_IDENTITY || '' }}
-      APPLE_API_KEY_P8_BASE64: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_KEY_P8_BASE64 || '' }}
-      APPLE_API_KEY_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_KEY_ID || '' }}
-      APPLE_API_ISSUER_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_ISSUER_ID || '' }}
-      # A pull request signs with a throwaway certificate, so the signing path is tested.
-      SIGNING_REHEARSAL: ${{ github.event_name == 'pull_request' && '1' || '' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-      - name: Build the runtime payload
-        run: |
-          uv run --no-project --python 3.13 python runner/packaging/build_payload.py \
-            --platform "macos-${{ matrix.arch }}" --out "$RUNNER_TEMP/payload" --cache "$RUNNER_TEMP/cache"
-      - name: The payload carries the resolved sha
-        run: |
-          got="$(plutil -extract sha raw -o - "$RUNNER_TEMP/payload/release.json")"
-          [ "$got" = "${{ needs.resolve.outputs.sha }}" ] \
-            || { echo "::error::payload stamped $got, resolve said ${{ needs.resolve.outputs.sha }}"; exit 1; }
-      - name: Assemble, sign, notarize, package
-        run: bash runner/packaging/macos/build_app.sh "${{ matrix.arch }}" "$RUNNER_TEMP/payload" "$RUNNER_TEMP/dist"
-      - name: Summary
-        run: |
-          {
-            echo "### macOS ${{ matrix.arch }}"
-            echo '```json'
-            cat "$RUNNER_TEMP/dist/macos-${{ matrix.arch }}.json"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: runner-macos-${{ matrix.arch }}
-          path: |
-            ${{ runner.temp }}/dist/*.dmg
-            ${{ runner.temp }}/dist/*.app.zip
-            ${{ runner.temp }}/dist/macos-${{ matrix.arch }}.json
-          if-no-files-found: error
-          retention-days: 14
-          # Already compressed (UDZO dmg, zip).
-          compression-level: 0
+    uses: ./.github/workflows/runner-release-macos.yml
+    with:
+      arch: arm64
+      runner: macos-15
+      sha: ${{ needs.resolve.outputs.sha }}
+    secrets:
+      MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+      APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+
+  macos-x86_64:
+    name: macOS x86_64
+    needs: resolve
+    uses: ./.github/workflows/runner-release-macos.yml
+    with:
+      arch: x86_64
+      runner: macos-15-intel
+      sha: ${{ needs.resolve.outputs.sha }}
+    secrets:
+      MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+      APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
 
   build-windows:
     name: Build Windows x86_64
@@ -272,32 +244,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Smoke tests run on a FRESH runner from the uploaded artifact — proof that what
-  # ships works on a machine that did not build it.
-  smoke-macos:
-    name: Smoke macOS ${{ matrix.arch }}
-    needs: build-macos
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-          - arch: x86_64
-            runner: macos-15-intel
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: runner-macos-${{ matrix.arch }}
-          path: ${{ runner.temp }}/dist
-      - name: Smoke test
-        env:
-          EXPECT_HARDENED: ${{ github.event_name == 'pull_request' && '1' || '' }}
-        run: bash runner/packaging/smoke/smoke-macos.sh "$RUNNER_TEMP/dist" "${{ matrix.arch }}"
-
+  # On a FRESH runner from the uploaded artifact — proof that what ships works on a
+  # machine that did not build it.
   smoke-windows:
     name: Smoke Windows x86_64
     needs: build-windows
@@ -315,28 +263,29 @@ jobs:
       - name: Smoke test (install /UPDATE, exercise, uninstall)
         run: ./runner/packaging/smoke/smoke-windows.ps1 -Dist "$env:RUNNER_TEMP\dist"
 
-  # ONE publish job for both platforms, each gated on its own smoke test: a macOS
-  # failure must not hold back the Windows build, nor the reverse. Not two jobs: a
+  # ONE publish job for every platform, each gated on its own smoke test: one that failed
+  # or never got a machine must not hold back the others. Not a job each: a
   # release is one manifest.json per sha, written once (If-None-Match), so two
   # publishers would race for it and the loser's platform would never be listed.
   # A platform that failed is left out of that sha's manifest (manifest.py
   # --allow-partial) and canopy-web serves no download for it at that sha; the next
-  # runner commit publishes both again. Re-running the failed platform's jobs adds it:
-  # a re-run in which EVERY platform passed rewrites the whole release (the platform
-  # that was not re-run uploads the same bytes, from this run's own artifact). A re-run
-  # that is still partial never overwrites. runner-release-retry.yml re-runs a job
-  # GitHub had no machine for.
+  # runner commit publishes all of them again. Re-running the failed platform's jobs, or
+  # another run for the same sha, adds it: one that has a platform more than is out and
+  # none less rewrites the whole release, and any other leaves it alone
+  # (manifest.py `next_step`).
   publish:
     name: Publish to S3
-    needs: [resolve, build-macos, build-windows, smoke-macos, smoke-windows]
+    needs: [resolve, macos-arm64, macos-x86_64, build-windows, smoke-windows]
     if: >-
       ${{ !cancelled() && needs.resolve.outputs.publish == 'true'
-      && (needs.smoke-macos.result == 'success' || needs.smoke-windows.result == 'success') }}
+      && (needs.macos-arm64.result == 'success' || needs.macos-x86_64.result == 'success'
+      || needs.smoke-windows.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       id-token: write
       contents: read
+      actions: read   # the record of what is out, kept by an earlier run
     # Two runs for one sha (a re-run, a dispatch racing a push) must not interleave
     # their uploads.
     concurrency:
@@ -344,45 +293,91 @@ jobs:
       cancel-in-progress: false
     env:
       SHA: ${{ needs.resolve.outputs.sha }}
-      FORCE: >-
-        ${{ (inputs.force == true || (github.run_attempt > 1
-        && needs.smoke-macos.result == 'success' && needs.smoke-windows.result == 'success'))
-        && 'true' || 'false' }}
-      MACOS_OK: ${{ needs.smoke-macos.result == 'success' }}
-      WINDOWS_OK: ${{ needs.smoke-windows.result == 'success' }}
+      # What passed, by manifest.py's platform names.
+      READY: >-
+        ${{ needs.macos-arm64.result == 'success' && 'macos-arm64' || '' }}
+        ${{ needs.macos-x86_64.result == 'success' && 'macos-x86_64' || '' }}
+        ${{ needs.smoke-windows.result == 'success' && 'windows-x86_64' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The deploy role may not read the bucket, so what is out is what the last run that published
+      # this sha recorded. Only main's own runs: a fork's branch may be called main too. When GitHub
+      # does not answer, that is "nothing on record": what was built still goes out, and
+      # over a release that exists only when every platform is in it.
+      - name: Decide what to publish
+        id: step
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FORCE_INPUT: ${{ inputs.force == true }}
+        run: |
+          look() {
+            local run
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=published-$SHA&per_page=100" --jq '
+              [.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main"
+                and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+              | sort_by(.created_at) | last | .workflow_run.id // empty')" || return 1
+            [ -n "$run" ] || return 0
+            rm -rf published
+            gh run download "$run" -n "published-$SHA" -D published && before="$(cat published/platforms.txt)"
+          }
+          before=""
+          for try in 1 2 3 4 5; do
+            if look; then break; fi
+            if [ "$try" -eq 5 ]; then
+              echo "::warning::GitHub did not say what is already out for $SHA. Going on as if nothing is on record."
+            else
+              sleep "${LOOKUP_PAUSE:-15}"
+            fi
+          done
+          echo "This attempt has:" $READY
+          echo "Out now:" ${before:-nothing on record}
+          force=()
+          [ "$FORCE_INPUT" != true ] || force=(--force)
+          step="$(python3 runner/packaging/manifest.py next-step --sha "$SHA" --before "$before" --ready "$READY" "${force[@]}")"
+          echo "So: $step"
+          echo "step=$step" >> "$GITHUB_OUTPUT"
       # Only what passed its smoke test is downloaded, so only that is uploaded.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: env.MACOS_OK == 'true'
+        if: steps.step.outputs.step != 'skip' && contains(env.READY, 'macos-arm64')
         with:
-          pattern: runner-macos-*
+          name: runner-macos-arm64
           path: dist
-          merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: env.WINDOWS_OK == 'true'
+        if: steps.step.outputs.step != 'skip' && contains(env.READY, 'macos-x86_64')
         with:
-          pattern: runner-windows-*
+          name: runner-macos-x86_64
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.step.outputs.step != 'skip' && contains(env.READY, 'windows-x86_64')
+        with:
+          name: runner-windows-x86_64
+          path: dist
       - name: Assemble manifest.json
+        if: steps.step.outputs.step != 'skip'
         run: |
           partial=()
-          if [ "$MACOS_OK" != true ] || [ "$WINDOWS_OK" != true ]; then
+          for p in macos-arm64 macos-x86_64 windows-x86_64; do
+            case " $READY " in *" $p "*) continue ;; esac
             partial=(--allow-partial)
-            [ "$MACOS_OK" = true ] || echo "::warning::macOS failed its build or smoke test — publishing $SHA WITHOUT macOS."
-            [ "$WINDOWS_OK" = true ] || echo "::warning::Windows failed its build or smoke test — publishing $SHA WITHOUT Windows."
-          fi
+            echo "::warning::INCOMPLETE: $p failed its build or smoke test, or GitHub had no machine for it. Publishing $SHA without it."
+            echo "### INCOMPLETE: \`$SHA\` goes out without $p" >> "$GITHUB_STEP_SUMMARY"
+          done
           python3 runner/packaging/manifest.py assemble --sha "$SHA" \
             --committed-at "${{ needs.resolve.outputs.committed_at }}" \
             --built-at "${{ needs.resolve.outputs.built_at }}" \
             --records dist --out manifest.json "${partial[@]}"
           ls -l dist
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        if: steps.step.outputs.step != 'skip'
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
       - name: Upload artifacts, then manifest.json
+        id: upload
+        if: steps.step.outputs.step != 'skip'
+        env:
+          FORCE: ${{ steps.step.outputs.step == 'replace' }}
         run: |
           set -uo pipefail
           shopt -s nullglob  # a platform left out has no files to match
@@ -391,8 +386,8 @@ jobs:
           # list (deploy/aws/deploy_roles.py) — so "already published?" is asked with
           # a conditional write: If-None-Match: * refuses (412) to replace an object
           # that exists. Builds are not byte-reproducible, so a release is never
-          # half-replaced: the first existing object stops the run (green), and only
-          # `force` overwrites — every artifact AND the manifest, together.
+          # half-replaced: the first existing object stops the run (green), and only a
+          # `replace` step overwrites — every artifact AND the manifest, together.
           put() {  # <file> <key> <content-type>
             local args=(--bucket "$RELEASES_BUCKET" --key "$2" --body "$1" --content-type "$3")
             [ "$FORCE" = true ] || args+=(--if-none-match '*')
@@ -418,8 +413,21 @@ jobs:
               *.exe) ct=application/vnd.microsoft.portable-executable ;;
             esac
             rc=0; put "$f" "$prefix/$(basename "$f")" "$ct" || rc=$?
+            if [ "$rc" -eq 3 ]; then
+              # The file is there, but is a release? An upload that died left no manifest. An
+              # empty one can be written only then, and the server serves nothing from it.
+              echo '{}' > empty.json
+              free=0; put empty.json "$prefix/manifest.json" application/json || free=$?
+              if [ "$free" -eq 0 ]; then
+                echo "::notice::an earlier upload of $SHA stopped before its manifest. Uploading over it."
+                FORCE=true
+                rc=0; put "$f" "$prefix/$(basename "$f")" "$ct" || rc=$?
+              elif [ "$free" -ne 3 ]; then
+                exit 1
+              fi
+            fi
             if [ "$rc" -eq 3 ] && [ "$uploaded" -eq 0 ]; then
-              echo "::notice::runner release $SHA is already published (s3://$RELEASES_BUCKET/$prefix/$(basename "$f") exists) — nothing uploaded. Dispatch with force=true to rebuild and overwrite it."
+              echo "::notice::runner release $SHA is already published (s3://$RELEASES_BUCKET/$prefix/$(basename "$f") exists) — nothing uploaded. A run in which every platform passes replaces it."
               echo "### Skipped: \`$SHA\` already published" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
@@ -427,7 +435,7 @@ jobs:
               # A platform that failed its smoke test the first time passed on a re-run:
               # its files are new, but the published manifest does not list them, so
               # laptops on that platform get no update until it is rewritten.
-              echo "::error::$SHA was already published without some platforms ($(basename "$f") exists, but this run uploaded $uploaded new file(s)). Dispatch this workflow with force=true so manifest.json lists every platform."
+              echo "::error::$SHA was already published without some platforms ($(basename "$f") exists, but this run uploaded $uploaded new file(s)). A run in which every platform passes replaces it: re-run the failed jobs, or dispatch this workflow."
               exit 1
             fi
             [ "$rc" -eq 0 ] || exit 1
@@ -436,10 +444,12 @@ jobs:
           # LAST: until this exists the server treats the sha as unbuilt (404).
           rc=0; put manifest.json "$prefix/manifest.json" application/json || rc=$?
           if [ "$rc" -eq 3 ]; then
-            echo "::error::artifacts were new but manifest.json already existed for $SHA — re-run with force=true so the manifest matches the uploaded bytes."
+            echo "::error::artifacts were new but manifest.json already existed for $SHA. A run in which every platform passes replaces both."
             exit 1
           fi
           [ "$rc" -eq 0 ] || exit 1
+          echo "$READY" > platforms.txt
+          echo "published=true" >> "$GITHUB_OUTPUT"
           {
             echo "### Published runner release \`$SHA\`"
             echo "s3://$RELEASES_BUCKET/$prefix/"
@@ -447,3 +457,33 @@ jobs:
             cat manifest.json
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      # "Decide what to publish" reads it, in this run's next attempt or in another run.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.upload.outputs.published == 'true'
+        with:
+          name: published-${{ needs.resolve.outputs.sha }}
+          path: platforms.txt
+          overwrite: true
+          retention-days: 90
+
+  # GitHub runs the retry's half-hourly schedule only every 3 to 11 hours, so an
+  # incomplete release asks for its own retry. Anything but a success counts: GitHub calls a called
+  # workflow whose build got no machine neither failed nor cancelled. A dispatch is an event a workflow's own
+  # token may start another with, so this works for a re-run too.
+  retry:
+    name: Ask for a retry
+    needs: [resolve, macos-arm64, macos-x86_64, build-windows, smoke-windows, publish]
+    if: >-
+      ${{ !cancelled() && needs.resolve.outputs.publish == 'true'
+      && (needs.macos-arm64.result != 'success' || needs.macos-x86_64.result != 'success'
+      || needs.build-windows.result != 'success' || needs.smoke-windows.result != 'success'
+      || needs.publish.result != 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write   # start runner-release-retry.yml
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run runner-release-retry.yml --ref main -f wait=true

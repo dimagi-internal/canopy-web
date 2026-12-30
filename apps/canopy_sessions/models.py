@@ -1494,6 +1494,8 @@ class PullRequestWatch(models.Model):
     none. Set only by the agent's own running turn."""
 
     MERGED, DEPLOYED = "merged", "deployed"
+    #: A workflow run, whose id is `number` (`pr_watches.register_run`).
+    RUN = "run"
     #: No pull request (`repo` "", `number` 0): it waits until `expires_at` (`pr_watches.wait_for_a_time`).
     TIME = "time"
 
@@ -1503,7 +1505,7 @@ class PullRequestWatch(models.Model):
     accountable = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                                     related_name="+")
     repo = models.CharField(max_length=200)  # owner/name, lower case
-    number = models.PositiveIntegerField()
+    number = models.PositiveBigIntegerField()  # a run's id is longer than an integer holds
     #: The branch it merges into, "" when GitHub could not be read; its deploys run on it.
     base = models.CharField(max_length=255, blank=True, default="")
     until = models.CharField(max_length=8, default=MERGED)
@@ -1528,7 +1530,7 @@ class PullRequestWatch(models.Model):
 
     @classmethod
     def live_in_session(cls):
-        """Under a Session queryset: it is waiting for a pull request, or for a time."""
+        """Under a Session queryset: it is waiting for a pull request, a workflow run, or a time."""
         return models.Exists(cls.objects.filter(session=models.OuterRef("pk"), ended_at__isnull=True))
 
 
@@ -1594,3 +1596,31 @@ class ScheduleResult(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"schedule-result:{self.turn_id}->{self.session_id}"
+
+
+class HeldReport(models.Model):
+    """An interim update of a child session with nothing new for its parent's person (`held_reports.py`, the only writer
+    and reader). Never a `Message` or a `Turn`: it starts nothing in the parent, whose agent is given it with its next
+    turn."""
+
+    #: The child that sent it, and the conversation it is for.
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="held_reports_sent")
+    parent = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="held_reports")
+    #: Whom it is for, as a report's turn would run for them, and the rest of that turn's initiator (kind, via,
+    #: assurance, written_by): the parent agent's access rule is asked of both again when it is given.
+    person = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    sent_as = models.JSONField(default=dict)
+    #: Emptied when either conversation is made private.
+    text = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    #: When the parent's agent was first given it, and in which turn (none: in the answer to closing the child).
+    shown_at = models.DateTimeField(null=True, blank=True)
+    shown_turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        indexes = [models.Index(fields=["parent", "created_at"], name="held_report_parent_idx"),
+                   models.Index(fields=["session", "created_at"], name="held_report_child_idx")]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"held-report:{self.session_id}->{self.parent_id}"

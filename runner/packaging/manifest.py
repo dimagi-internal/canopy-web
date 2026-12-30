@@ -5,6 +5,7 @@
                          [--signed] [--notarized] --out windows-x86_64.json
     manifest.py assemble --sha <sha> --committed-at <epoch> --built-at <iso> --records DIR --out manifest.json \
                          [--allow-partial]
+    manifest.py next-step --sha <sha> [--force] --before "windows-x86_64" --ready "macos-arm64 windows-x86_64"
 
 A record is what one build job knows: its files' sha256 + size and whether it was
 ACTUALLY signed / notarized (macos/build_app.sh writes the same shape itself).
@@ -14,6 +15,8 @@ job says --allow-partial because a platform's build or smoke test failed: then t
 manifest names only the platforms that passed (at least one), and canopy-web serves
 nothing for the others at that sha (`runner_releases.artifact` answers None). The schema is the
 contract of this module.
+
+`next-step` says whether a release may replace the one that is out for the same sha.
 """
 from __future__ import annotations
 
@@ -69,6 +72,22 @@ def assemble(args) -> int:
     return 0
 
 
+def next_step(before: set[str], ready: set[str], force: bool = False) -> str:
+    """What the publish job does with the platforms that are `ready`, when `before` is what is
+    out for this sha (empty: nothing on record, which is not proof that nothing is out):
+
+    - `publish`: upload, but never over a release that exists;
+    - `replace`: upload over it, because every platform is ready, or one more than is out
+      and none less; `force` does so without the one more;
+    - `skip`: the release out there is as good or better;
+    - `refuse`: `force`, but a platform that is out is not ready and would be taken away."""
+    if force and before - ready:
+        return "refuse"
+    if (before or ready >= set(PLATFORMS)) and (ready > before or force):
+        return "replace"
+    return "skip" if before else "publish"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -88,7 +107,21 @@ def main() -> int:
     a.add_argument("--out", required=True)
     a.add_argument("--allow-partial", action="store_true",
                    help="publish the platforms that have a record (at least one) instead of refusing")
+    n = sub.add_parser("next-step")
+    n.add_argument("--sha", required=True)
+    n.add_argument("--before", default="", help="platforms that are out for this sha, by the record")
+    n.add_argument("--ready", required=True, help="platforms that passed on this attempt")
+    n.add_argument("--force", action="store_true", help="replace the release even with nothing to add")
     args = ap.parse_args()
+    if args.cmd == "next-step":
+        before, ready = set(args.before.split()), set(args.ready.split())
+        step = next_step(before, ready, args.force)
+        if step == "refuse":
+            print(f"::error::{args.sha} is out for {', '.join(sorted(before - ready))}, which did not pass here. "
+                  "Not overwriting it: that would take it away. Re-run the failed jobs.", file=sys.stderr)
+            return 1
+        print(step)
+        return 0
     return record(args) if args.cmd == "record" else assemble(args)
 
 

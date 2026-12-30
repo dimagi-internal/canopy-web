@@ -1,14 +1,15 @@
 """Alert source `nightly_red`: a scheduled check of canopy-web's own code keeps failing on main.
 
 A scheduled run blocks nobody's merge, so a red one is only an issue or a line in GitHub until someone
-looks. This puts one that has not passed in its last `RED_RUNS` runs in front of the agent that keeps
+looks. This puts one that has not passed in its last `RED_RUNS` runs (one, for a check in `WEEKLY`) in front of the agent that keeps
 canopy running (the one canopy's own organisation named for failures, `auto_debug.debugger_for`), one alert per workflow, in that agent's workspace. The
 alert framework starts that agent's work on it (`alert_work`). No person is told.
 
 `WORKFLOWS` is every workflow with a `schedule:` (held by a test). Their runs are read from GitHub with no
 login, as the repository is public, at most once per `EVERY`. A run that was cancelled or ran out of
 time proved nothing, so it counts as red. Only a scheduled run counts, so the alert closes with the next one
-that passes.
+that passes. For a check in `WEEKLY` a run started by hand on main counts too: a fix is shown to work the same
+day, not left open for a week.
 
 GitHub not answering says nothing about main: the last reading stands, and with none `reconcile` raises,
 which leaves every alert as it is (`alerts.tick`).
@@ -40,6 +41,8 @@ WORKFLOWS = (
     "nightly-walks.yml", "runner-release-retry.yml", "runner-windows.yml", "turn-broker-systemd.yml",
 )
 RED_RUNS = 3
+#: A week between runs is long enough to wait: the first red one counts.
+WEEKLY = frozenset({"contract-nightly.yml"})
 #: GitHub allows 60 requests an hour without a login, and one reading takes one per workflow.
 EVERY = timedelta(hours=3)
 RETRY_AFTER = timedelta(minutes=30)
@@ -52,11 +55,16 @@ class Unread(Exception):
     """GitHub has not said how the scheduled runs went."""
 
 
+def _runs_needed(workflow: str) -> int:
+    return 1 if workflow in WEEKLY else RED_RUNS
+
+
 def _raw_get(workflow: str):
-    """One workflow's last finished scheduled runs on main. A seam, so tests never reach GitHub (conftest.py)."""
+    """One workflow's last finished runs on main, the scheduled ones only unless it is weekly. A seam, so tests never reach GitHub (conftest.py)."""
+    only = {} if workflow in WEEKLY else {"event": "schedule"}
     return requests.get(
         f"https://api.github.com/repos/{REPO}/actions/workflows/{workflow}/runs",
-        params={"event": "schedule", "branch": "main", "status": "completed", "per_page": RED_RUNS}, timeout=TIMEOUT)
+        params={**only, "branch": "main", "status": "completed", "per_page": RED_RUNS}, timeout=TIMEOUT)
 
 
 def _read() -> dict[str, dict]:
@@ -65,10 +73,16 @@ def _read() -> dict[str, dict]:
     for workflow in WORKFLOWS:
         resp = _raw_get(workflow)
         resp.raise_for_status()
-        runs = resp.json()["workflow_runs"][:RED_RUNS]
-        if len(runs) == RED_RUNS and all(r["conclusion"] != "success" for r in runs):
+        needed = _runs_needed(workflow)
+        runs = resp.json()["workflow_runs"][:needed]
+        if len(runs) == needed and all(r["conclusion"] != "success" for r in runs):
             red[workflow] = {"name": runs[0]["name"], "url": runs[0]["html_url"]}
     return red
+
+
+def _said(workflow: str) -> str:
+    needed = _runs_needed(workflow)
+    return "run" if needed == 1 else f"{needed} scheduled runs"
 
 
 def _red(now: datetime) -> dict[str, dict]:
@@ -95,10 +109,11 @@ def reconcile(now) -> list[Raise]:
         return []
     return [Raise(
         subject_key=f"{KIND}:{workflow}", workspace=keeper.workspace_id,
-        title=f"{run['name']}: its last {RED_RUNS} scheduled runs failed", url="",
+        title=f"{run['name']}: its last {_said(workflow)} failed", url="",
         body="Canopy checks its own code on a schedule, and this check keeps failing. Nothing you use has stopped.",
         details=(f"{REPO}, .github/workflows/{workflow}, on main. Newest run: {run['url']} "
-                 "(`gh run view <id> --log-failed`). Fix the cause; it closes with the next scheduled run that passes."),
+                 "(`gh run view <id> --log-failed`). Fix the cause; it closes with the next "
+                 f"{'run' if workflow in WEEKLY else 'scheduled run'} on main that passes."),
         scopes=(f"agent:{keeper.slug}", f"workspace:{keeper.workspace_id}"), fingerprint=workflow,
     ) for workflow, run in _red(now).items()]
 

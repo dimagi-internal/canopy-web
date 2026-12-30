@@ -21,7 +21,10 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests._source import ROOT
 from tests.fixtures.repair_agent import looks_into_failures
 
-CONTRACT = "contract-nightly.yml"
+NIGHTLY = "nightly-walks.yml"
+WEEKLY = "contract-nightly.yml"
+#: conftest.py replaces it in every test.
+REAL_GET = src._raw_get
 
 
 @pytest.fixture
@@ -74,35 +77,66 @@ def _later(**ago):
 
 
 def test_three_red_nights_start_the_agents_work_and_tell_no_person(github, keeper):
-    github["runs"][CONTRACT] = ["failure", "failure", "success"]
+    github["runs"][NIGHTLY] = ["failure", "failure", "success"]
     _later()
     assert not Alert.objects.exists()                       # two nights is not yet a pattern
 
-    github["runs"][CONTRACT] = ["timed_out", "failure", "failure"]
+    github["runs"][NIGHTLY] = ["timed_out", "failure", "failure"]
     _later()
     a = Alert.objects.get()
     assert a.handler_agent == keeper and a.handler_user is None and a.workspace_id == "dimagi"
-    assert a.title == "The contract-nightly.yml checks: its last 3 scheduled runs failed"
-    assert "contract-nightly.yml" in a.details and "https://github.com/run/0" in a.details
+    assert a.title == "The nightly-walks.yml checks: its last 3 scheduled runs failed"
+    assert NIGHTLY in a.details and "https://github.com/run/0" in a.details
 
     _later(hours=3)
     turn = Turn.objects.get()
     assert turn.agent == keeper and turn.initiator_via == alert_work.VIA and f"alert {a.pk}" in turn.prompt
     assert mail.outbox == []
 
-    github["runs"][CONTRACT] = ["success", "timed_out", "failure"]
+    github["runs"][NIGHTLY] = ["success", "timed_out", "failure"]
     _later(hours=4)
     a.refresh_from_db()
     assert a.status == Alert.RESOLVED
 
 
+def test_a_weekly_check_reaches_the_agent_at_its_first_red_run(github, keeper):
+    github["runs"][WEEKLY] = ["failure", "success", "success"]
+    _later()
+    a = Alert.objects.get()
+    assert a.handler_agent == keeper and a.title == "The contract-nightly.yml checks: its last run failed"
+
+    github["runs"][WEEKLY] = ["success", "failure", "failure"]
+    _later(hours=4)
+    a.refresh_from_db()
+    assert a.status == Alert.RESOLVED
+
+
+def test_a_run_started_by_hand_counts_only_for_a_weekly_check(monkeypatch):
+    """A fix to a weekly check, proved by hand on main, closes the alert that day."""
+    asked = []
+    monkeypatch.setattr(src.requests, "get", lambda url, params, timeout: asked.append(params))
+    REAL_GET(WEEKLY)
+    REAL_GET(NIGHTLY)
+    weekly, nightly = asked
+    assert "event" not in weekly and nightly["event"] == "schedule"
+    assert weekly["branch"] == nightly["branch"] == "main"
+
+
+@pytest.mark.guard
+def test_the_weekly_checks_are_the_ones_whose_schedule_is_weekly():
+    """`WEEKLY` names a check on a weekly schedule; one put back to nightly leaves it."""
+    for workflow in src.WEEKLY:
+        on = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())[True]
+        assert all(s["cron"].split()[4] != "*" for s in on["schedule"]), workflow
+
+
 def test_a_workflow_with_fewer_runs_than_that_is_left_alone(github, keeper):
-    github["runs"][CONTRACT] = ["failure", "failure"]
+    github["runs"][NIGHTLY] = ["failure", "failure"]
     assert src.reconcile(timezone.now()) == []
 
 
 def test_the_agent_and_the_admins_can_open_or_dismiss_it_and_others_cannot(github, keeper, django_user_model):
-    github["runs"][CONTRACT] = ["failure"] * 3
+    github["runs"][NIGHTLY] = ["failure"] * 3
     _later()
     a = Alert.objects.get()
     plain_member = django_user_model.objects.create_user(username="m", email="m@dimagi.com", password="x")
@@ -112,7 +146,7 @@ def test_the_agent_and_the_admins_can_open_or_dismiss_it_and_others_cannot(githu
 
 
 def test_github_not_answering_closes_nothing_and_is_not_asked_every_minute(github, keeper):
-    github["runs"][CONTRACT] = ["failure"] * 3
+    github["runs"][NIGHTLY] = ["failure"] * 3
     _later()
     github["runs"] = None
     _later()

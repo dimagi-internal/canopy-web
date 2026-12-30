@@ -357,6 +357,7 @@ def _chat_candidates(horizon) -> set:
     from apps.canopy_sessions.models import (
         Attachment,
         Draft,
+        HeldReport,
         Message,
         OwnChatNote,
         PageAction,
@@ -389,6 +390,8 @@ def _chat_candidates(horizon) -> set:
     for end in ("session_id", "run_session_id", "turn__canopy_session_id", "turn__chat_session_id"):  # as a result is of its run's
         out |= set(ScheduleResult.objects.filter(created_at__lt=horizon, **{f"{end}__isnull": False})
                    .order_by().values_list(end, flat=True).distinct())
+    for end in ("session_id", "parent_id"):
+        out |= set(HeldReport.objects.filter(created_at__lt=horizon).order_by().values_list(end, flat=True).distinct())
     out |= set(
         _expired_turns(Turn.objects.filter(chat_session__isnull=False))
         .filter(aged_at__lt=horizon).order_by().values_list("chat_session_id", flat=True).distinct()
@@ -405,9 +408,11 @@ def _chat_candidates(horizon) -> set:
 def _purge_chat(session_id, rule, cutoff, tally, *, now, apply) -> bool:
     """Count (and, applying, drop) one session's expired content. True if it
     had any."""
+    from apps.canopy_sessions import held_reports
     from apps.canopy_sessions.models import (
         Attachment,
         Draft,
+        HeldReport,
         Message,
         OwnChatNote,
         PageAction,
@@ -435,6 +440,7 @@ def _purge_chat(session_id, rule, cutoff, tally, *, now, apply) -> bool:
     ).exclude(brief="")
     notes = OwnChatNote.objects.filter(Q(session_id=session_id) | Q(from_session_id=session_id), created_at__lt=cutoff)
     results = ScheduleResult.objects.filter(of_words_in(session_id), created_at__lt=cutoff)
+    held = HeldReport.objects.filter(held_reports.of_words_in(session_id), created_at__lt=cutoff)
     turn_ids = list(
         _expired_turns(Turn.objects.filter(chat_session_id=session_id))
         .filter(aged_at__lt=cutoff).values_list("pk", flat=True)
@@ -458,6 +464,7 @@ def _purge_chat(session_id, rule, cutoff, tally, *, now, apply) -> bool:
         "chat_transfer_briefs": briefs.count(),
         "chat_notes": notes.count(),
         "chat_schedule_results": results.count(),
+        "chat_held_reports": held.count(),
         "chat_turns_scrubbed": len(turn_ids),
         "chats_closed": int(closes),
     }
@@ -488,6 +495,7 @@ def _purge_chat(session_id, rule, cutoff, tally, *, now, apply) -> bool:
         briefs.update(brief="")
         notes.delete()
         results.delete()
+        held.delete()
         if closes and binding is not None:
             RunnerBinding.objects.filter(pk=binding.pk).update(
                 tail=[], summary="", pending_question=None, pending_answer=None,

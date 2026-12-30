@@ -27,6 +27,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .session_ownership import MANAGED
+
 # -- situations ----------------------------------------------------------------
 
 AGENT_TURN = "agent_turn"
@@ -84,7 +86,8 @@ TOOLS: tuple[SituationalTool, ...] = (
     SituationalTool(
         "report_back_to_parent", (CHILD_SESSION,),
         "you need a decision, a call was made, the work is finished, or the person says to report back: "
-        "sends it to the conversation this one came from, with `kind` blocked, decided, progress or final",
+        "sends it to the conversation this one came from, with `kind` blocked, decided, progress or final "
+        "(progress with no new request and no news for the person: nothing_new_for_person: true, which writes to nobody)",
         "report back outcome parent conversation channel thread blocked decision"),
     SituationalTool(
         "answer_menu", (MANAGING,),
@@ -147,6 +150,13 @@ class Facts:
     on_page: bool = False
 
 
+def _managed_for(turn):
+    """The conversation that manages the work of a turn with no chat session: its session's, else the one it was itself
+    dispatched from, since its runner makes the session after the claim."""
+    made = turn.home_session or turn
+    return made.parent_session_id if made.ownership == MANAGED else None
+
+
 def facts_of_turn(turn, *, slack: dict | None, managing: bool = False,
                   reports: bool = True) -> Facts:
     """The facts of `turn`. `slack` is its conversation's Slack location (the caller
@@ -166,7 +176,7 @@ def facts_of_turn(turn, *, slack: dict | None, managing: bool = False,
                         and bool(turn.initiator_user_id)),
         in_conversation=cs is not None,
         slack=slack,
-        child_session=bool(cs is not None and cs.parent_session_id and reports),
+        child_session=bool(reports and (cs.parent_session_id if cs is not None else _managed_for(turn))),
         managing=managing,
         agent_task=bool(ref.get("agent_task")),
         on_page=bool(isinstance(state, dict) and state.get("resource")),

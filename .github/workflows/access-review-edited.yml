@@ -1,0 +1,45 @@
+name: Access review edited
+
+# The review of a changed access rule is written into the PR's text after the PR is opened, when
+# CI has read that text and failed. This runs the job that reads it again, and only that job: the
+# required `Backend tests` (ci.yml), whose other results stand. It decides nothing itself, so it is
+# no required check and has no `merge_group`: if it never ran, the required check would stay as it was,
+# and the queue reads the text once more.
+#
+# `pull_request_target`, not `pull_request`: re-running a job takes a token that writes, so both this
+# file and the script come from main, never from the PR. Nothing of the PR is checked out or run here;
+# the job that is run again has its own read-only token.
+on:
+  pull_request_target:
+    types: [edited]
+    branches: [main]
+
+permissions: {}
+
+# No `concurrency`: a group keeps only the newest waiting run, and that one may be for an edit that
+# the `if:` below leaves alone.
+jobs:
+  rerun:
+    name: Read the edited review
+    # The text had a review or has one now: one that is taken out counts too.
+    if: >-
+      github.event.pull_request.state == 'open' && github.event.changes.body &&
+      (contains(github.event.pull_request.body, 'Access rule review')
+      || contains(github.event.changes.body.from, 'Access rule review'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write        # run the job again
+      contents: read
+      pull-requests: read   # which commit is its newest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Run the required job again, once its run has ended
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 scripts/rerun_access_review.py "$PR"

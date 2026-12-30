@@ -94,13 +94,12 @@ installed last runs it, and switching never re-pairs.
   - `workflow_dispatch` on any ref, for testing. Only `main` publishes.
   - Pull requests touching `runner/packaging/**`, `runner/menubar/**` or the workflow. These build and smoke-test with no secrets and upload nothing. macOS builds sign with a throwaway self-signed certificate (`SIGNING_REHEARSAL`), so the import, hardened runtime and entitlements are tested; their record still says `signed: false`.
 - **`resolve`:** computes the runner sha the same way `deploy-labs.yml` computes `RUNNER_CODE_SHA`.
-- **`build-macos`:** runs natively on `macos-15` (arm64) and `macos-15-intel` (x86_64). **`build-windows`** runs on `windows-latest`. Each uploads its artifacts and a build record.
-- **`smoke-macos` / `smoke-windows`:** run on fresh runners against the uploaded artifacts.
-- **`publish`:** runs on `main` only, after every build and smoke has passed:
+- **`macos-arm64` / `macos-x86_64`:** each calls `runner-release-macos.yml`, which builds natively (`macos-15`, `macos-15-intel`) and smoke-tests on a fresh machine, so neither waits for the other. **`build-windows`** runs on `windows-latest`, and **`smoke-windows`** on a fresh one. Each build uploads its artifacts and a build record.
+- **`publish`:** runs on `main` only, with every platform that passed:
   - Assumes `secrets.AWS_ROLE_ARN`.
   - Uploads to `s3://labs-jj-canopy-web-attachments-858923557655/runner-releases/<sha>/` and writes `manifest.json` last.
-  - The role can only `PutObject`, so it uses conditional writes (`If-None-Match: *`). If any file for that sha already exists, the run ends green with a notice. Dispatching with `force` rebuilds and overwrites everything, manifest included, and so does re-running a run's failed jobs once every platform passes.
-  - GitHub sometimes has no Apple-silicon machine free, and the release goes out without macOS. `runner-release-retry.yml` re-runs those jobs until one is.
+  - The role can only `PutObject`, so it uses conditional writes (`If-None-Match: *`). If any file for that sha already exists, the run ends green with a notice. A run that has a platform more than is out for that sha, and none less, overwrites everything, manifest included: a re-run of the failed jobs, or another run for the same sha. What is out is what the last run recorded in its `published-<sha>` artifact (kept 90 days). Dispatching with `force` overwrites without a platform more, and is refused when it would take one away.
+  - GitHub sometimes has no Mac machine free, and the release goes out without that platform, never without the others. The release then starts `runner-release-retry.yml`, which re-runs the missing jobs until a machine is free; past an hour and a half the `runner_release` alert names what is missing.
   - An `AccessDenied` fails with an error naming the IAM grant in `deploy/aws/deploy_roles.py`, which a human applies.
 
 A published release does nothing until a deploy whose image names that sha is

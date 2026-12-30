@@ -37,6 +37,7 @@ from . import (
     caller_conversation,
     child_signals,
     close_policy,
+    held_reports,
     housekeeping,
     lineage,
     out_of_reach,
@@ -115,6 +116,11 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     made: say what and by whom) or `final` (the work is finished). Unsaid, `final: false`
     is `progress` and anything else `final`.
 
+    Say `nothing_new_for_person: true` on a `progress` update that only says the work goes on, with nothing the
+    person must know, do or answer. Never mark one with a new request or with news the person needs. It then starts no turn there and nobody is written to: the answer's `status` is
+    `held`, and that conversation's agent reads it with its next turn. Do not repeat a request you already sent: an
+    update that says word for word what your last one said is held too. Any other kind is sent at once whatever this says.
+
     A `blocked` report keeps the session open until somebody writes in it, and puts it on the list of
     the person behind the work. A closing summary or a `final` sent before that does not end the wait;
     when the question settled itself, report `decided`, then `final`.
@@ -158,16 +164,20 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     initiator = dataclasses.replace(initiator, written_by=writer)
     try:
         report = report_back(child, asker=asker, summary=payload.summary, final=payload.final, kind=payload.kind,
-                             initiator=initiator, agent=agent)
+                             initiator=initiator, agent=agent, nothing_new=payload.nothing_new_for_person)
     except ReportRefusedError as e:
         raise HttpError(e.status, str(e)) from None
+    if report is None:
+        return {"status": "held", "session_id": child.pk, "parent_session_id": child.parent_session_id, "turn_id": None,
+                "message": "Kept, and nobody was written to: the conversation this came from reads it with its next "
+                           "turn. Report again when something is new, when you are blocked, and when you finish."}
     waits = blocked.is_unanswered(child) and report_kind(payload.kind, final=payload.final) == FINAL
     return {"status": "sent", "message": (
                 "Sent, but this session still counts as blocked: nobody has answered your blocked report, so it stays "
                 "open. If the question is settled, report kind `decided` (what was decided, and by whom), then `final`."
                 if waits else "Reported back: the conversation this came from has the outcome."),
             "session_id": child.pk, "parent_session_id": child.parent_session_id,
-            "turn_id": report.pk if report is not None else None}
+            "turn_id": report.pk}
 
 
 def _record_unposted(child: Session, agent, payload: ReportBackIn) -> dict:
@@ -542,6 +552,9 @@ class ReportRefusedError(Exception):
         self.status = status
 
 
+_CONFINED = ("the conversation this came from is confined to what its caller may ask, so this report is not posted "
+             "into it")
+
 #: What a report is (`ReportBackIn.kind`). `final` ends the work (it stamps
 #: `Session.reported_back_at`); the others leave it running.
 PROGRESS, BLOCKED, DECIDED, FINAL = "progress", "blocked", "decided", "final"
@@ -570,18 +583,18 @@ _ASKS = ("Before you pass on anything the report asks for, check whether it need
 _WHOLE = ("Reply in this conversation with the report below, as its outcome: you may tighten the wording, but keep "
           "every result, decision and link.")
 #: An interim one is news, not the outcome: passed on whole, several bury what the person has to do.
-_INTERIM = ("Reply in this conversation with two or three lines, not the report: what changed since the last update, "
-            "what is needed from the person (say so when it is nothing), and a link to that session for the detail. "
-            "Leave out everything else: the final report carries every result.")
+_CHANGED = ("Reply in this conversation with two or three lines, not the report: only what changed since the last "
+            "update, anything newly needed from the person, and a link to that session for the detail. "
+            f"{lineage.NOT_AGAIN} ")
+_INTERIM = _CHANGED + "Leave out everything else: the final report carries every result."
 
 
-#: The same, while the question of an earlier blocked report has no answer (`blocked.py`): left to "what changed",
-#: the updates after it would drop the one thing the work waits for.
-_INTERIM_WAITING = ("Reply in this conversation with three or four lines, not the report: what changed since the last "
-                    "update; the question that session asked in its earlier BLOCKED report here, which is still "
-                    "waiting for an answer, said again in full with who it waits for (or, if it has been answered here, "
-                    "send the answer to that session and say you did); anything else needed from the person; and a "
-                    "link to that session for the detail. The final report carries every result.")
+#: The same, while the question of an earlier blocked report has no answer (`blocked.py`). That report always reached the
+#: parent, and the person finds the wait in their attention list: what an update adds is the check for an answer.
+_INTERIM_WAITING = _CHANGED + (
+    "The question that session asked in its earlier BLOCKED report here is still waiting for an answer: if it has been "
+    "answered here, send the answer to that session and say you did; if it is the person's to answer and they were "
+    "never asked, ask them now. The final report carries every result.")
 
 
 def report_kind(kind: str = "", *, final: bool = True) -> str:
@@ -592,8 +605,8 @@ def report_kind(kind: str = "", *, final: bool = True) -> str:
 #: The same, for what was said after a blocked report that nobody has answered (`blocked.py`).
 _STILL_BLOCKED = ("The work there is NOT finished: the session told you earlier that it is blocked, nobody has answered, "
                   "and it stays open until somebody does. What follows is only how its agent closed its turn. If the "
-                  "decision has been made here, send it to that session; if not, say plainly that it is still waiting, "
-                  "and for whom.")
+                  "decision has been made here, send it to that session; if not, and the person was not told yet, say "
+                  "plainly that it is still waiting, and for whom.")
 
 
 def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, agent=None,
@@ -620,8 +633,10 @@ def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, age
     head = "REPORT BACK" if kind in (FINAL, PROGRESS) else f"REPORT BACK ({kind.upper()})"
     if replaces:
         state += (f" It replaces {replaces} earlier interim update(s) from that session which had not been read here: "
-                  "what they said is in that session.")
+                  "what they said is in that session. If one asked the person for something, pass that on too.")
     how = _WHOLE if kind != PROGRESS or still_blocked else _INTERIM_WAITING if unanswered else _INTERIM
+    if relayed and how is _WHOLE:
+        how = f"{how} {lineage.NOT_AGAIN}"
     return (
         f"{head}. {who_said} {state} {how} "
         "The work stays with that session: do not redo it or take it over here unless someone asks you to. "
@@ -632,7 +647,7 @@ def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, age
 
 @transaction.atomic
 def report_back(child: Session, *, asker, summary: str, final: bool = True, kind: str = "", initiator=None,
-                agent=None, relayed: bool = False, client_id: str = ""):
+                agent=None, relayed: bool = False, client_id: str = "", nothing_new: bool = False):
     """Send `child`'s outcome to its parent as a turn there, asked by `asker` — the
     person whose work it is, who must be able to write in the parent. Returns the
     parent's new turn. `kind` is what the report is (`KINDS`; unsaid, `final` decides
@@ -644,10 +659,15 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     child waits for an answer to a blocked report (`blocked.py`) does not: it goes to the parent as
     still blocked, and the child stays open.
 
+    `nothing_new`: it says it has nothing new for the person. An interim update may then, or when it says just what the
+    last one the parent was given said, wait for the parent's next
+    turn (`held_reports.holds`): it starts none, and None is returned.
+
     One report of a child at a time: the row is held from reading what this one overtakes until it is
     recorded, so of two sent at the same moment the later sees the earlier."""
     now = Session.objects.select_for_update(of=("self",)).get(pk=child.pk)
     child.metadata, child.reported_back_at, child.blocked_at = now.metadata, now.reported_back_at, now.blocked_at
+    child.content_deleted_at = now.content_deleted_at
     kind = report_kind(kind, final=final)
     unanswered = kind in (FINAL, PROGRESS) and blocked.is_unanswered(child)
     still_blocked = kind == FINAL and unanswered
@@ -669,6 +689,16 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     # A person who reports it themselves may: that is their own message to the parent.
     if (agent is not None or initiator.written_by is not None) and reopened.by_others(child):
         raise ReportRefusedError(409, TAKEN_UP)
+    words = lineage.said(summary) if not sensitivity.is_sensitive(child) else None
+    if ((nothing_new or child_signals.repeats_last_report(child, words))
+            and held_reports.holds(child, parent, kind=kind, asker=asker, initiator=initiator)):
+        try:
+            held_reports.keep(child, parent, asker=asker, initiator=initiator, summary=summary)
+        except send_paths.NotInIt as e:
+            raise ReportRefusedError(403, str(e)) from None
+        except caller_conversation.CallerConversation:
+            raise ReportRefusedError(409, _CONFINED) from None
+        return None
     # What the child says now overtakes its unread updates; a decision or a new block is about one thing only.
     overtaken = list(child_signals.unread_updates(child)) if kind in (FINAL, PROGRESS) or still_blocked else []
     replaces = child_signals.updates_in(child, overtaken)
@@ -683,13 +713,12 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     except send_paths.NotInIt as e:
         raise ReportRefusedError(403, str(e)) from None
     except caller_conversation.CallerConversation:
-        raise ReportRefusedError(409, "the conversation this came from is confined to what its caller may ask, so "
-                                 "this report is not posted into it") from None
+        raise ReportRefusedError(409, _CONFINED) from None
     if any(r.get("turn") == str(turn.pk) for r in (child.metadata or {}).get(lineage.REPORTS_KEY) or []):
         return turn  # the same report sent again (`client_id`): it overtakes nothing, itself least of all
     lineage.record_report(child, kind=kind, final=final, by=asker, turn=turn, relayed=relayed,
                           still_blocked=still_blocked, agent_slug=agent.slug if agent is not None else "",
-                          replaces=replaces)
+                          replaces=replaces, words=words)
     child_signals.withdraw_updates(overtaken)
     return turn
 
@@ -698,7 +727,8 @@ def relay_closeout(turn) -> Turn | None:
     """A managed child's turn is over and closed out (`POST /api/agents/{slug}/turns/`) without its
     agent reporting back since that turn started: relay the close-out (its title and summary, the
     agent's own words about its turn; none for a sensitive one) to the parent, once per
-    turn, as a final report, unless the turn reported the work blocked. Returns the parent's new turn, or None when there is nothing to
+    turn, as a final report, unless the turn reported the work blocked. One that says just what the last one relayed
+    said is only recorded (`_relayed_already`). Returns the parent's new turn, or None when there is nothing to
     relay or nobody to relay it to. Never raises: the close-out has already been recorded."""
     try:
         with transaction.atomic():
@@ -706,6 +736,20 @@ def relay_closeout(turn) -> Turn | None:
     except Exception:  # noqa: BLE001 — relaying is never worth a failed close-out
         logger.exception("could not relay the close-out of turn %s", getattr(turn, "pk", None))
         return None
+
+
+def _relayed_already(child: Session, words: str) -> dict | None:
+    """The close-out relayed last, when the parent read just these `words` there and nothing came after it: no other
+    report, nobody writing in the child, no held update saying more. Else None. Compared as a stop's reply is."""
+    last = ((child.metadata or {}).get(lineage.REPORTS_KEY) or [{}])[-1]
+    said = lineage.said(words)
+    if (not last.get("relayed") or last.get("kind") != (BLOCKED if blocked.is_unanswered(child) else FINAL)
+            or not lineage.same_words(last.get("said"), said)):
+        return None
+    after = held_reports.since(child, dt.datetime.fromtimestamp(last.get("at") or 0, tz=dt.UTC))
+    if not all(lineage.same_words(said, lineage.said(row.text)) for row in after):
+        return None
+    return last if child_signals.heard(child, last.get("turn")) is not None else None
 
 
 def _relay_closeout(turn) -> Turn | None:
@@ -724,6 +768,15 @@ def _relay_closeout(turn) -> Turn | None:
     # not answered: `report_back` keeps it open.
     answered = (child.blocked_at is not None and child.blocked_at >= turn.created_at
                 and not blocked.is_unanswered(child))
+    if words and not answered and not reopened.by_others(child) and (last := _relayed_already(child, words)):
+        # It counts as reported, so the child is closed or left waiting as after any close-out; the parent is not told again.
+        if (last.get("at") or 0) < turn.created_at.timestamp():
+            agent = turn.acting_agent
+            lineage.record_report(child, kind=last["kind"], final=last["kind"] == FINAL, by=person,
+                                  turn=Turn.objects.filter(pk=last["turn"]).first(), relayed=True,
+                                  still_blocked=last["kind"] == BLOCKED, words=lineage.said(words),
+                                  agent_slug=agent.slug if agent is not None else "")
+        return None
     summary = words or "(Its close-out carries no words to relay: read the outcome in the session.)"
     try:
         return report_back(child, asker=person, summary=summary, final=not answered, relayed=True,

@@ -10,6 +10,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Its own tests, by the command every part of this repo takes: `uv run --extra dev pytest`.
+dev = ["pytest>=9.1,<10.0", "canopy-agent-runs[drive]"]
 drive = [
     "google-api-python-client",
     "google-auth",

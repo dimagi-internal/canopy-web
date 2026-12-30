@@ -90,6 +90,8 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   When a turn its agent closed out (`POST /api/agents/{slug}/turns/`) ends without a report back
   since that turn started, canopy relays the close-out's title and summary (none for a sensitive
   conversation) as a final report, once per turn (`lineage_api.relay_closeout`).
+  One that says just what the last one relayed said (all of it, but for case and spacing), once the parent has read that
+  and with nothing after it, is only recorded: the session counts as reported and the parent is not told again.
 * **A live turn with no session linked yet is told so**: its own agent gets a 409 saying to try again
   (`access.own_turn_awaits_session`); anyone else gets the plain 404.
 * **A report says what it is** (`ReportBackIn.kind`, `lineage_api.KINDS`): `progress`, `blocked` (it
@@ -97,6 +99,19 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   person in the parent), `decided` (a call was made, and by whom) or `final`. Only `final` stamps
   `reported_back_at`. Unsaid, `final: false` is `progress` and anything else `final`
   (`lineage_api.report_kind`).
+* **An update with nothing new for the person starts no turn in the parent** (`ReportBackIn.nothing_new_for_person`,
+  `apps/canopy_sessions/held_reports.py`, module docstring). It is kept (`HeldReport`) and given to the parent's agent
+  in its next turn's envelope (`held_reports`), or in the answer when it closes the child, also after the child ended.
+  The mark decides, never the words; one not marked is held only when it says just what the last report the parent read said
+  (`child_signals.repeats_last_report`). Only a `progress` update waits: any other kind, any of a sensitive child, and one whose
+  sender the parent's agent would not work for in full (`turn_context.for_turn`, asked again when it is given) go at once. It
+  does not count as a report the parent heard, so a child that then stops still wakes it, unless a session the child
+  manages is at work.
+* **An interim report's message asks for what changed, never for an open request again** (`lineage_api._INTERIM`): the
+  person already has it, and a `blocked` one is on their attention list. Nor is the parent woken again by a child that
+  goes idle with the very words the parent already read (`child_signals._told_already`), until somebody writes in the child.
+  Words are compared whole, but for case and spacing (`lineage.same_words`); other words are news. For an unmarked update
+  the numbers of steps are left out too, since the stop still brings it to the parent.
 * **A `blocked` report stands until somebody answers it** (`apps/canopy_sessions/blocked.py`,
   `Session.blocked_at`). Somebody writing in the session answers it; so does the agent's own `decided`, for a
   question that settled itself. Canopy's own news and a move to another machine do not, and a closing summary or a

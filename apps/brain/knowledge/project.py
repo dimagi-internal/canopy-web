@@ -304,6 +304,12 @@ def _merges(output_ids=None) -> None:
             STORE.merge(alias, into)
 
 
+def unmerged(out: BrainOutput) -> None:
+    """`out` was taken out of the finding it was merged into: it is a thing of its own in the graph again."""
+    if out.kind in v.OUTPUT_TYPES:
+        STORE.unmerge(output_ref(out.pk, out.kind), origin=f"output:{out.pk}")
+
+
 def sync(*, output_ids=None, project_ids=None, hcp_ids=None, store: GraphStore | None = None) -> dict:
     """Bring the graph in step with what its origins say now: all of them, or the outputs, projects and HCP entries
     named. Only an origin whose facts differ from what is stored is written. Returns counts."""

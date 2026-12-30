@@ -163,9 +163,11 @@ its own copy of the problem.
 (`alike.same_readers`: same workspace, subject and audience), so they may be one. A run's context lists the other
 learners' open findings on its subject (`others_findings`) and it names one with `same_as`; the finding keeps its words
 and gains the sighting. Each knowledge tick `alike.look` pairs open ones that share at least half the sessions of the one
-citing fewer (`SESSIONS_AT`) and enough words (`WORDS_AT`), and each shows the other as `looks_like`. A person who may set
-both merges them (`POST …/outputs/{id}/merge`) or says they differ (`…/apart`), which is kept and never asked again. Nothing
-merges by itself. A project's finding and its learning group's have different readers and are never one.
+citing fewer (`SESSIONS_AT`) and enough words (`WORDS_AT`), and merges them: into the one somebody took up, else the one
+learning is surer of. The kept one lists what it took in (`took_in`), and a person who may set both takes one out again
+(`…/apart`, `findings.split`): it gets back its status, sightings and quotes (`BrainOutput.merge_took`), and the two are
+never merged again. Where both were taken up, or neither learner may read what the other rests on, each shows the other as
+`looks_like` instead, for a person to merge (`…/merge`) or keep apart. A project's finding and its learning group's have different readers and are never one.
 
 **Consent follows.** `OutputLineage.learners` names each other learner whose reads fed a finding, and
 `cascade.lineage_reason` judges the row for all of them. A merge is refused when the kept finding's learner may not read

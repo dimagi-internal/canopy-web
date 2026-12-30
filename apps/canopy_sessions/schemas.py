@@ -1,7 +1,7 @@
 """Pydantic schemas for /api/canopy-sessions."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 import datetime as dt
 import uuid
@@ -1090,9 +1090,41 @@ class PullRequestWatchOut(Schema):
     note: str
 
 
+class WorkflowRunWatchIn(Schema):
+    repo: str = Field(max_length=200, description="owner/name; a public repository")
+    run_id: int = Field(ge=1, lt=2**63, description="The run's number, as in its address: /actions/runs/<run_id>")
+    hours: int = Field(default=6, ge=1, le=24, description="Start the conversation again after this long whatever "
+                                                           "happened")
+
+
+class WorkflowRunWatchStopIn(Schema):
+    repo: str = Field(max_length=200)
+    run_id: int = Field(ge=1, lt=2**63)
+
+
+class WorkflowRunWatchOut(Schema):
+    """`watching: true`: end your turn, and canopy starts this conversation's next one. `false`: the run is over, and
+    `outcome` says how (run_passed | run_failed)."""
+    watching: bool
+    outcome: str = ""
+    link: str
+    expires_at: dt.datetime | None = None
+    note: str
+
+
 class WakeUpIn(Schema):
-    minutes: int = Field(strict=True, ge=0, le=24 * 60, description="How long from now, 5 minutes to 24 hours. 0 takes back the time "
-                                                       "you set")
+    #: The gap from 0 to 5 is in the schema, so a caller sees it before asking (and the contract fuzz honours it).
+    minutes: Annotated[int, Field(ge=0, le=0)] | Annotated[int, Field(ge=5, le=24 * 60)] = Field(
+        description="How long from now, 5 minutes to 24 hours; wait for less than that in this turn. 0 takes back the "
+                    "time you set")
+
+    @field_validator("minutes", mode="before")
+    @classmethod
+    def _false_is_not_zero(cls, value):
+        # Not `strict`: that also refuses 5.0, which JSON Schema calls an integer.
+        if isinstance(value, bool):
+            raise ValueError("a number of minutes")
+        return value
 
 
 class WakeUpOut(Schema):
@@ -1960,6 +1992,10 @@ class ReportBackIn(Schema):
     #: What this report is: `progress` (the work carries on), `blocked` (it cannot go on until
     #: someone decides), `decided` (a call was made) or `final` (finished). "" — from `final`.
     kind: Literal["progress", "blocked", "decided", "final", ""] = ""
+    nothing_new_for_person: bool = Field(default=False, description=(
+        "This `progress` update has nothing the person must know, do or answer: it is kept for that conversation's next "
+        "turn instead of starting one, whatever its words. Never mark an update that holds a new request or news the "
+        "person needs. Any other kind is sent whatever this says."))
     #: An agent's own live turn in the child session (the caller envelope's `turn_id`). Tried first.
     turn_id: str = ""
     session_id: str = ""
@@ -1991,7 +2027,7 @@ class HandbackOut(Schema):
 
 
 class ReportBackOut(Schema):
-    #: "sent".
+    #: `sent`; `held`: kept for that conversation's next turn (`nothing_new_for_person`); `recorded`: nobody to post it for.
     status: str
     message: str
     session_id: uuid.UUID

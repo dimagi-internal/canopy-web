@@ -223,8 +223,8 @@ export function FixConversation({ o, className = '' }: { o: BrainOutput; classNa
   )
 }
 
-/** The open findings another learner made that look like this same problem: merged into this one, or said to be
- *  different, by somebody who may set both (`apps/brain/alike.py`). Nothing merges by itself. */
+/** The same problem found twice (`apps/brain/alike.py`): what was merged into this one, which somebody who may set both
+ *  can take out again, and the few that could not merge by themselves, for them to merge or say are different. */
 function LooksLike({ ws, o, onChange, onError }: {
   ws: string; o: BrainOutput; onChange: (o: BrainOutput) => void; onError: (e: string) => void
 }): JSX.Element | null {
@@ -241,9 +241,23 @@ function LooksLike({ ws, o, onChange, onError }: {
     }
   }
   const twins = o.looks_like ?? []
-  if (twins.length === 0) return null
+  const took = o.took_in ?? []
+  if (twins.length === 0 && took.length === 0) return null
   return (
-    <section aria-label="Looks like the same problem" className="space-y-3 rounded-lg border border-border bg-card p-3">
+    <section aria-label="Same problem found again" className="space-y-3 rounded-lg border border-border bg-card p-3">
+      {took.map((t) => (
+        <div key={t.id} className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-1 break-words text-foreground">
+            {t.by_itself ? 'Merged by canopy as the same problem' : 'Merged as the same problem'}: <q>{t.title}</q>
+          </p>
+          {t.may_split && (
+            <Button size="sm" variant="ghost" disabled={busy} aria-label={`Not the same: ${t.title}`}
+                    onClick={() => void act(() => keepOutputsApart(ws, o.id, t.id))}>
+              Not the same
+            </Button>
+          )}
+        </div>
+      ))}
       {twins.map((t) => (
         <div key={t.id} className="space-y-2">
           <p className="break-words text-foreground">Looks like the same problem as <q>{t.title}</q></p>

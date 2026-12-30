@@ -23,7 +23,7 @@ import { scopedPath } from '@/lib/scopedLinks'
 import { FindingRow, FindingsHead, statusOf, str, type Facts } from '@/pages/BrainFinding'
 import { PostUpdateDialog } from './ProjectUpdates'
 import { projectPath, useProject } from './projectContext'
-import { isReading } from './useProjectLearning'
+import { isReading, isUnsure } from './useProjectLearning'
 
 const LEARNER = 'project-learning'
 const JUDGE = 'project-link-judge'
@@ -32,10 +32,12 @@ const DAILY = { [JUDGE]: '0 5 * * *', [LEARNER]: '0 6 * * *' }
 const TOP = 3
 const SHOWN = 10
 
-type Group = 'open' | 'taken' | 'updates' | 'settled'
+type Group = 'open' | 'unsure' | 'taken' | 'updates' | 'settled'
 const GROUPS: { id: Group; label: string; means: string; none: string; facts: Facts }[] = [
   { id: 'open', label: 'To decide', facts: { rated: false, when: 'happened' }, none: 'Nothing is waiting for a decision.',
     means: 'Next steps, risks and ideas from the conversations about this project, best first. Add one to the tasks, where everyone who sees the project reads its title, or open it to let it go.' },
+  { id: 'unsure', label: 'Not sure yet', facts: { rated: false, when: 'happened' }, none: 'Nothing is waiting for more evidence.',
+    means: 'Seen too little, or too long ago, to ask anyone about. Nothing to do: one comes back to To decide when it is seen again.' },
   { id: 'taken', label: 'Taken up', facts: { rated: false, when: 'happened' }, none: 'Nothing has been taken up yet.',
     means: 'On the task list, or with an agent. When its task ends, say here what came of it.' },
   { id: 'updates', label: 'Updates', facts: { rated: false, when: 'happened' }, none: 'No updates drafted yet.',
@@ -47,7 +49,7 @@ const groupOf = (o: BrainOutput): Group => {
   const status = statusOf(o)
   if (status !== 'open' && status !== 'accepted') return 'settled'
   if (isReading(o)) return 'updates'
-  return status === 'accepted' ? 'taken' : 'open'
+  return status === 'accepted' ? 'taken' : isUnsure(o) ? 'unsure' : 'open'
 }
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`

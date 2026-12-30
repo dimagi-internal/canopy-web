@@ -475,6 +475,18 @@ def proposals_for(sessions) -> dict:
     return out
 
 
+def _held(now: dt.datetime) -> Q:
+    """Due later than any fold makes it (`DEBOUNCE`): a migration left it to the release after this one
+    (`apps.common.rollout.after_rollout`), and nothing here takes it early."""
+    return Q(associate_due_at__gt=now + DEBOUNCE)
+
+
+def _looked(source: BrainSource, now: dt.datetime) -> None:
+    row = BrainSource.objects.filter(pk=source.pk)
+    row.update(associated_at=now)
+    row.exclude(_held(now), associate_due_at__isnull=False).update(associate_due_at=None)
+
+
 def associate(source: BrainSource) -> bool:
     """Look at one source: refresh who is in it, then layer 1, then layer 2. False when the layers may not look at
     it (`shut_reason`: sealed, withdrawn, taken out of learning, no session); a person's own declaration still works
@@ -484,20 +496,22 @@ def associate(source: BrainSource) -> bool:
     if session is not None:
         sources.refresh(source, session)
     if not may_look(source, session):
-        BrainSource.objects.filter(pk=source.pk).update(associate_due_at=None, associated_at=now)
+        _looked(source, now)
         return False
     link_dispatched(source, session)
     link_signals(source, session)
-    BrainSource.objects.filter(pk=source.pk).update(associate_due_at=None, associated_at=now)
+    _looked(source, now)
     return True
 
 
 def due_again(**where) -> int:
     """Look again at the open sources matching `where`: what the automatic layers look for changed (a signature
-    seeded or named), or what made them skip a source did (a person let a session back in)."""
+    seeded or named), or what made them skip a source did (a person let a session back in). One a migration
+    holds for the next release (`_held`) keeps its time, an hour at most."""
+    now = timezone.now()
     return (BrainSource.objects.filter(kind=BrainSource.SESSION, state=BrainSource.OPEN, **where)
-            .filter(Q(associate_due_at__isnull=True) | Q(associate_due_at__gt=timezone.now()))
-            .update(associate_due_at=timezone.now()))
+            .filter(Q(associate_due_at__isnull=True) | Q(associate_due_at__gt=now) & ~_held(now))
+            .update(associate_due_at=now))
 
 
 def schedule(session_id, *, delay: dt.timedelta = DEBOUNCE) -> int:

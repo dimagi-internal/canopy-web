@@ -330,6 +330,9 @@ class BrainOutput(models.Model):
     #: The output this one was merged into as the same problem (`findings.merge`, status `duplicate`): a repeat of its
     #: key folds there.
     merged_into = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="merged")
+    #: On a duplicate, what the merge moved into the other one, so it can be undone (`findings.split`): ids, hashes and
+    #: the other one's notes of sessions out of its count, never a quote. {} otherwise, and on one merged before this was kept.
+    merge_took = models.JSONField(default=dict, blank=True, db_default={})
     #: The `done` finding of the same kind and key this one is a repeat of (`findings.came_back_of`): it came back after
     #: it was acted on, which is how a learner's fixes are measured.
     recurs_of = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="recurrences")
@@ -406,9 +409,9 @@ class OutputLineage(models.Model):
 
 
 class LookAlike(models.Model):
-    """Two open findings of different learners that look like one problem (`alike.look`), offered to the people who read
-    both. Ids and a score, never a word. `apart_at` is when one of them said they are different: it stays, so the pair is
-    not offered again."""
+    """Two open findings of different learners that look like one problem (`alike.look`) and could not be merged by
+    themselves, offered to the people who read both. Ids and a score, never a word. `apart_at` is when one of them said
+    they are different: it stays, so the pair is neither merged nor offered again."""
 
     older = models.ForeignKey(BrainOutput, on_delete=models.CASCADE, related_name="+")
     newer = models.ForeignKey(BrainOutput, on_delete=models.CASCADE, related_name="+")

@@ -6,11 +6,14 @@ caller's own words, never whether a thing exists, and never a route kept out of 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from difflib import SequenceMatcher
 from functools import lru_cache
 
+from django.urls import Resolver404, resolve
 from django.urls.converters import get_converters
 from ninja import NinjaAPI
+from ninja.utils import normalize_path, replace_path_param_notation
 
 #: How many routes are named, and the longest address looked at (the work is bounded by both).
 MOST = 3
@@ -37,6 +40,7 @@ def names_routes_of(api: NinjaAPI) -> None:
     global _api
     _api = api
     _routes.cache_clear()
+    _views.cache_clear()
 
 
 @lru_cache(maxsize=1)
@@ -50,6 +54,28 @@ def _routes() -> tuple[tuple[tuple[str, ...], str, frozenset[str]], ...]:
                 template = re.sub("/+", "/", "/" + "/".join(p for p in (bound.prefix, path) if p))
                 found.setdefault(template, set()).update(methods)
     return tuple((_segments(t), t, frozenset(m)) for t, m in sorted(found.items()))
+
+
+@lru_cache(maxsize=1)
+def _views() -> dict[tuple[str, str], Callable]:
+    """(method, Django route) -> the view behind it."""
+    found: dict[tuple[str, str], Callable] = {}
+    for bound in (_api._get_bound_routers() if _api is not None else ()):
+        for path, view in bound.path_operations.items():
+            route = "/".join(p for p in map(replace_path_param_notation, (bound.prefix, path)) if p)
+            for op in view.operations:
+                for method in op.methods:
+                    found.setdefault((method, normalize_path(route).lstrip("/")), op.view_func)
+    return found
+
+
+def view_at(method: str, path: str) -> Callable | None:
+    """The view that answers `method path` (`/api/…`, no workspace prefix), or None."""
+    try:
+        route = resolve(path).route
+    except Resolver404:
+        return None
+    return _views().get((method.upper(), route.removeprefix("api/")))
 
 
 def _segments(path: str) -> tuple[str, ...]:

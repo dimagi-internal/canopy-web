@@ -35,7 +35,8 @@ def list_attention(request: HttpRequest) -> AttentionOut:
     that are blocked until somebody answers (`session_blocked`), work saved from a closed session
     whose computer was replaced (`saved_work`), a scheduled run's result
     in a chat you have not opened since (`schedule_result`), work you asked for by email
-    whose session was closed while it waited (`wait_stopped`), a few yes-or-no
+    whose session was closed while it waited (`wait_stopped`), a task that waits for
+    your own computer (`computer_task`), a few yes-or-no
     questions from learning that are yours to answer (`learning_question`) — as `now`
     (something happened in the last few days), `quiet` (nothing has for a while)
     and `hidden` (taken off your list by you; each returns when something new

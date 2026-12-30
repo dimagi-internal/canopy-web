@@ -35,6 +35,7 @@ export const KIND_LABEL: Record<string, string> = {
   device_key_pending: 'Computer',
   turn_failure: 'Problem',
   nightly_red: 'Problem',
+  runner_release: 'Problem',
   team_turn_failed: 'Problem',
   stalled_turn: 'Stuck',
   left_over: 'Left over',

@@ -274,8 +274,8 @@ jobs:
         run: uv run --extra dev python scripts/gen_api_types.py --check
 
       # On the merged result too: two changes that each fit may together take a doc over its size
-      # limit. Compared with main as it is now, as scripts/ci_scope.py does, since a whole stack may
-      # land on its last entry's green. A fault main already has holds nothing up.
+      # limit. Compared with main as it is now, as scripts/ci_scope.py does, since the
+      # entries in front are not proved yet. A fault main already has holds nothing up.
       - name: The docs' own checks
         if: github.event_name != 'push'
         run: |
@@ -702,20 +702,6 @@ jobs:
             -m "not needs_migrations and not nightly and not advisory and not guard and not slow_guard" \
             $ABOUT || [ $? -eq 5 ]
 
-      # An access rule went live before anyone had tried to get round it, and the review afterwards
-      # found gaps. So a PR that adds or alters one (declared in the script) carries that review in
-      # its text, of the rules as they are now. always(): said beside whatever else failed. The text
-      # is read from GitHub with this token, which any reader of a public repo may do, because a job
-      # run again gets the event of the first run. No step before this one may have
-      # altered the script, and -P: a file beside it is never imported in place of a module it uses.
-      - name: A changed access rule was reviewed before it merges
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git diff --exit-code HEAD -- scripts/access_review.py
-          uv run python -P scripts/access_review.py
-
   # The frontend half of the PR's fast checks: type-check the SPA and run the
   # vitest files that import what this PR changed. Frontend failures were a
   # fifth of merge-queue ejections, each one rebuilding every entry behind it.
@@ -767,7 +753,7 @@ jobs:
       - name: Type check
         if: steps.changed.outputs.mode != 'none'
         working-directory: frontend
-        run: npx tsc -b
+        run: npm run typecheck
 
       - name: Vitest (files related to this PR's changes)
         if: steps.changed.outputs.mode == 'related'
@@ -876,7 +862,7 @@ jobs:
     # this check from the merge-group run that passed it.
     if: always() && github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Every job passed
         env:
@@ -906,6 +892,36 @@ jobs:
               print(f"::error::job(s) did not pass: {bad}")
               sys.exit(1)
           '
+
+      # An access rule went live before anyone had tried to get round it, and the review afterwards
+      # found gaps. So a PR that adds or alters one (declared in the script) carries that review in
+      # its text, of the rules as they are now. In this job, the required one, because the review
+      # is written after the PR is opened: an edit of it runs this job alone again
+      # (access-review-edited.yml), and a missing one stops no test. In the queue too: the text may
+      # have changed since the PR passed. always(): said beside whatever else failed. The text is
+      # read from GitHub with this token, which any reader of a public repo may do. -P: a file
+      # beside the script is never imported in place of a module it uses. Nor may the PR choose what
+      # `python` is: uv is installed before the checkout, and started outside it, where it finds no
+      # uv.toml, .python-version or .venv. 3.13 as everywhere, or the fingerprint would differ.
+      - name: Install uv
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        with:
+          fetch-depth: 0   # it compares with where the branch left main
+
+      - name: A changed access rule was reviewed before it merges
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --exit-code HEAD -- scripts/access_review.py
+          cd "$RUNNER_TEMP"
+          uv run --no-config --no-project --python 3.13 --with pyyaml==6.0.5 python -P "$GITHUB_WORKSPACE/scripts/access_review.py"
 
   # A secret committed in a PR is public to everyone who can read the repo the
   # moment it is pushed, and "rotate it" is the only real remedy — so the point
