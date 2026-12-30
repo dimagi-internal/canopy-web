@@ -46,7 +46,8 @@ docstring states the shape.
   recorded in full (`audit.register_recordable`; approvals, for a request only its person's browser is shown). A handler
   keeps a body value out with `audit.withhold(request, key)`.
 - **Secrets:** a secret-named field, any `*_enc`, hash, digest or salt field, and binary fields
-  are `[redacted]` (`audit._SECRET_KEY`, `audit._SECRET_FIELD`).
+  are `[redacted]` (`audit._SECRET_KEY`, `audit._SECRET_FIELD`). So is a field that is no secret but says more than
+  every reader of the log may know (`audit._WITHHELD_FIELDS`).
 
 A handler that knows the state better reports it with `audit.note_change(scope=, before=,
 after=)`, and its notes replace the captured rows. Routing does this

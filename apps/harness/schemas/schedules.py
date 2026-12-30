@@ -16,6 +16,10 @@ PAUSED_UNTIL = ("A repeating schedule fires nothing before this instant, then ca
                 "Null ends the pause.")
 
 
+REPORT_TO_CHAT = ("Let each run post one result to the chat you are in now, with `post_schedule_result`. For an agent, "
+                  "in a turn a person asked for in a chat; refused (422, saying why) otherwise.")
+
+
 class ScheduleIn(Schema):
     """Create payload. Cron + tz validate here so a bad expression 422s as
     problem+json at edit time — a typo that silently never fires is the worst
@@ -43,6 +47,7 @@ class ScheduleIn(Schema):
     # A slot due while the last run is still going starts nothing, instead of stopping it.
     finish_first: bool = False
     notify: list[str] = ["inbox"]
+    report_to_chat: bool = Field(False, description=REPORT_TO_CHAT)
     # The agent CLI its turns run on (one the agent is set up for); "" = the
     # agent's default.
     cli: cli_vocab.CliOrDefault = ""
@@ -102,6 +107,8 @@ class SchedulePatch(Schema):
     always_run: bool | None = None
     finish_first: bool | None = None
     notify: list[str] | None = None
+    report_to_chat: bool | None = Field(None, description=(
+        "false stops its runs posting to the chat it was set up in. It cannot be turned on here."))
     cli: cli_vocab.CliOrDefault | None = None
 
     @field_validator("cron")
@@ -137,6 +144,8 @@ class ScheduleOut(Schema):
     # A slot due while the last run is still going starts nothing, instead of stopping it.
     finish_first: bool = False
     notify: list[str]
+    # Each run may post one result to the chat it was set up in.
+    report_to_chat: bool = False
     # The agent CLI its turns run on; "" = the agent's default.
     cli: str = ""
     last_slot: dt.datetime | None = None
@@ -152,7 +161,7 @@ class ScheduleOut(Schema):
     missed_reason: str = ""
     created_by_email: str | None = None  # who set it up (null for pre-attribution rows)
     created_via_agent: str | None = None  # the agent that set it up for them, in their turn
-    # Only on the answer to creating one: what its maker should know now ("" = nothing).
+    # Only on the answer to creating or changing one: what whoever did it should know now ("" = nothing).
     notice: str = ""
     created_at: dt.datetime
     updated_at: dt.datetime
@@ -232,6 +241,7 @@ class TriggerIn(Schema):
     # A slot due while the last run is still going starts nothing, instead of stopping it.
     finish_first: bool = False
     notify: list[str] = ["inbox"]
+    report_to_chat: bool = Field(False, description=REPORT_TO_CHAT)
     cli: cli_vocab.CliOrDefault = ""
 
     @field_validator("cron")

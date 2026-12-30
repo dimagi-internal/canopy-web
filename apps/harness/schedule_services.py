@@ -473,6 +473,7 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
         "always_run": schedule.always_run,
         "finish_first": schedule.finish_first,
         "notify": schedule.notify,
+        "report_to_chat": schedule.report_to_chat,   # never which chat: any member lists schedules
         "cli": schedule.cli,
         "last_slot": schedule.last_slot,
         "fire_after": fire_after,
@@ -557,6 +558,8 @@ def create_schedule(
     _check_person_behind(user, agent, kind=fields["kind"], gives_login=any((fields.get("job_access") or {}).values()))
     _check_cli(agent, fields)
     creator, asked = _creator(user, agent, fields)
+    if fields.get("report_to_chat"):
+        fields["report_session"] = _chat_to_report_to(agent, fields, asked)
     try:
         # Own savepoint: an IntegrityError from uniq_agent_schedule_name must not
         # poison the request transaction (SESSION_SAVE_EVERY_REQUEST would then
@@ -594,6 +597,40 @@ def _creator(user, agent: Agent, fields: dict):
     return (user if getattr(user, "is_authenticated", False) else None), None
 
 
+def _chat_to_report_to(agent: Agent, fields: dict, asked):
+    """The chat a new schedule's runs may post their result to: the one of the turn that is creating it."""
+    from apps.canopy_sessions import schedule_results  # noqa: PLC0415 — canopy_sessions imports harness
+
+    if fields["kind"] != AgentSchedule.CRON or fields.get("job"):
+        raise InvalidSchedule("only a schedule that starts an agent's turn can report to a chat")
+    try:
+        return schedule_results.chat_of(agent, asked)
+    except schedule_results.NotPosted as exc:
+        raise InvalidSchedule(str(exc)) from None
+
+
+#: Said to whoever's edit ended a schedule's right to post in its chat.
+REPORTS_NO_MORE = ("Its runs no longer post to the chat it was set up in: somebody other than the person it was set up for "
+                   "changed it. To have that again, set it up again from the chat.")
+
+
+#: Said to its person when their own edit makes it a job.
+A_JOB_REPORTS_NOTHING = ("Its runs no longer post to the chat it was set up in: a job starts no agent, so it has nothing to "
+                         "post. To have that again, set up a schedule from the chat.")
+
+
+def _still_reports(user, schedule: AgentSchedule, fields: dict) -> bool:
+    """Whether a schedule that reports to its chat still does after `user` changes `fields`: only when the person it was
+    set up for makes the change, themselves or through its own agent in a turn of theirs. Nobody else may act in that
+    chat, so nobody else decides what is posted there. An agent's login with no person behind it is somebody else."""
+    if not fields:
+        return True
+    asked = turn_asker.asked_by(user)
+    if asked is not None and asked.agent.pk != schedule.agent_id:
+        return False
+    return schedule.created_by_id is not None and (asked.user if asked else user).pk == schedule.created_by_id
+
+
 def update_schedule(
     user, agent_slug: str, schedule_id: int, fields: dict, *, workspace_slug: str | None = None,
     kind: str | None = AgentSchedule.CRON,
@@ -614,6 +651,17 @@ def update_schedule(
         any((fields.get("job_access") or {}).values()) and fields["job_access"] != schedule.job_access))
     _check_creator_may(schedule, fields)
     _check_cli(schedule.agent, fields)
+    if fields.get("report_to_chat") and not schedule.report_to_chat:
+        raise InvalidSchedule("report_to_chat is set when a schedule is created, from the chat it is to report to")
+    if schedule.report_to_chat and not _still_reports(user, schedule, fields):
+        fields["report_to_chat"] = False
+        schedule.notice = REPORTS_NO_MORE
+    elif schedule.report_to_chat and fields.get("job"):
+        if fields.get("report_to_chat") is not False:       # they did not turn it off themselves
+            schedule.notice = A_JOB_REPORTS_NOTHING
+        fields["report_to_chat"] = False
+    if fields.get("report_to_chat") is False:
+        fields["report_session"] = None
     new_times = any(key in fields and fields[key] != getattr(schedule, key) for key in ("cron", "timezone"))
     switched_on = bool(fields.get("enabled")) and not schedule.enabled
     was_paused_until = schedule.paused_until

@@ -9,9 +9,9 @@ const STATE: Record<Notes['notes'][number]['state'], string> = {
   expired: 'too old, not given to the agent',
 }
 
-/** Notes from the agent's other chats with you: the ones you passed on, and a link to each that waits for you, whose
- *  words are on its approval's page alone. Never drawn as a message: you did not type them. Open while the agent has
- *  not read one. `refresh`: read again when it changes. */
+/** What the agent's other sessions left in this chat for you: the results of schedules you set up here, posted by their
+ *  runs; the notes you passed on from its other chats; and a link to each note that waits for you, whose words are on
+ *  its approval's page alone. Never drawn as a message: you did not type them. Open while the agent has not read one. `refresh`: read again when it changes. */
 export function OwnChatNotes({ sessionId, agent, refresh }: { sessionId: string; agent: string; refresh?: unknown }) {
   const [held, setHeld] = useState<{ id: string; read: Notes } | null>(null)
   useEffect(() => {
@@ -23,8 +23,8 @@ export function OwnChatNotes({ sessionId, agent, refresh }: { sessionId: string;
   }, [sessionId, refresh])
 
   if (held?.id !== sessionId) return null
-  const { notes = [], waiting_for_you: waiting = [] } = held.read
-  if (notes.length === 0 && waiting.length === 0) return null
+  const { notes = [], waiting_for_you: waiting = [], schedule_results: results = [] } = held.read
+  if (notes.length === 0 && waiting.length === 0 && results.length === 0) return null
   return (
     <div className="border-b border-border bg-muted/40 px-4 py-1 text-[12px] text-foreground">
       {waiting.map((n) => (
@@ -35,6 +35,25 @@ export function OwnChatNotes({ sessionId, agent, refresh }: { sessionId: string;
           </Link>
         </p>
       ))}
+      {results.length > 0 && (
+        <details open={results.some((r) => !r.shown_at)} data-testid="schedule-results">
+          <summary className="cursor-pointer">
+            {results.length === 1 ? 'An automatic result' : `${results.length} automatic results`} from schedules you set
+            up in this chat
+          </summary>
+          <ul className="m-0 max-h-40 list-none overflow-y-auto p-0">
+            {results.map((r) => (
+              <li key={r.id} className="border-t border-border py-1">
+                <span className="text-muted-foreground">
+                  Automatic · {r.schedule_name} · posted by {agent} {new Date(r.posted_at).toLocaleString()} ·{' '}
+                  {STATE[r.shown_at ? 'shown' : 'waiting']}
+                </span>
+                <p className="m-0 whitespace-pre-wrap break-words">{r.text}</p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {notes.length > 0 && (
         <details open={notes.some((n) => n.state === 'waiting')} data-testid="own-chat-notes">
           <summary className="cursor-pointer">

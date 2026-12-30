@@ -1129,11 +1129,33 @@ class OwnChatNoteToAnswerOut(Schema):
     approval_id: int
 
 
+class ScheduleResultIn(Schema):
+    text: str = Field(description="The result, in at most 4000 characters: what you found or did, in plain words")
+
+
+class ScheduleResultPostedOut(Schema):
+    status: Literal["posted"]
+    secrets_removed: int = 0
+    note: str
+
+
+class ScheduleResultOut(Schema):
+    """What a run of a schedule you set up in this chat posted here: automatic, written by the agent."""
+    id: int
+    schedule_name: str
+    text: str
+    posted_at: dt.datetime
+    #: When the chat's agent was first given it. Null: not yet.
+    shown_at: dt.datetime | None = None
+
+
 class OwnChatNotesOut(Schema):
     #: The ones you passed on, newest first.
     notes: list[OwnChatNoteOut]
     #: The ones that wait for you. Only ever filled for you in your own browser: a token gets an empty list.
     waiting_for_you: list[OwnChatNoteToAnswerOut] = []
+    #: What runs of the schedules you set up in this chat posted here, newest first.
+    schedule_results: list[ScheduleResultOut] = []
 
 
 class SettleRunIn(Schema):

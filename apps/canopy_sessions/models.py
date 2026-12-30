@@ -1562,3 +1562,33 @@ class OwnChatNote(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"own-chat-note:{self.from_session_id}->{self.session_id}"
+
+
+class ScheduleResult(models.Model):
+    """The one result a run of a schedule posted to the chat the schedule was set up in (`schedule_results.py`, the only
+    writer). Automatic, and never a `Message` or a `Turn`, as `OwnChatNote`: nothing that asks what a person wrote, asked
+    or approved reads this table, and it starts nothing."""
+
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="schedule_results")
+    #: The run, one result each, and the session it ran in. Its words go when either row does.
+    turn = models.OneToOneField("harness.Turn", on_delete=models.CASCADE, related_name="+")
+    run_session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="+")
+    #: Whose schedule and chat it is: the only person it is listed for.
+    person = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    #: As it was when posted: the schedule may be renamed or deleted since.
+    schedule_name = models.CharField(max_length=200)
+    #: Scrubbed of secrets before it is stored, never changed after.
+    text = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    #: When its person was first shown it in their own browser.
+    seen_at = models.DateTimeField(null=True, blank=True)
+    #: When the chat's agent was first given it, and in which turn.
+    shown_at = models.DateTimeField(null=True, blank=True)
+    shown_turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        indexes = [models.Index(fields=["session", "created_at"], name="schedule_result_chat_idx")]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"schedule-result:{self.turn_id}->{self.session_id}"

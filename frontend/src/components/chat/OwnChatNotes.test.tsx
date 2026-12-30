@@ -21,7 +21,7 @@ afterEach(() => {
 
 describe('OwnChatNotes', () => {
   it('shows a note you passed on as the agent’s, not read yet, with the chat it came from', async () => {
-    api.listOwnChatNotes.mockResolvedValue({ notes: [note], waiting_for_you: [] })
+    api.listOwnChatNotes.mockResolvedValue({ notes: [note], schedule_results: [], waiting_for_you: [] })
     renderWithRouter(<OwnChatNotes sessionId="s1" agent="Hal" />, { at: '/ide/s1' })
     const box = await screen.findByTestId('own-chat-notes')
     expect(box.textContent).toContain('A note from Hal’s other chats with you, passed on by you')
@@ -35,7 +35,7 @@ describe('OwnChatNotes', () => {
 
   it('folds away once the agent has them, and links no chat you may not open', async () => {
     api.listOwnChatNotes.mockResolvedValue({
-      notes: [{ ...note, state: 'shown', from_session_id: null }], waiting_for_you: [],
+      notes: [{ ...note, state: 'shown', from_session_id: null }], schedule_results: [], waiting_for_you: [],
     })
     renderWithRouter(<OwnChatNotes sessionId="s1" agent="Hal" />, { at: '/ide/s1' })
     const box = await screen.findByTestId('own-chat-notes')
@@ -43,9 +43,23 @@ describe('OwnChatNotes', () => {
     expect(screen.queryByRole('link')).toBeNull()
   })
 
+  it('shows a schedule’s result as automatic, with its name, and not as a note', async () => {
+    api.listOwnChatNotes.mockResolvedValue({
+      notes: [], waiting_for_you: [], schedule_results: [
+        { id: 3, schedule_name: 'Backup check', text: 'all finished', posted_at: '2026-12-29T10:00:00Z', shown_at: null }],
+    })
+    renderWithRouter(<OwnChatNotes sessionId="s1" agent="Hal" />, { at: '/ide/s1' })
+    const box = await screen.findByTestId('schedule-results')
+    expect(box.textContent).toContain('An automatic result from schedules you set up in this chat')
+    expect(box.textContent).toContain('Automatic · Backup check · posted by Hal')
+    expect(box.textContent).toContain('all finished')
+    expect(box.hasAttribute('open')).toBe(true)
+    expect(screen.queryByTestId('own-chat-notes')).toBeNull()
+  })
+
   it('links a note that waits for you to its approval, apart from the ones you passed on', async () => {
     api.listOwnChatNotes.mockResolvedValue({
-      notes: [], waiting_for_you: [{ id: 2, written_at: note.written_at, approval_id: 41 }],
+      notes: [], schedule_results: [], waiting_for_you: [{ id: 2, written_at: note.written_at, approval_id: 41 }],
     })
     renderWithRouter(<OwnChatNotes sessionId="s1" agent="Hal" />, { at: '/ide/s1' })
     expect((await screen.findByTestId('own-chat-note-waiting')).textContent).toContain('hasn’t been given it')
