@@ -22,11 +22,11 @@ from django.db.models import Count, Window
 from django.db.models.functions import RowNumber
 from django.utils import timezone
 
-from apps.common import redact
+from apps.common import github_public, redact
 from apps.harness import auto_debug
 from apps.harness.models import FailureInvestigation
 
-from . import reading
+from . import evidence, reading
 from .models import BrainRun, BrainRunRead
 
 OK, RUNNING, FAILED, BLIND, PARTIAL, TROUBLED = "ok", "running", "failed", "blind", "partial", "troubled"
@@ -125,7 +125,8 @@ def investigate(run: BrainRun, turn) -> None:
     all of a run's. Counts, kinds and the run's scrubbed reports.
 
     Sessions canopy knows never arrived are a fault of their own (`reading`), which what the run said of its reading
-    explains."""
+    explains. A fault the run says an open pull request fixes (`_fix_under_way`) sends nobody to look: it is counted on
+    the investigation that pull request came from, else only kept on the run."""
     row = of_run(run)
     if not needs_a_look(row):
         return
@@ -136,6 +137,8 @@ def investigate(run: BrainRun, turn) -> None:
         reported = [p for p in reported if p not in about]
     else:
         groups = []
+    being_fixed = [p for p in reported if p.get("fix")]
+    reported = [p for p in reported if not p.get("fix")]
     for p in reported:
         same = next((held for kind, held in groups if not kind and any(_same_fault(p, q) for q in held)), None)
         if same is None:
@@ -145,6 +148,12 @@ def investigate(run: BrainRun, turn) -> None:
     known = _under_investigation() if reported else []
     faults = [(f"{auto_debug.LEARNING_RUN}{kind}" if kind else _filed_as(held, known),
                _note(run, row if kind else {**row, "health": TROUBLED}, held)) for kind, held in groups]
+    for p in being_fixed:
+        if filed := _filed_by_fix(p["fix"], turn):
+            groups.append(("", [p]))
+            faults.append((filed, _note(run, {**row, "health": TROUBLED}, [p])))
+    if not faults:
+        return
     for (_, held), inv in zip(groups, auto_debug.on_turn_troubles(turn, faults), strict=True):
         if inv is not None:
             for p in held:
@@ -182,6 +191,41 @@ def _under_investigation() -> list[tuple[dict, str]]:
             if p["investigation"] in filed and p.get("kind") != "budget"]
 
 
+def _fix_under_way(url: str) -> dict:
+    """What canopy keeps of the pull request a run says fixes its problem, while GitHub shows anyone that it is open:
+    `{url, investigations}`, those its text names. {} when it is not, or cannot be read: then an agent looks."""
+    of = evidence.pull_request(url)
+    if of is None:
+        raise ReportRefusedError("`fixed_by` is the address of a GitHub pull request")
+    try:
+        page = github_public.pull_request(*of)
+    except github_public.Unread:
+        return {}
+    if page.get("state") != "open":
+        return {}
+    return {"url": f"https://github.com/{of[0]}/pull/{of[1]}".lower(),
+            "investigations": sorted({int(n) for n in _INVESTIGATION.findall(str(page.get("body") or ""))})[:20]}
+
+
+#: How a debug turn's pull request names what it was sent for.
+_INVESTIGATION = re.compile(r"\binvestigation #?(\d{1,9})\b", re.IGNORECASE)
+
+
+def _filed_by_fix(fix: dict, turn) -> str:
+    """What the investigation `fix` came from is filed as: one its text names, or that an earlier report of the same
+    pull request is on; of `turn`'s organisation, about learning runs, and not over. "" when there is none."""
+    debugger = auto_debug.debugger_for(turn.tenant_slug)
+    if debugger is None:
+        return ""
+    ids = set(fix["investigations"])
+    for got in (BrainRun.objects.filter(created_at__gte=timezone.now() - SAME_FAULT_WITHIN).exclude(problems=[])
+                .values_list("problems", flat=True)):
+        ids |= {p["investigation"] for p in got if p.get("investigation") and (p.get("fix") or {}).get("url") == fix["url"]}
+    return (FailureInvestigation.objects.filter(pk__in=ids, workspace_id=debugger.workspace_id,
+                                                normalized_note__startswith=auto_debug.LEARNING_RUN)
+            .exclude(status=FailureInvestigation.RESOLVED).order_by("pk").values_list("normalized_note", flat=True).first() or "")
+
+
 def _filed_as(held: list[dict], known: list[tuple[dict, str]]) -> str:
     """The `kind` to record a fault under: what the investigation of the same fault has, else its own words."""
     for p, filed in known:
@@ -196,8 +240,9 @@ def _note(run: BrainRun, row: dict, held: list[dict]) -> str:
     note = f"Learning run {run.pk} of {run.capability.slug} {what(about)}."
     if told := said(about):
         note += f" The run said: {told}."
-    note += (" What it could not read does not count as learned, so the next run reads it again. The reading is "
-             "apps/brain/reading.py in canopy-web, the procedure canopy's brain-learn skill.")
+    if row["unreceived"] or not row["served"]:                 # else every session arrived
+        note += " What it could not read does not count as learned, so the next run reads it again."
+    note += " The reading is apps/brain/reading.py in canopy-web, the procedure canopy's brain-learn skill."
     if run.target_id:
         note += f" Once the fix is live, run_learning_target with target_id={run.target_id} shows whether it holds."
     return note
@@ -219,8 +264,9 @@ def of_targets(target_ids) -> dict[int, dict]:
     return out
 
 
-def report(run: BrainRun, *, kind: str, detail: str, sources=()) -> dict:
-    """The run's own turn says what stopped it. Kept on the run, scrubbed, at most `MAX_PROBLEMS`."""
+def report(run: BrainRun, *, kind: str, detail: str, sources=(), fixed_by: str = "") -> dict:
+    """The run's own turn says what stopped it. Kept on the run, scrubbed, at most `MAX_PROBLEMS`; with the open pull
+    request that already fixes it, if it gave one (`_fix_under_way`)."""
     if run.state != BrainRun.OPEN:
         raise ReportRefusedError("this run is over")
     if kind not in KINDS:
@@ -233,6 +279,8 @@ def report(run: BrainRun, *, kind: str, detail: str, sources=()) -> dict:
         raise ReportRefusedError(f"a run keeps at most {MAX_PROBLEMS} problems: end it and say the rest in its reply")
     item = {"kind": kind, "detail": text, "sources": sorted({int(s) for s in sources or []})[:50],
             "at": timezone.now().isoformat()}
+    if fixed_by.strip() and (fix := _fix_under_way(fixed_by.strip())):
+        item["fix"] = fix
     BrainRun.objects.filter(pk=run.pk).update(problems=[*have, item])
     run.problems = [*have, item]
     return item
