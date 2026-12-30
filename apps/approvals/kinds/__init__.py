@@ -23,6 +23,7 @@ from django.contrib.auth import get_user_model
 from pydantic import BaseModel, ValidationError
 
 from apps.agents.models import Agent
+from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
@@ -76,6 +77,9 @@ class Kind:
     #: Filed only by its own route, which checks rails the params alone cannot carry (who is asking,
     #: for which agent's vault); `POST /api/approvals/` refuses it.
     own_route: bool = False
+    #: What the filer must hold in the workspace, on top of working there, for a kind whose refusals tell what only some
+    #: members may see (`api.file_approval`).
+    files_with: str = perms.AGENT_WORK
     #: Its page is for its one person's own browser alone, with `personal`: to any token (their own, an agent's, one that
     #: reads as them) the request is not there, it raises no alert, and a Slack message, push or email about it says that
     #: something waits, never the words (`delivery.outside`); the settings log keeps its key alone (`kept_out`). For one whose
@@ -287,7 +291,7 @@ def _load() -> None:
     from . import (  # noqa: F401, PLC0415 — registers the kinds
         agent_act_as, agent_admin, agent_aws_role, agent_credential_change, agent_outbound, agent_turns,
         agent_own_chat_note, agent_work_request,
-        fleet_new_key, host_site_connect,
+        fleet_new_key, host_site_change, host_site_connect,
         test_account_adopt, vault_attach, workspace_members)
 
     _loaded = True

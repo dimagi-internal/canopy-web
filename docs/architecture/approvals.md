@@ -84,6 +84,12 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   of the workspace approves it. The agent reads the values with `discover_site` before it files (a workspace admin's
   login may), rather than asking a person to type them. Its keys come from a Signing keys URL, whose host the preview names; what lets a site do more
   (act-as-you, the reply webhook, Claude calls) is not in it. It lapses once a site of that name is connected.
+- **Changing a host site is an owner's yes too.** `workspace.host_site.change` (`kinds/host_site_change.py`) adds
+  Site URLs and agents, and sets the Default agent of a site that has none. An admin files it (`Kind.files_with`), as
+  its refusals tell what the Host sites page shows an admin. It needs no passkey, as the route asks none for these. It
+  only adds (`embed_apps.add`), so a yes given later never undoes a change made meanwhile, and it never lands on
+  another site connected since under the same name. Keys, the Sign-in issuer, the MCP server and the
+  reply webhook are changed by hand only.
 - **Some kinds are filed only by their own route** (`Kind.own_route`): `workspace.test_account.adopt` is filed by
   `POST /api/workspaces/{slug}/test-people/adopt`, which checks who is asking and for which agent's vault; the
   generic `POST /api/approvals/` refuses it. A workspace owner who administers the agent approves it with a passkey
