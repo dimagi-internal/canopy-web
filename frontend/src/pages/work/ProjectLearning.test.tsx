@@ -222,7 +222,7 @@ describe('a project whose learning is on and reads nothing', () => {
   it('says so on the overview after a week, with why and the way to change it', async () => {
     await overview({ targets: [since(8)], sessions: none })
     const said = await screen.findByTestId('reads-nothing')
-    expect(said.textContent).toContain('1 conversation not read (not everyone in it agreed).')
+    expect(said.textContent).toContain('1 conversation not read: not everyone in it agreed.')
     expect(within(said).getByRole('link').getAttribute('href')).toBe('/w/dimagi/projects/talk/learning')
   })
 
@@ -234,7 +234,16 @@ describe('a project whose learning is on and reads nothing', () => {
     expect((await screen.findByTestId('reads-nothing')).textContent).toContain('2 conversations might be about this project')
   })
 
+  it('gives what stops a run first, also when there is something to read', async () => {
+    await overview({ targets: [{ ...since(8), why_not: 'talk is not an active workspace project' }], sessions: { ...none, eligible: 2 } })
+    const said = (await screen.findByTestId('reads-nothing')).textContent
+    expect(said).toContain('cannot run: talk is not an active workspace project.')
+    expect(said).not.toContain('agreed')
+  })
+
   it.each([
+    ['when it read something this week', { targets: [{ ...since(28), last_run: { id: 1, state: 'done', created_at: since(2).created_at } }], sessions: none }],
+    ['when its next run has something to read', { targets: [{ ...since(8), due: 1 }], sessions: none }],
     ['in its first week', { targets: [since(6)], sessions: none }],
     ['when it may read one', { targets: [since(8)], sessions: { ...none, eligible: 1 } }],
     ['when it is paused', { targets: [{ ...since(8), enabled: false }], sessions: none }],
