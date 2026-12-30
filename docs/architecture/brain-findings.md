@@ -72,8 +72,9 @@ read (`source_sessions`); `evidence_withheld` counts the rest. The same link ser
 `create_schedule`, kept as `harness.ScheduleCheck`), judged as a dispatch is when it is made: whoever makes it may set the
 finding's status. Each turn its clock starts, never Run now, is sent to that finding, with the person who answered for
 the making, though nobody answers for the schedule itself. It sets `done` with proof, or `open` with `why` when the fix
-did not hold, from open, accepted or done; nothing else. An edit of more than its pause or notices, by someone who may
-not set the status, drops the link and says so (`schedule_services._recheck`, `tests/test_a_scheduled_check_records_its_result.py`).
+did not hold, from open, accepted or done; nothing else. Each check records one result, a carried-on one included, and none once a
+person has set the status since it started (`fixer.Sent.take_result`). An edit of more than its pause or notices, with a
+login that could not have given `checks`, drops the link and says so (`schedule_services._recheck`, `tests/test_a_scheduled_check_records_its_result.py`).
 
 **When it happened** (`apps/brain/happened.py`): `happened_at` is the time of the message its evidence quotes, read not
 stored; `last_seen_at` is when a run last read of it, often a day later. Compare a fix with the first, never the second.

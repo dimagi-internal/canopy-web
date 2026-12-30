@@ -14,7 +14,7 @@ Either way whoever sent it must still be able to, and the agent must be a member
 finding about a project or a group of them, read that learning itself (`_reads_subject`). It may set
 `done` on an open or accepted finding, by the route and with the proof (`evidence`, `proof`) of any agent, and nothing
 else; a check says how a fix turned out (`Sent.refusal`): `done` with proof, on one already done too, or `open` with
-why. A learning run's turn, a confined or sensitive one, a contact's, and every token but the turn's own login are
+why; once for each check, and never over what a person set since it started (`Sent.take_result`). A learning run's turn, a confined or sensitive one, a contact's, and every token but the turn's own login are
 refused (`actor.in_its_turn`, `sent_to_fix.own_turn`).
 
 What it reads (`shown`) is what a brief carries (`fixes.brief`): the finding's own words. Its evidence quotes other
@@ -22,6 +22,8 @@ people's sessions, so a quote is there only when the agent's login may read the 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from django.utils import timezone
 
 from apps.agents.models import AgentProject
 from apps.agents.services.projects import project_learning_q
@@ -47,7 +49,11 @@ class Sent:
 
     out: BrainOutput
     actor: actor_mod.Actor
-    to_check: bool = False
+    check: SentToFix | None = None      # the link of a scheduled check
+
+    @property
+    def to_check(self) -> bool:
+        return self.check is not None
 
     def record(self) -> dict:
         return {**self.actor.record(), "sent_to_check" if self.to_check else "sent_to_fix": True}
@@ -62,6 +68,23 @@ class Sent:
                 "open, accepted or done" if self.to_check else
                 "you may set it `done`, with its proof, while it is open or accepted")
         return f"{what}; it is {self.out.status}. For anything else, report back to whoever sent you"
+
+    def take_result(self, status: str) -> str | None:
+        """Take this check's one result, or say why it may not set `status`. Call it in the transaction that sets it:
+        both rows are held until then, so of two calls one is refused, and a refused status leaves the result to give."""
+        link = SentToFix.objects.select_for_update(of=("self",)).select_related("turn").get(pk=self.check.pk)
+        if link.result_at is not None:
+            return ("this check has recorded its result, and a check records one. If it was wrong, report back to "
+                    "whoever answers for the check")
+        now = BrainOutput.objects.select_for_update(of=("self",)).select_related("status_by").get(pk=self.out.pk)
+        if (now.status_at is not None and now.status_at > sent_to_fix.check_began(link) and now.status_by is not None
+                and actor_mod.agent_of_login(now.status_by) is None):
+            return (f"a person set it {now.status} after this check started, and their word stands. Report what you "
+                    "found to whoever answers for the check")
+        self.out.status = now.status
+        if (why := self.refusal(status)) is None:
+            SentToFix.objects.filter(pk=link.pk).update(result_at=timezone.now())
+        return why
 
 
 def _fixable(out: BrainOutput) -> bool:
@@ -115,7 +138,7 @@ def sent(request, output_id: int) -> Sent | None:
     if person is None:
         return None
     return Sent(out, actor_mod.Actor(user=request.user, person=person, agent=agent, turn=turn),
-                to_check=link is not None and link.to_check)
+                check=link if link is not None and link.to_check else None)
 
 
 def _link(request, out: BrainOutput) -> SentToFix | None:

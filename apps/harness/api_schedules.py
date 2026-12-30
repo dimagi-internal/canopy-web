@@ -213,8 +213,8 @@ def update_schedule(
 ) -> ScheduleOut:
     """The create's rules apply to the fields sent (422). `paused_until` pauses a
     repeating schedule until a date, when it resumes by itself; null ends the pause. The finding it `checks` cannot be
-    changed here, and is dropped (`notice` says so) when you change more than its pause or notices and may not set that
-    finding's status."""
+    changed here (422), and is dropped (`notice` says so) when you change more than its pause or notices with a login
+    that could not have made it with `checks`."""
     fields = _changes(payload)
     try:
         schedule = ss.update_schedule(request.user, slug, schedule_id, fields, workspace_slug=_pin(request),
@@ -316,7 +316,7 @@ def create_trigger(request: HttpRequest, slug: str, payload: TriggerIn) -> Statu
     creator: it fires with no more authority than yours on the agent. The shape
     rules (a valid `cron` and IANA `timezone`, a non-blank `name`, a cron trigger's
     one `cron` or `run_once_at` and its prompt or job, an inbound_mail trigger's
-    `sender_address`) answer 422."""
+    `sender_address`) answer 422, and so does `checks`, which only `create_schedule` takes."""
     try:
         trigger = ss.create_schedule(request.user, slug, payload.dict(), workspace_slug=_pin(request))
     except ss.ScheduleNotFound as exc:

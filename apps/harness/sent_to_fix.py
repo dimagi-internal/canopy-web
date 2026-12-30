@@ -8,7 +8,7 @@ turns get one, each from canopy's own record:
   its run was cut off, by a move or a fault. Never one that a person's or another agent's message started.
 * one the clock starts from a schedule that names the finding it checks (`ScheduleIn.checks`, `ScheduleCheck`),
   authorised as a dispatch is, when the schedule is made. An edit by someone who could not have sent it drops the link.
-  Its result may also be that the fix did not hold (`to_check`).
+  Its result may also be that the fix did not hold (`to_check`), and each check records one.
 
 What it opens, and only while the agent makes the request with its own login inside THAT turn (`assigned`): reading that
 one record, and marking it fixed with the proof asked of any agent (or, for a check, open again with why). Not a list,
@@ -21,6 +21,7 @@ Each kind of record says who may send for it (`register`): findings in `apps.bra
 """
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -34,6 +35,7 @@ from apps.workspaces import services as wsvc
 from . import acting_person, sensitivity, turn_asker
 from . import initiator as who
 from .models import AgentSchedule, ScheduleCheck, SentToFix, Turn
+from .services import CONTINUES
 
 
 @dataclass(frozen=True)
@@ -107,17 +109,43 @@ def of_schedule(schedule: AgentSchedule) -> Assignment | None:
 def carry_on(was: Turn | None, turn: Turn) -> None:
     """`turn`, which canopy started in `was`'s conversation to go on with its work, is sent where `was` was. The caller
     knows both from canopy's own record (`enqueue_turn`'s `continues`, a wait's `turn`), never from a request."""
-    row = SentToFix.objects.select_related("sent_by", "answers_for").filter(turn=was).first() if was else None
+    row = SentToFix.objects.select_related("sent_by", "answers_for", "turn").filter(turn=was).first() if was else None
     if row is not None and turn_asker.turn_agent(was) == turn_asker.turn_agent(turn):
-        Assignment(row.kind, row.record_id, row.sent_by, row.answers_for, to_check=row.to_check).record(turn)
+        link = Assignment(row.kind, row.record_id, row.sent_by, row.answers_for, to_check=row.to_check).record(turn)
+        if row.to_check:                       # the same check: one result, judged from when it first started
+            link.check_began_at, link.result_at = check_began(row), row.result_at
+            link.save(update_fields=["check_began_at", "result_at"])
+
+
+def check_began(link: SentToFix) -> dt.datetime:
+    """When the check `link` is part of started, in this turn or in the one it goes on from."""
+    turn = link.turn
+    return link.check_began_at or turn.started_at or turn.claimed_at or turn.created_at
 
 
 def sent_by_an_agent(turn: Turn) -> bool:
-    """An agent's own login dispatched `turn` to a record it had the right to send to, so there is no one behind the
-    turn whom canopy cannot vouch for."""
-    return (turn.initiator_kind == who.USER and turn.initiator_user_id is not None
-            and SentToFix.objects.filter(turn=turn, sent_by_id=turn.initiator_user_id).exists()
-            and Agent.objects.filter(user_id=turn.initiator_user_id).exists())
+    """An agent's own login dispatched `turn` to a record it had the right to send to, and either a person answers for
+    that or canopy saw that nobody asked for it: there is no one behind the turn whom canopy cannot vouch for."""
+    if turn.initiator_kind != who.USER or turn.initiator_user_id is None:
+        return False
+    row = (SentToFix.objects.select_related("answers_for")
+           .filter(turn=turn, sent_by_id=turn.initiator_user_id).first())
+    return (row is not None and Agent.objects.filter(user_id=turn.initiator_user_id).exists()
+            and (turn_asker.is_person(row.answers_for) or _unattended(turn)))
+
+
+def _unattended(turn: Turn | None) -> bool:
+    """canopy stamped `turn`, or the cut-off one it goes on from, as started by nobody. Both keys are `enqueue_turn`'s
+    own: it drops a caller's copy."""
+    seen = set()
+    while turn is not None and turn.pk not in seen:
+        seen.add(turn.pk)
+        ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+        if ref.get(turn_asker.UNATTENDED_DISPATCH) is True:
+            return True
+        before = ref.get(CONTINUES)
+        turn = Turn.objects.filter(pk=before).first() if before else None
+    return False
 
 
 def may_reach(agent, user, workspace: str) -> bool:

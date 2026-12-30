@@ -18,6 +18,16 @@ class Migration(migrations.Migration):
             name='to_check',
             field=models.BooleanField(db_default=False, default=False),
         ),
+        migrations.AddField(
+            model_name='senttofix',
+            name='check_began_at',
+            field=models.DateTimeField(blank=True, null=True),
+        ),
+        migrations.AddField(
+            model_name='senttofix',
+            name='result_at',
+            field=models.DateTimeField(blank=True, null=True),
+        ),
         migrations.CreateModel(
             name='ScheduleCheck',
             fields=[

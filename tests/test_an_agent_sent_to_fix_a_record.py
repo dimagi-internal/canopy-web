@@ -469,6 +469,43 @@ def test_after_its_wait_it_still_marks_it_done(w, pull, asked):
     assert _set(otto, w["finding"]).status_code == 200
 
 
+def _from(w, asker, **sent) -> Turn:
+    """otto's turn on the investigation, sent by ada from a turn of this asker. `fixes` None: the same, naming nothing."""
+    kw = {"unverified": {"initiator_assurance": "unverified"},
+          "nobody": {"initiator_kind": "system", "initiator_user": None, "initiator_assurance": "internal"},
+          "the clock": {"initiator_kind": "system", "initiator_via": "cron", "initiator_assurance": "internal"}}[asker]
+    r = _login(w, _asked(w, "ada", w["owner"], **kw)).post("/api/harness/turns/", {
+        "agent_slug": "otto", "origin": "api", "idempotency_key": uuid.uuid4().hex, "prompt": "fix it",
+        "ownership": "managed", "fixes": {"kind": "investigation", "id": w["inv"].pk}, **sent}, content_type=J)
+    assert r.status_code == 201, r.content
+    return _running(Turn.objects.get(pk=r.json()["id"]), w)
+
+
+@pytest.mark.parametrize("asker,status", [("unverified", 403), ("nobody", 200), ("the clock", 200)])
+def test_it_waits_as_itself_only_when_someone_answers_or_nobody_asked(w, pull, asker, status):
+    turn = _from(w, asker)
+    _in_conversation(w, turn)
+    _waits(_login(w, turn), status)
+    assert PullRequestWatch.objects.exists() is (status == 200)
+
+
+@pytest.mark.parametrize("said", [{}, {"fixes": None}, {"origin_ref": {"unattended_dispatch": True}},
+                                  {"origin_ref": "a turn nobody asked for"}])
+def test_a_sender_canopy_cannot_vouch_for_gains_nothing_by_what_it_says(w, pull, said):
+    if isinstance(said.get("origin_ref"), str):
+        said = {"origin_ref": {"continues_turn": str(_from(w, "nobody").pk)}}
+    turn = _from(w, "unverified", **said)
+    _in_conversation(w, turn)
+    _waits(_login(w, turn), 403)
+
+
+def test_cut_off_and_carried_on_a_turn_nobody_asked_for_still_waits(w, pull):
+    first = _from(w, "nobody")
+    session = _in_conversation(w, first)
+    Turn.objects.filter(pk=first.pk).update(status=Turn.FAILED)
+    _waits(_login(w, _running(carry_on.after_cut_off(session, first, ref={}), w)))
+
+
 def test_after_its_wait_it_resolves_its_investigation(w, pull):
     first = _sent(w, "investigation", w["inv"], _unasked(w))
     session = _in_conversation(w, first)

@@ -10758,8 +10758,8 @@ export interface paths {
          * Update a recurring schedule
          * @description The create's rules apply to the fields sent (422). `paused_until` pauses a
          *     repeating schedule until a date, when it resumes by itself; null ends the pause. The finding it `checks` cannot be
-         *     changed here, and is dropped (`notice` says so) when you change more than its pause or notices and may not set that
-         *     finding's status.
+         *     changed here (422), and is dropped (`notice` says so) when you change more than its pause or notices with a login
+         *     that could not have made it with `checks`.
          */
         readonly patch: operations["update_schedule"];
         readonly trace?: never;
@@ -10807,7 +10807,7 @@ export interface paths {
          *     creator: it fires with no more authority than yours on the agent. The shape
          *     rules (a valid `cron` and IANA `timezone`, a non-blank `name`, a cron trigger's
          *     one `cron` or `run_once_at` and its prompt or job, an inbound_mail trigger's
-         *     `sender_address`) answer 422.
+         *     `sender_address`) answer 422, and so does `checks`, which only `create_schedule` takes.
          */
         readonly post: operations["create_trigger"];
         readonly delete?: never;
@@ -26283,7 +26283,7 @@ export interface paths {
          *     An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
          *     from open or accepted, inside that turn, with the same proof; any other status is refused (403). In a turn of a
          *     schedule that `checks` this finding, the agent may set it `done` with that proof, or `open` again with `why`, from
-         *     open, accepted or done.
+         *     open, accepted or done: once for each check, and not after a person set its status since the check started (403).
          */
         readonly post: operations["set_output_status"];
         readonly delete?: never;
@@ -48072,7 +48072,7 @@ export interface components {
              * @enum {string}
              */
             readonly cli: "" | "claude-code" | "codex";
-            /** @description The one finding whose fix this schedule checks. In each turn its clock starts (not Run now) the agent may open it and record the result: `done` with proof, or `open` again with `why`. You must be able to set its status yourself. Given only when the schedule is made; an edit by someone who may not set it drops it. */
+            /** @description The one finding whose fix this schedule checks. In each turn its clock starts (not Run now) the agent may open it and record the result: `done` with proof, or `open` again with `why`. You must be able to set its status yourself. Given only when the schedule is made; an edit with a login that could not have given it drops it. */
             readonly checks?: components["schemas"]["ChecksIn"] | null;
         };
         /** SchedulePreviewOut */
@@ -48132,6 +48132,11 @@ export interface components {
             readonly notify?: readonly string[] | null;
             /** Cli */
             readonly cli?: ("" | "claude-code" | "codex") | null;
+            /**
+             * Checks
+             * @description Refused (422) if given, null too: the finding a schedule checks is named only when it is made, with `create_schedule` (POST /api/agents/{slug}/schedules/).
+             */
+            readonly checks?: unknown;
         };
         /**
          * OwnershipFields
@@ -48451,6 +48456,11 @@ export interface components {
              * @enum {string}
              */
             readonly cli: "" | "claude-code" | "codex";
+            /**
+             * Checks
+             * @description Refused (422) if given, null too: the finding a schedule checks is named only when it is made, with `create_schedule` (POST /api/agents/{slug}/schedules/).
+             */
+            readonly checks?: unknown;
         };
         /**
          * OwnRulesOut
@@ -48532,6 +48542,11 @@ export interface components {
             readonly notify?: readonly string[] | null;
             /** Cli */
             readonly cli?: ("" | "claude-code" | "codex") | null;
+            /**
+             * Checks
+             * @description Refused (422) if given, null too: the finding a schedule checks is named only when it is made, with `create_schedule` (POST /api/agents/{slug}/schedules/).
+             */
+            readonly checks?: unknown;
             /** Kind */
             readonly kind?: ("cron" | "inbound_mail" | "mailbox") | null;
             readonly job_access?: components["schemas"]["JobAccess"] | null;

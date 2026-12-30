@@ -27,6 +27,10 @@ class SentToFix(models.Model):
                                     related_name="+")
     #: A schedule sent it to say whether the fix holds (`ScheduleCheck`), not to fix it.
     to_check = models.BooleanField(default=False, db_default=False)
+    #: A check that goes on from a turn that was cut off or waited: when that one started. Null: when `turn` did.
+    check_began_at = models.DateTimeField(null=True, blank=True)
+    #: When the check recorded its one result.
+    result_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self) -> str:  # pragma: no cover

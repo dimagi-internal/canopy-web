@@ -7,6 +7,8 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -21,7 +23,8 @@ from tests.fixtures.accounts import logged_in
 from tests.fixtures.brain_world import member, user
 from tests.test_an_agent_sent_to_fix_a_record import (  # noqa: F401 — `w` is the fixture
     J, PROOF, _agent, _asked, _dispatch, _get, _login, _running, _set, w)
-from tests.token_helpers import pat_client
+from tests.test_brain_person_only import _oauth
+from tests.token_helpers import bearer_client, pat_client
 
 pytestmark = pytest.mark.django_db
 WHY = "Closed the same card again and it came back."
@@ -128,6 +131,59 @@ def test_a_check_cut_off_and_carried_on_is_still_that_check(w):  # noqa: F811
     assert _set(_login(w, on), w["finding"], status="open", why=WHY).status_code == 200
 
 
+# ---- one result, and never over a person's ---------------------------------------------------------------------
+
+def _refused(r, words):
+    assert r.status_code == 403 and words in r.json()["detail"], r.content
+
+
+def test_each_check_records_one_result(w):  # noqa: F811
+    schedule = _planned(w, run_once_at=None, cron="0 9 * * *")
+    now = timezone.now()
+    ada = _login(w, _running(schedule_turns.fire_schedule(schedule, now)[0], w))
+    assert _set(ada, w["finding"], status="open").status_code == 422            # a refused one is not a result
+    assert _set(ada, w["finding"], status="open", why=WHY).status_code == 200
+    for body in (PROOF, {"status": "open", "why": WHY}):
+        _refused(_set(ada, w["finding"], **body), "records one")
+    w["finding"].refresh_from_db()
+    assert w["finding"].status == "open"
+    Turn.objects.filter(agent=w["ada"]).update(status=Turn.DONE)
+    later = _running(schedule_turns.fire_schedule(schedule, now + dt.timedelta(days=1))[0], w)
+    assert _set(_login(w, later), w["finding"]).status_code == 200              # the next check has its own
+
+
+def _cut_off(w, turn) -> Turn:  # noqa: F811
+    session = Session.objects.create(workspace=w["ws"], agent=w["ada"], origin=Session.ORIGIN_WEB)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.FAILED)
+    return _running(carry_on.after_cut_off(session, turn, ref={}), w)
+
+
+def test_a_check_carried_on_has_no_second_result(w):  # noqa: F811
+    turn = _fires(w, _planned(w))
+    assert _set(_login(w, turn), w["finding"], status="open", why=WHY).status_code == 200
+    _refused(_set(_login(w, _cut_off(w, turn)), w["finding"]), "records one")
+
+
+@pytest.mark.parametrize("cut", [False, True])
+@pytest.mark.parametrize("said", ["accepted", "done", "open"])
+def test_what_a_person_set_since_the_check_started_stands(w, said, cut):  # noqa: F811
+    _stands(w, "accepted" if said != "accepted" else "open")
+    turn = _fires(w, _planned(w))
+    assert _set(logged_in(w["owner"]), w["finding"], status=said).status_code == 200
+    ada = _login(w, _cut_off(w, turn) if cut else turn)
+    for body in (PROOF, {"status": "open", "why": WHY}):
+        _refused(_set(ada, w["finding"], **body), "a person set it")
+    w["finding"].refresh_from_db()
+    assert (w["finding"].status, w["finding"].status_by) == (said, w["owner"])
+
+
+def test_what_a_person_set_before_or_an_agent_set_since_does_not_stop_it(w):  # noqa: F811
+    assert _set(logged_in(w["owner"]), w["finding"], status="accepted").status_code == 200
+    turn = _fires(w, _planned(w))
+    assert _set(_login(w, _asked(w, "ada", w["owner"])), w["finding"]).status_code == 200
+    assert _set(_login(w, turn), w["finding"], status="open", why=WHY).status_code == 200
+
+
 # ---- what stays refused ---------------------------------------------------------------------------------------
 
 def test_no_other_status_finding_list_or_change(w):  # noqa: F811
@@ -225,6 +281,7 @@ def test_an_edit_by_someone_who_could_not_send_it_drops_the_link(w, route, chang
     schedule = _planned(w)
     said = _edit(_login(w, _asked(w, "eve", w["owner"])), schedule, route, **change)
     assert said["checks"] is None and "no longer records its result" in said["notice"], said
+    assert "a login that could not have made it" in said["notice"]
     assert not ScheduleCheck.objects.exists()
     schedule.refresh_from_db()
     if schedule.run_once_at:
@@ -254,3 +311,48 @@ def test_an_edit_by_someone_who_may_send_it_makes_them_its_sender(w):  # noqa: F
     assert (link.sent_by, link.answers_for) == (w["owner"], w["owner"])
     schedule.refresh_from_db()
     assert _set(_login(w, _fires(w, schedule)), w["finding"]).status_code == 200
+
+
+@pytest.mark.parametrize("route", ["schedules", "triggers"])
+def test_the_notice_blames_the_login_not_what_the_person_may_do(w, route):  # noqa: F811
+    """The owner may set the finding's status, but not with an app's token."""
+    schedule = _planned(w)
+    said = _edit(bearer_client(_oauth(w["owner"])), schedule, route, prompt="something else")
+    assert said["checks"] is None and "a login that could not have made it" in said["notice"], said
+    assert "you" not in said["notice"].lower().split()
+    assert _set(logged_in(w["owner"]), w["finding"], status="accepted").status_code == 200
+
+
+@pytest.mark.parametrize("checks", [True, False])
+def test_checks_is_refused_where_it_would_do_nothing(w, checks):  # noqa: F811
+    schedule = _planned(w)
+    owner = logged_in(w["owner"])
+    given = {"kind": "finding", "id": w["other"].pk} if checks else None
+    answers = [owner.patch(f"/api/agents/ada/{route}/{schedule.pk}", {"name": "New", "checks": given}, content_type=J)
+               for route in ("schedules", "triggers")]
+    answers.append(owner.post("/api/agents/ada/triggers/", {
+        "name": "A trigger", "prompt": "x", "cron": "0 9 * * *", "checks": given}, content_type=J))
+    for r in answers:
+        assert r.status_code == 422 and "only when a schedule is made" in r.content.decode(), r.content
+    schedule.refresh_from_db()
+    assert schedule.name == "Check the fix" and AgentSchedule.objects.count() == 1
+    assert ScheduleCheck.objects.get().record_id == w["finding"].pk
+
+
+def test_a_runners_sync_reads_the_finding_with_its_schedule(w):  # noqa: F811
+    """Each schedule costs four queries, checking a finding or not: whether an app owns it (two), its last run, its maker."""
+    box = logged_in(w["owner"])
+
+    def cost(n: int) -> int:
+        with CaptureQueriesContext(connection) as ran:
+            items = box.get(f"/api/harness/schedules/?runner_id={w['box'].pk}").json()["items"]
+        assert len(items) == n
+        assert not [q for q in ran.captured_queries if 'FROM "harness_schedulecheck"' in q["sql"]]
+        return len(ran)
+
+    _planned(w)
+    cost(1)
+    one = cost(1)
+    _plan(_clock(w), None, name="Plain")
+    _planned(w, name="Another")
+    assert cost(3) - one == 2 * 4

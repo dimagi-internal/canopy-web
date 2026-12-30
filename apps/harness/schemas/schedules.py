@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal
+from typing import Any, Literal
 
 from canopy_cron import validate_cron, validate_timezone
 from ninja import Schema
@@ -16,7 +16,14 @@ PAUSED_UNTIL = ("A repeating schedule fires nothing before this instant, then ca
                 "Null ends the pause.")
 CHECKS = ("The one finding whose fix this schedule checks. In each turn its clock starts (not Run now) the agent may "
           "open it and record the result: `done` with proof, or `open` again with `why`. You must be able to set its "
-          "status yourself. Given only when the schedule is made; an edit by someone who may not set it drops it.")
+          "status yourself. Given only when the schedule is made; an edit with a login that could not have given it drops it.")
+NO_CHECKS = ("Refused (422) if given, null too: the finding a schedule checks is named only when it is made, with "
+             "`create_schedule` (POST /api/agents/{slug}/schedules/).")
+
+
+def _refuse_checks(v: object) -> None:
+    raise ValueError("`checks` is given only when a schedule is made, with POST /api/agents/{slug}/schedules/. To "
+                     "change the finding one checks, delete it and make it again there; leave `checks` out here")
 
 
 class ChecksIn(Schema):
@@ -114,6 +121,9 @@ class SchedulePatch(Schema):
     finish_first: bool | None = None
     notify: list[str] | None = None
     cli: cli_vocab.CliOrDefault | None = None
+    checks: Any = Field(None, description=NO_CHECKS)
+
+    _no_checks = field_validator("checks", mode="before")(_refuse_checks)
 
     @field_validator("cron")
     @classmethod
@@ -246,6 +256,9 @@ class TriggerIn(Schema):
     finish_first: bool = False
     notify: list[str] = ["inbox"]
     cli: cli_vocab.CliOrDefault = ""
+    checks: Any = Field(None, description=NO_CHECKS)
+
+    _no_checks = field_validator("checks", mode="before")(_refuse_checks)
 
     @field_validator("cron")
     @classmethod

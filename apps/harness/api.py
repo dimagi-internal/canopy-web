@@ -363,7 +363,7 @@ def _runner_schedule_qs(runner: Runner):
     sync or fire a schedule. There is one mechanism, in the shared helper, not two that can drift.
     """
     # Cron triggers only: an inbound_mail trigger has no cron for a runner to evaluate.
-    qs = AgentSchedule.objects.filter(enabled=True, kind=AgentSchedule.CRON).select_related("agent")
+    qs = AgentSchedule.objects.filter(enabled=True, kind=AgentSchedule.CRON).select_related("agent", "finding_check")
     return qs.filter(routing.agent_tenant_q(routing.runner_tenant_slugs(runner)))
 
 

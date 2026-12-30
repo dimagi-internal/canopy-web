@@ -2,9 +2,11 @@
 workspace owner), and what was produced (read by the audience its class allows)."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import asdict
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Q
 from django.http import HttpRequest
 from django.utils import timezone
@@ -614,6 +616,11 @@ def settable_or_refuse(actor, output_id: int, slugs) -> BrainOutput:
     return out
 
 
+def _not_sent_for(sent: fixer_mod.Sent, why: str) -> ProblemError:
+    return ProblemError(403, f"You were sent to {'check' if sent.to_check else 'fix'} this finding, nothing else",
+                        type_=TYPE_FORBIDDEN, detail=why)
+
+
 @router.post("/brain/outputs/{output_id}/status", response={200: BrainOutputOut, **refusals(403, 404, 422)},
              summary="Say where a finding stands: open, accepted, dismissed or done")
 # its audience's actors (findings.actor_may_set, actor.of), or the agent sent to fix it, in that turn (fixer.sent)
@@ -633,13 +640,12 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
     An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
     from open or accepted, inside that turn, with the same proof; any other status is refused (403). In a turn of a
     schedule that `checks` this finding, the agent may set it `done` with that proof, or `open` again with `why`, from
-    open, accepted or done."""
+    open, accepted or done: once for each check, and not after a person set its status since the check started (403)."""
     sent = fixer_mod.sent(request, output_id)
     if sent is not None:
         actor, out = sent.actor, sent.out
         if (why := sent.refusal(payload.status)) is not None:
-            raise ProblemError(403, f"You were sent to {'check' if sent.to_check else 'fix'} this finding, nothing else",
-                               type_=TYPE_FORBIDDEN, detail=why)
+            raise _not_sent_for(sent, why)
     else:
         actor = actor_mod.of(request)
         out = _settable_or_refuse(request, actor, output_id)
@@ -660,10 +666,13 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
             if payload.status != findings.DONE:
                 raise ValueError("`how` and `checked` go with `done`")
             shown = proof.check(payload.how or "", payload.checked or "", refs or out.fix_refs)
-        out = findings.set_status(out, payload.status, by=user, acting=said_by,
-                                  refs=refs, initiative=actor.initiative, signal=signal, proof=shown,
-                                  worth_knowing=" ".join((payload.worth_knowing or "").split()),
-                                  why=" ".join((payload.why or "").split()))
+        with transaction.atomic() if checking else nullcontext():
+            if checking and (why := sent.take_result(payload.status)) is not None:
+                raise _not_sent_for(sent, why)
+            out = findings.set_status(out, payload.status, by=user, acting=said_by,
+                                      refs=refs, initiative=actor.initiative, signal=signal, proof=shown,
+                                      worth_knowing=" ".join((payload.worth_knowing or "").split()),
+                                      why=" ".join((payload.why or "").split()))
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     row = outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]

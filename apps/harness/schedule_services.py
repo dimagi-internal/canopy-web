@@ -560,8 +560,9 @@ NOBODY_ANSWERS = (
 
 #: Added to it for a schedule that names the finding it checks (`sent_to_fix`).
 ONLY_ITS_CHECK = " It may still record the result on the one finding it checks, and nothing else there."
-CHECK_DROPPED = ("This schedule no longer records its result on finding {id}: you changed it and may not set that "
-                 "finding's status. Someone who may can make the schedule again with `checks`.")
+CHECK_DROPPED = ("This schedule no longer records its result on finding {id}: it was just changed with a login "
+                 "that could not have made it with `checks`. Someone who may set that finding's status can make the "
+                 "schedule again with `checks`, signed in to canopy as themselves.")
 #: What an edit may change with the schedule still doing what its sender sent it to do.
 _SAME_WORK = {"enabled", "paused_until", "notify"}
 
