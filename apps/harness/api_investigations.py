@@ -33,7 +33,7 @@ from apps.canopy_sessions import faults
 from apps.canopy_sessions.models import Session
 from apps.workspaces import services as wsvc
 
-from . import auto_debug, investigation_fixer, own_release
+from . import auto_debug, investigation_fixer, investigation_subjects, own_release
 from .alerts import left_over
 from . import investigation_view as investigation_view_mod
 from .models import FailureInvestigation, Turn
@@ -182,10 +182,26 @@ def _refuse_unfinished(same_cause: list[FailureInvestigation], payload: ResolveI
     if payload.still_broken is None:
         raise ValueError("say in `still_broken` what is still broken for someone after this fix (work that was lost, a "
                          "message nobody answered, a step only a person can do), or \"\" when nothing is")
+    _refuse_what_repeats(same_cause, payload)
     waiting = [s for s in map(faults.unanswered, same_cause) if s is not None]
     if waiting and not left:
         raise ValueError(f"somebody still waits for an answer in session {waiting[0].pk}: get it answered first (stop what "
                          "is stuck, then send the message again), or say so in `still_broken`")
+
+
+def _refuse_what_repeats(same_cause: list[FailureInvestigation], payload: ResolveInvestigationIn) -> None:
+    """ValueError when an agent closes something that will only come back, or changed nothing and does not say whether
+    it can."""
+    quieting = next(filter(None, map(investigation_subjects.quieting, same_cause)), "")
+    if not quieting:
+        return
+    if (payload.could_repeat or "").strip():
+        raise ValueError("it can still happen again, so it would come back as a new turn. Change the product so it is not "
+                         "an error there, and resolve with that `pr`; or, when it is expected and harmless, "
+                         f"{quieting}. If you may not, hand it to a person who can")
+    if payload.could_repeat is None and not payload.pr.strip() and not payload.fix_commit:
+        raise ValueError("you name no `pr` or `fix_commit`: say in `could_repeat` what could make it happen again (your own "
+                         "check run once more, the same input), or \"\" when nothing can")
 
 
 def _refuse_not_live(resolved: list[FailureInvestigation], number: str) -> None:
@@ -217,6 +233,8 @@ def resolve_failure_investigation(request: HttpRequest, investigation_id: int,
     as an alert of their own, and the failure is still resolved. It may not resolve with a `pr` that is not merged
     (409): merge it and put it live first, or hand it off. For canopy-web's own `pr`, live is checked: 409 while what is
     running does not have it (a runner fix with its `fix_commit` is kept as pending deploy instead).
+    For a product's error with no `pr` or `fix_commit` it says in `could_repeat` what could make it happen again: 409
+    unless that is "", because it would only come back.
 
     An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) resolves it inside that turn by the same rules, while
     it is not resolved yet (409), and never another in `also` (404)."""

@@ -21137,6 +21137,8 @@ export interface paths {
          *     as an alert of their own, and the failure is still resolved. It may not resolve with a `pr` that is not merged
          *     (409): merge it and put it live first, or hand it off. For canopy-web's own `pr`, live is checked: 409 while what is
          *     running does not have it (a runner fix with its `fix_commit` is kept as pending deploy instead).
+         *     For a product's error with no `pr` or `fix_commit` it says in `could_repeat` what could make it happen again: 409
+         *     unless that is "", because it would only come back.
          *
          *     An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) resolves it inside that turn by the same rules, while
          *     it is not resolved yet (409), and never another in `also` (404).
@@ -27069,6 +27071,7 @@ export interface paths {
          * @description `fixed`: it opens again if it happens again; with `next_release`, only once the product runs a newer release than
          *     now (422 when the product does not say its release). `ignored`: only counted, until it happens far more than usual.
          *     `open`: give it to the product's agent again. Fixing or ignoring ends its investigation and closes the alert.
+         *     An agent does not mark an error `fixed` here (422): it resolves its investigation, which asks what it changed.
          */
         readonly post: operations["decide_product_problem"];
         readonly delete?: never;
@@ -65921,6 +65924,11 @@ export interface components {
              * @default
              */
             readonly still_broken_with: string;
+            /**
+             * Could Repeat
+             * @description What could make it happen again, in one line: your own check run once more, the same input. "" when nothing can. An agent must give it for a product's error it names no `pr` or `fix_commit` for, and can resolve a product's error only when it is "" or, with a fix, left out.
+             */
+            readonly could_repeat?: string | null;
             /**
              * Also
              * @description Other investigations with the same cause: each is resolved with the same note and fix. If one cannot be, none is.
