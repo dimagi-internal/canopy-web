@@ -7,6 +7,7 @@ everyone (the stub executes).
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 
 import pytest
@@ -65,11 +66,16 @@ async def _connect(session, user):
 
 
 async def _recv_match(comm, pred, tries=14):
+    seen = []   # named in the failure: a timeout alone does not say whether another answer came instead
     for _ in range(tries):
-        frame = await comm.receive_json_from(timeout=ARRIVES)
+        try:
+            frame = await comm.receive_json_from(timeout=ARRIVES)
+        except TimeoutError:
+            break
         if pred(frame):
             return frame
-    raise AssertionError("expected frame not received")
+        seen.append(frame)
+    raise AssertionError(f"expected frame not received; got {[(f.get('event'), str(f.get('data'))[:300]) for f in seen]}")
 
 
 async def test_anonymous_rejected():
@@ -113,6 +119,20 @@ async def test_snapshot_is_canonical():
     assert owner.id in data["presence_user_ids"]
     # participants carry full identity, not just {user_id, role}
     assert data["participants"][0]["email"] == owner.email
+    await comm.disconnect()
+
+
+async def test_the_snapshot_lists_people_in_the_order_they_joined():
+    """Here the teammate joined first, though their row, their id and their last change all come second:
+    whichever way the database reads, it needs to be asked for this order."""
+    owner, teammate, session = await database_sync_to_async(_seed)()
+    theirs = SessionParticipant.objects.filter(session=session, user=teammate)
+    earlier = timezone.now() - datetime.timedelta(hours=1)
+    assert await database_sync_to_async(theirs.update)(created_at=earlier) == 1
+    comm = await _connect(session, owner)
+    assert (await comm.connect())[0]
+    snap = await _recv_match(comm, lambda f: f.get("event") == "session.state")
+    assert [p["user_id"] for p in snap["data"]["participants"]] == [teammate.id, owner.id]
     await comm.disconnect()
 
 
