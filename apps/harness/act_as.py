@@ -364,7 +364,35 @@ def _normalize_route(a: dict) -> dict:
     routes = middleware.caller_token_routes
     if routes is None or not (routes(method, flat) or routes(method, flat + "/")):
         _refuse(f"route: {method} {path} is not a route canopy's MCP server serves as a tool")
+    if flat == path.rstrip("/") and spans_workspaces(flat):
+        _refuse(f"route: {method} {path} names no workspace, and for a person in more than one organisation canopy refuses "
+                "that call, after their approval. Bind it, and then make it, as "
+                f"{method} /api/w/<workspace>{path[len('/api'):]}")
     return {"kind": ROUTE, "method": method, "path": flat}
+
+
+#: Calls about one thing that still look it up among the caller's lists (`wsvc.request_workspace_slugs`).
+_LISTS_BY_KEY = ("/api/ddd/", "/api/harness/machines/")
+#: Addresses with no id that are about the person, whatever workspace is named.
+_ABOUT_THE_PERSON = re.compile(r"^/api/(?:me|people/me|workspaces|push|account-menu|local-apps|browser)(?:/|$)|/mine$")
+
+
+def spans_workspaces(flat: str) -> bool:
+    """Whether a call to `flat` is one canopy may refuse for naming no workspace (`wsvc.read_scope`, `creation_workspace`):
+    a list, or a create. Told from the address alone, never from whose request it is, so the agent asking learns
+    nothing about the person's workspaces."""
+    from django.urls import Resolver404, resolve  # noqa: PLC0415 — only a bound ask pays
+
+    if _ABOUT_THE_PERSON.search(flat):
+        return False
+    if f"{flat}/".startswith(_LISTS_BY_KEY):
+        return True
+    for path in (flat, f"{flat}/"):
+        try:
+            return not resolve(path).kwargs
+        except Resolver404:
+            continue
+    return False
 
 
 def bound_writes(actions) -> bool:

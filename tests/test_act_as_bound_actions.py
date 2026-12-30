@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 import pytest
 from asgiref.sync import async_to_sync
@@ -30,6 +31,7 @@ from apps.events.models import Event
 from apps.approvals.models import ApprovalRequest
 from apps.harness import act_as
 from apps.harness.models import ActAsGrant, Runner, RunnerAssignment, Turn
+from apps.mcp import api_tools
 from apps.mcp.models import MCPAuditLog
 from apps.mcp.server import mcp
 from apps.passkeys.testing import give_vault_key
@@ -195,6 +197,45 @@ def test_a_bad_bound_action_is_refused_when_asked(w, action, says):
     assert r.status_code == 422, (action, r.status_code, r.content)
     assert says in json.dumps(r.json()), r.json()
     assert not ActAsGrant.objects.exists()
+
+
+@pytest.mark.parametrize("method, path", [
+    ("GET", "/api/canopy-sessions/"), ("GET", "/api/canopy-sessions/search"), ("GET", "/api/agents"),
+    ("GET", "/api/ddd/runs/r1/"), ("POST", "/api/tasks/")])
+def test_a_bound_list_or_create_names_its_workspace_before_anyone_is_asked(w, method, path):
+    """Naming none, it would be refused for a person in two organisations, once they had approved."""
+    login = _login(w, _turn(w))
+    r = _ask(login, scope="either", bound_actions=[{"kind": "route", "method": method, "path": path}])
+    named = f"/api/w/<workspace>{path.removeprefix('/api')}"
+    assert r.status_code == 422 and named in r.json()["detail"], r.content
+    assert not ActAsGrant.objects.exists()
+    r = _ask(login, scope="either",
+             bound_actions=[{"kind": "route", "method": method, "path": named.replace("<workspace>", w["ws"].slug)}])
+    assert r.status_code == 201, r.content
+
+
+@pytest.mark.parametrize("path", ["/api/me/", "/api/agents/hal/", "/api/canopy-sessions/3f0c1a2e-0000-4000-8000-000000000001",
+                                  "/api/workspaces/", "/api/vault-grants/mine"])
+def test_a_bound_read_of_one_thing_or_of_the_person_needs_no_workspace(w, path):
+    r = _ask(_login(w, _turn(w)), scope="read", bound_actions=[{"kind": "route", "method": "GET", "path": path}])
+    assert r.status_code == 201, r.content
+
+
+def test_a_read_that_may_be_bound_naming_no_workspace_is_never_refused_for_naming_none(w):
+    """Every read `spans_workspaces` lets through, made by a person in two organisations."""
+    wsvc.ensure_member(a_workspace("elsewhere"), w["jj"], M.OWNER)
+    browser = _browser(w["jj"])
+    browser.raise_request_exception = False
+    asked, refused = 0, []
+    for template, item in api_tools.tool_spec(api_tools.api_schema())["paths"].items():
+        path = re.sub(r"\{[^}]+\}", "x", re.sub(r"\{[^}]*id[^}]*\}", "00000000-0000-4000-8000-000000000001", template))
+        flat = path.rstrip("/")
+        if "get" not in item or act_as.excluded(flat, "GET") or act_as.spans_workspaces(flat):
+            continue
+        asked += 1
+        if b"workspace-required" in getattr(browser.get(path), "content", b""):
+            refused.append(template)
+    assert asked > 100 and not refused, f"add these to act_as._LISTS_BY_KEY: {refused}"
 
 
 def test_a_bound_write_cannot_be_asked_read_only(w):
