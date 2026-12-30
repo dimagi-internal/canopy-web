@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import socket
 from urllib.parse import urlencode
 
 _BY_FORMAT = {"uuid": "00000000-0000-4000-8000-000000000001", "date-time": "2030-01-01T00:00:00Z", "date": "2030-01-01"}
@@ -40,3 +41,13 @@ def sample_input(spec: dict, template: str, method: str) -> tuple[str, str]:
              if p["in"] == "query" and p.get("required")}
     body = op.get("requestBody", {}).get("content", {}).get("application/json", {}).get("schema")
     return urlencode(query), json.dumps(_value(body, defs)) if body else ""
+
+
+def no_network(monkeypatch) -> None:
+    """Nothing a swept route does may leave this machine: some check a made-up token or address with another service."""
+    def refuse(*_args, **_kwargs):
+        raise OSError("this test reaches no network")
+
+    for name in ("connect", "connect_ex", "sendto"):
+        monkeypatch.setattr(socket.socket, name, refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)

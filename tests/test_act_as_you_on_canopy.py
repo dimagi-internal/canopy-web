@@ -702,27 +702,8 @@ def test_every_route_only_the_person_may_call_is_excluded():
     assert not missing, f"add these to act_as.PERSON_ONLY: {missing}"
 
 
-@pytest.mark.guard
-def test_every_learning_route_that_wants_a_person_or_an_admin_agent_is_excluded():
-    """`brain.actor.of` refuses an act-as token whatever workspace is named, so a permission must never be asked for it."""
-    views, seen, missing = route_views(), set(), []
-    for method, pattern, op in api_tools._tool_operations():
-        path = re.sub(r"\[\^/\]\+", "x", pattern.pattern.strip("^$")).replace("\\", "")
-        if path.startswith("/api/brain/") and "actor_mod.of(request)" in inspect.getsource(inspect.unwrap(views[op])):
-            seen.add(op)
-            if act_as.excluded(path, method) is None:
-                missing.append(f"{method} {path}")
-    assert {"reread_run", "decide_knowledge_proposal"} <= seen
-    assert not missing, f"add these to act_as.PERSON_ONLY: {missing}"
-    # What learning found is still read as the person.
-    for path in ("/api/brain/outputs/", "/api/brain/outputs/7", "/api/brain/knowledge/proposals", "/api/brain/autonomy"):
-        assert act_as.excluded(path, "GET") is None, path
-
-
 def test_what_only_the_person_may_do_is_refused_before_they_are_asked(w):
-    for method, path in (("POST", "/api/local-apps/installations/7/accept"), ("DELETE", "/api/meetings/7"),
-                         ("POST", "/api/w/dimagi/brain/knowledge/proposals/7"),
-                         ("POST", "/api/w/dimagi/brain/runs/7/reread")):
+    for method, path in (("POST", "/api/local-apps/installations/7/accept"), ("DELETE", "/api/meetings/7")):
         r = _ask(_login(w, _turn(w)), scope="write", bound_actions=[{"kind": "route", "method": method, "path": path}])
         assert r.status_code == 422 and "only the person may do this" in r.json()["detail"]
     assert not ActAsGrant.objects.exists()

@@ -20,6 +20,7 @@ from ninja.errors import HttpError
 from apps.agents.models import Agent
 from apps.api.auth import session_auth
 from apps.api.errors import refusals
+from apps.api.never_act_as import refuses_act_as
 from apps.api.route_gates import gate
 from apps.contacts import people
 from apps.harness.runner_queries import runner_or_404
@@ -64,6 +65,7 @@ def _workspace_or_404(request: HttpRequest, slug: str) -> Workspace:
     return ws
 
 
+@refuses_act_as("only the person may do this, as themselves")
 def _the_person_themself(request: HttpRequest) -> None:
     """These decide what a person agreed to and where their conversation goes. An agent
     acting for them could otherwise accept a wider disclosure or redirect the transcript."""

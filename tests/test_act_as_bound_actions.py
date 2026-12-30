@@ -47,7 +47,7 @@ from tests.fixtures.passkey_confirm import give_passkey
 from tests.token_helpers import bearer_headers
 from tests.fixtures.accounts import logged_in as _browser
 from tests.fixtures.mcp_calls import as_token as _mcp_as, tool_names as _tool_names
-from tests.fixtures.route_inputs import sample_input
+from tests.fixtures.route_inputs import no_network, sample_input
 from tests.fixtures.route_reach import asks_for_a_workspace, refuses_itself
 from tests.fixtures.route_views import route_views
 from tests.fixtures.turns import asked_turn, box_login as _login
@@ -211,9 +211,8 @@ def test_a_bad_bound_action_is_refused_when_asked(w, action, says):
     ("GET", "/api/canopy-sessions/"), ("GET", "/api/canopy-sessions/search"), ("GET", "/api/agents"),
     ("GET", "/api/ddd/runs/r1/"), ("POST", "/api/tasks/"),
     # One thing by its id, looked up among the lists.
-    ("GET", "/api/vault-waits/7"), ("GET", "/api/checkins/runs/7"), ("POST", "/api/checkins/runs/7/finished"),
+    ("GET", "/api/vault-waits/7"), ("GET", "/api/checkins/runs/7"),
     ("GET", "/api/brain/outputs/7"), ("GET", f"/api/slack-ingests/{ONE}"), ("POST", f"/api/slack-ingests/{ONE}/revoke"),
-    ("GET", f"/api/slack-ingests/{ONE}/transcript"), ("POST", f"/api/slack-ingests/{ONE}/read-mark"),
     ("POST", f"/api/canopy-sessions/{ONE}/settle"), ("POST", "/api/local-apps/submissions/"),
     # One thing that means nothing outside a workspace: the route's own helper refuses without one.
     ("GET", "/api/people/7/"), ("GET", "/api/people/7/projects/"), ("GET", "/api/people/7/addresses/"),
@@ -370,12 +369,14 @@ def _bindable(w):
                     path = path.replace(f"{{{p['name']}}}", ids.get(kind.get("format")) or ids.get(kind.get("type")) or "x")
             assert "{" not in path, template
             flat = path.rstrip("/")
-            if not act_as.excluded(flat, method.upper()) and not act_as.spans_workspaces(flat, method.upper()):
+            if act_as.excluded(flat, method.upper()) or act_as.never_as_someone(method, path):
+                continue  # refused at the ask, whatever it names
+            if not act_as.spans_workspaces(flat, method.upper()):
                 yield method.upper(), template, path, views[op["operationId"]]
 
 
 @pytest.mark.guard
-def test_a_read_that_may_be_bound_naming_no_workspace_is_never_refused_for_naming_none(w):
+def test_a_read_that_may_be_bound_naming_no_workspace_is_never_refused_for_naming_none(w, monkeypatch):
     """Every read `spans_workspaces` lets through, made by a person in two organisations."""
     wsvc.ensure_member(a_workspace("elsewhere"), w["jj"], M.OWNER)
     install = SlackInstallation.objects.create(team_id="T1", installed_by=w["jj"])
@@ -383,6 +384,7 @@ def test_a_read_that_may_be_bound_naming_no_workspace_is_never_refused_for_namin
                                                purpose="x")
     browser = _browser(w["jj"])
     browser.raise_request_exception = False
+    no_network(monkeypatch)
     reads = [(t, path) for method, t, path, _view in _bindable(w) if method == "GET"]
     reads += [(t, t.format(ingest_id=ingest.pk)) for t, _path in reads if set(re.findall(r"{(.+?)}", t)) == {"ingest_id"}]
     refused = [t for t, path in reads if b"workspace-required" in getattr(browser.get(path), "content", b"")]
@@ -390,12 +392,13 @@ def test_a_read_that_may_be_bound_naming_no_workspace_is_never_refused_for_namin
 
 
 @pytest.mark.guard
-def test_naming_the_workspace_changes_no_refusal_of_a_call_that_may_be_bound_without_it(w):
+def test_naming_the_workspace_changes_no_refusal_of_a_call_that_may_be_bound_without_it(w, monkeypatch):
     """Every call, writes included, made twice by a person in two organisations: naming no workspace, then naming one. A
     call refused only when it names none is one `spans_workspaces` must know, whatever helper refuses and in what words."""
     wsvc.ensure_member(a_workspace("elsewhere"), w["jj"], M.OWNER)
     browser = _browser(w["jj"])
     browser.raise_request_exception = False
+    no_network(monkeypatch)
     spec, differ, reached = api_tools.tool_spec(api_tools.api_schema()), {}, 0
 
     def answer(method, path, query, body):

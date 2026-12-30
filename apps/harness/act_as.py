@@ -61,6 +61,7 @@ by `tests/test_act_as_you_on_canopy.py`:
   again inside the in-process request, `tokens.middleware._authenticate_mcp_call`).
 * **Or bound to named actions** (`bound_actions`, `bound_refusal`). A grant asked for exactly some
   actions shows the person exactly those and does nothing else. Empty is a general grant, unchanged.
+  A `route` that refuses every permission by its own checks is refused at the ask (`never_as_someone`).
   A `route` action unlocks no exclusion; `agent_credentials_add` is the one that does, and only to
   ADD keys it names to the asking agent's own vault — never one already set, never a value kept.
 * **Attributed "<agent> as <person>".** Every request it makes is a row in the MCP call log
@@ -83,6 +84,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.api import nearest, never_act_as
 from apps.common.token_hash import hash_token
 from apps.events import services as events
 from apps.tokens import kinds
@@ -104,7 +106,6 @@ LIFETIME = dt.timedelta(minutes=30)
 REQUEST_TTL = dt.timedelta(hours=4)
 REASON_MAX = 500
 
-_LEARNING = "managing canopy learning: a person as themselves or an admin agent in its own turn (apps/brain/actor.py)"
 _RUNNER = "pairing or enrolling a machine, and the calls a machine makes for itself"
 
 # --- what an act-as token never reaches -------------------------------------------------
@@ -155,7 +156,7 @@ EXCLUDED_PATTERNS: dict[str, str] = {
     r"^/api/workspace-apps/[^/]+/[^/]+/vault(/|$)": "the key of an app's encrypted data",
     r"^/api/workspaces/[^/]+/host-sites(/|$)": "host sites and the keys they sign visitors with",
     r"^/api/brain/(learning-reads|learners|targets|flags|why|state)(/|$)|^/api/brain/outputs/[^/]+/status$":
-        _LEARNING,
+        "managing canopy learning: a person as themselves or an admin agent in its own turn (apps/brain/actor.py)",
 }
 _PATTERNS = tuple((re.compile(p), why) for p, why in EXCLUDED_PATTERNS.items())
 
@@ -173,11 +174,6 @@ PERSON_ONLY: dict[str, str] = {
         "what the person's own account menu holds",
     r"^(PATCH /api/local-apps/installations/[^/]+|POST /api/local-apps/installations/[^/]+/accept)$":
         "what the person agreed to for an app on their computer",
-    # `brain.actor.of` in the view: a person as themselves, or an admin agent in its own turn.
-    r"^(GET /api/brain/(progress|scorecard|lately|levels)|PUT /api/brain/autonomy/level"
-    r"|POST /api/brain/outputs/[^/]+/(refs|task|merge|apart|restate|uncount)"
-    r"|POST /api/brain/(knowledge/proposals/[^/]+|runs/[^/]+/reread|workspaces/[^/]+/groups)"
-    r"|PUT /api/brain/workspaces/[^/]+/projects/[^/]+/learning/(names|audience))$": _LEARNING,
 }
 _PERSON_ONLY = tuple((re.compile(p), why) for p, why in PERSON_ONLY.items())
 
@@ -380,13 +376,22 @@ def _normalize_route(a: dict) -> dict:
     routes = middleware.caller_token_routes
     if routes is None or not (routes(method, flat) or routes(method, flat + "/")):
         _refuse(f"route: {method} {path} is not a route canopy's MCP server serves as a tool")
+    exact = flat if routes(method, flat) else f"{flat}/"
+    if why := never_as_someone(method, exact):
+        _refuse(f"route: no permission makes {method} {path} possible ({why})")
     if not ws and spans_workspaces(flat, method):
         _refuse(f"route: {method} {path} names no workspace, and canopy may refuse that call for it, after the "
                 "person's approval. Name the workspace: bind it, and then make it, as "
                 f"{method} /api/w/<workspace>{path[len('/api'):]}")
-    # Kept as it must be called: with its workspace, and with the last slash if the route has one.
-    exact = flat if routes(method, flat) else f"{flat}/"
+    # Kept as it must be called: with its workspace, and with the last slash if the route has one (`exact`).
     return {"kind": ROUTE, "method": method, "path": f"/api/w/{ws}{exact.removeprefix('/api')}" if ws else exact}
+
+
+def never_as_someone(method: str, path: str) -> str:
+    """Why the route at `path` refuses every call made under a permission, whoever the person is, or "": what its own
+    gate and checks declare (`apps/api/never_act_as.py`). No list: a new route is covered by the check it uses."""
+    view = nearest.view_at(method, path)
+    return never_act_as.why_never(view) if view is not None else ""
 
 
 #: Calls about one thing that may still be refused for naming no workspace: it is looked up among the caller's lists

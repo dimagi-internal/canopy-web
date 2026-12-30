@@ -28,6 +28,7 @@ from django.http import HttpRequest
 from django.utils import timezone
 
 from apps.api.errors import TYPE_FORBIDDEN, TYPE_STEP_UP_REQUIRED, ProblemError
+from apps.api.never_act_as import refuses_act_as
 
 #: How long one passkey touch covers. The issue's contract: five minutes.
 STEP_UP_SECONDS = 5 * 60
@@ -68,6 +69,7 @@ def is_browser(request: HttpRequest) -> bool:
     return bool(user is not None and user.is_authenticated) and not is_machine(request)
 
 
+@refuses_act_as("only the person may do this, in their own browser")
 def require_browser(request: HttpRequest, what: str = "this") -> None:
     if not is_browser(request):
         raise ProblemError(
