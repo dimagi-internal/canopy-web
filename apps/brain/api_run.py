@@ -184,10 +184,12 @@ def brain_report(request: HttpRequest, payload: BrainReportIn) -> dict:
     """For a turn in a learning run: what got in the way of its own work, which a finding cannot carry (a finding
     quotes a session it read). An answer that did not reach you, a read refused, a tool or rail in the way. One line
     about the run, never a session's words, with the sources it concerns. It is kept on the run, shown with it and on
-    its target's scorecard, and an agent looks into it; the run's accountable person hears if the next run has trouble too."""
+    its target's scorecard, and an agent looks into it; the run's accountable person hears if the next run has trouble too.
+    When an open pull request already fixes it, give that as `fixed_by`: then nobody is sent to look again."""
     run, _turn = _run_of(request)
     try:
-        health.report(run, kind=payload.kind, detail=payload.detail, sources=payload.sources)
+        health.report(run, kind=payload.kind, detail=payload.detail, sources=payload.sources,
+                      fixed_by=payload.fixed_by)
     except health.ReportRefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return {"run": run.pk, "problems": len(run.problems)}

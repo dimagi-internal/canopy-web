@@ -370,6 +370,15 @@ def _start(inv: FailureInvestigation, turn: Turn) -> None:
     sync_alert(inv)
 
 
+def count_on(inv_id: int, turn: Turn) -> None:
+    """Count `turn` on an investigation whose fix is under way: nothing it says or waits for changes, and no debug turn
+    starts, whatever its status."""
+    with transaction.atomic():
+        inv = FailureInvestigation.objects.select_for_update().get(pk=inv_id)
+        _add_occurrence(inv, turn, inv.sample_note, _agent_of(turn), _runner_name(turn), timezone.now())
+        inv.save()
+
+
 def _record(turn: Turn, note: str, *, status: str, normalized: str = "") -> tuple[FailureInvestigation | None, bool]:
     """`note`'s investigation (its fingerprint is `normalized`, else the note with everything incidental taken out)
     with this occurrence on it, and whether a debug turn is due; (None, False) when none is kept for this turn."""

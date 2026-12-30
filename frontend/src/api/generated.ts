@@ -25977,6 +25977,7 @@ export interface paths {
          *     quotes a session it read). An answer that did not reach you, a read refused, a tool or rail in the way. One line
          *     about the run, never a session's words, with the sources it concerns. It is kept on the run, shown with it and on
          *     its target's scorecard, and an agent looks into it; the run's accountable person hears if the next run has trouble too.
+         *     When an open pull request already fixes it, give that as `fixed_by`: then nobody is sent to look again.
          */
         readonly post: operations["brain_report"];
         readonly delete?: never;
@@ -73555,6 +73556,12 @@ export interface components {
              * @description The sources it concerns, by id, if any.
              */
             readonly sources?: readonly number[];
+            /**
+             * Fixed By
+             * @description The address of the open GitHub pull request that already fixes it, if you know one. While it is open, no agent is sent to look into this again.
+             * @default
+             */
+            readonly fixed_by: string;
         };
         /** CapabilityOut */
         readonly CapabilityOut: {

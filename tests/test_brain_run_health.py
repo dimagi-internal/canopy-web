@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pytest
 from canopy_cron import next_slots
+from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -16,6 +17,7 @@ from apps.attention.models import Alert
 from apps.brain import alerts_run_health, health, reading, runs, sources, targets
 from apps.brain.models import BrainRun, BrainTarget, LearningConsent
 from apps.canopy_sessions.models import Message, Session
+from apps.common import github_public
 from apps.harness import auto_debug, schedule_turns
 from apps.harness import services as harness
 from apps.harness.models import AgentSchedule, FailureInvestigation, Turn
@@ -189,8 +191,8 @@ def _read_with_notes(w, *kinds):
     page = reading.read_next(run, limit=5)
     reading.read_next(run, after=page["next_after"], limit=5)
     for k in kinds:
-        kind, detail, sources = (k, f"a {k} note", ()) if isinstance(k, str) else k
-        health.report(run, kind=kind, detail=detail, sources=sources)
+        kind, detail, sources, *fixed_by = (k, f"a {k} note", ()) if isinstance(k, str) else k
+        health.report(run, kind=kind, detail=detail, sources=sources, fixed_by="".join(fixed_by))
     turn = Turn.objects.get(chat_session_id=run.session_id)
     Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, started_at=timezone.now())
     turn.refresh_from_db()
@@ -275,6 +277,120 @@ def test_another_fault_being_looked_into_does_not_hide_that_a_run_could_not_read
     FailureInvestigation.objects.filter(sample_note__contains="never served").update(
         status=FailureInvestigation.DEBUGGER_FAILED)
     assert _handler() == w["owner"].pk
+
+
+FIX = "https://github.com/acme/tools/pull/9"
+EMPTY = "8 of the 50 sessions served held no messages. The cause is known"
+
+
+def _github(monkeypatch, body="", state="open"):
+    class Page:
+        status_code, headers = 200, {}
+
+        def json(self):
+            return {"state": state, "body": body}
+    cache.clear()
+    monkeypatch.setattr(github_public, "_raw_get", lambda path, params: Page())
+
+
+def _reports_known(w, title):
+    _chat(w["ws"], w["alice"], title)
+    run = _read_with_notes(w, ("read", EMPTY, (), FIX))
+    run.refresh_from_db()
+    return run
+
+
+def test_a_report_of_a_fault_being_fixed_starts_no_debug_turn_and_counts_on_its_investigation(w, monkeypatch):
+    _read_with_notes(w, NO_ANSWER)
+    inv = FailureInvestigation.objects.get()
+    _github(monkeypatch, body=f"The fix. Failure investigation {inv.pk} (30 Dec), failed turn x.")
+    assert _reports_known(w, "more").problems[0]["investigation"] == inv.pk
+    _github(monkeypatch, body="Edited: it names none now.")
+    assert _reports_known(w, "again").problems[0]["investigation"] == inv.pk      # as the earlier report of that fix
+    inv.refresh_from_db()
+    assert (inv.occurrences, FailureInvestigation.objects.count(), len(auto_debug.debug_turns())) == (3, 1, 1)
+
+
+@pytest.mark.parametrize("status", [FailureInvestigation.HELD, FailureInvestigation.PENDING_DEPLOY])
+def test_a_fault_being_fixed_starts_nothing_and_changes_nothing_on_its_investigation(w, monkeypatch, status):
+    _read_with_notes(w, NO_ANSWER)
+    FailureInvestigation.objects.update(status=status)
+    before = FailureInvestigation.objects.get()
+    _github(monkeypatch, body=f"Investigation {before.pk}")
+    _reports_known(w, "more")
+    now = FailureInvestigation.objects.get()
+    assert (now.status, now.sample_note, now.occurrences) == (status, before.sample_note, 2)
+    assert len(auto_debug.debug_turns()) == 1
+
+
+def test_a_later_report_that_no_fix_is_open_for_is_not_lost_in_where_the_fixed_one_counted(w, monkeypatch):
+    _read_with_notes(w, NO_ANSWER)
+    _github(monkeypatch, body=f"Unrelated to investigation {FailureInvestigation.objects.get().pk}")
+    _reports_known(w, "more")
+    _chat(w["ws"], w["alice"], "again")
+    _read_with_notes(w, ("read", EMPTY, ()))
+    assert [EMPTY in n for n in _notes()] == [False, True]
+
+
+def test_a_fix_named_in_a_run_that_lost_sessions_does_not_count_on_the_lost_sessions(w, monkeypatch):
+    _github(monkeypatch)
+    run = _blind(w)
+    BrainRun.objects.filter(pk=run.pk).update(problems=[{
+        "kind": "read", "detail": EMPTY, "investigation": FailureInvestigation.objects.get().pk,
+        "fix": {"url": FIX, "investigations": []}}])
+    assert "investigation" not in _reports_known(w, "more").problems[0]
+
+
+def test_a_fix_that_names_two_investigations_counts_on_neither(w, monkeypatch):
+    _read_with_notes(w, NO_ANSWER, NEVER_SERVED)
+    one, two = FailureInvestigation.objects.order_by("pk")
+    _github(monkeypatch, body=f"Not investigation {one.pk}. Fixes investigation {two.pk}")
+    assert "investigation" not in _reports_known(w, "more").problems[0]
+    assert {i.occurrences for i in FailureInvestigation.objects.all()} == {1}
+
+
+def test_a_fault_being_fixed_with_no_investigation_stays_on_the_run(w, monkeypatch):
+    other = FailureInvestigation.objects.create(
+        workspace=w["ws"], fingerprint="f", normalized_note="not a learning run's", first_seen=timezone.now(),
+        last_seen=timezone.now())
+    _github(monkeypatch, body=f"Investigation {other.pk}")
+    run = _reports_known(w, "more")
+    assert run.problems[0]["fix"]["url"] == FIX and "investigation" not in run.problems[0]
+    assert FailureInvestigation.objects.get() == other and not auto_debug.debug_turns()
+
+
+def test_two_runs_stopped_by_what_an_open_pull_request_fixes_are_no_person_s(w, monkeypatch):
+    _github(monkeypatch)
+    _reports_known(w, "more")
+    _reports_known(w, "again")
+    assert _handler() is None
+    BrainRun.objects.update(problems=[{"kind": "read", "detail": EMPTY}])
+    assert _handler() == w["owner"].pk
+
+
+@pytest.mark.parametrize("state", ["closed", None])
+def test_a_fault_whose_fix_is_not_open_or_cannot_be_read_is_looked_into(w, monkeypatch, state):
+    if state:
+        _github(monkeypatch, state=state)
+    _reports_known(w, "more")
+    [debug] = auto_debug.debug_turns()
+    assert "held no messages" in debug.prompt
+    assert "so the next run reads it again" not in debug.prompt               # every session arrived
+
+
+def test_sessions_that_never_arrived_are_looked_into_whatever_fix_the_run_names(w, monkeypatch):
+    _github(monkeypatch)
+    real = health.report
+    monkeypatch.setattr(reading, "read_next", lambda run, _read=reading.read_next, **kw: (
+        _read(run, **kw), real(run, kind="read", detail=EMPTY, fixed_by=FIX))[0])
+    _blind(w)
+    [debug] = auto_debug.debug_turns()
+    assert "so the next run reads it again" in debug.prompt
+
+
+def test_a_fix_that_is_no_pull_request_is_refused(w):
+    with pytest.raises(health.ReportRefusedError):
+        health.report(_start(w), kind="read", detail="x", fixed_by="canopy-web #9")
 
 
 def test_a_report_is_refused_after_the_run_or_of_an_unknown_kind(w):

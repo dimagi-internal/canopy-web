@@ -573,6 +573,8 @@ class BrainReportIn(StrictModel):
     detail: str = Field(max_length=500, description="What stopped the run, in a line: about the run, never what a "
                         "session said. Scrubbed.")
     sources: list[int] = Field(default_factory=list, description="The sources it concerns, by id, if any.")
+    fixed_by: str = Field("", max_length=300, description="The address of the open GitHub pull request that already fixes "
+                          "it, if you know one. While it is open, no agent is sent to look into this again.")
 
 
 class BrainRunProblem(StrictModel):

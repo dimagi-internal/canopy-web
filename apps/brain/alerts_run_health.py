@@ -7,7 +7,8 @@ it was served and left notes raises nothing here. WHO HAS IT:
 * after one such run, the target's operator AGENT: on the brain page, and nobody is notified. What was not read is
   due again, and a debug turn is already looking at why (`health.investigate`);
 * after two in a row that no agent has in hand, it is the accountable PERSON's (the target's schedule's creator, else
-  the learner's accountable admin), who is told once, unless the investigation is with a person already. Runs can start
+  the learner's accountable admin), who is told once, unless the investigation is with a person already or an open
+  pull request fixes it (`_being_fixed`). Runs can start
   a second apart, so a second bad one is no sign by itself: `_in_hand` says when an agent still has it.
 
 It is a true condition, not an event: the next run of the target that reads cleanly ends it, and a new bad run raises
@@ -74,6 +75,12 @@ def _in_hand(inv: FailureInvestigation, before: BrainRun, run: BrainRun) -> bool
     return fixed is None or before.finished_at is None or fixed < before.finished_at
 
 
+def _being_fixed(run: BrainRun, row: dict) -> bool:
+    """Did every session arrive, and does an open pull request fix all that `run` said stopped its reading?"""
+    stopped = [p for p in run.problems or [] if p.get("kind") == "read"]
+    return not row["unreceived"] and bool(stopped) and all(p.get("fix") for p in stopped)
+
+
 def _waits_for_its_next_slot(t: BrainTarget, now) -> bool:
     """Is no slot of `t` owed yet, and did the latest one lose no start: nothing to read then, or refused for a reason
     that is gone? Then the next slot reads what is due now: nobody has anything to repair. A schedule that was paused, retimed or switched on again
@@ -133,7 +140,7 @@ def reconcile(now) -> list[Raise]:
             continue
         run, row, name = latest[t.pk][0], rows[0], f"{t.capability.name} for {targets.label(t)}"
         again = len(rows) > 1 and health.could_not_read(rows[1])
-        person = (_accountable(t) if again and not any(_in_hand(inv, latest[t.pk][1], run)
+        person = (_accountable(t) if again and not _being_fixed(run, row) and not any(_in_hand(inv, latest[t.pk][1], run)
                                                        for inv in _investigations(run)) else None)
         agent = t.operator
         told = health.said(row)
