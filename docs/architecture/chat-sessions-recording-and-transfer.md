@@ -201,7 +201,8 @@ and ignored files never travel.
   line (`handoff.move_notice`: where to, by fleet and short machine id, and whether the
   work came, with up to three clones or temporary files that stayed named and the rest counted); the chat draws that line and folds the rest under "What the agent was told"
   (`frontend/packages/canopy-ui/src/chat/MessageItem.tsx::describeMove`). An idle session's agent is told to answer a clean move
-  in one line (`handoff.REPLY_RULE`).
+  in one line (`handoff.REPLY_RULE`), and with a message waiting to leave unfinished work for the answer to it
+  (`handoff.MESSAGE_FIRST_NOTE`), so it is not reported twice.
 - **The transfer turn runs first.** Until it has been claimed, the claim holds every
   other turn of the session (`routing.transfer_held_q`) and their status reads
   `queued_behind`, so nothing reaches the target before it has restored the work. A
