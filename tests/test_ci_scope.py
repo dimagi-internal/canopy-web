@@ -165,6 +165,7 @@ def test_a_shared_package_also_runs_the_suites_and_tests_that_import_it():
     ("apps/harness/sole_holdings.py", "tests/test_sole_holdings.py"),
     ("apps/workspace_apps/services.py", "apps/workspace_apps/tests/test_workspace_apps_setup.py"),
     ("frontend/src/guide/surfaces.ts", "apps/products/tests/test_canopy.py"),
+    ("apps/contacts/people_api.py", "tests/test_session_review_grants.py"),  # a route that ends in "/"
     ("apps/tokens/templates/tokens/cli_authorize.html", "apps/tokens/tests/test_cli_authorize.py"),
 ])
 def test_a_test_is_about_the_module_the_app_or_the_file_it_names(changed, test):
