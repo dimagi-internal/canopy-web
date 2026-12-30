@@ -168,6 +168,6 @@ gh pr view <n> --json autoMergeRequest          # confirm it took (non-null)
 
 All protection lives in the `main protection` **ruleset**: requires a PR, the `Backend tests` check, the merge queue, and blocks deletion/force-push. There is no classic branch protection — don't add any (two sources of `strict` contradict, and the stricter silently wins).
 
-- Merge queue parameters: `SQUASH`, 3 entries built at once and up to 5 merged together, no minimum wait. Grouping is `HEADGREEN`: a stack merges on its last entry's green run, even past a failed entry in front, so that run must cover every change in the stack (`scripts/ci_scope.py` compares with main for this).
+- Merge queue parameters: `SQUASH`, 3 entries built at once and up to 5 merged together, no minimum wait. Grouping is `ALLGREEN`: every entry needs its own green run, and one that fails leaves the queue at once, so those behind it are tested again without it. Don't set it back to `HEADGREEN`: that keeps a failed entry in place, and good PRs behind it fail on its fault.
 - `strict_required_status_checks_policy` is **off** on purpose: the queue already re-tests the merged result. Don't turn it back on.
 - A `merge_queue` rule requires an organisation-owned repo (a personal-account repo rejects the rule type with a bare 422).

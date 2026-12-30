@@ -274,8 +274,8 @@ jobs:
         run: uv run --extra dev python scripts/gen_api_types.py --check
 
       # On the merged result too: two changes that each fit may together take a doc over its size
-      # limit. Compared with main as it is now, as scripts/ci_scope.py does, since a whole stack may
-      # land on its last entry's green. A fault main already has holds nothing up.
+      # limit. Compared with main as it is now, as scripts/ci_scope.py does, since the
+      # entries in front are not proved yet. A fault main already has holds nothing up.
       - name: The docs' own checks
         if: github.event_name != 'push'
         run: |
