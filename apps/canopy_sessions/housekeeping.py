@@ -207,7 +207,7 @@ def _why_not_orphan(s: Session, *, ignore_ttl: bool) -> str:
                 "quiet for SESSION_QUIET_CLOSE_AFTER with nothing waiting on it")
     if s.status == Session.ARCHIVED:
         return "already closed"
-    if reopened.by_others(s):
+    if reopened.taken_up(s):
         return ("somebody wrote in it after it was closed, so it is theirs, not its parent's: closed only when quiet for "
                 "SESSION_QUIET_CLOSE_AFTER")
     if s.reap_state:
@@ -257,7 +257,7 @@ def quiet_candidates_q() -> Q:
     thread is not delivered) and not a learning run's own conversation."""
     no_dialog = Q(runner_binding__pending_question__isnull=True) | Q(runner_binding__pending_question={})
     to_themselves = Q(parent_session__isnull=True, parent_turn__isnull=True) & reaper.own_handoff_q()
-    return ((answers_to_nobody_q() | to_themselves | reopened.by_others_q()) & ~blocked.unanswered_q()
+    return ((answers_to_nobody_q() | to_themselves | reopened.taken_up_q()) & ~blocked.unanswered_q()
             & (Q(close_when_finished__isnull=True) | Q(close_when_finished=True))
             & ~Q(status=Session.ARCHIVED) & ~Q(reap_state=ownership.NEEDS_JUDGMENT)
             & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)

@@ -143,10 +143,13 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   409 that says to answer whoever wrote (a person may still report it themselves), and the envelope tells the child's
   agent the same. The child is no longer among the parent's `managed_children`, nor counted as work it waits for. It
   stays `managed`: access, and who may close it, do not change. The reaper does not judge it; it is the writer's
-  move like a conversation of theirs, and `housekeeping.close_quiet` ends it once long quiet. It is the parent's
+  move like a conversation of theirs (a question there is pushed to whoever last wrote, while they may still write
+  there), and `housekeeping.close_quiet` ends it once long quiet. It is the parent's
   again, reports and all, once a turn comes from the parent conversation (`Turn.parent_session`, `parent_turn`) or it is
-  handed back. A turn canopy starts there itself is not the parent's. A child whose task was only archived on, or went
-  away with, its machine was not closed: it reports as before.
+  handed back. A turn canopy starts there itself is not the parent's; with nobody else's since
+  the close the reaper judges the child as any other. A child whose task was only archived on, or went away with, its
+  machine was not closed and reports as before, until somebody closes or archives it: that counts although it was
+  gone already.
 * **The reaper judges a managed child by its progress, and never closes on doubt**
   (`reaper.reap`, on the off-request clock from `harness.sweeps.reap_orphan_sessions`). The end
   of its parent turn alone means nothing. A candidate is `managed`, open, undecided, its parent

@@ -4,26 +4,29 @@ A close ends the parent's part in it, whoever closed it: the managing agent, a p
 finished. A message written in it later reopens it (`send.send_message`), and the work that starts is the writer's.
 The parent conversation finished with it long ago, so it hears nothing of that work: no report, relayed close-out,
 question, answer, approval, idle or failed turn (`child_signals`, `child_failed`, `lineage_api.report_back`), and the
-child is no longer counted among the ones it manages. Nor does the orphan reaper judge it: whoever wrote drives it,
-and it ends as a conversation of theirs would (`housekeeping.quiet_candidates_q`).
+child is no longer counted among the ones it manages. Nor does the orphan reaper judge it: whoever wrote drives it
+(a question there is pushed to them, `writer`), and it ends as a conversation of theirs would
+(`housekeeping.quiet_candidates_q`).
 
 It is the parent's again as soon as the parent takes it up: a message or new work sent from that conversation, or the
 person it was handed to handing it back.
 
-A turn canopy starts there itself is not the parent's either, so one that reopens a closed child is as quiet.
+A turn canopy starts there itself is not the parent's either, so one that reopens a closed child is as quiet. But with
+nobody else's since the close, nobody drives it: that one stays the reaper's to judge (`taken_up_q`).
 
 Read from what is already kept (the ownership log, and the turns since), never stored. The child stays `managed`, so
 nobody gains or loses access by it.
 """
 from __future__ import annotations
 
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q, Subquery
 
+from apps.harness import act_as
 from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.harness.session_ownership import MANAGED
 
-from . import staleness
+from . import blocked, staleness
 from .models import Session, SessionOwnershipEvent
 
 _CLOSES = (SessionOwnershipEvent.CLOSED, SessionOwnershipEvent.REAPED)
@@ -46,19 +49,63 @@ def _last_close(session):
     return log.filter(session=session, kind__in=_CLOSES).filter(~Exists(later))
 
 
-def by_others_q() -> Q:
-    """For a Session queryset: a managed child somebody else wrote in after its last close, and its parent has not."""
-    since = Turn.objects.filter(
+def _canopys_q() -> Q:
+    """For a Turn queryset: canopy started it by itself. Its message that a person approved something is theirs."""
+    news = Q(origin_ref__has_key=who.WRITTEN_BY) & Q(origin_ref__written_by=who.BY_CANOPY)
+    return Q(initiator_kind=who.SYSTEM) | blocked.moves_q() | (news & ~Q(origin_ref__has_key=act_as.NEWS_OF))
+
+
+def _since_close():
+    """Under a `SessionOwnershipEvent`: the turns in its session after it."""
+    return Turn.objects.filter(
         staleness.driving_q(OuterRef("session"), OuterRef("session__agent"),
                             OuterRef("session__runner_binding__session_key")), created_at__gt=OuterRef("at"))
+
+
+def _reopened_q(turns) -> Q:
+    """A managed child with one of `turns` after its last close, and none from its parent."""
     return Q(ownership=MANAGED, parent_session__isnull=False) & Q(Exists(
-        _last_close(OuterRef("pk")).filter(Exists(since)).filter(~Exists(since.filter(_from_parent_q())))))
+        _last_close(OuterRef("pk")).filter(Exists(turns)).filter(~Exists(_since_close().filter(_from_parent_q())))))
+
+
+def by_others_q() -> Q:
+    """For a Session queryset: a managed child that got work after its last close, none of it from its parent."""
+    return _reopened_q(_since_close())
+
+
+def taken_up_q() -> Q:
+    """`by_others_q`, and somebody drives it: not only canopy wrote there."""
+    return _reopened_q(_since_close().exclude(_canopys_q()))
+
+
+def _is(session, rule) -> bool:
+    return bool(isinstance(session, Session) and session.ownership == MANAGED and session.parent_session_id
+                and Session.objects.filter(rule(), pk=session.pk).exists())
 
 
 def by_others(session) -> bool:
     """`by_others_q` for one session in hand."""
-    return bool(isinstance(session, Session) and session.ownership == MANAGED and session.parent_session_id
-                and Session.objects.filter(by_others_q(), pk=session.pk).exists())
+    return _is(session, by_others_q)
+
+
+def taken_up(session) -> bool:
+    """`taken_up_q` for one session in hand."""
+    return _is(session, taken_up_q)
+
+
+def writer(session):
+    """The person who last wrote in a child `by_others`, or None. Says nothing of what they may do there."""
+    if not by_others(session):
+        return None
+    at = _last_close(session.pk).values("at")[:1]
+    turn = (staleness.driving_turns_of(session).filter(staleness.person_turn_q(), created_at__gt=Subquery(at))
+            .select_related("initiator_user").order_by("-created_at").first())
+    return turn.initiator_user if turn is not None else None
+
+
+def close_stands(session) -> bool:
+    """Whether the last close of `session` is logged and nothing was started there since."""
+    return _last_close(session.pk).filter(~Exists(_since_close())).exists()
 
 
 def closed_since(session, at) -> bool:

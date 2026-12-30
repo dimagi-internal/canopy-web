@@ -516,6 +516,13 @@ def note_closed(session: Session, user) -> None:
         logger.exception("could not log the close of %s", session.pk)
 
 
+def note_closed_again(session: Session, user) -> None:
+    """Somebody closed or archived a managed child that was archived already. Its machine may have reported the task gone,
+    which logs no close, so theirs is logged, once: what comes after it is not its parent's (`reopened.py`)."""
+    if session.ownership == MANAGED and not reopened.close_stands(session):
+        note_closed(session, user)
+
+
 def log_of(session: Session) -> list[dict]:
     """The session's ownership log, oldest first, as the API serves it."""
     out = []

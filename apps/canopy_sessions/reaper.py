@@ -53,7 +53,7 @@ def unparented_q() -> Q:
     Only a reaper candidate: a managed child outlives its parent turn by design. Not one somebody
     else took up after it was closed: that is theirs (`reopened.py`)."""
 
-    return (~reopened.by_others_q() & Q(ownership=MANAGED) & ~Q(status=Session.ARCHIVED)
+    return (~reopened.taken_up_q() & Q(ownership=MANAGED) & ~Q(status=Session.ARCHIVED)
             & (Q(parent_turn__isnull=True) | Q(parent_turn__status__in=list(Turn.TERMINAL))))
 
 

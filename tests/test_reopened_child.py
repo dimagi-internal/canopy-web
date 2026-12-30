@@ -17,6 +17,7 @@ from apps.canopy_sessions import (
     faults,
     housekeeping,
     lineage_api,
+    out_of_reach,
     ownership,
     reaper,
     reopened,
@@ -27,6 +28,7 @@ from apps.harness import caller_context
 from apps.harness import initiator as who
 from apps.harness.models import Runner, Turn
 from apps.harness.turn_close import close_turn
+from apps.push import services as push
 from tests.fixtures.accounts import logged_in as _as
 from tests.token_helpers import pat_client
 
@@ -195,6 +197,43 @@ def test_every_way_a_person_closes_it_counts(w, how):
     assert reopened.by_others(Session.objects.get(pk=child.pk))
 
 
+@pytest.mark.parametrize("route", ["close", "archive"])
+def test_closing_one_already_gone_from_its_machine_counts_once(w, route, django_capture_on_commit_callbacks):
+    child = _worked(w)
+    Session.objects.filter(pk=child.pk).update(status=Session.ARCHIVED)     # its box's report: no close is logged
+    for _ in range(2):
+        r = pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{child.pk}/{route}")
+        assert r.status_code == 200, r.content
+    assert child.ownership_events.filter(kind="closed").count() == 1
+    turn = _write(_as(w["mate"]), child)
+    _end(django_capture_on_commit_callbacks, turn)
+    assert not _heard(w).exists()
+
+
+def test_closing_one_the_reaper_closed_adds_no_second_close(w):
+    child = _close(w, _worked(w), "canopy")
+    assert pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{child.pk}/close").json()["reason"] == "already_closed"
+    assert not child.ownership_events.filter(kind="closed").exists()
+
+
+def test_the_close_of_a_gone_child_in_a_workspace_the_managing_agent_is_not_in_counts(w, monkeypatch):
+    child = _worked(w)
+    Session.objects.filter(pk=child.pk).update(status=Session.ARCHIVED)
+    monkeypatch.setattr(out_of_reach, "is_out_of_reach", lambda child: True)
+    assert pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{child.pk}/close").json()["reason"] == "already_closed"
+    _write(_as(w["mate"]), child)
+    assert reopened.by_others(Session.objects.get(pk=child.pk))
+
+
+def test_gone_from_its_machine_again_after_the_parents_new_work_a_new_close_counts(w):
+    child = _close(w, _worked(w))
+    _write(pat_client(w["ada_login"]), child, **_from_parent(w))
+    Session.objects.filter(pk=child.pk).update(status=Session.ARCHIVED)
+    pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{child.pk}/close")
+    _write(_as(w["mate"]), child)
+    assert reopened.by_others(Session.objects.get(pk=child.pk))
+
+
 # -- the parent takes it up again ------------------------------------------------------------
 
 @pytest.mark.parametrize("somebody_wrote_first", [False, True])
@@ -313,6 +352,55 @@ def test_the_reaper_leaves_it_to_whoever_wrote_and_it_closes_when_long_quiet(w):
     _quiet(child, hours=100)
     rows = housekeeping.run_reaper(dry_run=False, workspace_slugs=None, session_ids=[child.pk])
     assert [r.action for r in rows] == [housekeeping.QUIET_CLOSED]
+
+
+def _canopy_writes(w, child):
+    return child_failed.send_paths.send_from(
+        "canopy", session=child, user=w["jj"], runner_requirements=(), chat_surface=False, text="news",
+        initiator=who.system(via="news", accountable=w["jj"]), client_id=uuid.uuid4().hex)[1]
+
+
+@pytest.mark.parametrize("by, judged", [("canopy", ownership.REAPED), ("parent", ownership.NEEDS_JUDGMENT)])
+def test_one_only_canopy_wrote_in_is_the_reapers_to_judge_and_still_quiet(w, by, judged):
+    # Closed after its final report, it is finished and is closed again; never having reported, a person looks at it.
+    child = _close(w, _worked(w), by)
+    _canopy_writes(w, child)
+    child.refresh_from_db()
+    assert reopened.by_others(child) and not reopened.taken_up(child)
+    _quiet(child, hours=30)
+    rows = housekeeping.run_reaper(dry_run=False, workspace_slugs=None, session_ids=[child.pk])
+    assert [r.action for r in rows] == [judged]
+
+
+def test_one_a_person_wrote_in_as_well_is_theirs(w):
+    child, _turn = _reopened(w, "canopy")
+    _canopy_writes(w, child)
+    _quiet(child, hours=30)
+    assert reopened.taken_up(child) and reaper.reap(session_ids=[child.pk]) == []
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_a_question_there_is_pushed_to_whoever_wrote(w, bound, monkeypatch):
+    child, _turn = _reopened(w)
+    if bound:
+        RunnerBinding.objects.create(session=child, runner=w["box"], session_key="k")
+    child = Session.objects.get(pk=child.pk)
+    pushed = []
+    monkeypatch.setattr(push, "send_to_user", lambda user, **kw: pushed.append(user) or 1)
+    push.notify_session_question(child, MENU)
+    assert pushed == [w["mate"]]
+
+
+def test_a_writer_who_may_no_longer_open_it_is_not_pushed(w):
+    child, _turn = _reopened(w)
+    SessionParticipant.objects.filter(session=child, user=w["mate"]).delete()
+    assert push._question_audience(Session.objects.get(pk=child.pk)) != w["mate"]
+
+
+def test_one_never_closed_asks_whom_it_asked_before(w):
+    child = _worked(w)
+    _write(_as(w["mate"]), child)
+    assert push._question_audience(Session.objects.get(pk=child.pk)) != w["mate"]
 
 
 def test_unarchiving_it_without_a_word_does_not_have_it_closed_again(w):
