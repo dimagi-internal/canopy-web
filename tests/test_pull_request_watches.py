@@ -18,7 +18,7 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.attention import plain
 from apps.canopy_sessions import child_signals, close_policy, control, housekeeping, judging, pr_watches, reaper
-from apps.canopy_sessions.models import Message, PullRequestWatch, Session, SessionParticipant
+from apps.canopy_sessions.models import Message, PullRequestWatch, RunnerBinding, Session, SessionParticipant
 from apps.common import github_public
 from apps.events.models import Event
 from apps.harness import session_sync, turn_mode
@@ -880,18 +880,22 @@ def _mailed(w, by, *, linked=True, **kw):
     return turn
 
 
-@pytest.mark.parametrize("wait", ["merge", "deploy", "time"])
+@pytest.mark.parametrize("wait", ["merge", "deploy", "time", "run"])
 def test_a_wait_set_from_an_email_wakes_the_session_that_holds_its_messages(w, github, wait):
     turn = _mailed(w, w.owner)
     client = w.login(turn)
     if wait == "time":
         _wake_in(client, 15)
+    elif wait == "run":
+        github.pages[RUN_PAGE] = {"status": "in_progress", "conclusion": None}
+        _watch_run(client)
+        github.pages[RUN_PAGE] = {"status": "completed", "conclusion": "success"}
     else:
         _watch(client, **({"until": "deployed"} if wait == "deploy" else {}))
     work = turn.canopy_session
     assert not Session.objects.filter(housekeeping.candidates_q(), pk=work.pk).exists()   # it waits, so it stays open
     _done(turn)
-    if wait != "time":
+    if wait in ("merge", "deploy"):
         github.page(state="closed", merged=wait == "deploy", merged_at=timezone.now().isoformat())
         github.deploys(_run(9, timezone.now() + dt.timedelta(minutes=1)))
         _tick(16)
@@ -946,8 +950,13 @@ def test_an_email_answered_after_a_wait_closes_as_one_answered_at_once_does(w, g
 
 
 def _reported(w, turn, by):
-    """The turn a managed child's report starts: in the thread's anchor, which is what its parent is recorded as."""
-    return w.turn(None, chat=turn.chat_session, initiator_via="report_back", initiator_user=by)
+    """The turn a managed child's report starts: in the thread's anchor, which is what its parent is recorded as. Its box
+    opens a session for it under the anchor's own id, so from here on the anchor is bound to a runner."""
+    report = w.turn(None, chat=turn.chat_session, initiator_via="report_back", initiator_user=by)
+    anchor = turn.chat_session
+    bound = session_sync.record_session(w.hal, str(anchor.pk), runner=w.box, session_key="c-report", turn=report)
+    assert bound.session_id == anchor.pk
+    return report
 
 
 def test_canopys_own_messages_do_not_hide_that_the_work_came_by_email(w, github):
@@ -977,6 +986,24 @@ def test_a_wait_set_when_a_child_reports_to_email_work_wakes_the_work_session(w,
     _tick(16)
     [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
     assert woken.chat_session_id == turn.canopy_session_id and MAIL in woken.prompt
+
+
+def test_a_mail_after_a_childs_report_waits_for_its_session_to_be_known(w, github):
+    turn = _mailed(w, w.owner)
+    _done(turn)
+    _done(_reported(w, turn, w.owner))
+    newer = _mailed(w, w.owner, linked=False)
+    assert "not known in canopy yet" in json.dumps(_wake_in(w.login(newer), 15, status=409))
+
+
+def test_a_mail_worked_on_in_the_threads_own_record_waits_there(w, github):
+    """A record its box bound to the mail thread itself is where the messages are: there is no other session to wait for."""
+    turn = _mailed(w, w.owner, linked=False)
+    anchor = turn.chat_session
+    RunnerBinding.objects.create(session=anchor, runner=w.box, session_key="k", thread_key=MAIL)
+    session_sync.record_session(w.hal, MAIL, runner=w.box, session_key="k", turn=turn)
+    _wake_in(w.login(turn), 15)
+    assert PullRequestWatch.objects.get().session_id == anchor.pk
 
 
 def test_that_wait_stays_where_it_was_when_its_person_only_reads_the_work_session(w, github):

@@ -61,10 +61,21 @@ def is_anchor(session) -> bool:
     return not RunnerBinding.objects.filter(session_id=session.pk).exists()
 
 
+def is_thread_record(session) -> bool:
+    """`session` is a mail thread's own record and the thread's mail is not worked on in it. Asked by its email metadata: a
+    turn that ran in the record itself (a child's report) binds it to a runner for good, under its own id, and the thread's
+    messages are no less elsewhere. `is_anchor` asks who closes it, which that binding does change."""
+    thread = thread_id_of(session)
+    if not thread or (session.metadata or {}).get("source") != "email":
+        return False
+    return not RunnerBinding.objects.filter(Q(thread_key=thread) | Q(thread_key__startswith=f"{thread}#"),
+                                            session_id=session.pk).exists()
+
+
 def is_unlinked_mail(turn, session) -> bool:
     """`session` is only the anchor of the mail `turn` answers: its runner has not told canopy yet which session it runs in.
     Not so where the thread's words were deleted: nothing is linked to that session again (`session_sync.record_session`)."""
-    if turn.origin != Turn.ORIGIN_EMAIL or turn.canopy_session_id is not None or not is_anchor(session):
+    if turn.origin != Turn.ORIGIN_EMAIL or turn.canopy_session_id is not None or not is_thread_record(session):
         return False
     key = shared_lane.key_of(turn)
     return key is None or not RunnerBinding.objects.filter(

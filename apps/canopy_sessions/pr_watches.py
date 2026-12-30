@@ -150,7 +150,7 @@ def _where_the_work_is(turn, session: Session, login) -> Session:
     start a turn there; else in `session`, as before. And a mail's own turn, in a work session its person may not write
     in, waits on that record."""
     person = _accountable(turn, login)
-    if not mail_anchor.is_anchor(session):
+    if not mail_anchor.is_thread_record(session):
         elsewhere = turn.origin == Turn.ORIGIN_EMAIL and turn.chat_session_id not in (None, session.pk)
         if elsewhere and person is not None and not _let_in(session, person):
             return turn.chat_session

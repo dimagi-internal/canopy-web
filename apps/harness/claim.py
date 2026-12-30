@@ -404,10 +404,9 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                         "chat_session__agent", "enqueued_by")
         .order_by("created_at")
     )
-    # Two canopy sessions one Claude session serves (a mail thread's record and the session its mail is worked on in):
-    # a turn of the one waits for the other's. A rider starts no process, so it is not asked.
-    lanes = shared_lane.running({t.chat_session.agent_id for t in candidates
-                                 if t.chat_session_id and t.chat_session.agent_id})
+    # Two canopy sessions one Claude session serves (a mail thread's record and the session its mail is worked on in), and a
+    # dispatched turn that names the thread: a turn of the one waits for the other's. A rider starts no process, so it is not asked.
+    lanes = shared_lane.running({key[0] for t in candidates if (key := shared_lane.key_of(t)) is not None})
     candidates = [t for t in candidates
                   if t.chat_session_id in ridable or shared_lane.holder_of(t, lanes) is None]
     candidates = hold_back_drills(runner, candidates)

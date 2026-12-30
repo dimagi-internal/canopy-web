@@ -19,7 +19,7 @@ from apps.approvals import services as approvals
 from apps.approvals.models import ApprovalRequest
 from apps.canopy_sessions import close_policy, control, housekeeping, ownership
 from apps.canopy_sessions.models import Message, Session
-from apps.harness import mail_anchor, session_sync
+from apps.harness import mail_anchor, routing, session_sync
 from apps.harness.models import Runner, Turn, TurnAgentToken
 from apps.harness.schemas.turns import TurnOut
 from apps.harness.turn_close import close_turn
@@ -291,6 +291,11 @@ def test_an_approval_asked_for_in_an_email_is_told_where_its_work_is(mail, djang
     told = Turn.objects.get(initiator_via=asker.VIA)
     assert told.chat_session_id == work.pk and told.origin_ref["thread_key"] == THREAD
     assert THREAD in told.prompt and "reply on that thread" in told.prompt
+    # Decided while the mail is still being answered: it waits, and never starts beside it.
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING)
+    assert routing.blocking_turn(told) == turn
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+    assert routing.blocking_turn(told) is None
 
 
 def test_the_thread_keeps_what_its_person_could_not_be_told_in_the_work_session(mail):

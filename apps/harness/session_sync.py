@@ -344,6 +344,8 @@ def resolve_session(agent, thread_key: str, runner: Runner, *, project: str = ""
         turn = Turn.objects.filter(pk=turn_id, claimed_by=runner).select_related("chat_session").first()
         if turn is None or turn.chat_session_id is None:
             busy = _busy_reason(binding, turn_id)
+            if not busy and turn is not None and (holder := shared_lane.holder_of(turn)) is not None:
+                busy = f"turn {holder} is executing in it"
         elif (turn.chat_session_id != binding.session_id and turn.rides_turn_id is None
               and (holder := shared_lane.holder_of(turn)) is not None):
             busy = f"turn {holder} is executing in it"

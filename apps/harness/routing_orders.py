@@ -890,7 +890,8 @@ def blocking_turn(turn: Turn) -> Turn | None:
     person can see: "the previous message in this thread"), or a transfer's turn
     still waiting to start. A transfer whose turn does not exist yet (its source is
     still packing) holds it too; `transfer_holding` names that one. An AGENT is
-    never what a turn waits behind: any number of an agent's turns run at once.
+    never what a turn waits behind: any number of an agent's turns run at once, but
+    for one that continues a mail thread while another turn works on it.
     """
     if turn.status != Turn.QUEUED:
         return None
@@ -911,9 +912,9 @@ def blocking_turn(turn: Turn) -> Turn | None:
                                      rides_turn__isnull=True))
         if held:
             return None if len(held) == 1 and may_ride(turn, held[0]) else held[0]
-        # A turn of another canopy session that runs in the same Claude session (`shared_lane`).
-        if (beside := shared_lane.holder_of(turn)) is not None:
-            return executing.filter(pk=beside).first()
+    # A turn outside this one's canopy session that runs in the same Claude session (`shared_lane`).
+    if (beside := shared_lane.holder_of(turn)) is not None:
+        return executing.filter(pk=beside).first()
     return None
 
 
