@@ -66,10 +66,17 @@ def is_unlinked_mail(turn, session) -> bool:
     return turn.origin == Turn.ORIGIN_EMAIL and turn.canopy_session_id is None and is_anchor(session)
 
 
+def open_work_of(anchor) -> list:
+    """The open sessions its mail was worked on in, the one with the newest mail first."""
+    worked = (Turn.objects.filter(chat_session=anchor, origin=Turn.ORIGIN_EMAIL, canopy_session__agent=anchor.agent_id)
+              .exclude(canopy_session__status=Session.ARCHIVED).select_related("canopy_session").order_by("-created_at"))
+    return list({t.canopy_session_id: t.canopy_session for t in worked}.values())
+
+
 def answers_in(turn):
     """The conversation that something asked for in `turn` comes back to: an approval's outcome, a schedule's result. An
-    email turn's is the session it runs in, which holds the thread's earlier messages, when the person it is for may write
-    there; else the thread's anchor, where they may. Any other turn's is its own (`sensitivity.conversation_of`)."""
+    email turn's is the session it runs in, which holds the thread's earlier messages, when the person it is for may
+    write there; else the thread's anchor, where they may. Any other turn's is its own (`sensitivity.conversation_of`)."""
     if turn.origin == Turn.ORIGIN_EMAIL and turn.canopy_session_id and turn.initiator_user_id:
         if access.can_write(turn.initiator_user, turn.canopy_session):
             return turn.canopy_session

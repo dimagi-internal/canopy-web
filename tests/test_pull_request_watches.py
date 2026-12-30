@@ -12,12 +12,15 @@ import json
 import uuid
 
 import pytest
+from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.canopy_sessions import child_signals, close_policy, housekeeping, judging, pr_watches, reaper
+from apps.attention import plain
+from apps.canopy_sessions import child_signals, close_policy, control, housekeeping, judging, pr_watches, reaper
 from apps.canopy_sessions.models import Message, PullRequestWatch, Session, SessionParticipant
 from apps.common import github_public
+from apps.events.models import Event
 from apps.harness import session_sync, turn_mode
 from apps.harness.models import AgentSchedule, Runner, Turn, TurnAgentToken
 from apps.tokens.models import PersonalToken
@@ -853,3 +856,86 @@ def test_an_email_answered_after_a_wait_closes_as_one_answered_at_once_does(w, g
     newer = _mailed(w, w.owner, linked=False)
     Turn.objects.filter(pk=newer.pk).update(status=Turn.QUEUED, claimed_by=None)
     assert "newer email" in close_policy.judge_answered_mail(work)[1]
+
+
+def _reported(w, turn, by):
+    """The turn a managed child's report starts: in the thread's anchor, which is what its parent is recorded as."""
+    return w.turn(None, chat=turn.chat_session, initiator_via="report_back", initiator_user=by)
+
+
+def test_canopys_own_messages_do_not_hide_that_the_work_came_by_email(w, github):
+    """An approval's outcome starts a turn in the work session; the wait that turn sets still answers on the thread."""
+    turn = _mailed(w, w.owner)
+    _done(turn)
+    told = w.turn(None, chat=turn.canopy_session, initiator_via="approval_decided", initiator_user=w.owner)
+    _wake_in(w.login(told), 15)
+    _done(told)
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == turn.canopy_session_id and MAIL in woken.prompt
+
+
+@pytest.mark.parametrize("wait", ["merge", "time"])
+def test_a_wait_set_when_a_child_reports_to_email_work_wakes_the_work_session(w, github, wait):
+    turn = _mailed(w, w.owner)
+    _done(turn)
+    report = _reported(w, turn, w.owner)
+    client = w.login(report)
+    if wait == "time":
+        _wake_in(client, 15)
+    else:
+        _watch(client)
+        github.events(("merged", timezone.now()))
+    _done(report)
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == turn.canopy_session_id and MAIL in woken.prompt
+
+
+def test_that_wait_stays_where_it_was_when_its_person_only_reads_the_work_session(w, github):
+    turn = _mailed(w, w.editor)
+    _done(turn)
+    report = _reported(w, turn, w.editor)
+    client = w.login(report)
+    _wake_in(client, 15)
+    assert PullRequestWatch.objects.get().session_id == turn.chat_session_id
+    _wake_in(client, 0)                                 # taken back from where it was set
+    assert not PullRequestWatch.objects.filter(ended_at=None).exists()
+    _wake_in(client, 15)
+    _done(report)
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == turn.chat_session_id and MAIL in woken.prompt
+
+
+def _stopped(user):
+    client = Client()
+    client.force_login(user)
+    listed = client.get("/api/me/attention/").json()
+    return [i for group in listed.values() if isinstance(group, list) for i in group if i["kind"] == "wait_stopped"]
+
+
+def test_a_person_is_told_that_the_work_they_mailed_was_closed_while_it_waited(w, github):
+    turn = _mailed(w, w.owner)
+    _watch(w.login(turn))
+    _done(turn)
+    assert _stopped(w.owner) == []
+    control.close_session(session=turn.canopy_session)
+    Session.objects.filter(pk=turn.canopy_session_id).update(status=Session.ARCHIVED)     # as its box reports it
+    _tick(1)
+    assert not Turn.objects.filter(initiator_via=pr_watches.VIA).exists()                   # closed is closed
+    [row] = _stopped(w.owner)
+    assert "/pull/7" in row["body"] and "Reply on that email" in row["body"] and not plain.jargon(row["body"])
+    assert _stopped(w.editor) == []
+    assert Event.objects.filter(kind="pr_watch.not_woken").count() == 1
+    Session.objects.filter(pk=turn.canopy_session_id).update(status=Session.ACTIVE)
+    assert _stopped(w.owner) == []
+
+
+def test_a_chat_closed_while_it_waited_puts_nothing_on_anybodys_list(w, github):
+    turn = w.turn(w.owner)
+    _wake_in(w.login(turn), 15)
+    Session.objects.filter(pk=turn.chat_session_id).update(status=Session.ARCHIVED)
+    _tick(1)
+    assert PullRequestWatch.objects.get().outcome == "session_closed" and _stopped(w.owner) == []
+    assert not Event.objects.filter(kind="pr_watch.not_woken").exists()

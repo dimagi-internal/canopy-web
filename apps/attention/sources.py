@@ -24,6 +24,7 @@ REGISTRY: list[tuple[str, str]] = [
     ("saved_work", "apps.canopy_sessions.attention_saved"),
     ("schedule_result", "apps.canopy_sessions.attention_schedule_results"),
     ("session_moved", "apps.canopy_sessions.attention_moved"),
+    ("wait_stopped", "apps.canopy_sessions.attention_waits"),
     ("learning_question", "apps.brain.attention"),
 ]
 

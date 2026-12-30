@@ -290,6 +290,7 @@ def test_an_approval_asked_for_in_an_email_is_told_where_its_work_is(mail, djang
         approvals.decide(req.pk, mail.jj, "approve")
     told = Turn.objects.get(initiator_via=asker.VIA)
     assert told.chat_session_id == work.pk and told.origin_ref["thread_key"] == THREAD
+    assert THREAD in told.prompt and "reply on that thread" in told.prompt
 
 
 def test_the_thread_keeps_what_its_person_could_not_be_told_in_the_work_session(mail):

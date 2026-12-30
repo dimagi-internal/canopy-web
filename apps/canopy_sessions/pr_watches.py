@@ -53,9 +53,9 @@ from apps.events import services as events
 from apps.harness import initiator as who
 from apps.harness import mail_anchor, sensitivity, sent_to_fix, triggers, turn_asker
 from apps.harness.caller_context import acting_cap
-from apps.harness.models import AgentSchedule, Turn
+from apps.harness.models import AgentSchedule
 
-from . import access, caller_conversation, ownership, send_paths, staleness
+from . import access, caller_conversation, mail_work, ownership, send_paths
 from .models import PullRequestWatch, Session
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,6 @@ PER_HOUR, BURST = 48, 6
 _ALLOWANCE = "pr-watch:allowance"
 
 _REPO = re.compile(r"[\w.-]+/[\w.-]+")
-_THREAD = re.compile(r"[\w-]{1,100}")
 _WORKFLOW = re.compile(r"[\w.-]+\.ya?ml")
 _FAILED = {"failure", "timed_out", "cancelled", "startup_failure", "action_required"}
 #: What an answer that is not the shape GitHub documents raises.
@@ -136,7 +135,20 @@ def _serving(user, credential):
     if session is None or mail_anchor.is_unlinked_mail(turn, session):
         raise WatchRefused(409, "this turn's conversation is not known in canopy yet: its runner links it shortly "
                                 "after the turn starts. Try again shortly")
-    return turn, session
+    return turn, _where_the_work_is(turn, session, user)
+
+
+def _where_the_work_is(turn, session: Session, login) -> Session:
+    """A child's report to work that began as an email starts its turn on the mail thread's own record, which holds nothing.
+    What that turn waits for ends in the thread's work session, when the person it is for may write there and canopy may
+    start a turn there; else in `session`, as before."""
+    if not mail_anchor.is_anchor(session):
+        return session
+    person = _accountable(turn, login)
+    for work in mail_anchor.open_work_of(session):
+        if refusal(work, person) is None and access.can_write(person, work):
+            return work
+    return session
 
 
 def _accountable(turn, login):
@@ -598,22 +610,6 @@ def message(watch: PullRequestWatch, end: End) -> str:
             "anything by this message. It comes once: set the wait again if you still need one.")
 
 
-def _answer_on(session: Session) -> str:
-    """Where the person reads the answer, when what they last asked here came by email. Nothing once they have written
-    in the session itself, or a program has."""
-    turns = staleness.driving_turns_of(session).order_by("-created_at")
-    last = turns.exclude(initiator_via=VIA).first()
-    if last is None or not (last.origin == Turn.ORIGIN_EMAIL or last.initiator_via == "email"):
-        return ""
-    mail = turns.filter(origin=Turn.ORIGIN_EMAIL).first()
-    ref = mail.origin_ref if mail is not None and isinstance(mail.origin_ref, dict) else {}
-    thread = str(ref.get("thread_id") or "")
-    if not _THREAD.fullmatch(thread):
-        return ""
-    return (f" This work was asked for by email (thread {thread}), and what you write here is not mailed to anyone: what "
-            "you have to tell them goes in a reply on that thread.")
-
-
 def _end(watch_id: int, end: End, *, now) -> bool:
     """End a live watch and start its conversation's next turn, together or not at all. False when it had ended.
 
@@ -632,7 +628,7 @@ def _end(watch_id: int, end: End, *, now) -> bool:
                     _message, watch.woke = send_paths.send_from(
                         "canopy", session=session, user=watch.accountable, runner_requirements=(),
                         chat_surface=False, initiator=who.system(via=VIA, accountable=watch.accountable),
-                        client_id=f"{VIA}-{watch.pk}", text=message(watch, end) + _answer_on(session))
+                        client_id=f"{VIA}-{watch.pk}", text=message(watch, end) + mail_work.answer_on(session))
                     sent_to_fix.carry_on(watch.turn, watch.woke)
             except (ValueError, send_paths.NotInIt) as exc:  # the conversation takes nothing: trying again won't help
                 why = str(exc)
@@ -645,7 +641,8 @@ def _end(watch_id: int, end: End, *, now) -> bool:
             watch.outcome = SESSION_CLOSED
         watch.not_woken = ownership.one_line(why or "")
         watch.save(update_fields=["ended_at", "outcome", "woke", "not_woken"])
-    if why is not None and watch.outcome != SESSION_CLOSED:
+    # A closed chat is nobody's surprise. Work asked for by email is: its person is told too (`attention_waits`).
+    if why is not None and (watch.outcome != SESSION_CLOSED or mail_work.thread_of(session)):
         _record_not_woken(session, watch)
     return True
 

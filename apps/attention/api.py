@@ -34,7 +34,8 @@ def list_attention(request: HttpRequest) -> AttentionOut:
     handed to you to take over (`session_handoff`, until closed), sessions an agent runs for you
     that are blocked until somebody answers (`session_blocked`), work saved from a closed session
     whose computer was replaced (`saved_work`), a scheduled run's result
-    in a chat you have not opened since (`schedule_result`), a few yes-or-no
+    in a chat you have not opened since (`schedule_result`), work you asked for by email
+    whose session was closed while it waited (`wait_stopped`), a few yes-or-no
     questions from learning that are yours to answer (`learning_question`) — as `now`
     (something happened in the last few days), `quiet` (nothing has for a while)
     and `hidden` (taken off your list by you; each returns when something new

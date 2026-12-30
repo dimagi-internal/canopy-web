@@ -91,6 +91,7 @@ const KIND_LABEL: Record<string, string> = {
   saved_work: 'Saved work',
   schedule_result: 'Result',
   session_moved: 'Moved',
+  wait_stopped: 'Stopped',
   learning_question: 'Yes/no',
 }
 
