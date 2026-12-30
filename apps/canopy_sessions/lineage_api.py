@@ -222,7 +222,8 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
         except HttpError as exc:
             # Every turn's close-out makes this call, and a turn cannot tell which sessions take it.
             own = access.own_unmarked_session(request.user, payload.turn_id) if exc.status_code in (403, 404) else None
-            if own is None or payload.session_id not in ("", str(own.pk)):
+            if (own is None or payload.session_id not in ("", str(own.pk))
+                    or not _may_see_turn(request, payload.turn_id)):
                 raise
             return {"session_id": own.pk, "handback": "", "handback_at": None, "recorded": False,
                     "detail": NO_HANDBACK_HERE}
@@ -416,6 +417,17 @@ def settle_session(request: HttpRequest, session_id: uuid.UUID, payload: DryRunI
     rows = housekeeping.settle(dry_run=payload.dry_run, session_ids=[session_id], workspace_slugs=slugs,
                                actor=request.user)
     return _run_out(rows, dry_run=payload.dry_run, viewer=request.user)
+
+
+def _may_see_turn(request: HttpRequest, turn_id: str) -> bool:
+    """Whether this request reads that turn by `get_turn`'s own rule: the workspace it is pinned to, and what the
+    site it comes from may show."""
+    from apps.harness.api import turn_or_404  # noqa: PLC0415 — that module imports this app
+
+    try:
+        return turn_or_404(request, uuid.UUID(str(turn_id)), own_chat_ok=True) is not None
+    except HttpError:
+        return False
 
 
 def _session_by(request: HttpRequest, *, turn_id: str, session_id: str):

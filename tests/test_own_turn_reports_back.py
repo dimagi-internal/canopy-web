@@ -157,6 +157,22 @@ def test_a_turn_of_an_agent_moved_out_of_its_logins_reach_is_still_refused(w):
     _untouched(w, child)
 
 
+def test_only_a_request_that_reads_the_turn_is_told_why(w, monkeypatch):
+    """Through a site that does not show this agent, or pinned to another workspace, the turn is not there."""
+    from apps.embedding import delegation
+    from apps.workspaces.services import ensure_member
+
+    child, turn = _work(w)
+    other = Workspace.objects.create(slug="elsewhere", display_name="Elsewhere", created_by=w["jj"])
+    ensure_member(other, w["hal"].user)
+    pinned = pat_client(w["hal"].user).post("/api/w/elsewhere/canopy-sessions/lineage/handback",
+                                           {"kind": "finished", "turn_id": str(turn.pk)}, content_type="application/json")
+    assert pinned.status_code in (403, 404)
+    monkeypatch.setattr(delegation, "offered_for", lambda request: set())
+    assert _post(w["hal"].user, "handback", turn_id=str(turn.pk)).status_code in (403, 404)
+    _untouched(w, child)
+
+
 def test_that_mode_opens_nothing_else(w):
     child, turn = _closing_work(w)
     hal = pat_client(w["hal"].user)
