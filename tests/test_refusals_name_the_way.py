@@ -413,7 +413,7 @@ def test_only_an_interim_report_is_asked_to_be_short(w, kind, short):  # noqa: F
     assert ("keep every result" in said) is (not short)
     assert f"/sessions/{child.pk}" in said and "Built the form. PR 3 is open." in said
     if short:
-        assert "what changed" in said and "needed from the person" in said
+        assert "what changed" in said and "newly needed from the person" in said
 
 
 def _report(w, child, **body):  # noqa: F811
@@ -425,7 +425,7 @@ def _report(w, child, **body):  # noqa: F811
     return _reports_in_parent(w).order_by("-created_at").first().prompt
 
 
-def test_an_interim_report_keeps_the_question_nobody_has_answered(w, settings):  # noqa: F811
+def test_an_interim_report_checks_for_an_answer_and_does_not_ask_again(w, settings):  # noqa: F811
     settings.CHAT_STUB_EXECUTOR = False  # the reports wait in the parent, whose own turn is running
     child = _managed_child(w)
     before = _report(w, child, summary="Started.", kind="progress")
@@ -434,6 +434,7 @@ def test_an_interim_report_keeps_the_question_nobody_has_answered(w, settings): 
     for words in ("Built the form.", "Tests pass."):  # every one, not only the first
         said = _report(w, child, summary=words, kind="progress")
         assert "not the report" in said and "waiting for an answer" in said, said
+        assert "not said again" in said and "said again in full" not in said
         assert "Leave out everything else" not in said
     # Answered: the next interim report is news again.
     Turn.objects.create(chat_session=child, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="yes", status=Turn.DONE,

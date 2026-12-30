@@ -20,7 +20,7 @@ remember to look:
   heard the end of that work, so the parent is told as soon as the child's closing words are
   stored (`_reply_landed`: they can trail the turn's end) rather than after
   `SESSION_ORPHAN_TTL`, with the child's last reply (clipped), its asking line when that asks
-  something, and the other sessions it messaged that turn instead (`side_send_note`). One message per turn.
+  something (and not again when it ends with the same words, `_told_already`), and the other sessions it messaged that turn instead (`side_send_note`). One message per turn.
   Never for a sensitive child: its words cannot be read to tell idle from just started.
   A child that DID report finished is closed at once when it is clearly done
   (`reaper.reap` for that one session, the reaper's own rule).
@@ -31,7 +31,8 @@ An `asked` or `idle` message still queued in the parent when the child closes is
 replaces it, so a parent never has two unread about one session. In the same way a child's
 `final` or newer `progress` report withdraws its own `progress` reports the parent has not
 started on (`withdraw_updates`), and a parent that closes the child itself is given its unread
-`progress` and `final` reports in the close's answer when it asks for them, not as messages (`take_reports`).
+`progress` and `final` reports in the close's answer when it asks for them, not as messages (`take_reports`). An update with nothing new for
+the person is no message at all (`held_reports.py`), and does not count as a report here.
 
 `child_failed.py` covers a turn that failed or was lost. Each message is canopy's own
 (`initiator.system`), accountable to the person behind the dispatching turn
@@ -55,11 +56,12 @@ from django.utils import timezone
 from apps.harness import initiator as who
 from apps.harness import sensitivity
 from apps.harness.models import Turn
+from apps.harness.routing import EXECUTING
 from apps.harness.signals import session_menu_changed, sessions_closed, transcript_rows_streamed, turn_closed
 from apps.harness.turn_close import close_turn
 from apps.workspaces import links
 
-from . import access, judging, lineage, out_of_reach, ownership, reaper, reopened, send_paths, serializers
+from . import access, held_reports, judging, lineage, out_of_reach, ownership, reaper, reopened, send_paths, serializers
 from . import session_state, staleness
 from .models import Message, Session
 
@@ -71,6 +73,8 @@ VIA_ASKED, VIA_ANSWERED, VIA_IDLE = "child_asked", "child_answered", "child_idle
 #: to, newest last (`side_send_note`); and the turn whose going idle its parent was told of.
 SIDE_SENDS_KEY = "side_sends"
 IDLE_TOLD_KEY = "idle_told_turn"
+#: And what the parent was told when it last went idle: {turn: the parent's, reply, held: as `lineage.said`} (`_told_already`).
+IDLE_SAID_KEY = "idle_said"
 _SIDE_SENDS_KEPT = 20
 
 #: How far back the backstop looks for a child turn whose end it has not judged yet.
@@ -325,6 +329,40 @@ def _reply_landed(child: Session, turn: Turn, reply: str, now=None) -> bool:
         plaintext="").exists()
 
 
+def heard(child: Session, turn_id):
+    """The parent's turn `turn_id` told it of `child`, when the parent read it and nobody has written in the child since:
+    whoever wrote waits to hear what came of it. Else None."""
+    if not turn_id:
+        return None
+    told = Turn.objects.filter(pk=turn_id, chat_session_id=child.parent_session_id,
+                               status__in=[Turn.DONE, *EXECUTING]).first()
+    if told is None or staleness.driving_turns_of(child).filter(
+            created_at__gt=told.created_at, initiator_kind__in=[who.USER, who.CONTACT, who.AGENT]).exists():
+        return None
+    return told
+
+
+def repeats_last_report(child: Session, words: list[str] | None) -> bool:
+    """Whether a report saying `words` (`lineage.said`) says just what the last one its parent was given said,
+    the numbers of its steps aside: held for that, it is still given to the parent when the child stops."""
+    last = ((child.metadata or {}).get(lineage.REPORTS_KEY) or [{}])[-1]
+    return lineage.same_words(last.get("said"), words, any_step=True) and heard(child, last.get("turn")) is not None
+
+
+def _told_already(child: Session, reply: list[str], held: list[list[str]]) -> bool:
+    """Whether the parent read all of this in the last idle message: the whole closing reply, and every update held
+    during the turn, numbers included ("step 2 is ready, may I run it?" is another question than step 1's). Not when the
+    child reported anything since."""
+    last = (child.metadata or {}).get(IDLE_SAID_KEY) or {}
+    if not lineage.same_words(last.get("reply"), reply):
+        return False
+    known = [last["reply"], *(last.get("held") or [])]
+    if not all(any(lineage.same_words(old, new) for old in known) for new in held):
+        return False
+    told = heard(child, last.get("turn"))
+    return told is not None and not _reports_since(child, told.created_at)
+
+
 def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     """`turn`, `child`'s newest, ended done. If the child is now idle and sent its parent no
     report during that turn, tell the parent (once per turn). If it reported finished and is
@@ -344,10 +382,17 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
         return None  # not idle: canopy starts its next turn when its pull request is settled (`pr_watches`)
     if any(r.get("final") for r in reports):
         return _close_if_done(child)
-    if reports:
-        return None  # it told its parent where it stands this turn
+    since = turn.created_at
+    if reports:     # it told its parent where it stands this turn, unless an update held after that says more
+        since = datetime.fromtimestamp(reports[-1].get("at") or 0, tz=UTC)
+        if all(lineage.same_words(reports[-1].get("said"), lineage.said(row.text))
+               for row in held_reports.since(child, since)):
+            return None
     if not child.parent_session_id:
         return None  # nobody to tell: an agent may start one from no conversation (`ownership.for_create`)
+    held = held_reports.since(child, since)
+    if held and session_state.prime_children_working([child])[0]._children_working:
+        return None  # it said it goes on, and a session it manages does: that one's end starts it, or the backstop tells
     if sensitivity.is_sensitive(child):
         # Its words cannot be read, so "idle" cannot be told from a laptop turn that has only just
         # started its session: it is left to the reaper, as before.
@@ -359,26 +404,39 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     if not _reply_landed(child, turn, reply):
         return None  # told when the rest arrives (`_on_rows`), or by the backstop
     asking = why if verdict == judging.ASKS else ""
+    said = lineage.said(reply) if reply else None
+    held_said = [lineage.said(row.text) for row in held]
+    if _told_already(child, said, held_said):
+        _note_idle(child, turn, (child.metadata or {}).get(IDLE_SAID_KEY))
+        return None
     others = _side_sends_since(child, turn.created_at)
     unread = list(_waiting_in_parent(child, _idle_messages(child)))
     told = _tell(child, via=VIA_IDLE, key=str(turn.pk), text=(
-        "its turn ended and nothing more is queued, but it sent this conversation no report. "
+        "its turn ended and nothing more is queued, "
+        + (f"and {'since its last report ' if reports else ''}it sent this conversation only {len(held)} update(s) with "
+           f"nothing new for the person (`held_reports` "
+           f"in who_is_asking has them whole): {held_reports.quoted(held)}. " if held else "but it sent this conversation no report. ")
         + (f"Its last reply asks: “{_clip(asking, _QUESTION_MAX)}”. " if asking else "")
         + (f"It messaged {len(others)} other session(s) instead ({', '.join(others[:5])}). " if others else "")
         + (f"Its last reply: “{_clip(reply, _REPLY_MAX)}” " if reply else "")
         + ("Read the rest there if you need it" if len(reply) > _REPLY_MAX else
            "Judge from that where it stands" if reply else "Read where it stands")
         + ", then close it (close_session) if its work is finished, send it what it needs, "
-        "or tell the person here what is waiting on them."
+        f"or tell the person here what is newly waiting on them. {lineage.NOT_AGAIN}"
         + (" This replaces an earlier message about the same session, which you had not read: what it had "
            "said by then is in that session." if unread else "")))
     if told is not None:
         _withdraw(unread, "withdrawn: a newer message about the same session replaces it")
-    with transaction.atomic():
-        locked = Session.objects.select_for_update().get(pk=child.pk)
-        locked.metadata = {**(locked.metadata or {}), IDLE_TOLD_KEY: str(turn.pk)}
-        locked.save(update_fields=["metadata", "updated_at"])
+    _note_idle(child, turn, {"turn": str(told.pk), "reply": said, "held": held_said} if told is not None else None)
     return told
+
+
+@transaction.atomic
+def _note_idle(child: Session, turn: Turn, said: dict | None) -> None:
+    """The end of `turn` is judged; `said` is what the parent was told of it, or of an earlier one like it."""
+    locked = Session.objects.select_for_update().get(pk=child.pk)
+    locked.metadata = {**(locked.metadata or {}), IDLE_TOLD_KEY: str(turn.pk), IDLE_SAID_KEY: said}
+    locked.save(update_fields=["metadata", "updated_at"])
 
 
 def _close_if_done(child: Session) -> str | None:
@@ -488,12 +546,13 @@ def take_reports(child: Session, reader: Session | None) -> list[str]:
     if (reader is None or child.ownership != ownership.MANAGED or child.parent_session_id != reader.pk
             or sensitivity.is_sensitive(reader)):
         return []
+    held = held_reports.take(child, reader)
     given = _take_queued(child, reader)     # before the relay, which would withdraw the updates among them unread
     for turn in staleness.driving_turns_of(child).filter(reported_at__isnull=False).order_by("-created_at")[:1]:
         if relay_closeout(turn) is not None:
             child.refresh_from_db(fields=["metadata"])
             given = _take_queued(child, reader)
-    return given
+    return held + given
 
 
 def _take_queued(child: Session, reader: Session) -> list[str]:

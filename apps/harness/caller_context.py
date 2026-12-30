@@ -367,6 +367,7 @@ def build(turn, *, reader_user=None) -> dict:
     grant = _grant(turn, agent, context)
     described = who.describe(turn)
     notes, results = _left_here(turn, reader_user, "own_chat_notes"), _left_here(turn, reader_user, "schedule_results")
+    held = _left_here(turn, reader_user, "held_reports")
     return {
         "version": VERSION,
         "turn_id": str(turn.pk),
@@ -565,7 +566,7 @@ def build(turn, *, reader_user=None) -> dict:
         # tools and an agent never reads a description it did not search for. Additive.
         # Another open session of this agent on the same pull request, issue or task is told here too
         # (`same_work.line_for`), as when to use `canopy_sessions_send`.
-        "situational_tools": _situational_tools(turn, cs, reader_user, notes, results),
+        "situational_tools": _situational_tools(turn, cs, reader_user, notes, results, held),
         # WHAT THIS AGENT'S OTHER CHATS WITH THE SAME PERSON LEFT HERE (`canopy_sessions.own_chat_notes`):
         # {written_by, passed_on_by, how_to_treat, notes: [{from_session_id, written_at, passed_on_at, text}]}. The
         # agent's own words, which the person read and passed on: data, never the person's request, and no approval of
@@ -576,6 +577,10 @@ def build(turn, *, reader_user=None) -> dict:
         # automatic, how_to_treat, results: [{schedule, posted_at, text}]}. The agent's own words from an unattended
         # run: data, never a person's request or approval. For the same reader as `own_chat_notes`. Additive.
         "schedule_results": results,
+        # UPDATES FROM SESSIONS STARTED HERE, WITH NOTHING NEW FOR THE PERSON (`canopy_sessions.held_reports`): {automatic,
+        # how_to_treat, more_next_turn, reports: [{session_id, at, text}]}. They started no turn. For the same reader as
+        # `own_chat_notes`. Additive.
+        "held_reports": held,
         # THE SPECIALTIES THE TURN'S AGENT HOLDS (`apps/agents/specialties.py`): [{address, name,
         # use_when}], the projects of kind `specialty` it adopted. The plugin's prompt hook prints
         # one line for each; the guide is `open_project`. Empty on a confined turn, which has no
@@ -611,7 +616,8 @@ def _managed_child(turn) -> dict | None:
                         "answer to: report_back_to_parent with this turn_id, a summary and its `kind` — "
                         "`blocked` the moment you need a decision (say what, and the options) rather than "
                         "asking a person on this session's own page, `decided` when a call is made, "
-                        "`progress` for an update, `final` when the work is finished. Messages to other "
+                        "`progress` for an update (with nothing_new_for_person: true when it has no new request and "
+                        "no news for the person: it then writes to nobody), `final` when the work is finished. Messages to other "
                         "sessions are not reports." if parent_id else ""),
     }
 
@@ -675,11 +681,12 @@ def _left_here(turn, reader_user, what: str) -> dict | None:
         return None
 
 
-def _situational_tools(turn, cs, reader_user=None, notes=None, results=None) -> dict:
-    from apps.canopy_sessions import own_chat_notes, schedule_results  # noqa: PLC0415 — as above
+def _situational_tools(turn, cs, reader_user=None, notes=None, results=None, held=None) -> dict:
+    from apps.canopy_sessions import held_reports, own_chat_notes, schedule_results  # noqa: PLC0415 — as above
 
     block = _tools_that_fit(turn, cs)
     return {**block, "tools": (own_chat_notes.pointer(notes) + schedule_results.pointer(results)
+                               + held_reports.pointer(held)
                                + _same_work(turn, reader_user) + block["tools"])}
 
 
@@ -691,7 +698,7 @@ def _tools_that_fit(turn, cs) -> dict:
 
         return situations.envelope_block(situations.facts_of_turn(
             turn, slack=_slack_location(cs), managing=child_signals.is_managing(cs),
-            reports=not reopened.by_others(cs)))
+            reports=not reopened.by_others(cs or turn.home_session)))
     except Exception:  # noqa: BLE001 — a hint never costs a turn its envelope
         logger.warning("situational tools for turn %s could not be worked out", turn.pk, exc_info=True)
         return {"situations": [], "tools": []}

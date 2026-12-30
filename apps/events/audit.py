@@ -65,6 +65,8 @@ _NOT_SETTINGS = frozenset({
     "canopy_sessions.ownchatnote",
     # A scheduled run's result: words for one person (`canopy_sessions.schedule_results`).
     "canopy_sessions.scheduleresult",
+    # An agent's interim update for the conversation it reports to (`canopy_sessions.held_reports`).
+    "canopy_sessions.heldreport",
 })
 #: `(model label, field)` whose value is withheld though it is no secret: more people read this log than may know it.
 _WITHHELD_FIELDS = frozenset({
