@@ -25,7 +25,7 @@ from apps.harness import clis
 from apps.harness import runner_requirements as rr
 from apps.workspaces import services as wsvc
 
-from . import isolation, mail_reading, riders, turn_snapshot
+from . import isolation, mail_reading, riders, shared_lane, turn_snapshot
 from .claim_reach import (  # noqa: F401  (the diagnostics live in claim_reach; callers still say `claim.X`)
     LIVE,
     OFFLINE,
@@ -404,6 +404,11 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                         "chat_session__agent", "enqueued_by")
         .order_by("created_at")
     )
+    # Two canopy sessions one Claude session serves (a mail thread's record and the session its mail is worked on in), and a
+    # dispatched turn that names the thread: a turn of the one waits for the other's. A rider starts no process, so it is not asked.
+    lanes = shared_lane.running({key[0] for t in candidates if (key := shared_lane.key_of(t)) is not None})
+    candidates = [t for t in candidates
+                  if t.chat_session_id in ridable or shared_lane.holder_of(t, lanes) is None]
     candidates = hold_back_drills(runner, candidates)
     # Two-pass: materialize candidates above, then batch-load every candidate
     # agent's ranked assignment list in one query rather than per-turn. Includes
@@ -659,6 +664,8 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                 if rides is not None and Turn.objects.select_for_update().filter(
                         pk=rides, claimed_by=runner, status__in=[Turn.CLAIMED, Turn.RUNNING],
                 ).values_list("pk", flat=True).first() is None:
+                    continue
+                if rides is None and not shared_lane.still_free(turn):
                     continue
                 # Guarded on the stamp it was resolved to, so a turn restamped in
                 # between is not run on this answer.

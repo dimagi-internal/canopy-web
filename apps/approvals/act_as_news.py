@@ -24,7 +24,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.canopy_sessions import access, carry_on, child_signals, send_paths, staleness
+from apps.canopy_sessions import access, carry_on, child_signals, mail_work, send_paths, staleness
 from apps.canopy_sessions.models import Session
 from apps.harness import act_as, turn_asker, turn_mode
 from apps.harness import initiator as who
@@ -81,7 +81,7 @@ def _tell(grant_id):
     _message, turn = send_paths.send_from(
         "canopy", session=session, user=grant.person, runner_requirements=(), chat_surface=False,
         initiator=dataclasses.replace(asker["initiator"], via=VIA, written_by=who.BY_CANOPY),
-        capability=asker["capability"], origin_ref=ref, client_id=f"{VIA}-{grant.pk}", text=_text(waiting))
+        capability=asker["capability"], origin_ref=ref, client_id=f"{VIA}-{grant.pk}", text=_text(waiting) + mail_work.answer_on(session))
     return turn
 
 

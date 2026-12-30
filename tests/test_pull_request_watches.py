@@ -12,13 +12,16 @@ import json
 import uuid
 
 import pytest
+from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.canopy_sessions import child_signals, housekeeping, pr_watches, reaper
-from apps.canopy_sessions.models import PullRequestWatch, Session, SessionParticipant
+from apps.attention import plain
+from apps.canopy_sessions import child_signals, close_policy, control, housekeeping, judging, pr_watches, reaper
+from apps.canopy_sessions.models import Message, PullRequestWatch, RunnerBinding, Session, SessionParticipant
 from apps.common import github_public
-from apps.harness import turn_mode
+from apps.events.models import Event
+from apps.harness import session_sync, turn_mode
 from apps.harness.models import AgentSchedule, Runner, Turn, TurnAgentToken
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership as M
@@ -55,8 +58,8 @@ class World:
         asked = (dict(initiator_kind="user", initiator_via="chat", initiator_assurance="session", initiator_user=by)
                  if by is not None else dict(initiator_kind="system", initiator_via="schedule:1"))
         return Turn.objects.create(chat_session=chat, prompt="x", idempotency_key=uuid.uuid4().hex,
-                                   status=Turn.RUNNING, claimed_by=self.box, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
-                                   **(asked | kw))
+                                   status=Turn.RUNNING, claimed_by=self.box,
+                                   **({"origin": Turn.ORIGIN_CANOPY_WEB_CHAT} | asked | kw))
 
     def login(self, turn):
         raw, token = PersonalToken.create_for_user(user=self.login_user, label="turn")
@@ -854,3 +857,237 @@ def test_a_run_is_waited_for_by_whoever_could_set_a_schedule_and_only_from_the_a
     raw, _ = PersonalToken.create_for_user(user=w.owner, label="mine")
     _watch_run(bearer_client(raw), status=403)
     assert github.asked == []
+
+
+# -- work that began as an email -----------------------------------------------------------
+
+MAIL = "1a2c32b76bdb2426"
+
+
+def _mailed(w, by, *, linked=True, **kw):
+    """`by`'s email, in a turn as its box runs it: its `chat_session` is the thread's anchor, which holds nothing."""
+    anchor = session_sync.email_thread_session(w.hal, MAIL, "The site is down")
+    turn = w.turn(by, chat=anchor, origin=Turn.ORIGIN_EMAIL, turn_mode="auto", initiator_via="email",
+                  claimed_at=timezone.now(), origin_ref={"thread_id": MAIL, "subject": "The site is down"}, **kw)
+    if linked:
+        work = session_sync.record_session(w.hal, MAIL, runner=w.box, session_key="05c619da", turn=turn).session
+        assert work.pk != anchor.pk
+        at = work.messages.count()
+        Message.objects.create(session=work, role=Message.USER, plaintext="mail", turn_index=at)
+        Message.objects.create(session=work, role=Message.ASSISTANT, plaintext="I will tell you when it is live.",
+                               turn_index=at + 1)
+    turn.refresh_from_db()
+    return turn
+
+
+@pytest.mark.parametrize("wait", ["merge", "deploy", "time", "run"])
+def test_a_wait_set_from_an_email_wakes_the_session_that_holds_its_messages(w, github, wait):
+    turn = _mailed(w, w.owner)
+    client = w.login(turn)
+    if wait == "time":
+        _wake_in(client, 15)
+    elif wait == "run":
+        github.pages[RUN_PAGE] = {"status": "in_progress", "conclusion": None}
+        _watch_run(client)
+        github.pages[RUN_PAGE] = {"status": "completed", "conclusion": "success"}
+    else:
+        _watch(client, **({"until": "deployed"} if wait == "deploy" else {}))
+    work = turn.canopy_session
+    assert not Session.objects.filter(housekeeping.candidates_q(), pk=work.pk).exists()   # it waits, so it stays open
+    _done(turn)
+    if wait in ("merge", "deploy"):
+        github.page(state="closed", merged=wait == "deploy", merged_at=timezone.now().isoformat())
+        github.deploys(_run(9, timezone.now() + dt.timedelta(minutes=1)))
+        _tick(16)
+    _tick(40)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == work.pk and work.messages.count() == 2
+    assert woken.origin_ref["thread_key"] == MAIL           # the box resumes the conversation it kept for the thread
+    assert (woken.initiator_user, MAIL in woken.prompt) == (w.owner, True)
+    assert "reply on that thread" in woken.prompt
+
+
+def test_the_next_wait_of_that_work_still_answers_by_email_until_the_person_writes_in_it(w, github):
+    turn = _mailed(w, w.owner)
+    _wake_in(w.login(turn), 15)
+    _done(turn)
+    _tick(16)
+    woken = Turn.objects.get(initiator_via=pr_watches.VIA)
+    Turn.objects.filter(pk=woken.pk).update(status=Turn.RUNNING, claimed_by=w.box)
+    _wake_in(w.login(woken), 15)
+    _done(woken)
+    _tick(17)
+    again = Turn.objects.filter(initiator_via=pr_watches.VIA).latest("created_at")
+    assert again.pk != woken.pk and again.chat_session_id == turn.canopy_session_id and MAIL in again.prompt
+    typed = w.turn(w.owner, chat=turn.canopy_session)
+    _wake_in(w.login(typed), 15)
+    _done(typed)
+    _done(again)
+    _tick(18)
+    last = Turn.objects.filter(initiator_via=pr_watches.VIA).latest("created_at")
+    assert last.pk != again.pk and MAIL not in last.prompt
+
+
+def test_a_wait_set_before_canopy_knows_the_emails_session_is_asked_for_again(w, github):
+    client = w.login(_mailed(w, w.owner, linked=False))
+    assert "not known in canopy yet" in json.dumps(_watch(client, status=409))
+    assert "not known in canopy yet" in json.dumps(_wake_in(client, 15, status=409))
+    assert not PullRequestWatch.objects.exists()
+
+
+def test_an_email_answered_after_a_wait_closes_as_one_answered_at_once_does(w, github):
+    turn = _mailed(w, w.owner)
+    _wake_in(w.login(turn), 15)
+    _done(turn)
+    _tick(16)
+    woken, work = Turn.objects.get(initiator_via=pr_watches.VIA), turn.canopy_session
+    Turn.objects.filter(pk=woken.pk).update(status=Turn.DONE, handback="finished", turn_mode="auto")
+    Message.objects.create(session=work, role=Message.ASSISTANT, plaintext="It is live, and I told you.", turn_index=5)
+    assert close_policy.judge_answered_mail(work)[0] == judging.INERT
+    newer = _mailed(w, w.owner, linked=False)
+    Turn.objects.filter(pk=newer.pk).update(status=Turn.QUEUED, claimed_by=None)
+    assert "newer email" in close_policy.judge_answered_mail(work)[1]
+
+
+def _reported(w, turn, by):
+    """The turn a managed child's report starts: in the thread's anchor, which is what its parent is recorded as. Its box
+    opens a session for it under the anchor's own id, so from here on the anchor is bound to a runner."""
+    report = w.turn(None, chat=turn.chat_session, initiator_via="report_back", initiator_user=by)
+    anchor = turn.chat_session
+    bound = session_sync.record_session(w.hal, str(anchor.pk), runner=w.box, session_key="c-report", turn=report)
+    assert bound.session_id == anchor.pk
+    return report
+
+
+def test_canopys_own_messages_do_not_hide_that_the_work_came_by_email(w, github):
+    """An approval's outcome starts a turn in the work session; the wait that turn sets still answers on the thread."""
+    turn = _mailed(w, w.owner)
+    _done(turn)
+    told = w.turn(None, chat=turn.canopy_session, initiator_via="approval_decided", initiator_user=w.owner)
+    _wake_in(w.login(told), 15)
+    _done(told)
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == turn.canopy_session_id and MAIL in woken.prompt
+
+
+@pytest.mark.parametrize("wait", ["merge", "time"])
+def test_a_wait_set_when_a_child_reports_to_email_work_wakes_the_work_session(w, github, wait):
+    turn = _mailed(w, w.owner)
+    _done(turn)
+    report = _reported(w, turn, w.owner)
+    client = w.login(report)
+    if wait == "time":
+        _wake_in(client, 15)
+    else:
+        _watch(client)
+        github.events(("merged", timezone.now()))
+    _done(report)
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == turn.canopy_session_id and MAIL in woken.prompt
+
+
+def test_a_mail_after_a_childs_report_waits_for_its_session_to_be_known(w, github):
+    turn = _mailed(w, w.owner)
+    _done(turn)
+    _done(_reported(w, turn, w.owner))
+    newer = _mailed(w, w.owner, linked=False)
+    assert "not known in canopy yet" in json.dumps(_wake_in(w.login(newer), 15, status=409))
+
+
+def test_a_mail_worked_on_in_the_threads_own_record_waits_there(w, github):
+    """A record its box bound to the mail thread itself is where the messages are: there is no other session to wait for."""
+    turn = _mailed(w, w.owner, linked=False)
+    anchor = turn.chat_session
+    RunnerBinding.objects.create(session=anchor, runner=w.box, session_key="k", thread_key=MAIL)
+    session_sync.record_session(w.hal, MAIL, runner=w.box, session_key="k", turn=turn)
+    _wake_in(w.login(turn), 15)
+    assert PullRequestWatch.objects.get().session_id == anchor.pk
+
+
+def test_that_wait_stays_where_it_was_when_its_person_only_reads_the_work_session(w, github):
+    turn = _mailed(w, w.editor)
+    _done(turn)
+    report = _reported(w, turn, w.editor)
+    client = w.login(report)
+    _wake_in(client, 15)
+    assert PullRequestWatch.objects.get().session_id == turn.chat_session_id
+    _wake_in(client, 0)                                 # taken back from where it was set
+    assert not PullRequestWatch.objects.filter(ended_at=None).exists()
+    _wake_in(client, 15)
+    _done(report)
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == turn.chat_session_id and MAIL in woken.prompt
+
+
+def _stopped(user):
+    client = Client()
+    client.force_login(user)
+    listed = client.get("/api/me/attention/").json()
+    return [i for group in listed.values() if isinstance(group, list) for i in group if i["kind"] == "wait_stopped"]
+
+
+def test_a_person_is_told_that_the_work_they_mailed_was_closed_while_it_waited(w, github):
+    turn = _mailed(w, w.owner)
+    _watch(w.login(turn))
+    _done(turn)
+    assert _stopped(w.owner) == []
+    control.close_session(session=turn.canopy_session)
+    Session.objects.filter(pk=turn.canopy_session_id).update(status=Session.ARCHIVED)     # as its box reports it
+    _tick(1)
+    assert not Turn.objects.filter(initiator_via=pr_watches.VIA).exists()                   # closed is closed
+    [row] = _stopped(w.owner)
+    assert "/pull/7" in row["body"] and "Reply on that email" in row["body"] and not plain.jargon(row["body"])
+    assert _stopped(w.editor) == []
+    assert Event.objects.filter(kind="pr_watch.not_woken").count() == 1
+    Session.objects.filter(pk=turn.canopy_session_id).update(status=Session.ACTIVE)
+    assert _stopped(w.owner) == []
+
+
+def test_a_chat_closed_while_it_waited_puts_nothing_on_anybodys_list(w, github):
+    turn = w.turn(w.owner)
+    _wake_in(w.login(turn), 15)
+    Session.objects.filter(pk=turn.chat_session_id).update(status=Session.ARCHIVED)
+    _tick(1)
+    assert PullRequestWatch.objects.get().outcome == "session_closed" and _stopped(w.owner) == []
+    assert not Event.objects.filter(kind="pr_watch.not_woken").exists()
+
+
+@pytest.mark.parametrize("wait", ["merge", "time"])
+def test_a_mail_after_its_works_words_were_deleted_may_still_wait(w, github, wait):
+    """canopy links nothing to a conversation whose words its person deleted, so there is no session to ask again for."""
+    turn = _mailed(w, w.owner)
+    _done(turn)
+    Session.objects.filter(pk=turn.canopy_session_id).update(content_deleted_at=timezone.now())
+    newer = _mailed(w, w.owner, linked=False)
+    session_sync.record_session(w.hal, MAIL, runner=w.box, session_key="05c619da", turn=newer)
+    newer.refresh_from_db()
+    assert newer.canopy_session_id is None
+    client = w.login(newer)
+    if wait == "time":
+        _wake_in(client, 15)
+    else:
+        _watch(client)
+        github.events(("merged", timezone.now()))
+    _done(newer)
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == newer.chat_session_id and MAIL in woken.prompt
+
+
+def test_a_mail_whose_work_session_is_somebody_elses_waits_on_the_thread_itself(w, github):
+    turn = _mailed(w, w.editor)
+    Session.objects.filter(pk=turn.canopy_session_id).update(created_by=w.owner)
+    client = w.login(turn)
+    _wake_in(client, 15)
+    _watch(client)
+    assert {x.session_id for x in PullRequestWatch.objects.filter(ended_at=None)} == {turn.chat_session_id}
+    _wake_in(client, 0)
+    assert PullRequestWatch.objects.get(ended_at=None).number == 7        # taken back from where it was set
+    _done(turn)
+    github.events(("merged", timezone.now()))
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == turn.chat_session_id and MAIL in woken.prompt

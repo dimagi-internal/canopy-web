@@ -18,7 +18,7 @@ from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_VALIDATION, Prob
 from apps.api.route_gates import gate
 from apps.canopy_sessions.models import Session
 from apps.events import audit
-from apps.harness import sensitivity, turn_asker
+from apps.harness import mail_anchor, turn_asker
 from apps.passkeys import services as passkeys
 from apps.passkeys import stepup
 from apps.passkeys.schemas import PasskeyOptionsOut
@@ -71,7 +71,7 @@ def _asked_in(request: HttpRequest):
     if served is None:
         return None
     turn, session_id = served
-    return Session.objects.filter(pk=session_id).first() if session_id else sensitivity.conversation_of(turn)
+    return Session.objects.filter(pk=session_id).first() if session_id else mail_anchor.answers_in(turn)
 
 
 def _named_is_visible(request: HttpRequest, params) -> None:

@@ -29,6 +29,10 @@ with the run's id for a number, read one by one every `RUN_EVERY_S` until GitHub
 run or a job on a clock. The same watch with no pull request: same authority, same single message, no read of GitHub. A
 conversation may be started so `MAX_TIMES` a day, so none keeps itself going.
 
+**A conversation that began as an email** is the session its turn runs in, which holds the earlier messages, never the
+thread's anchor, which holds none. Whoever asked reads their mail, not that session, so the message names the thread to
+answer on (`_answer_on`). canopy itself mails nobody.
+
 While a watch is live its conversation is not finished: the turn-end settle, the orphan reaper and the "it went
 quiet" message to a managing conversation leave it alone (`PullRequestWatch.live_in_session`).
 """
@@ -50,11 +54,11 @@ from django.utils.dateparse import parse_datetime
 from apps.common import github_public
 from apps.events import services as events
 from apps.harness import initiator as who
-from apps.harness import sensitivity, sent_to_fix, triggers, turn_asker
+from apps.harness import mail_anchor, sensitivity, sent_to_fix, triggers, turn_asker
 from apps.harness.caller_context import acting_cap
-from apps.harness.models import AgentSchedule
+from apps.harness.models import AgentSchedule, Turn
 
-from . import access, caller_conversation, ownership, send_paths
+from . import access, caller_conversation, mail_work, ownership, send_paths
 from .models import PullRequestWatch, Session
 
 logger = logging.getLogger(__name__)
@@ -133,11 +137,28 @@ def _serving(user, credential):
                                 "gave that turn")
     turn, session_id = served
     session = (Session.objects.select_related("agent").filter(pk=session_id).first() if session_id
-               else sensitivity.conversation_of(turn))
-    if session is None:
+               else turn.home_session)
+    if session is None or mail_anchor.is_unlinked_mail(turn, session):
         raise WatchRefused(409, "this turn's conversation is not known in canopy yet: its runner links it shortly "
                                 "after the turn starts. Try again shortly")
-    return turn, session
+    return turn, _where_the_work_is(turn, session, user)
+
+
+def _where_the_work_is(turn, session: Session, login) -> Session:
+    """A child's report to work that began as an email starts its turn on the mail thread's own record, which holds nothing.
+    What that turn waits for ends in the thread's work session, when the person it is for may write there and canopy may
+    start a turn there; else in `session`, as before. And a mail's own turn, in a work session its person may not write
+    in, waits on that record."""
+    person = _accountable(turn, login)
+    if not mail_anchor.is_thread_record(session):
+        elsewhere = turn.origin == Turn.ORIGIN_EMAIL and turn.chat_session_id not in (None, session.pk)
+        if elsewhere and person is not None and not _let_in(session, person):
+            return turn.chat_session
+        return session
+    for work in mail_anchor.open_work_of(session):
+        if refusal(work, person) is None and access.can_write(person, work):
+            return work
+    return session
 
 
 def _accountable(turn, login):
@@ -175,12 +196,16 @@ def refusal(session: Session, person) -> str | None:
     why = triggers.refusal(AgentSchedule(agent=session.agent, created_by=person, kind=AgentSchedule.CRON))
     if why is not None:
         return why
-    # An agent's own run (no creator: a schedule's, a dispatch's) is nobody's chat: the turn that set the watch ran in it
-    # for this same person. In somebody's chat they must still be let in.
-    of_someone = session.created_by_id is not None or session.contact_id is not None
-    if of_someone and not session.agent.is_own_login(person) and not access.can_write(person, session):
+    if not _let_in(session, person):
         return f"{person.email} may not write in this conversation"
     return None
+
+
+def _let_in(session: Session, person) -> bool:
+    """An agent's own run (no creator: a schedule's, a dispatch's) is nobody's chat: the turn that set the watch ran in it
+    for this same person. In somebody's chat they must still be let in."""
+    of_someone = session.created_by_id is not None or session.contact_id is not None
+    return not of_someone or session.agent.is_own_login(person) or access.can_write(person, session)
 
 
 def _may_wait(user, credential):
@@ -665,7 +690,7 @@ def _end(watch_id: int, end: End, *, now) -> bool:
                     _message, watch.woke = send_paths.send_from(
                         "canopy", session=session, user=watch.accountable, runner_requirements=(),
                         chat_surface=False, initiator=who.system(via=VIA, accountable=watch.accountable),
-                        client_id=f"{VIA}-{watch.pk}", text=message(watch, end))
+                        client_id=f"{VIA}-{watch.pk}", text=message(watch, end) + mail_work.answer_on(session))
                     sent_to_fix.carry_on(watch.turn, watch.woke)
             except (ValueError, send_paths.NotInIt) as exc:  # the conversation takes nothing: trying again won't help
                 why = str(exc)
@@ -678,7 +703,8 @@ def _end(watch_id: int, end: End, *, now) -> bool:
             watch.outcome = SESSION_CLOSED
         watch.not_woken = ownership.one_line(why or "")
         watch.save(update_fields=["ended_at", "outcome", "woke", "not_woken"])
-    if why is not None and watch.outcome != SESSION_CLOSED:
+    # A closed chat is nobody's surprise. Work asked for by email is: its person is told too (`attention_waits`).
+    if why is not None and (watch.outcome != SESSION_CLOSED or mail_work.thread_of(session)):
         _record_not_woken(session, watch)
     return True
 

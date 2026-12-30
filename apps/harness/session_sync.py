@@ -29,7 +29,7 @@ from apps.canopy_sessions.models import BRAIN_RUN_METADATA_KEY, Message, RunnerB
 from apps.canopy_sessions.staleness import active
 from apps.workspaces import services as wsvc
 
-from . import clis
+from . import clis, shared_lane
 from .models import ProjectOptIn, Runner, Turn
 from .routing import EXECUTING, runner_tenant_slugs
 from .runner_requirements import is_sensitive_data_box
@@ -312,7 +312,8 @@ def resolve_session(agent, thread_key: str, runner: Runner, *, project: str = ""
     when the session is mid-turn (`_busy_reason`) and `busy` says why; the
     runner then creates a fresh session, as it does for one that is gone. A CHAT
     turn is exempt: its session IS the conversation, which claim already
-    serializes and a rider joins on purpose. Without `turn_id` (a runner
+    serializes and a rider joins on purpose. An email turn's is not (`shared_lane`),
+    so it is refused a session a turn of another canopy session runs in. Without `turn_id` (a runner
     predating it) the answer is unchanged.
 
     `fork` ({session_key, records} or None) is set for a forked chat that has no
@@ -340,10 +341,15 @@ def resolve_session(agent, thread_key: str, runner: Runner, *, project: str = ""
     busy = ""
     if reuse and turn_id is not None:
         # Only a chat turn THIS runner holds is exempt; any other id is guarded.
-        turn = Turn.objects.filter(pk=turn_id, claimed_by=runner).only("chat_session_id").first()
+        turn = Turn.objects.filter(pk=turn_id, claimed_by=runner).select_related("chat_session").first()
         if turn is None or turn.chat_session_id is None:
             busy = _busy_reason(binding, turn_id)
-            reuse = not busy
+            if not busy and turn is not None and (holder := shared_lane.holder_of(turn)) is not None:
+                busy = f"turn {holder} is executing in it"
+        elif (turn.chat_session_id != binding.session_id and turn.rides_turn_id is None
+              and (holder := shared_lane.holder_of(turn)) is not None):
+            busy = f"turn {holder} is executing in it"
+        reuse = not busy
     return {
         "reuse": reuse,
         "busy": busy,
