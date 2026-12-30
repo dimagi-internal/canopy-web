@@ -12,8 +12,8 @@ from django.utils import timezone
 
 from apps.agent_tasks.models import AgentTask
 from apps.agents.models import Agent
-from apps.canopy_sessions import control, handoff, runner_leave, staleness
-from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
+from apps.canopy_sessions import carry_on, control, handoff, person_wrote, runner_leave, staleness
+from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionHandoff
 from apps.harness import auto_debug, services, triggers
 from apps.harness import initiator as who
 from apps.harness import runner_requirements as rr
@@ -490,3 +490,62 @@ def test_the_work_waits_while_the_new_box_leaves_with_nowhere_to_go(
     runner_leave.cancel(ctx.new)
     turn.refresh_from_db()
     assert turn.status == Turn.QUEUED and _bound_to(s) == ctx.new.pk
+
+
+def _writes(ctx, session, text="never mind, stop this work"):  # noqa: F811
+    return services.enqueue_turn(session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, idempotency_key=f"said:{text}",
+                                 prompt=text, initiator=who.for_user(ctx.user, via="chat", assurance=who.SESSION))[0]
+
+
+@pytest.mark.parametrize("settled", [True, False], ids=["its turn waits", "still being packed"])
+def test_a_message_written_during_the_move_comes_before_the_work(
+        ctx, django_capture_on_commit_callbacks, settled):  # noqa: F811
+    """"never mind" was read only after the new machine had carried on with the work it ended."""
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    if settled:
+        handoff.settle(h)
+    said = _writes(ctx, s)
+    h = SessionHandoff.objects.get(pk=h.pk)
+    h = h if settled else handoff.settle(h)
+    h.turn.refresh_from_db()
+    assert not h.carry_on and h.turn.status == Turn.QUEUED and h.turn.created_at != said.created_at
+    assert carry_on.WROTE_BRIEF in h.turn.prompt and "carry on with it and finish it.\n\nFirst" in h.turn.prompt
+    assert "Nobody asked for the work to stop: carry on" not in h.turn.prompt
+    said.refresh_from_db()
+    assert said.status == Turn.QUEUED, "and their message still runs"
+
+
+def test_a_message_of_before_the_cut_does_not_hold_the_work(ctx, django_capture_on_commit_callbacks):  # noqa: F811
+    s, run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    old = _writes(ctx, s)
+    Turn.objects.filter(pk=old.pk).update(created_at=run.created_at - dt.timedelta(hours=1), status=Turn.DONE)
+    assert handoff.settle(h).carry_on
+
+
+@pytest.mark.parametrize("settled", [True, False], ids=["its turn waits", "still being packed"])
+def test_a_line_typed_in_the_terminal_during_the_move_ends_the_work(
+        ctx, django_capture_on_commit_callbacks, settled):  # noqa: F811
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    if settled:
+        handoff.settle(h)
+    now = timezone.now()
+    Message.objects.create(session=s, turn_index=9000, role="user", typed=True, plaintext="leave that",
+                           content={"text": "leave that", "record": {"at": now.isoformat()}})
+    person_wrote.typed_in_the_terminal(s, [9000])
+    h = SessionHandoff.objects.get(pk=h.pk)
+    h = h if settled else handoff.settle(h)
+    h.turn.refresh_from_db()
+    assert not h.carry_on and carry_on.TYPED_BRIEF in h.turn.prompt
+
+
+@pytest.mark.parametrize("settled", [True, False], ids=["its turn waits", "still being packed"])
+def test_cancelling_the_run_that_was_cut_ends_its_work(ctx, django_capture_on_commit_callbacks, settled):  # noqa: F811
+    s, run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    if settled:
+        handoff.settle(h)
+    assert ctx.c.post(f"/api/harness/turns/{run.pk}/cancel").status_code == 200
+    h = SessionHandoff.objects.get(pk=h.pk)
+    h = h if settled else handoff.settle(h)
+    assert not h.carry_on and "do not carry on" in h.brief
+    waiting = Turn.objects.filter(status=Turn.QUEUED)
+    assert waiting.count() == int(settled) and all("do not carry on" in t.prompt for t in waiting)

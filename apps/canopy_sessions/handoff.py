@@ -765,6 +765,11 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                                          or person_wrote.wrote_since(session, h.created_at, by_mail=True)
                                          or person_wrote.typed_since(session, h.created_at)):
             h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF
+        if h.carry_on and not after_cap:
+            if person_wrote.wrote_since(session, carry_on.cut_at(h), by_mail=True):
+                h.carry_on, h.brief = False, carry_on.WROTE_BRIEF
+            elif person_wrote.typed_since(session, carry_on.cut_at(h)):
+                h.carry_on, h.brief = False, carry_on.TYPED_BRIEF
         if h.carry_on and after_cap and h.carries_on_from_id and not carry_on.still_theirs(session, h.carries_on_from):
             h.carry_on, h.brief = False, carry_on.NOT_ALLOWED_BRIEF
         if h.carry_on and h.carries_on_from_id:
@@ -797,15 +802,16 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
     return h
 
 
-def report_instead(turn: Turn) -> bool:
+def report_instead(turn: Turn, brief: str = "") -> bool:
     """`turn` waits to carry on in a moved session, and somebody has written since: have it bring the work over and
-    report, without carrying on. False when it is no such turn, or it has started."""
+    report, without carrying on. `brief` is what it is told after a move that no usage limit made. False when it is no such turn, or it has started."""
     with transaction.atomic():
         h = (SessionHandoff.objects.select_for_update(of=("self",)).select_related("source_runner", "target_runner", "session")
              .filter(turn=turn, carry_on=True).first())
         if h is None:
             return False
-        h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF
+        after_cap = (h.initiator or {}).get("via") == "cap_pause"
+        h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF if after_cap or not brief else brief
 
         def prompt(resumed: bool) -> str:
             return build_prompt(h, source_name=(turn.origin_ref or {}).get("transfer_from") or "an unknown runner",

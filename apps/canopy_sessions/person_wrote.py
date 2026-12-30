@@ -4,6 +4,9 @@ move was not made.
 After a usage limit cuts a run, canopy queues one turn that carries on with it (`carry_on.AFTER_CAP`). It may wait
 hours for the reset. Whoever writes in the meantime ("never mind", or something else) has said what happens next: the
 agent answers them with the whole conversation in hand, and nothing starts the old work behind their back.
+
+A run cut off to move its session (`runner_leave`) is the same, but nobody chose that stop and the writer may not know
+of it: the agent waits for their message, and goes on afterwards unless it says otherwise (`carry_on.WROTE_BRIEF`).
 """
 from __future__ import annotations
 
@@ -62,17 +65,26 @@ def messages_since(session: Session, since: dt.datetime, *, by_mail: bool = Fals
     return [t for t in rows if not any((t.origin_ref or {}).get(k) for k in _CANOPYS)]
 
 
-def withdraw_carry_on(session: Session, *, before: dt.datetime, by: str = "") -> int:
-    """Withdraw what was queued before `before` to carry on after a usage limit. How many were."""
+def _carries_on_q() -> Q:
+    """A turn canopy queued to carry on with work that was cut off: by a usage limit, or to move its session."""
+    from . import carry_on  # noqa: PLC0415 — as below
+
+    return (Q(**{f"origin_ref__{carry_on.AFTER_CAP}": True})
+            | Q(pk__in=SessionHandoff.objects.filter(carry_on=True, turn__isnull=False).values("turn_id")))
+
+
+def withdraw_carry_on(session: Session, *, before: dt.datetime, by: str = "", typed: bool = False) -> int:
+    """Withdraw what was queued before `before` to carry on with work that was cut off. `typed`: by a line in the
+    terminal, which no turn follows. How many were."""
     from . import carry_on, handoff  # noqa: PLC0415 — both reach send, whose importers reach this module
 
     from apps.harness.turn_close import close_turn  # noqa: PLC0415 — cycle: turn_close -> services
 
     n = 0
-    for turn in Turn.objects.filter(chat_session=session, status=Turn.QUEUED, created_at__lt=before,
-                                    **{f"origin_ref__{carry_on.AFTER_CAP}": True}):
+    for turn in Turn.objects.filter(_carries_on_q(), chat_session=session, status=Turn.QUEUED, created_at__lt=before):
         # A moved session's turn also brings its files over: it still runs, and only reports.
-        n += bool(handoff.report_instead(turn) or close_turn(
+        brief = carry_on.TYPED_BRIEF if typed else carry_on.WROTE_BRIEF
+        n += bool(handoff.report_instead(turn, brief) or close_turn(
             turn, Turn.CANCELLED, "withdrawn: a person has written since", from_states=[Turn.QUEUED],
             event={"by": by} if by else {}))
     return n
@@ -99,6 +111,28 @@ def stop_carry_on(session: Session) -> int:
     return n
 
 
+def end_cut_off(turn: Turn, *, by: str = "") -> int:
+    """Somebody cancelled `turn`, a run canopy cut off to move its session: its work is not carried on, whether the
+    move is still to begin, on its way, or waiting on the new machine. How many moves were told."""
+    from apps.harness.services import append_events  # noqa: PLC0415 — as above
+
+    from . import carry_on, handoff  # noqa: PLC0415 — as above
+
+    n = 0
+    with transaction.atomic():
+        # `runner_leave._how_it_ended` reads it: a run a person stopped is not started again.
+        append_events(turn, [{"kind": "cancel_requested", "payload": {"by": by} if by else {}}])
+        for h in (SessionHandoff.objects.select_for_update(of=("self",)).filter(carries_on_from=turn, carry_on=True)
+                  .select_related("target_runner", "turn")):
+            if h.settled_at is None:
+                carry_on.withdraw(h)
+                h.save(update_fields=["carry_on", "quiet", "brief"])
+                n += 1
+            elif h.turn is not None:
+                n += handoff.report_instead(h.turn, carry_on.STOPPED_BRIEF)
+    return n
+
+
 def _says_when(message) -> bool:
     record = message.content.get("record") if isinstance(message.content, dict) else None
     return isinstance(record, dict) and bool(record.get("at"))
@@ -113,14 +147,14 @@ def typed_in_the_terminal(session: Session, turn_indices) -> None:
             # A line whose own time is not known may be an old one that was uploaded late.
             known = [written_at(m) for m in lines if _says_when(m)]
             if known:
-                withdraw_carry_on(session, before=max(known))
+                withdraw_carry_on(session, before=max(known), typed=True)
     except Exception:  # noqa: BLE001 — a transcript row is never refused over this
         logger.exception("could not withdraw what waited in session %s", session.pk)
 
 
 @receiver(session_turn_enqueued, dispatch_uid="canopy_sessions_person_wrote")
 def _on_enqueued(sender, turn, session_id, **kwargs) -> None:
-    from . import carry_on, control, transfer_requests  # noqa: PLC0415 — as above
+    from . import control, transfer_requests  # noqa: PLC0415 — as above
 
     if turn.initiator_kind not in (who.USER, who.CONTACT) or any((turn.origin_ref or {}).get(k) for k in _CANOPYS):
         return
@@ -132,7 +166,7 @@ def _on_enqueued(sender, turn, session_id, **kwargs) -> None:
                 works_in.update(Turn.objects.filter(chat_session_id=session_id, canopy_session__isnull=False)
                                 .values_list("canopy_session_id", flat=True))
             waiting = set(Turn.objects.filter(
-                chat_session_id__in=works_in, status=Turn.QUEUED, **{f"origin_ref__{carry_on.AFTER_CAP}": True}
+                _carries_on_q(), chat_session_id__in=works_in, status=Turn.QUEUED
             ).values_list("chat_session_id", flat=True))
             noted = transfer_requests.newest_was_not_made(session_id)
             if not (waiting or noted):
